@@ -13,6 +13,7 @@
 #include <functional>
 #include <mutex>
 #include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -77,18 +78,47 @@ public:
     }
 };
 
+// work(which, from, to) over [0, count), a piece at a time, by that many hands of the crew at once: one mesh read by several
+// threads, each with its own accessors. The first piece by this thread alone, so that whatever Modo makes at a mesh's first
+// reading stands before the others start. What a hand throws is thrown here, once all have stopped.
+template <class Work> void share(Crew* crew, unsigned hands, int count, int piece, const Work& work) {
+    if (count <= 0) return;
+    work(0u, 0, std::min(count, piece));
+    if (count <= piece) return;
+    std::atomic<int> next{piece};
+    std::atomic<bool> failed{false};
+    std::mutex telling;
+    std::string why;
+    const std::function<void(unsigned)> take = [&](unsigned which) {
+        try {
+            for (int from; !failed && (from = next.fetch_add(piece)) < count;) work(which, from, std::min(count, from + piece));
+        } catch (const std::exception& failure) {
+            std::lock_guard<std::mutex> held(telling);
+            if (!failed) why = failure.what();
+            failed = true;
+        } catch (...) { failed = true; }
+    };
+    if (crew) crew->all(hands, take);
+    else take(0);
+    if (failed) throw std::runtime_error(why);
+}
+
 // work(i) for every i in order, the next taken by whichever thread is free: several meshes, each read by one thread. The last
 // of them (the least, where order goes from the most work to the least) by this thread alone and first, so that whatever Modo
 // makes at the first reading of any mesh stands before the others start. work throws nothing.
-inline void each(const std::vector<int>& order, int threads, const std::function<void(int)>& work) {
+inline void each(const std::vector<int>& order, Crew* crew, const std::function<void(int)>& work) {
     if (order.empty()) return;
     work(order.back());
     const int count = int(order.size()) - 1;
     if (count < 1) return;
     std::atomic<int> next{0};
     const std::function<void(unsigned)> take = [&](unsigned) { for (int at; (at = next.fetch_add(1)) < count;) work(order[std::size_t(at)]); };
-    if (count < 2 || threads == 1) { take(0); return; }
+    if (count < 2 || !crew) { take(0); return; }
+    crew->all(std::min(crew->count(), unsigned(count)), take);
+}
+inline void each(const std::vector<int>& order, int threads, const std::function<void(int)>& work) {
+    if (order.size() < 3 || threads == 1) { each(order, nullptr, work); return; }
     Crew all(threads);
-    all.all(std::min(all.count(), unsigned(count)), take);
+    each(order, &all, work);
 }
 }

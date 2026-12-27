@@ -21,6 +21,7 @@ struct SceneSettings {
     bool denoise = false;
     bool drag = false;      // a step of a followed drag (SCENE_DRAG): sent ready to draw where the display table is loaded
     bool flatOut = false;   // every sample everywhere, as fast as the graphics card can: not paced, no rest once clean
+    uint32_t colours = 1;   // the samples in which a pixel has all its colours: three through a lens that parts them
 };
 
 class SceneLoader {

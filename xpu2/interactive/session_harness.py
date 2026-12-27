@@ -12,8 +12,10 @@ each frame is saved as <output>/frame-<id>.pfm; the protocol lines are kept in <
 in <output>/report.json."""
 import argparse
 import ctypes
+import importlib.util
 import json
 import os
+import queue
 import re
 import struct
 import subprocess
@@ -82,7 +84,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--exe', type=Path, required=True)
     p.add_argument('--scene', type=Path, action='append', required=True)
-    p.add_argument('--delta', type=Path, action='append', default=[])
+    p.add_argument('--delta', action='append', default=[], help="an edit, its text; with <lists>.rdlb after a bar, the edit's long "
+                   "lists as a binary scene beside it, as the kit sends them to XPU2 (scene_delta.change)")
     p.add_argument('--reload', action='append', default=[], help="a whole scene sent after the deltas (the kit's 'full' command): "
                    "its files joined by |, as the kit names a text and its binary geometry")
     p.add_argument('--output', type=Path, required=True)
@@ -95,14 +98,21 @@ def main():
                    help="with --stop-after: let the scene's first frame end before the first delta (a drag begun from a picture at rest)")
     p.add_argument('--rest-after', type=float, default=0, help='with --first-done: wait this many seconds after the first frame ends')
     p.add_argument('--drain-after', type=float, default=0, help='ask the last frame to finish with what it has after this many seconds')
-    p.add_argument('--keep-pictures', action='store_true', help='save every progressive picture, as frame-<id>-<seconds>.pfm')
+    p.add_argument('--keep-pictures', type=int, nargs='?', const=1, default=0, metavar='FRAME',
+                   help='save every progressive picture, as frame-<id>-<seconds>.pfm (from this frame on); written beside, so that the disk holds nothing up')
+    p.add_argument('--keep-most', type=int, default=0, metavar='N', help="with --keep-pictures: of each frame its first N alone (a frame at rest makes "
+                   "200, 25 MB each at 1920 x 1080); its last is always saved, as frame-<id>.pfm")
     p.add_argument('--memory-binary', action='store_true', help="hand a .rdlb scene over in shared memory, as the kit does for XPU2 "
                    "(modo-memory-rdlb:<length>:<name>)")
     p.add_argument('--drag', action='store_true', help="send the deltas as the steps of a drag the kit follows (XPU2 RT): the "
                    "command's fifth line 'drag', XPU2 held until the next command")
+    p.add_argument('--channel', action='store_true', help="send the commands through shared memory, as the kit does "
+                   "(session_channel.py), not by the file command.txt: a drag's step not taken yet is then written over by the next, "
+                   "and XPU2 shows a step it draws itself before it takes the next")
     p.add_argument('--release', type=Path, default=None, help="with --drag: a delta sent after the steps as the mouse's release (no "
                    "fifth line), --stop-after seconds after the last step")
     p.add_argument('--view', default='', help="the buffer the kit shows (its view.txt), e.g. denoised_beauty for realtime's denoised pictures")
+    p.add_argument('--film', default='', help="the film the kit looks through (its film.txt, film_told.line), e.g. 'displayfilter_film stock=3'")
     p.add_argument('--draft', default='', help="Rhea's outlines and style as the kit writes them (its draft.txt, persistent.write_outlines), "
                    "e.g. 'on live', the default look")
     a = p.parse_args()
@@ -111,6 +121,8 @@ def main():
     session.mkdir(parents=True, exist_ok=False)
     if a.view:
         (session / 'view.txt').write_text(a.view, encoding='ascii')
+    if a.film:
+        (session / 'film.txt').write_text(a.film, encoding='utf-8')
     if a.draft:
         (session / 'draft.txt').write_text(a.draft, encoding='ascii')
     extra = dict(v.split('=', 1) for v in a.env)
@@ -118,20 +130,32 @@ def main():
     # MoonRay's two-stage EXR writer reads TMPDIR (as the kit sets it).
     env.update(TMPDIR=str(session), MOONRAY_MODO_SESSION=str(session), MOONRAY_MODO_GENERATION='1', MOONRAY_MODO_HOST=str(os.getpid()),
                MOONRAY_MODO_SHARED='1', MOONRAY_MODO_BUCKETS='1', MOONRAY_MODO_BUCKET_SIZE=extra.get('MOONRAY_MODO_BUCKET_SIZE', '32'))
+    channel = None
+    if a.channel:
+        spec = importlib.util.spec_from_file_location('session_channel', Path(__file__).resolve().parents[2] / 'kit/MoonRayForModo/python/moonray_modo/session_channel.py')
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        channel = module.Channel()
+        env['MOONRAY_MODO_COMMAND'] = channel.name
     args = [str(a.exe.resolve())]
     held = []
+
+    def named(path):
+        """A scene file as the program is given it: its path, or the shared memory a .rdlb is handed over in (--memory-binary)."""
+        path = Path(path)
+        if not a.memory_binary or path.suffix != '.rdlb':
+            return str(path.resolve())
+        import mmap
+        import uuid
+        data = path.read_bytes()
+        name = 'Local\\MoonRayForModoScene_%d_%s' % (os.getpid(), uuid.uuid4().hex)
+        mapping = mmap.mmap(-1, len(data), tagname=name, access=mmap.ACCESS_WRITE)
+        mapping.write(data)
+        held.append(mapping)
+        return 'modo-memory-rdlb:%d:%s' % (len(data), name)
+
     for s in a.scene:
-        if a.memory_binary and s.suffix == '.rdlb':
-            import mmap
-            import uuid
-            data = s.read_bytes()
-            name = 'Local\\MoonRayForModoScene_%d_%s' % (os.getpid(), uuid.uuid4().hex)
-            mapping = mmap.mmap(-1, len(data), tagname=name, access=mmap.ACCESS_WRITE)
-            mapping.write(data)
-            held.append(mapping)
-            args += ['-in', 'modo-memory-rdlb:%d:%s' % (len(data), name)]
-        else:
-            args += ['-in', str(s.resolve())]
+        args += ['-in', named(s)]
     args += ['-out', str(session / 'main.exr'), '-exec_mode', a.mode, '-info']
     if a.threads:
         args += ['-threads', str(a.threads)]
@@ -147,8 +171,13 @@ def main():
                             creationflags=subprocess.CREATE_NO_WINDOW)
     report = {'frames': {}, 'events': [], 'fallback': None, 'tiles': 0, 'workers': 0, 'worker_rects_max': 0}
     lines = []
-    state = {'applied': None, 'done': None, 'last': {}}
+    state = {'applied': None, 'sent': 1, 'done': None, 'last': {}}
     lock = threading.Lock()
+    pictures = queue.Queue()
+
+    def writer():
+        for path, w, h, pixels in iter(pictures.get, None):
+            save_pfm(path, w, h, pixels)
 
     def reader():
         for raw in proc.stdout:
@@ -165,8 +194,8 @@ def main():
                         f['keys'][key] += 1
                         f['last_picture'] = t
                         state['last'][g] = (w, h, pixels)
-                        if a.keep_pictures:
-                            save_pfm(out / ('frame-%d-%07.3f.pfm' % (g, t)), w, h, pixels)
+                        if a.keep_pictures and g >= a.keep_pictures and (not a.keep_most or f['pictures'] <= a.keep_most):
+                            pictures.put((out / ('frame-%d-%07.3f.pfm' % (g, t)), w, h, pixels))
                     except (OSError, ValueError) as e:
                         lines.append('         picture skipped: %s' % e)
                 elif line.startswith('@@MODO_SESSION '):
@@ -186,6 +215,8 @@ def main():
 
     thread = threading.Thread(target=reader, daemon=True)
     thread.start()
+    saving = threading.Thread(target=writer)
+    saving.start()
 
     def wait(pred, timeout):
         end = time.monotonic() + timeout
@@ -198,9 +229,17 @@ def main():
             return pred()
 
     def send(identity, mode, delta='', full='', drag=False):
-        staged = session / 'command.tmp'
-        staged.write_text('%d\n%s\n%s\n%s\n%s' % (identity, mode, delta, full, 'drag\n' if drag else ''), encoding='utf-8')
-        staged.replace(session / 'command.txt')
+        text = '%d\n%s\n%s\n%s\n%s' % (identity, mode, delta, full, 'drag\n' if drag else '')
+        if channel:
+            # A step of a drag in the place of the one before it, where that is not taken yet (persistent.Session.step).
+            if not (drag and state['applied'] != state['sent'] and channel.replace(text)):
+                wait(lambda: state['applied'] == state['sent'], a.timeout)
+                channel.send(text)
+        else:
+            staged = session / 'command.tmp'
+            staged.write_text(text, encoding='utf-8')
+            staged.replace(session / 'command.txt')
+        state['sent'] = identity
         # When each command went (each step's first picture measured from it).
         report['events'].append([round(time.monotonic() - began, 3), 'SENT', identity])
 
@@ -216,8 +255,11 @@ def main():
             identity += 1
             with lock:
                 state['done'] = None
-            send(identity, 'delta', str(delta.resolve()).replace('\\', '/'), str(a.scene[0].resolve()).replace('\\', '/'), drag=a.drag)
-            wait(lambda: state['applied'] == identity, a.timeout)
+            parts = [named(part) for part in delta.split('|')]
+            send(identity, 'delta', '|'.join(part if part.startswith('modo-memory') else part.replace('\\', '/') for part in parts),
+                 str(a.scene[0].resolve()).replace('\\', '/'), drag=a.drag)
+            if not (a.drag and channel):
+                wait(lambda: state['applied'] == identity, a.timeout)
         if a.release:
             # The mouse let go: the release's delta, no fifth line.
             time.sleep(a.stop_after or 0.5)
@@ -249,6 +291,8 @@ def main():
         if proc.poll() is None:
             proc.kill()
         thread.join(5)
+        pictures.put(None)
+        saving.join()
     report['exit_code'] = proc.returncode
     report['seconds'] = round(time.monotonic() - began, 3)
     for g, (w, h, pixels) in state['last'].items():

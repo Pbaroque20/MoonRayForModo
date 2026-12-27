@@ -198,6 +198,7 @@ int main(int argc, char** argv) {
         bool showDenoised = true, viewChanged = false;
         // A render taken up again after a pause (continue): its pace counted from where it stood, not from nothing.
         bool resumed = false;
+        bool afterDrag = false;     // the scene that comes is what a drag's steps led to
         // The AOV looked at (its AovSlot, or -1 for the beauty), or the light pass (1 to 4, else 0), by the host's name for
         // it, which its frames are sent under.
         int aovShown = -1;
@@ -353,6 +354,7 @@ int main(int argc, char** argv) {
                 continue;
             }
             event("APPLIED", generation);
+            afterDrag = lastSettings.drag && !settings.drag;
             lastSettings = settings;
             lastGeneration = generation;
 
@@ -364,6 +366,11 @@ int main(int argc, char** argv) {
                       pace * (double(renderer.sampleCount()) / double(std::max<uint32_t>(1u, settings.targetSamples))))
                 : std::chrono::steady_clock::duration::zero());
             resumed = false;
+            // Through a lens that parts the colours a pixel has all three in as many samples (settings.colours; one before them
+            // is red, green or blue alone): these are not paced, and after a drag, whose last picture is of this very view, the
+            // first picture waits for them, a quarter of a second at most.
+            const uint32_t awaited = afterDrag ? settings.colours : 1u;
+            afterDrag = false;
             auto lastFrame = began;
             uint32_t published = 0;
             // The Texture Manager's On demand: what the camera read each image at, once 16 samples are in (or at the end).
@@ -407,7 +414,8 @@ int main(int argc, char** argv) {
                 // first is shown as soon as it is rendered, with no wait; a scene the card cannot render that quickly is not slowed.
                 // A scene that asks for it flat out (a playblast's frame) has no edit to leave room for.
                 const auto due = began + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                    (settings.flatOut ? std::chrono::duration<double>(0.0) : pace) * (double(renderer.sampleCount() - 1) / double(settings.targetSamples)));
+                    (settings.flatOut ? std::chrono::duration<double>(0.0) : pace) *
+                    (double(renderer.sampleCount() - std::min(renderer.sampleCount(), settings.colours)) / double(settings.targetSamples)));
                 while (std::chrono::steady_clock::now() < due && !interrupted())
                     std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(due - std::chrono::steady_clock::now(), std::chrono::milliseconds(5)));
                 if (interrupted()) break;
@@ -419,7 +427,7 @@ int main(int argc, char** argv) {
                 const auto now = std::chrono::steady_clock::now();
                 const auto settled = now - began;
                 const auto interval = std::chrono::milliseconds(settled < std::chrono::seconds(1) ? 33 : settled < std::chrono::seconds(4) ? 100 : 250);
-                if (!published || now - lastFrame >= interval) {
+                if ((renderer.sampleCount() >= awaited || settled >= std::chrono::milliseconds(250)) && (!published || now - lastFrame >= interval)) {
                     if (publish()) lastFrame = std::chrono::steady_clock::now();
                 }
             }

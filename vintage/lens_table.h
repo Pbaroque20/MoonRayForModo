@@ -23,9 +23,13 @@ struct Table {
     helios::Options options;  // what it was made from, as asked for (helios.h clamps its own copy)
     double unit = 0;          // the millimetres in one of the scene's units
     std::vector<std::uint32_t> words;
+    // The same lens with every ray through the middle band's glass and carrying all three colours, for the quick pictures of
+    // a drag's steps: with a ray or less a pixel, one band a ray showed the scene in red, green and blue dots. Empty for a lens
+    // without dispersion, whose rays carry all three as it is.
+    std::vector<std::uint32_t> plain;
+    const std::vector<std::uint32_t>& rays(bool together) const { return together && !plain.empty() ? plain : words; }
 
     const Lens& lens() const { return *reinterpret_cast<const Lens*>(words.data()); }
-    std::size_t bytes() const { return words.size() * sizeof words[0]; }
 
     static bool same(const helios::Options& a, const helios::Options& b) {
         if (a.fstop != b.fstop || a.focus != b.focus || a.rotation != b.rotation || a.haze != b.haze || a.dust != b.dust ||
@@ -52,10 +56,23 @@ struct Table {
         made->options = options;
         made->unit = unit;
         made->words = make(options, unit);
+        made->plain = together(made->words);
         return made;
     }
 
 private:
+    static std::vector<std::uint32_t> together(std::vector<std::uint32_t> words) {
+        Lens lens;
+        std::memcpy(&lens, words.data(), sizeof lens);
+        if (lens.bands == 1) return {};
+        // The arrays that have a row for each band: the middle one's, taken for the first.
+        lens.bands = 1;
+        lens.ratios += lens.count;
+        lens.chief += lens.fields + 1;
+        if (lens.correction) lens.correction += lens.fields + 1;
+        std::memcpy(words.data(), &lens, sizeof lens);
+        return words;
+    }
     static std::vector<std::uint32_t> make(const helios::Options& options, double unit) {
         helios::Lens set;
         set.setup(options);

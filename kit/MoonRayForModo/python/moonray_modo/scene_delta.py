@@ -15,8 +15,10 @@ ATTRIBUTE = re.compile(r'^\s*\[("(?:\\.|[^"\\])*")\]\s*=\s*(.*?)\s*,?\s*$')
 STRINGS = re.compile(r'"(?:\\.|[^"\\])*"')
 IDENTIFIERS = re.compile(r'\b[A-Za-z_][A-Za-z_0-9]*\b')
 LITERALS = {'true','false','Rgb','Rgba','Vec2','Vec3','Vec4','Mat4','blur'}
-# These affect layout/geometry representation; rebuild a clean scene context.
-STRUCTURAL = {'"image_width"','"image_height"','"vertices_by_index"',
+# These affect layout/geometry representation; rebuild a clean scene context. (Not the picture's size: every session makes its
+# next picture at the size the scene then has. Up to 0.6.4.2 a preview window made larger or smaller with RT on had the whole
+# scene loaded again, seconds of a heavy one.)
+STRUCTURAL = {'"vertices_by_index"',
               '"face_vertex_count"','"part_list"','"part_face_count_list"',
               '"part_face_indices"','"is_subd"','"sub_viewport"','"curves_vertex_count"','"curve_type"'}
 # Read by the renderers when their acceleration structures are built (MoonRay's EmbreeAccelerator on a full rebuild,
@@ -32,6 +34,10 @@ WHOLE = {'UserData("/modo/round_edges")', 'UserData("/modo/render_booleans")'}
 BOOLEANS = 'UserData("/modo/render_booleans")'
 CUT_FACE = '-- render boolean cut face'
 LIVE = '-- render booleans changed\n'
+
+
+# What difference is told of a list that goes beside the change's text (change).
+BESIDE = object()
 
 
 def _plain(value):
@@ -107,7 +113,8 @@ def difference(previous, current, heavy=None, why=None, booleans=False):
     Identical structure/line positions prove object declarations and connections
     have not changed. Only self-contained values may enter the delta; expressions
     referencing Lua locals, bindings, or different scene objects force a reload. A list kept in the scene's binary
-    file whose fingerprint changed enters the delta as text, from heavy(object, name) (rdlb.Sink.text_of).
+    file whose fingerprint changed enters the delta as text, from heavy(object, name) (rdlb.Sink.text_of); BESIDE from it:
+    the list goes beside the text (change).
     booleans: Render Booleans' description and cut faces may change (above); the delta then starts with LIVE.
     """
     def no(reason, line=None):
@@ -135,7 +142,7 @@ def difference(previous, current, heavy=None, why=None, booleans=False):
             if heavy is None:return no('%s %s (in the binary file) changed'%(owner,right.group(1)))
             value=heavy(owner,right.group(1)[1:-1])
             if value is None:return no('%s %s (in the binary file) could not be read'%(owner,right.group(1)))
-            changes.setdefault(owner,[]).append('  [%s] = %s,'%(right.group(1),value))
+            if value is not BESIDE:changes.setdefault(owner,[]).append('  [%s] = %s,'%(right.group(1),value))
         elif owner in WHOLE and not (booleans and owner==BOOLEANS):
             return no('%s changed (read as structures are built)'%owner)
         else:
@@ -155,3 +162,18 @@ def difference(previous, current, heavy=None, why=None, booleans=False):
             changes.setdefault(owner,[]).append('  [%s] = %s,'%(right.group(1),value))
         if new.strip() in ('}', '})'):owner=None;cut=False
     return (LIVE if changed else '')+'\n'.join(owner+' {\n'+'\n'.join(values)+'\n}' for owner,values in changes.items())+'\n'
+
+
+def change(previous, current, sink=None, beside=False, why=None, booleans=False):
+    """(what changed from one scene text to the next, as difference has it; the long lists that go beside it, or None). sink:
+    the rdlb.Sink the next one was written with. beside: whether the session takes a change's lists as a binary scene beside
+    its text (persistent.takes_lists), the numbers as they lie in memory: a character's two meshes, posed, took
+    0.14 s to write as text and XPU2 0.4 s to read (2026-12-27), of the 2 s until they were seen."""
+    if not beside or sink is None:
+        return difference(previous,current,sink.text_of if sink is not None else None,why,booleans),None
+    lists=[]
+    def heavy(owner,attribute):
+        if (owner,attribute) not in sink.lists:return sink.text_of(owner,attribute)
+        lists.append((owner,attribute));return BESIDE
+    delta=difference(previous,current,heavy,why,booleans)
+    return delta,(sink.only(lists) if delta is not None and lists else None)

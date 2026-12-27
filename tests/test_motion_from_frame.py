@@ -60,7 +60,8 @@ class FromTheFrame(unittest.TestCase):
         extra = types.ModuleType('moonray_modo.extra_geometry')
         extra.attach = lambda value, controls: None
         modo = types.ModuleType('modo')
-        modo.Scene = lambda: SimpleNamespace(fps=24.0)
+        # No item of it is found by name: no moments between the shutter's ends are asked for (motion_steps).
+        modo.Scene = lambda: SimpleNamespace(fps=24.0, item=mock.Mock(side_effect=LookupError))
         where = {}
 
         def matrices(scene, snapshot):

@@ -2130,6 +2130,22 @@ X2_HD inline V3 volumeTransmittanceCall(const mixed::Config& c, Backend& backend
     return volumeTransmittance(c, backend, s, org, dir, tnear, tfar, scale, depth);
 }
 
+// The place in the sequence of a pixel's sample: the two samples of a pair (2k and 2k + 1) change places by chance, pair by
+// pair and pixel by pixel. Every second sample of a pixel is kept apart from the rest, and the two halves compared say how
+// noisy the pixel is (pixelError, as MoonRay). The sequence puts every second point into the same half of the pixel (its second
+// coordinate's first bit is the index's last), so the halves stood half a pixel apart: a level edge or a slope read as noise
+// that no number of samples cleared, and the sampler went on there to the most it may take. At 128 samples a pixel a coffee
+// maker's edges read 28 and were 2 from the truth (2026-12-27). An even number of samples from the first is the set it was.
+X2_HD inline U32 pairPlace(U32 pixel, U32 index) {
+    U32 h = pixel * 0x9e3779b9u ^ (index >> 1) * 0x85ebca6bu;
+    h ^= h >> 15;
+    h *= 0x2c1b3c6du;
+    h ^= h >> 12;
+    h *= 0x297a2d39u;
+    h ^= h >> 15;
+    return index ^ h >> 31;
+}
+
 template <class Backend>
 X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 frameIndex, Backend& backend, Radiance& out) {
     using namespace paths;
@@ -2142,7 +2158,7 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
     // A depth limit per pixel (Plan::fullSamples): a sample past the pixel's full paths stops at the first hit.
     const U32 maxDepth = c.fullSamples && frameIndex >= c.fullSamples[pixel] ? 0u : c.maxDepth;
     // The sample's place in its pixel's sequence (Plan::sampleBase): the frame's index past the samples the pixel had.
-    const U32 index = c.sampleBase ? frameIndex + c.sampleBase[pixel] : frameIndex;
+    const U32 index = pairPlace(pixel, c.sampleBase ? frameIndex + c.sampleBase[pixel] : frameIndex);
     const sample::Identity root{pixel, index, c.seed, 0};
     float x, y;
     // The camera's ray, and the light its lens lets through where it traces one (LensRay; white for every other camera).
@@ -2387,7 +2403,10 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
         if (pv.depth == 0 && c.visibleLights) {
             const bool missed = hit.geom == ~0u;
             U32 hitLight = ~0u;
-            const V3 Lv = pv.T * visibleLightRadiance(c, root, backend, missed ? ray.origin : cameraPosition, ray.direction,
+            // From where this ray starts: a point of the lens, or the see-through surface it goes on from. (MoonRay's vector
+            // code looks from the middle of the camera wherever the ray met a surface, MOONRAY_MODO_LENS_LIGHTS=0; through a
+            // lens XPU2 never did.)
+            const V3 Lv = pv.T * visibleLightRadiance(c, root, backend, missed || (c.modoSwitches & 128u) ? ray.origin : cameraPosition, ray.direction,
                                                       missed ? 3.4028234663852886e+38f : hit.t, missed, footprint, pv.presenceDepth, &hitLight);
             radiance += Lv;
             // LPE: the camera saw a light in front of a surface (PathIntegratorBundled). One seen past every surface adds

@@ -244,6 +244,42 @@ void camera(const std::string& name, const helios::Options& options, double unit
     }
 }
 
+// A drag's steps (Table::rays): each ray the middle band's, its light in all three colours, whatever pixel and sample ask for it.
+void together(const std::string& name, const helios::Options& options, int samples) {
+    const auto table = lenstrace::Table::of(options, 1000, nullptr);
+    const auto& rays = table->rays(true);
+    const auto &parted = table->lens(), &whole = *reinterpret_cast<const lenstrace::Lens*>(rays.data());
+    bool good = &table->rays(false) == &table->words && parted.bands == (options.dispersion ? 3 : 1) && whole.bands == 1 &&
+                (options.dispersion ? rays.size() == table->words.size() : &rays == &table->words);
+    std::mt19937 random(5);
+    std::uniform_real_distribution<float> any(0, 1);
+    int seen = 0, lit = 0, off = 0;
+    for (int k = 0; k < samples; ++k) {
+        const float x = (any(random) - .5f) * 36, y = (any(random) - .5f) * 24, r = std::sqrt(any(random)), turn = 6.2831853f * any(random);
+        const uint32_t pixel = random(), index = random();
+        const Draws draws{uint32_t(random())};
+        const int band = lenstrace::bandOf(whole, pixel, index);
+        lenstrace::Traced got, want;
+        lenstrace::trace(whole, x, y, r * std::cos(turn), r * std::sin(turn), band, draws, got);
+        lenstrace::trace(parted, x, y, r * std::cos(turn), r * std::sin(turn), options.dispersion ? 1 : 0, draws, want);
+        const float third = options.dispersion ? 3.0f : 1.0f;
+        off += band != 0 || got.seen != want.seen || std::fabs(got.rgb[1] * third - want.rgb[1]) > 1e-6f * want.rgb[1];
+        if (!got.seen) continue;
+        ++seen;
+        off += length(exact(got.p) - exact(want.p)) > 0 || length(exact(got.d) - exact(want.d)) > 0;
+        // The glass gives each colour the same; dust, haze and filters are each colour's own, and leave none out here.
+        off += (got.rgb[0] > 0) != (got.rgb[1] > 0) || (got.rgb[2] > 0) != (got.rgb[1] > 0);
+        if (!options.haze && !options.dust && !options.plateCount) off += got.rgb[0] != got.rgb[1] || got.rgb[2] != got.rgb[1];
+        lit += got.rgb[1] > 0;
+        lenstrace::V p, aside, wantP, wantAside;
+        const bool made = lenstrace::beside(whole, got, x + .01f, y, p, aside), wanted = lenstrace::beside(parted, want, x + .01f, y, wantP, wantAside);
+        off += made != wanted || (made && length(exact(aside) - exact(wantAside)) > 0);
+    }
+    good = good && !off && seen > samples / 2 && lit > samples / 2;
+    wrong += !good;
+    std::printf("%s all colours in a ray, %-34s of %5d seen %d, lit %d, off %d\n", good ? "  " : "!!", name.c_str(), samples, seen, lit, off);
+}
+
 int main() {
     const int lenses = int(sizeof(helios::profiles) / sizeof(helios::profiles[0]));
     for (int m = 0; m < lenses; ++m) {
@@ -295,6 +331,24 @@ int main() {
     o.haze = .01;
     o.dispersion = true;
     compare("three glass filters, their rings, a hood", o, 1600, 36, 24);
+    // A drag's steps through some of them.
+    for (int m : {0, 7, lenses - 1}) {
+        helios::Options quick;
+        quick.model = m;
+        quick.fstop = std::max(4., helios::profiles[m].wide);
+        quick.focus = 900;
+        together("lens " + std::to_string(m) + " without dispersion", quick, 300);
+        quick.dispersion = true;
+        together("lens " + std::to_string(m), quick, 600);
+        quick.compensation = .8;
+        together("lens " + std::to_string(m) + ", its falloff given back", quick, 600);
+        quick.haze = .15;
+        quick.dust = .1;
+        quick.plateCount = 1;
+        quick.plates[0].diffusion = .05;
+        quick.plates[0].transmission[0] = .6;
+        together("lens " + std::to_string(m) + ", dust, haze and a filter", quick, 600);
+    }
     // Through the camera: nothing there that draws, as XPU2 draws from its own streams.
     helios::Options clean;
     clean.fstop = 2;
@@ -350,6 +404,126 @@ class Arithmetic(unittest.TestCase):
             self.fail(number + ' is a double')
 
 
+# XPU2's own functions that fill its pictures on the way, cut out of its sources: a view of three smooth colours, sampled a ray
+# or a few a pixel through a lens that gives each ray one of them, must come out in its colours.
+PICTURES = r'''
+#include <algorithm>
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <random>
+#include <vector>
+#include "lens_table.h"
+#define X2_HD
+using U32 = unsigned;
+@PAIR@
+@LEVEL@
+namespace cpu {
+template <class F> void parallelRange(size_t n, const F& f) {
+    f(0, n / 3);
+    f(n / 3, n);
+}
+}  // namespace cpu
+struct Plan {
+    U32 width, height;
+    std::shared_ptr<const lenstrace::Table> lens;
+    struct { const void* map; } camera;
+    std::vector<U32> sampleBase;
+    bool realtime;
+};
+struct Renderer {
+    const Plan* plan_;
+    bool fromTheFirst_ = true;
+@FILL@
+};
+
+int main() {
+    helios::Options o;
+    o.dispersion = true;
+    Plan plan{97, 61, lenstrace::Table::of(o, 1000, nullptr), {}, {}, false};
+    plan.camera.map = plan.lens->words.data();
+    const size_t pixels = size_t(plan.width) * plan.height;
+    auto light = [&](size_t i, int c) {
+        const float x = float(i % plan.width) / 97, y = float(i / plan.width) / 61;
+        return c == 0 ? 1 + x : c == 1 ? .8f - .3f * y : .3f + .1f * x + .1f * y;
+    };
+    std::mt19937 random(2);
+    std::vector<PictureLevel> levels;
+    std::vector<unsigned char> there;
+    int wrong = 0;
+    // How many samples have each colour, against one after another.
+    for (U32 pixel = 0; pixel < 2000; ++pixel)
+        for (U32 n = 0, of[3], one[3] = {}; n < 40; ++n) {
+            Renderer::coloursOf(plan.lens->lens(), pixel, n, of);
+            for (int c = 0; c < 3; ++c) one[c] = 0;
+            for (U32 k = 0; k < n; ++k) ++one[lenstrace::bandOf(plan.lens->lens(), pixel, pairPlace(pixel, k))];
+            for (int c = 0; c < 3; ++c) wrong += of[c] != one[c];
+        }
+    // A sample a pixel; a sample in one pixel of each 4 x 4 (a drag's first pass); up to three of them, or none; and up to six,
+    // where a pixel with four or more keeps what it has, up to half as much again of one colour, but not in realtime (the last
+    // four), where every pixel's colours are weighed by their samples.
+    for (int run = 0; run < 8; ++run) {
+        const int kind = run % 4;
+        plan.realtime = run > 3;
+        std::vector<unsigned char> counts(pixels);
+        for (size_t i = 0; i < pixels; ++i) counts[i] = kind == 0 ? 1 : kind == 1 ? !(i % plan.width % 4) && !(i / plan.width % 4) : random() % (kind == 2 ? 4 : 7);
+        std::vector<float> rgba(pixels * 4, 7.0f);
+        for (size_t i = 0; i < pixels; ++i) {
+            float sum[3] = {};
+            for (U32 k = 0; k < counts[i]; ++k) {
+                const int band = lenstrace::bandOf(plan.lens->lens(), U32(i), pairPlace(U32(i), k));
+                sum[band] += 3 * light(i, band);
+            }
+            for (int c = 0; c < 3; ++c) rgba[i * 4 + c] = counts[i] ? sum[c] / counts[i] : 0;
+        }
+        const std::vector<float> before = rgba;
+        const bool done = Renderer{&plan}.joinColours(rgba.data(), 4, counts.data(), true, levels, there);
+        float worst = 0;
+        int touched = 0;
+        for (size_t i = 0; i < pixels; ++i) {
+            touched += rgba[i * 4 + 3] != 7;
+            for (int c = 0; c < 3; ++c) {
+                if (counts[i] >= 4 && !plan.realtime) touched += rgba[i * 4 + c] != before[i * 4 + c];
+                else if (counts[i] >= 4) touched += std::fabs(rgba[i * 4 + c] / light(i, c) - 1) > 1e-5f;
+                else worst = std::max(worst, std::fabs(rgba[i * 4 + c] / light(i, c) - 1));
+            }
+        }
+        const bool good = done && !touched && worst < (kind == 3 && !plan.realtime ? .6f : kind == 1 ? .25f : .12f);
+        wrong += !good;
+        std::printf("%s kind %d%s: at most %.3f from its light, %d touched\n", good ? "  " : "!!", kind, plan.realtime ? ", realtime" : "", worst, touched);
+        // The same, but for the pixels without a sample, where they are to stay as they were.
+        std::vector<float> kept = before;
+        wrong += !Renderer{&plan}.joinColours(kept.data(), 4, counts.data(), false, levels, there);
+        for (size_t i = 0; i < pixels; ++i)
+            for (int c = 0; c < 4; ++c) wrong += kept[i * 4 + c] != (counts[i] ? rgba : before)[i * 4 + c];
+        // Nothing to join: all three colours in each ray (a drag's step), another camera, samples begun elsewhere.
+        Plan other[3] = {plan, plan, plan};
+        other[0].camera.map = plan.lens->rays(true).data();
+        other[1].lens.reset();
+        other[2].sampleBase.assign(pixels, 1);
+        for (const Plan& p : other) {
+            rgba = before;
+            wrong += Renderer{&p}.joinColours(rgba.data(), 4, counts.data(), true, levels, there) || rgba != before;
+        }
+        if (plan.realtime) continue;
+        std::vector<unsigned char> enough(pixels, 5);
+        wrong += Renderer{&plan}.joinColours(rgba.data(), 4, enough.data(), true, levels, there) || rgba != before;
+        wrong += Renderer{&plan, false}.joinColours(rgba.data(), 4, counts.data(), true, levels, there) || rgba != before;
+    }
+    // A pixel without a sample has its nearest's, whatever the lens; one with keeps its own.
+    std::vector<unsigned char> covered(pixels, 0);
+    std::vector<float> rgb(pixels * 3, 0.0f);
+    for (size_t i : {size_t(5 * 97 + 8), size_t(20 * 97 + 28), size_t(50 * 97 + 90)})
+        covered[i] = 200, rgb[i * 3] = float(i), rgb[i * 3 + 1] = 2, rgb[i * 3 + 2] = 3;
+    Renderer::fillUncovered(rgb, covered, plan.width, plan.height, levels);
+    wrong += rgb[(5 * 97 + 8) * 3] != 5 * 97 + 8 || rgb[(4 * 97 + 9) * 3] != 5 * 97 + 8 || rgb[(51 * 97 + 91) * 3] != 50 * 97 + 90;
+    for (size_t i = 0; i < pixels; ++i) wrong += rgb[i * 3 + 1] != 2 || rgb[i * 3 + 2] != 3;
+    std::printf("%d wrong\n", wrong);
+    return wrong != 0;
+}
+'''
+
+
 class Xpu2(unittest.TestCase):
     """The lens in XPU2: a program module of its own, for the scenes that have one (the path tracer's own takes everyone's
     graphics card 17 minutes to compile, each time it changes)."""
@@ -388,6 +562,43 @@ class Xpu2(unittest.TestCase):
         known = scene[scene.index('{"VintageCamera",{"focal"'):scene.index('{"OrthographicCamera",{"film_width_aperture"')]
         for name in re.findall(r'declareAttribute<[^>]+>\(\s*"([^"]+)"', camera):
             self.assertIn('"' + name + '"', known, name)
+
+    def test_a_drags_steps_have_all_colours_in_a_ray(self):
+        # A step's picture has a ray or less a pixel (tests/test_xpu2_own_drags.py): one colour a ray was red, green and blue
+        # dots. Said for each command, and for whichever way its plan is made: the camera moved, objects placed, all of it
+        # prepared, or a finer scene taken in meanwhile. The release has the colours parted again, moved or not.
+        scene, session = read('xpu2/interactive/cpu_scene.h'), read('xpu2/interactive/xpu2_session.cc')
+        self.assertIn('plan.plainLens=together&&plan.realtime;', scene)
+        self.assertIn('plan->realtime=g.realtime;lensRays(*plan,limits.plainLens);', scene)
+        self.assertIn('scene.plainLens = rheaDragStep && envOn("XPU2_SESSION_STEP_PLAIN_LENS", true);', session)
+        self.assertEqual(session.count('cpu::lensRays(*next, plainLens);'), 2)
+        self.assertEqual(session.count('cpu::lensRays(*moved, scene.plainLens);'), 2)
+        self.assertEqual(session.count('cpu::updateCamera('), 4)
+        self.assertIn('limits.plainLens = plainLens;', session)
+        again = cut(session, 'if (plan->lens && plan->plainLens && !plainLens) {', '\n            }')
+        self.assertIn('changed = cameraOnly = true;', again)
+        self.assertIn('plan->lens->rays(plan->plainLens)', read('xpu2/interactive/async_gpu.h'))
+
+    @unittest.skipUnless(COMPILER.is_file(), 'Native compiler required')
+    def test_the_first_pictures_have_all_colours(self):
+        # The release's first samples, and any frame's: a ray has one colour, so that a pixel with a sample or two lacks the rest.
+        render = read('xpu2/interactive/async_render.h')
+        pieces = {'@PAIR@': cut(read('xpu2/interactive/async_integrator.h'), 'X2_HD inline U32 pairPlace(', '\n}\n'),
+                  '@LEVEL@': cut(render, 'struct PictureLevel {', '\n};\n'),
+                  '@FILL@': ''.join(cut(render, start, '\n    }\n') for start in ('    static void fillUncovered(', '    const lenstrace::Lens* partingLens(', '    static void coloursOf(',
+                                    '    template <class Count>\n    bool joinColours(', '    template <U32 N, class Has>\n    static void fillFrom('))}
+        source = PICTURES
+        for name, piece in pieces.items():
+            source = source.replace(name, piece)
+        run(self, source, ('vintage',))
+        # Of the picture on its way alone, the beauty by itself or with the frame's outputs (a film's); not of what is saved.
+        self.assertIn('if (!joinColours(previewRgb.data(), 3, covered.data(), true, room.levels, room.scratch.colours)) fillUncovered(', render)
+        self.assertIn('if (!whole) joinColours(r.rgba.data(), 4, r.counts.data(), false, s.levels, s.colours);', render)
+        self.assertIn('fromTheFirst_ = !share || !o.sampleFirst;', render)
+        # And of realtime's finished frame, where every pixel's colours are weighed.
+        self.assertRegex(render, r'if \(plan_->realtime\) \{\n[^}]*joinColours\(result\.rgba\.data\(\), 4, result\.counts\.data\(\), false, levels, there\);\n')
+        self.assertEqual(render.count('joinColours('), 4)
+        self.assertEqual(read('xpu2/interactive/async_cpu.h').count('(unsigned char)std::min(count, 255u);'), 2)
 
     def test_rhea_leaves_it_to_xpu2_and_says_so(self):
         self.assertIn('if (surface::tracesLens(c)) return "the camera\'s vintage lens', read('rhea/rhea_realtime.h'))
@@ -570,6 +781,18 @@ class MoonLightIPR(unittest.TestCase):
         self.assertEqual(len(found), len(wanted) + 1)
         for value, want in zip(found, wanted + [1]):  # 1: all of it read
             self.assertAlmostEqual(value, float(want), 5)
+
+    def test_a_drags_steps_have_all_colours_in_a_ray(self):
+        # One sample a pixel: as in XPU2's steps.
+        loader, session = read('moonlightipr/session/scene_loader.cpp'), read('moonlightipr/session/moonlightipr_session.cpp')
+        self.assertIn('&lens->rays((sceneFlags & SCENE_DRAG) != 0)', loader)
+        # The release's first picture waits for the three samples in which a pixel has all its colours, a quarter of a second at
+        # most: the drag's last one stands until then. They come unpaced, after any edit.
+        self.assertIn('settings.colours = lens && !drag && lens->lens().bands > 1 ? 3u : 1u;', loader)
+        self.assertLess(session.index('afterDrag = lastSettings.drag && !settings.drag;'), session.index('            lastSettings = settings;'))
+        self.assertIn('const uint32_t awaited = afterDrag ? settings.colours : 1u;', session)
+        self.assertIn('if ((renderer.sampleCount() >= awaited || settled >= std::chrono::milliseconds(250)) && (!published', session)
+        self.assertIn('renderer.sampleCount() - std::min(renderer.sampleCount(), settings.colours)', session)
 
     def test_every_setting_of_the_glass_reaches_it(self):
         # As MoonRay's camera reads them of itself and of each filter (vintage/vintage_ray.inc). The filters by their slots.

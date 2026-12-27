@@ -69,12 +69,16 @@ def source(applied):
     return (applied or {}).get('written') or (applied or {}).get('again')
 
 
-def with_place(delta, snapshot):
-    """A move's change with the camera's place in it even where the two texts have it in the same place: after a drag's steps
-    the session's camera is not where its text says, and let go where the drag began it would stay at the last step."""
+def with_place(delta, arguments):
+    """A move's change with the camera's place in it, and the picture's size, even where the two texts have them the same: after a
+    drag's steps the session's camera is not where its text says, and let go where the drag began it would stay at the last
+    step; nor is its picture the size the text says where the drag's first step gave it another (panel._fit_width)."""
     from . import rdla
-    placed = rdla.camera_delta(snapshot)
-    return delta if delta is None or placed.split('\n')[0] in delta else delta + placed
+    if delta is None:
+        return None
+    placed = rdla.camera_delta(arguments[0])
+    delta = delta if placed.split('\n')[0] in delta else delta + placed
+    return delta if '["image_width"]' in delta else delta + rdla.size_delta(arguments[1], arguments[2])
 
 
 def step(applied, arguments):
@@ -88,7 +92,7 @@ def step(applied, arguments):
     from .scene_delta import difference
     owner = rdla.camera_delta(arguments[0]).split('\n')[0]
     was, now = _touched(applied['text'], base(source(applied)[0]), owner), _touched(text, base(arguments[0]), owner)
-    delta = with_place(difference(was, now), arguments[0]) if was is not None and now is not None else None
+    delta = with_place(difference(was, now), arguments) if was is not None and now is not None else None
     return (text, delta) if delta is not None else None
 
 

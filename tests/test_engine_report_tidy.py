@@ -8,6 +8,7 @@ import pathlib
 import sys
 import types
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
@@ -16,6 +17,32 @@ for _name in ('lx', 'modo'):
 from moonray_modo import engine_report as er  # noqa: E402
 
 STATS = ['GPU: Info: Pipeline statistics', '\tmodule(s) : 1', '\tentry function(s) : 12', '\ttrace call(s) : 2']
+
+
+class Picture(unittest.TestCase):
+    """The size a report gives is the one that is rendered: a camera's own, or its locked film gate's (2026-12-27: it was the
+    Render item's always)."""
+
+    def said(self, host):
+        class Scene:
+            filename = None
+            renderItem = types.SimpleNamespace(channel=lambda name: types.SimpleNamespace(get=lambda: {'resX': 1920, 'resY': 1080, 'first': 1.0, 'last': 120.0}[name]))
+
+            def items(self, *kinds, **more):
+                return []
+        with mock.patch.dict(sys.modules, {'modo': types.SimpleNamespace(Scene=Scene), 'moonray_modo.host': host}):
+            with mock.patch.object(sys.modules['moonray_modo'], 'host', host, create=True):
+                return dict(er.scene_summary())['Picture']
+
+    def camera(self, size):
+        return types.SimpleNamespace(rendered_camera=lambda scene: 'camera', picture_size=lambda scene, camera: size)
+
+    def test_a_camera_with_a_size_of_its_own(self):
+        self.assertEqual(self.said(self.camera((1920, 1280))), "1920 x 1280 (the camera's; 1920 x 1080 in the Render item), frames 1 to 120")
+
+    def test_the_render_items_where_the_camera_has_none_or_cannot_be_asked(self):
+        self.assertEqual(self.said(self.camera((1920, 1080))), '1920 x 1080, frames 1 to 120')
+        self.assertEqual(self.said(types.SimpleNamespace()), '1920 x 1080, frames 1 to 120')
 
 
 class Tidy(unittest.TestCase):

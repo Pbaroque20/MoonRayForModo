@@ -246,6 +246,8 @@ def environment(directory):
     env['MOONRAY_MODO_DISPLACED_HARD_EDGES'] = '1' if displaced_hard_edges() else '0'
     # A light seen by the camera alone is seen: Camera Background Color and Image (camera_only_lights).
     env['MOONRAY_MODO_CAMERA_ONLY_LIGHTS'] = '1' if camera_only_lights() else '0'
+    # The lights a camera ray sees are looked for from where the ray starts, a lens's point too (lens_lights).
+    env['MOONRAY_MODO_LENS_LIGHTS'] = '1' if lens_lights() else '0'
     # A cookie filter (and an IES profile) with no blur lights as it should, not NaN (cookie_unblurred).
     env['MOONRAY_MODO_COOKIE_UNBLURRED'] = '1' if cookie_unblurred() else '0'
     # MoonRay XPU's keys along a turning part's arc: 0, its own 64, until a render gives the camera's (rotation_keys).
@@ -680,6 +682,15 @@ def camera_only_lights():
     return _switch('camera_only_lights', 'MOONRAY_MODO_CAMERA_ONLY_LIGHTS')
 
 
+def lens_lights():
+    """Whether a light the camera sees in front of a surface is looked for from where the camera's ray starts
+    (tools/port_lens_lights.py). MoonRay's vector and XPU modes look from the middle of the camera, so through depth of
+    field, a dwVintageCamera, an orthographic or a stereo camera the light stands beside its place, and before a half
+    see-through surface it can have half its brightness. MoonRay Scalar is right either way; XPU2 is right through a lens
+    either way and follows this past a see-through surface."""
+    return _switch('lens_lights', 'MOONRAY_MODO_LENS_LIGHTS')
+
+
 def cookie_unblurred():
     """Whether a cookie filter with no blur takes no blur offset (tools/port_cookie_unblurred.py). MoonRay moves each
     cookie lookup by a random pair times the blur radius, and draws the pair only for a filter with blur: with none
@@ -893,7 +904,7 @@ def engine_name(mode):
 
 def source_switches():
     """The MoonRay Source Overrides MoonRay reads as it starts: a session started with others is started again."""
-    return (toon_terminator(), toon_albedo(), crypto_volumes(), fog_alpha(), crypto_once(), settled_filters(), camera_light_lpe(), mirrored_meshes(), scalar_emission(), tilt_shift(), rainbow(), booleans(), dielectrics(), round_edges(), dso_search(), backplate(), glass_alpha(), flake_caches()) + (mirror_outside_total(), thin_glass_shadows(), open_mesh_refraction()) + (displaced_hard_edges(), camera_only_lights(), cookie_unblurred(), wireframe_presence(), srgb_curve(), rotation_keys(), rotation_axis()) + tuple(
+    return (toon_terminator(), toon_albedo(), crypto_volumes(), fog_alpha(), crypto_once(), settled_filters(), camera_light_lpe(), mirrored_meshes(), scalar_emission(), tilt_shift(), rainbow(), booleans(), dielectrics(), round_edges(), dso_search(), backplate(), glass_alpha(), flake_caches()) + (mirror_outside_total(), thin_glass_shadows(), open_mesh_refraction()) + (displaced_hard_edges(), camera_only_lights(), lens_lights(), cookie_unblurred(), wireframe_presence(), srgb_curve(), rotation_keys(), rotation_axis()) + tuple(
         globals()[key]() for key in ('usd_specular', 'opaque_alpha', 'transmission_roughness', 'auto_xpu')) + (xpu2(), xpu2_chain(), __import__('moonray_modo.devices', fromlist=['state']).state(),
         # XPU2 started again with another Rhea radiance cache (Preferences), which it reads as it starts.
         xpu2_rhea_cache(),

@@ -230,6 +230,18 @@ generations (async_adaptive.h Cellular); the scene's sampling mode picks only wh
   block's light against the truth's: a hood's edge 0.0111 -> 0.0052, haze 0.0172 -> 0.0056, a soft shadow
   0.0074 -> 0.0037, evenly noisy pictures the same, strands and silhouettes within 7 %; 15 to 24 ms a generation at 1920 x
   1080 with every tile open. The render's own processor work: no graphics card program changes.
+  Beside brighter tiles (2026-12-27; the far corners of the same lens kept black 8x8 steps): a tile that has some light
+  where few of its neighbours see it as seldom goes by its own lit pixels where their number has grown since the last
+  generation (a hair's does not), and a tile with none as if half a pixel had been lit, at the error of its neighbours'
+  lit pixels. Against 1,024 samples a pixel (coffee maker, 280 x 280, 40 samples), an 8x8 block's light where it is .002
+  to .01 of white: off by 0.228 -> 0.211; .01 to .05: 0.078 -> 0.069; brighter as before, in the same time; 7 -> 4 dark
+  blocks of 1,225, none beside a block as bright as .05.
+- The two halves (pairPlace, async_integrator.h, 2026-12-27): a pixel's error is its even samples against its odd ones, as
+  MoonRay's. The Sobol sequence puts every second point into the same half of the pixel, so at a level edge or a slope the
+  halves differed for good: an edge's tile took all the samples it may (256 where 8 do), and the noise read there stayed
+  (60 against a true 15 after 32 samples). The two samples of a pair now change places by chance. The set of samples is the
+  same one, so a picture of an even number of samples is too; what the halves say falls as the root of the samples and is
+  never less than what a pixel is off by (test_xpu2_halves.py). The path tracer's program compiles anew.
 - Both, with a GPU: the CPU lane takes chunks too (open cells, 4 samples of a tile: milliseconds, so no generation waits
   on it), and its samples join the GPU's errors on the host (Adaptive::merged: the two lanes' errors pooled by their
   counts, sqrt(nG^2 eG^2 + nC^2 eC^2) / n).
@@ -291,9 +303,36 @@ generations' UserData carries realtime (its ninth value, cpu_scene.h):
   makes the camera and render space again and the GPU gets its configuration (GpuLane::updateCamera): 0.1 ms, where
   preparing took 0.21 s. A scene with adaptive tessellation, light filters, a pixel sample map or a bake camera, or
   whose shutter changed, prepares as before; a mapped volume's settings are worked out again at the new place.
-- A realtime frame is the GPU's alone; its first pass covers every pixel (sparse first passes, a quarter of the pixels
-  then the rest, flashed as scanlines before they settled and are off since 2026-10-30; XPU2_SESSION_RT_SPARSE=1), with launches sized to about 15 ms of the GPU's rate across frames (rateHint), and
+- A realtime frame is the GPU's alone, with launches sized to about 15 ms of the GPU's rate across frames (rateHint), and
   its pictures every 33 ms.
+- Every realtime frame XPU2 draws itself starts coarse, at rest, after an edit and in a drag (motion blur, a dwVintageCamera, or
+  XPU2 as XPU2 RT's engine; Rhea draws the others) (2026-12-27): the first generation goes over the view in
+  three passes, one pixel in each 4 x 4, then the others of one in each 2 x 2, then the rest (`firstLevel`,
+  `RenderOptions::coarseFirst`). The first picture waits for the first of them, half a second at most; a pixel without a
+  sample shows the one of its block that was sampled first (`sampled`, xpu2_session.cc); a step is stopped once a picture of it
+  is out and a newer one waits. Before, a step's first picture had samples in 2 to 8% of the view, or none, and it was the
+  only one; a frame at rest had them in 14% after 0.9 s, where it now shows the view whole after 0.14 s and every pixel of it
+  after 0.34 s (a field of boxes, 1920 x 1080). Where the whole first sample is a matter of an instant (640 x 360 of it) the first
+  picture has it all already, and nothing coarse is seen. XPU2_SESSION_STEP_COARSE: 2 is this, 1 a drag's steps and their release
+  alone, 0 none. (An earlier start, a quarter of the pixels then the rest, flashed as scanlines before it settled and is off since
+  2026-10-30: XPU2_SESSION_RT_SPARSE=1.)
+- Through a dwVintageCamera whose lens parts the colours (lens_dispersion) a ray has one of the three, at three times its
+  light: a coarse picture was made of red, green and blue blocks. A drag's steps trace every ray through the glass as the middle
+  colour sees it and give it all three (`lenstrace::Table::rays`, `cpu::lensRays`, `Plan::plainLens`; MoonLightIPR's steps too,
+  scene_loader.cpp); the release parts them again, also where nothing else moved. XPU2_SESSION_STEP_PLAIN_LENS=0 leaves the
+  steps as the release. And in every picture on the way, a pixel with one to three samples shows the colours it has at their
+  own light and takes the others from the nearest pixels that have them (`Renderer::joinColours`). In realtime every
+  pixel's colours are weighed by the samples that had them, the finished frame's too: of four samples one colour has two, which
+  was red, green and blue grain on a plain wall (noise in the smoothest fifth of the coffee maker's picture without a hood 0.050
+  instead of 0.083, at 18 samples a pixel). Other frames' film, and so their finished picture and what is saved, is not touched
+  (docs/DECISIONS_BACKLOG.md, 14).
+- The pictures of XPU2's own frames are made on a thread beside the feeder, as Rhea's are (`picturesAside`), at most four a
+  second between passes, but for a drag's step, which ends with its picture; XPU2_SESSION_RT_ASIDE=0 makes them on the
+  feeder's, where the card waits for each. Their memory is kept from frame to frame (`PictureRoom`), and the film's arrays
+  are zeroed as they are first used (`ZeroPages`). A field of boxes at 1920 x 1080 (RTX 3090): a drag's step 0.38 to 0.14 s
+  (set up 12 ms, samples 65, the picture's copy 6, making it 21, handing it on 2, stopping 11: XPU2_SESSION_LAUNCH_LOG=1
+  prints these for each frame); at rest with 8 samples a pixel 13.2 to 9.6 s, with a film looked through (16 samples) 23.7 to
+  17.7 s. The files a render writes are the same.
 - Not used by the 0.5 kit, which under XPU2 offers no Denoised Beauty in realtime and writes no guides for it
   (`panel.py` `_offer_denoised`, `denoising.py`); the session keeps the capability, and the measurements below are
   its record. Pictures with Denoised Beauty chosen are denoised in the session (RealtimeDenoiser, on a thread of its own): OptiX's
@@ -304,7 +343,10 @@ generations' UserData carries realtime (its ninth value, cpu_scene.h):
   such a picture all but as it was (a mean change of 0.0001 against 0.03 once every pixel had a sample). The frame's
   last picture is denoised too, and the kit keeps it as the frame's until its own denoiser makes one from the files.
   Open Image Denoise on the CPU was tried first: 0.24 s for a 640 by 360 picture at its fast quality on six cores, and
-  as long again for each guide it cleans.
+  as long again for each guide it cleans. (From 2026-10-29 to 2026-12-27 every such half-size picture but a session's first
+  was enlarged twice: striped, and of the wrong part of the view. A coarse start's first picture is denoised at a quarter,
+  each size with a denoiser of its own: setting one up anew took 0.5 s. At 1920 x 1080 a drag's step is out in 0.3 to 0.4 s, and
+  a frame of 16 samples at rest takes 19.6 s where it took 80.)
 
 His dragon at 640 by 360: a camera move's first picture 125-160 ms after it arrives, raw; denoised 195-300 ms, OptiX
 taking 65-70 ms while the path tracer has the GPU (5.5 ms on its own), the half-size pictures included. Diagnostics:
@@ -681,6 +723,77 @@ in `DeviceState::requestTail`. When the scene was made again the list was a new 
 landing read as many requests as the last scene had made from a list that held none, and ended the session with an access violation.
 The count now starts again with the list (`prepareTextures`). The gap is an old one; what showed it was a colour pulled in quick steps,
 whose fifth or so ended the session.
+
+## 22. A mesh given another shape (2026-12-27)
+
+A joint turned, a morph, an animated frame: the points of a mesh change and nothing else. XPU2 did for it all it does for a new
+mesh. A tester's rigged dragon (two subdivision surfaces of 39,500 and 38,100 faces, mesh resolution 8, Subdivision Screen Error 1)
+took 3.0 s from an edit to a scene ready to trace. It takes 1.0 s now, and the picture is the same to the last bit.
+
+**What the net alone decides is kept** (`subd_keep.h`). Two thirds of MoonRay's `tessellate` go into the edge and vertex tables,
+OpenSubdiv's refinement and its patches. Points have no part in them. `xpu2_geom.dll` keeps them for each net it has met (faces,
+indices, creases, corners, holes, the face-varying channels' indices, scheme and boundary rules) and hands them to the next
+tessellation of the same net. The function that uses them is MoonRay's own: `build_geom.py` takes it out of `OpenSubdivMesh.cc` and
+replaces the few statements that make those tables; the build stops, and names the statement, where one is not found exactly once. All
+that reads points is called in the library as before. The edges' adaptive counts, which do read points, are worked out in pieces side
+by side for meshes of 2,048 faces and more.
+
+- *Where*: on the library's one geometry thread alone. With `XPU2_GEOM_THREAD=0` nothing is kept.
+- *How much*: `XPU2_SESSION_SUBD_KEEP_MB`, 1,024 unless set, the net used longest ago let go first; nothing while the machine's
+  memory is four fifths full. The dragon's two nets take about 450 MB.
+- *Off*: `XPU2_SESSION_SUBD_KEEP=0` is MoonRay's function as it stands. `check` runs both and compares what they made.
+  `check_subd_keep.py` does that on nets made to be hard (creases, holes, corners, bilinear, several channels, motion, a fisheye
+  camera): 132 comparisons, none different.
+
+**Is it an open sheet?** (`open_surface.h`). The refraction override asks that of every mesh, and it was answered with two hash maps
+over all its triangles: 0.57 s of the 0.65 s in which the processor took a posed dragon over. First comes what the triangles
+enclose, one pass over them, which settles most open meshes. Only then are the edges looked at, sorted in arrays by their lower
+vertex. 0.02 s, and the same answers.
+
+**The cache on disk keeps a few shapes of a mesh** (`mesh_shapes.h`). Each pose was written to it (71 MB for the dragon), and noted as
+a file to read when the scene is opened again: an afternoon of posing would have pushed every other scene's tessellations out of its
+20 GB. Of the shapes that took under 2 s to make, a mesh keeps this session's last eight, so that an undo still finds the one before
+(ready in 0.4 s). One that another has followed before the disk came to it is not written at all. What took longer is kept as ever. The
+note names each mesh's newest file alone.
+
+What is left of the second: tessellating the points 0.48 s, taking the meshes in 0.16 s, the processor's trees 0.12 s, the card's scene
+0.22 s.
+
+**An edit's points come as the numbers they are.** The kit wrote the dragon's 80,900 points into the change as text, 4 MB of it (0.14 s),
+and `Scene::apply` read them back (0.39 s). XPU2 now says as it starts what it takes, `@@MODO_XPU2 TAKES lists`. The kit then leaves an
+edit's long lists out of the text and hands them over beside it, behind a bar: `modo-memory:…|modo-memory-rdlb:…`, a binary scene that
+holds the changed lists alone, on objects the scene has. 0.02 s, and the pictures are the same to the last bit. A session that has not
+said so gets text (MoonRay's own, an XPU2 of before).
+
+An edit is also sent before Modo draws. It is written on a thread of its own, and the word that the thread is done waits until Modo has
+drawn its own view anew, 0.2 s after a joint is turned. Where the edit before it took no more than 50 ms to write, the kit waits for it
+on the spot (`render.QUICK`). Both together: a pose of the dragon is ready to trace 1.3 s after the edit, 2.1 s before.
+
+## 23. Moments between the shutter's ends (2026-12-27)
+
+A geometry has two motion samples. From them alone a part turns the shorter way between two places, evenly: wrong for a propeller
+three quarters of a turn on, for a wheel that rolls fast, for what flies along a curve. The kit gives such a part its places at even
+moments of the shutter, as Modo has them (`motion_steps.py`), in a `UserData` named `/modo/xpu2/motion` and the geometry's own name.
+
+**Read once a scene** (`motionSteps`), kept in the plan's `MotionParams::given`, by geometry and, for an instancer, by copy.
+`stepAt` gives a place at any time: a moment as it was given, or between two moments as between two ends (`turnedAt`). A mesh placed
+alone takes one time step a moment (`meshMotionSteps`), a copy the same (`instanceSteps`, in place of its seventeen). Its `UserData` is
+part of the mesh's signature, so other moments make it anew and the same ones keep it.
+
+**A part that turns is shaded as it turns.** Its points went along the arc, but the normals it was given stayed as they were when the
+shutter opened: a flat blade was lit all the way round as it stood then. A box turned 90 degrees was 0.26 away from the mean of 48 still
+pictures of it, in light of 0.6; MoonRay is 0.0016 away. Three things changed:
+
+- *Normals the mesh was given* turn with it: `MeshData::turns` holds nine numbers a time step (`addTurn`: the inverse transpose from the
+  opening's placement to the step's), and both lanes put the ray's own into the hit's `normalToWorld` (`shade::turnNormals`). A mesh with
+  them reads as an instance of itself that is placed where it is.
+- *Normals made of the points* (smooth normals, a displaced mesh's) are made at every step.
+- *Derivatives, polygon corners and motion vectors* are those of the two steps about the ray's time (`stepShading`). The motion vectors
+  had been taken between the first two of the sixteen steps, and came out a fifteenth of their length.
+
+**Checked by** `tools/check_motion_steps.py` ([VALIDATING.md](VALIDATING.md)): fifteen parts, each within 0.006 of the mean of its
+stills, on the processor and on the card. The shutter's ends tell the way of the first; by its ends alone, each of the other
+fourteen is 0.07 to 0.38 away.
 
 ## Order
 

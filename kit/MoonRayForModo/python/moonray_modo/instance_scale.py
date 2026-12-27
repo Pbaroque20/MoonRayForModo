@@ -61,6 +61,8 @@ def _single(mesh):
     value = dict(mesh, vertices=_points(mesh['vertices'], scale), matrix=_unscaled(own, scale), baked_instance_scale=scale)
     if close is not None:
         value['matrix_close'] = _unscaled(close, scale)
+    if mesh.get('matrix_steps'):
+        value['matrix_steps'] = [_unscaled(m, scale) for m in mesh['matrix_steps']]
     if mesh.get('vertices_close'):
         value['vertices_close'] = _points(mesh['vertices_close'], scale)
     if mesh.get('velocities'):
@@ -105,6 +107,8 @@ def baked(scene, single=False):
         value = dict(mesh, vertices=_points(mesh['vertices'], scale), instances=[_unscaled(m, scale) for m in instances], baked_instance_scale=scale)
         if own is not None and len(own) == 16:
             value['matrix'] = _unscaled(own, scale)
+        if mesh.get('instances_steps'):
+            value['instances_steps'] = [held and [_unscaled(m, scale) for m in held] for held in mesh['instances_steps']]
         if mesh.get('velocities'):
             value['velocities'] = [[c * scale for c in v] for v in mesh['velocities']]
         changed.append((index, value))

@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
 """Command-line test: a MoonRay RectLight's scale put into its Width and Height (moonray.entity.applyScale), its world
-size unchanged, one undo step, and an undo that brings the scale back left alone. Writes
-test-results/cl-export/prep/entity_scale.json."""
+size unchanged. Writes test-results/cl-export/prep/entity_scale.json. (What an undo takes back, and a scale that is
+animated: tools/probe_gui_undo_steps.py, as Modo runs no undo inside a script.)"""
 import json
 import pathlib
 import traceback
@@ -36,12 +36,7 @@ try:
     state(light, 'scaled 2 x 3')
     lx.eval('moonray.entity.applyScale')
     state(light, 'scale put into the size')
-    lx.eval('app.undo')
-    state(light, 'undone once')
-    lx.eval('moonray.entity.applyScale')
-    state(light, 'command again after the undo')
-    lx.eval('app.undo')
-    state(light, 'undone twice')
 except Exception:
     result['error'] = traceback.format_exc()
+out.parent.mkdir(parents=True, exist_ok=True)
 out.write_text(json.dumps(result, indent=1, default=str))

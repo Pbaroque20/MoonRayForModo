@@ -79,8 +79,8 @@ class FitWithinAPixel(unittest.TestCase):
         sys.modules.update({'moonray_modo': package, 'moonray_modo.preferences': preferences})
         try:
             namespace['__package__'] = 'moonray_modo'
-            panel = SimpleNamespace(_preview_share=lambda s: s['width'] / fit_width, _engine=lambda: 'moonray', _live=lambda: True,
-                                    _low=lambda: False, _rt_capable=lambda: True, _playblasting=lambda: None,
+            panel = SimpleNamespace(_preview_share=lambda s: s['width'] / fit_width, _engine=lambda: 'moonray', _shared=lambda: True,
+                                    _playblasting=lambda: None, _fit_window=lambda: (800, 600, 1.0),
                                     ipr_mode=SimpleNamespace(isChecked=lambda: True),
                                     preferences=SimpleNamespace(get=lambda key: fraction), _following=True)
             if made is not None:

@@ -1,0 +1,155 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
+"""How noisy a finished render is, and how many samples its pixels had, from what the renderer knows of it.
+
+MoonRay and XPU2 keep every second sample of a pixel apart from the rest ("beauty aux") and stop sampling a pixel once the two
+halves agree well enough: that is Target Error. The same comparison made of the finished picture says how noisy it is, in the
+same unit, whether it was sampled adaptively or not: over each 8 by 8 pixels, as MoonRay does it (a "spot" here); the noise of a
+render is the root mean square over its spots, and the noise at its worst spot.
+
+The picture's sums are made by the kit's image tool, in a process of its own: a second for 1920 by 1080, away from Modo.
+Plain Python, nothing of Modo's or Qt's."""
+import array
+import math
+import subprocess
+import sys
+from pathlib import Path
+
+# The error MoonRay's adaptive sampling compares with Target Error, from the mean of a spot's pixels (its film's own numbers).
+UNIT = 64 * 10000 / math.sqrt(64 * ((815.0 * 1967.0) / 4))
+SPOT = 8
+# What is asked of the renderer, as (channel, result): the samples of each pixel, and the sum of every second one of them.
+OUTPUTS = (('weight', 11), ('beauty_aux', 12))
+# A render of a fixed number of samples has the second only where MoonRay is told it may be resumed, which it refuses without
+# the alpha's as well. It then also writes some of a scene's outputs with more in them (changes_outputs).
+RESUMABLE = (('alpha_aux', 14),)
+
+
+def changes_outputs(outputs):
+    """Whether one of these outputs ({key: attributes}) is written otherwise by a render that may be resumed: a light's visibility
+    with its two counts, and one that takes the closest sample with its depth."""
+    for attributes in outputs.values():
+        if attributes.get('result') == 9 or attributes.get('math_filter') == 5:
+            return True
+    return False
+
+
+def plan(snapshot, outputs, xpu2=False):
+    """How the readings are asked for with a render: 'beside' (two outputs more), 'resumable' (three, and MoonRay told that the
+    render may be resumed) or None where they cannot be had without changing one of the render's own outputs."""
+    from . import options
+    if xpu2 or options.render_values(snapshot.get('render_settings', {}))['sampling_mode'] == 2:
+        return 'beside'
+    return None if changes_outputs(outputs) else 'resumable'
+
+
+def tells_noise(how, snapshot, xpu2=False):
+    """Whether the readings that came with a render say how noisy it is. MoonRay keeps no second half of a render of a fixed number
+    of samples, unless it was told that the render may be resumed: asked of XPU2 beside the picture, and rendered by MoonRay in its
+    place, they say how many samples there were and no more."""
+    from . import options
+    return how == 'resumable' or xpu2 or options.render_values(snapshot.get('render_settings', {}))['sampling_mode'] == 2
+
+
+def lines(readings):
+    """The scene's text for them (rdla): readings is {'file', 'how'}. As the scene variables' part and the outputs' part."""
+    how, path = readings['how'], str(readings['file']).replace('\\', '/')
+    variables = ['  ["resumable_output"] = true,'] if how == 'resumable' else []
+    outputs = []
+    for name, result in OUTPUTS + (RESUMABLE if how == 'resumable' else ()):
+        outputs += ['RenderOutput("/modo/readings/%s") {' % name, '  ["file_name"] = "%s",' % path, '  ["channel_name"] = "%s",' % name,
+                    '  ["channel_format"] = 0,', '  ["compression"] = 1,', '  ["result"] = %d,' % result, '}']
+    return variables, outputs
+
+
+def steps(beauty, readings, width, height, folder):
+    """The image tool's arguments, and the two small pictures they make, a pixel for each spot: its pixels' errors with how many
+    of them could be compared and the light in the half kept apart, and its samples with how many of its pixels had any."""
+    folder = Path(folder)
+    half, spots, taken = str(folder / 'half.tif'), str(folder / 'spots.pfm'), str(folder / 'taken.pfm')
+    luma = '--chsum:weight=.299,.587,.114'
+    across, up = (width + SPOT - 1) // SPOT, (height + SPOT - 1) // SPOT
+    # The spots are counted from the picture's lower left corner, as the renderer's tiles are.
+    whole = '%dx%d+0-%d' % (across * SPOT, up * SPOT, up * SPOT - height)
+    small = ['--crop', whole, '--origin', '+0+0', '--fullpixels', '--resize:filter=box', '%dx%d' % (across, up), '-d', 'float', '-o']
+    arguments = [
+        str(readings), '--ch', 'weight,weight,weight', '--fixnan', 'black', '--label', 'N',
+        # How many of a pixel's samples are in the half kept apart: the whole part of n/2. The tool has nothing that rounds
+        # down, but writes whole numbers to the nearest.
+        '--mulc', '0.5', '--subc', '0.25', '--divc', '65535', '-d', 'uint16', '-o', half, '--pop',
+        '-d', 'float', half, '--mulc', '65535', '--label', 'H', '--pop',
+        str(beauty), '--ch', 'R,G,B', '--fixnan', 'black', '--label', 'B', '--pop',
+        str(readings), '--ch', 'beauty_aux.R,beauty_aux.G,beauty_aux.B', '--fixnan', 'black', 'N', '--mul', '--label', 'ON', '--pop',
+        # The mean of the other samples against the mean of these.
+        'B', 'N', '--mul', 'ON', '--sub', 'N', 'H', '--sub', '--div', 'ON', 'H', '--div', '--absdiff', luma,
+        'B', luma, '--powc', '0.5', '--div', '--mulc', '%.6f' % UNIT,
+        # A pixel of one sample, or of none (outside a region), has nothing to compare.
+        'H', '--ch', '0', '--clamp:min=0:max=1', '--label', 'M', '--mul', 'M', '--chappend', 'ON', luma, '--chappend'] + small + [
+        spots, '--pop', 'N', '--ch', '0', 'N', '--ch', '0', '--clamp:min=0:max=1', '--label', 'K', '--chappend', 'K', '--chappend'] + small + [taken]
+    return arguments, (spots, taken)
+
+
+def read_spots(path):
+    """A small picture steps() makes: its width, its height and its numbers, three a spot, the bottom row first."""
+    with open(str(path), 'rb') as stream:
+        kind = stream.readline().strip()
+        width, height = (int(part) for part in stream.readline().split())
+        scale = float(stream.readline())
+        numbers = array.array('f')
+        numbers.frombytes(stream.read())
+    if kind != b'PF' or len(numbers) != width * height * 3:
+        raise ValueError('The noise reading is not a picture of three channels')
+    if (scale < 0) != (sys.byteorder == 'little'):
+        numbers.byteswap()
+    return width, height, numbers
+
+
+class Spots:
+    """A render spot by spot, the bottom row first: across and up of them, the noise of each (not a number where it has none to
+    tell) and its samples a pixel, of those that had any."""
+    __slots__ = ('across', 'up', 'noise', 'samples')
+
+    def __init__(self, across, up, noise, samples):
+        self.across, self.up, self.noise, self.samples = across, up, noise, samples
+
+
+def by_spot(across, up, spots, taken):
+    """The Spots of a render, from the numbers of the two small pictures; None where it has no noise to tell (figures)."""
+    if not any(light > 0 for light in spots[2::3]):
+        return None
+    nothing = float('nan')
+    return Spots(across, up, array.array('f', (error / compared if compared > 0 else nothing for error, compared in zip(spots[0::3], spots[1::3]))),
+                 array.array('f', (samples / pixels if pixels > 0 else 0.0 for samples, pixels in zip(taken[0::3], taken[1::3]))))
+
+
+def figures(spots, taken):
+    """The noise over all the spots, the noise at the worst one and the samples a pixel, of those that had any: each None where it
+    is not known. A pixel of one sample has no noise to tell, and neither has a picture with nothing in the half kept apart: XPU2
+    writes one where it was stopped before it knew the halves of most pixels. From the numbers of the two small pictures."""
+    squares = count = worst = 0.0
+    halves = any(light > 0 for light in spots[2::3])
+    for error, compared in zip(spots[0::3], spots[1::3]):
+        if not (halves and error == error and compared > 0):
+            continue
+        noise = error / compared
+        squares += noise * noise
+        count += 1
+        worst = max(worst, noise)
+    pixels = sum(taken[1::3])
+    return {'noise': math.sqrt(squares / count) if count else None, 'worst': worst if count else None, 'samples': sum(taken[0::3]) / pixels if pixels else None}
+
+
+def measure(runtime, beauty, readings, width, height, folder, environment=None, started=None):
+    """The figures of a render, from its beauty and the file with its readings, with 'spots', its Spots. folder: an empty one of the
+    caller's, for what the tool writes. started: told the process, so that it can be ended (a window closed meanwhile)."""
+    arguments, made = steps(beauty, readings, width, height, folder)
+    # Behind whatever the machine is doing: nobody waits for it.
+    process = subprocess.Popen([str(Path(runtime) / 'oiiotool.exe')] + arguments, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT, creationflags=0x08000000 | 0x00004000 if sys.platform == 'win32' else 0)
+    if started is not None:
+        started(process)
+    said = process.communicate()[0]
+    if process.returncode or not all(Path(path).is_file() for path in made):
+        raise ValueError('The noise could not be worked out: ' + said.decode('utf-8', errors='replace').strip()[-400:])
+    (across, up, spots), (_, _, taken) = (read_spots(path) for path in made)
+    return dict(figures(spots, taken), spots=by_spot(across, up, spots, taken))

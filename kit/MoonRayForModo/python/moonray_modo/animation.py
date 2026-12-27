@@ -120,6 +120,10 @@ def capture_frame(time, evaluated=False, motion=False, fps=24, preview=False, fr
                     else:
                         samples.append(capture())
                 apply_motion(snapshot, samples[0], samples[1], endpoints, preview=preview)
+                # Where the shutter's ends do not tell how a part moved between them, the moments between as well
+                # (XPU2, MoonLightIPR).
+                from . import motion_steps
+                motion_steps.read(document, snapshot, float(time), endpoints, fps)
                 snapshot['_external_motion_settings']=asset_controls
         return snapshot
     finally:

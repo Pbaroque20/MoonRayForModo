@@ -272,6 +272,9 @@ struct GpuBackend {
         local.positions1 = m.positions[k + 1];
         local.time = between;
         local.motionScale = float(m.steps - 1);
+        if (m.turns) shade::turnNormals(local, m.turns, k, between);
+        // Its polygons' corners: the nearer step's.
+        if (local.polyVertices) local.positions = m.positions[between < 0.5f ? k : k + 1];
         return local;
     }
     // Partial shading: the launch thread's mark that its sample read a coarser texel (null: off).

@@ -103,28 +103,9 @@ public:
             hand.tag.set(hand.polygons);
         }
     }
-    // work(hand, from, to) over [0, count), a piece at a time. The first piece is done by this thread alone, so that
-    // whatever Modo makes at a mesh's first reading stands before the others start.
+    // work(hand, from, to) over [0, count), a piece at a time (crew::share).
     template <class Work> void share(int count, int piece, const Work& work) {
-        if (count <= 0) return;
-        work(own[0], 0, std::min(count, piece));
-        if (count <= piece) return;
-        std::atomic<int> next{piece};
-        std::atomic<bool> failed{false};
-        std::mutex telling;
-        std::string why;
-        const std::function<void(unsigned)> take = [&](unsigned which) {
-            try {
-                for (int from; !failed && (from = next.fetch_add(piece)) < count;) work(own[which], from, std::min(count, from + piece));
-            } catch (const std::exception& failure) {
-                std::lock_guard<std::mutex> held(telling);
-                if (!failed) why = failure.what();
-                failed = true;
-            } catch (...) { failed = true; }
-        };
-        if (reading) reading->all(unsigned(own.size()), take);
-        else take(0);
-        if (failed) throw std::runtime_error(why);
+        crew::share(reading, unsigned(own.size()), count, piece, [&](unsigned which, int from, int to) { work(own[which], from, to); });
     }
 };
 

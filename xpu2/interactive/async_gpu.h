@@ -420,17 +420,21 @@ public:
                 config.camera.map = reinterpret_cast<const void*>(keep(&view, sizeof(view)));
             }
             // A lens is one block that points nowhere (vintage/lens_trace.h).
-            if (plan->lens && config.camera.map)
-                config.camera.map = reinterpret_cast<const void*>(keep(plan->lens->words.data(), plan->lens->bytes()));
+            if (plan->lens && config.camera.map) {
+                const auto& lens = plan->lens->rays(plan->plainLens);
+                config.camera.map = reinterpret_cast<const void*>(keep(lens.data(), lens.size() * sizeof lens[0]));
+            }
         }
         scene_.config = upload(&config, sizeof(config));
     }
 
 public:
     // A camera-only edit (the session's fast path, realtime): the plan is the one prepared, with only its camera, render
-    // space and render origin made again (cpu::updateCamera). Its configuration goes to the device; the rest stays.
+    // space and render origin made again (cpu::updateCamera), and its picture's size where that is another: its films are
+    // then made again (resizeFilms). Its configuration goes to the device; the rest stays.
     void updateCamera(const cpu::PlanView& plan) {
         if (!followers_.empty()) forwardOrDrop([&](GpuLane& f) { f.updateCamera(plan); });
+        const bool resized = otherSize(*plan);
         plan_ = plan;
         // The volumes' records again: a mapped one's settings at the render origin, where the camera now is.
         if (scene_.volumes && !plan->volumes.empty()) {
@@ -439,6 +443,18 @@ public:
             uploadRegions(*plan);
         }
         uploadConfig(plan);
+        if (resized) resizeFilms(*plan);
+    }
+    bool otherSize(const cpu::Plan& plan) const { return !plan_ || plan_->width != plan.width || plan_->height != plan.height; }
+    // The films of a plan kept at another size (makeFilms), nothing of a frame's out: the ones held go first, so that the card
+    // never has to hold both. What was free as the scene was prepared follows them (fineCacheTooBig: not another program's doing).
+    void resizeFilms(const cpu::Plan& plan) {
+        size_t before = 0, after = 0, total = 0;
+        const bool known = freeAfterPrepare_ && memoryInfo(before, total);
+        driver.drain();
+        makeFilms(plan);
+        driver.drain();
+        if (known && memoryInfo(after, total)) freeAfterPrepare_ = after >= before ? freeAfterPrepare_ + (after - before) : freeAfterPrepare_ - std::min(freeAfterPrepare_, before - after);
     }
     // A placement-only edit (the session's fast path, realtime): the plan is the one prepared with some meshes placed
     // anew (cpu::placeMoved), its lights and camera as they now are (cpu::updateLights, cpu::updateCamera). Each mesh's
@@ -478,6 +494,7 @@ public:
                 l.image = static_cast<const lights::Image*>(found->second);
             }
         }
+        const bool resized = otherSize(*plan);
         plan_ = plan;
         for (unsigned i : moved) {
             const auto& e = plan->meshes[i];
@@ -521,6 +538,7 @@ public:
         if (reflag && moved.empty()) buildTops(*plan);
         updateVolumes(*plan);
         uploadConfig(plan);
+        if (resized) resizeFilms(*plan);
         placementsMoved_ = moved.size();
         return true;
     }
@@ -584,7 +602,7 @@ public:
         if (const char* why = materialsMisfit(*plan)) return why;
         const cpu::Plan& was = *plan_;
         if (plan->volumes.size() != was.volumes.size() || mapsVolumes(*plan) != volumeMaps_) return "other volumes";
-        if (plan->width != was.width || plan->height != was.height || plan->adaptive != was.adaptive || plan->realtime != was.realtime) return "another frame";
+        if (plan->adaptive != was.adaptive || plan->realtime != was.realtime) return "another frame";
         if (plan->maxPresenceDepth != was.maxPresenceDepth || plan->aovPrimKeys != was.aovPrimKeys) return "other attributes or presence";
         if (plan->lights.size() != was.lights.size() || plan->lightMotion.size() != was.lightMotion.size() || plan->filterLists.size() != was.filterLists.size())
             return "other lights";
@@ -600,6 +618,7 @@ public:
         std::vector<shade::MaterialRecord> records;
         std::vector<surface::Lambert> plain;
         wornMaterials(*plan, records, plain);
+        const bool resized = otherSize(*plan);
         plan_ = plan;
         rheaMatter_.on = false;
         scene_.materials = upload(plain.data(), plain.size() * sizeof(surface::Lambert));
@@ -609,6 +628,7 @@ public:
             scene_.walkSequences = upload(plan->walkSequences->data(), plan->walkSequences->size() * sizeof(float));
         updateVolumes(*plan);
         uploadConfig(plan);
+        if (resized) resizeFilms(*plan);
         driver.drain();
         uploads_.clear();
         return nullptr;
@@ -1507,6 +1527,26 @@ public:
         uploadConfig(plan);
         if (cpu::gpuTextures(plan->domain)) prepareTextures(*plan);
         lap("textures");
+        makeFilms(*plan);
+        driver.drain();  // startup only: everything above has landed
+        uploads_.clear();
+        lap("films, and everything landed");
+        {
+            size_t totalBytes = 0;
+            if (!memoryInfo(freeAfterPrepare_, totalBytes)) freeAfterPrepare_ = 0;
+        }
+    }
+    std::vector<std::pair<const char*, double>> prepareLaps_;
+    // The picture's films and outputs on the card, and the host's buffers they come back into, for a plan's size. What its
+    // outputs are is known by now (prepareOwn).
+    void makeFilms(const cpu::Plan& held) {
+        const cpu::Plan* const plan = &held;
+        for (B* b : {&scene_.sums, &scene_.odd, &scene_.counts, &scene_.provSums, &scene_.provCounts, &scene_.aovs, &scene_.hostAovs, &scene_.aovClosest,
+                     &scene_.hostAovClosest, &scene_.hostAovDepths, &scene_.heat, &scene_.hostHeat, &scene_.cryptoHeads, &scene_.cryptoNodes, &scene_.deepHeads,
+                     &scene_.deepNodes, &scene_.hostSums, &scene_.hostOdd, &scene_.hostCounts, &scene_.hostProvSums, &scene_.hostProvCounts, &scene_.errors,
+                     &scene_.hostErrors})
+            b->reset();
+        for (U32 s = 0; s < PassSlots; ++s) scene_.passMask[s].reset(), scene_.passBase[s].reset(), scene_.passStaging[s].reset();
         const size_t pixels = size_t(plan->width) * plan->height;
         gpu::Allocating films("the picture's films and outputs");
         scene_.sums = device(pixels * 4 * sizeof(double));
@@ -1586,15 +1626,7 @@ public:
             scene_.errorsDone = std::make_shared<gpu::Event>(driver);
         }
         passDone_.assign(MaxPasses, 0u);
-        driver.drain();  // startup only: everything above has landed
-        uploads_.clear();
-        lap("films, and everything landed");
-        {
-            size_t totalBytes = 0;
-            if (!memoryInfo(freeAfterPrepare_, totalBytes)) freeAfterPrepare_ = 0;
-        }
     }
-    std::vector<std::pair<const char*, double>> prepareLaps_;
 
     // The film's rows a frame writes (a share of a frame, Rhizome: its region's rows): cleared as it begins and downloaded
     // as it ends, the rest left as they are (the next frames' shares clear their own). Unset: every row.
@@ -1617,8 +1649,10 @@ public:
 
     // Starts a frame: an empty film and empty queues. partial: texture misses finish from a coarser level as
     // provisional samples (never in the pass chain, which runs on the device alone).
-    void begin(U32 samplesPerChunk, bool adaptive = false, bool partial = false) {
-        if (!followers_.empty()) forwardOrDrop([&](GpuLane& f) { f.begin(samplesPerChunk, adaptive, partial); });
+    // halves: a uniform frame that keeps the odd-index samples' sums too, as an adaptive one does. Its ranges of samples are
+    // taken as pass 0's (uploadPass: every pixel's, from its first sample on).
+    void begin(U32 samplesPerChunk, bool adaptive = false, bool partial = false, bool halves = false) {
+        if (!followers_.empty()) forwardOrDrop([&](GpuLane& f) { f.begin(samplesPerChunk, adaptive, partial, halves); });
         cpu::need(plan_ && inFlight_.empty(), "GPU frame overlap");
         rheaOutgrown_.clear();  // nothing out: freed at once
         cpu::need(!adaptive || single_ || programs_[1].pipeline, "No adaptive GPU program");
@@ -1626,7 +1660,7 @@ public:
         // A scene with volumes whose maps the card runs, or a camera that traces its lens: the program with that module.
         if (program_ == &programs_[0]) program_ = &programFor(volumeMaps_, surface::tracesLens(plan_->camera));
         itemsPerChunk_ = samplesPerChunk * TilePixels;
-        adaptive_ = adaptive;
+        adaptive_ = adaptive || halves;
         sizeParked(partial);
         program_->fitStack(!plan_->volumes.empty(), plan_->subsurface);
         holdStacks(*program_);
@@ -2079,14 +2113,19 @@ public:
         copyIn(scene_.counts, scene_.hostCounts->host(), pixels * sizeof(U32));
         driver.drain();  // the staging buffers are the downloads' too
     }
-    void downloadPreview(bool aovs = false) {
-        if (!followers_.empty()) forward([&](GpuLane& f) { f.downloadPreview(aovs); });
-        previewAdded_ = false;
+    // halves: the odd-index samples' sums with it (a checkpoint's Beauty Aux).
+    // provisional: the provisional film too, half as much again as the rest: only where a sample of this frame has been one.
+    void downloadPreview(bool aovs = false, bool halves = false, bool provisional = true) {
+        if (!followers_.empty()) forward([&](GpuLane& f) { f.downloadPreview(aovs, halves, provisional); });
+        previewAdded_ = false, previewHalves_ = halves && adaptive_;
         const size_t pixels = size_t(plan_->width) * plan_->height;
         copyOut(scene_.hostSums, scene_.sums, pixels * 4 * sizeof(double));
         copyOut(scene_.hostCounts, scene_.counts, pixels * sizeof(U32));
-        copyOut(scene_.hostProvSums, scene_.provSums, pixels * 4 * sizeof(double));
-        copyOut(scene_.hostProvCounts, scene_.provCounts, pixels * sizeof(U32));
+        if (provisional) {
+            copyOut(scene_.hostProvSums, scene_.provSums, pixels * 4 * sizeof(double));
+            copyOut(scene_.hostProvCounts, scene_.provCounts, pixels * sizeof(U32));
+        }
+        if (previewHalves_) copyOut(scene_.hostOdd, scene_.odd, pixels * 4 * sizeof(double));
         if (aovs) {  // a preview of an AOV: its film too
             if (aovChannels_) copyOut(scene_.hostAovs, scene_.aovs, pixels * aovChannels_ * sizeof(float));
             downloadClosest();
@@ -2098,7 +2137,7 @@ public:
         if (!scene_.previewDone->ready()) return false;
         if (followers_.empty() || previewAdded_) return true;
         if (!followersReady([](GpuLane& f) { return f.previewReady(); })) return false;
-        addFollowers(false);
+        addFollowers(false, previewHalves_);
         previewAdded_ = true;
         return true;
     }
@@ -2112,10 +2151,10 @@ public:
         use();
         return all;
     }
-    // The followers' downloaded films added into this lane's host copy: sums, counts, the odd sums of a whole film
-    // (adaptive) and the render times. Their AOVs are merged by the renderer, which holds the outputs' filters
-    // (async_render.h, addCardAovs).
-    void addFollowers(bool whole) {
+    // The followers' downloaded films added into this lane's host copy: sums, counts, the odd sums where they came with
+    // them (a whole film's, a checkpoint's) and a whole film's render times. Their AOVs are merged by the renderer,
+    // which holds the outputs' filters (async_render.h, addCardAovs).
+    void addFollowers(bool whole, bool halves = false) {
         // The film's band (filmRows): the rows the frame wrote, the others as they were.
         const size_t from = bandStart(), pixels = from + bandPixels();
         double* sums = static_cast<double*>(scene_.hostSums->host());
@@ -2125,7 +2164,7 @@ public:
             const U32* c = f->counts();
             for (size_t i = from * 4; i < pixels * 4; ++i) sums[i] += s[i];
             for (size_t i = from; i < pixels; ++i) counts[i] += c[i];
-            if (whole && adaptive_ && scene_.hostOdd && f->scene_.hostOdd) {
+            if ((whole || halves) && adaptive_ && scene_.hostOdd && f->scene_.hostOdd) {
                 double* odd = static_cast<double*>(scene_.hostOdd->host());
                 const double* o = f->odd();
                 for (size_t i = from * 4; i < pixels * 4; ++i) odd[i] += o[i];
@@ -2176,6 +2215,7 @@ public:
     }
     const double* sums() const { return static_cast<const double*>(scene_.hostSums->host()); }
     const double* odd() const { return static_cast<const double*>(scene_.hostOdd->host()); }
+    bool halves() const { return adaptive_; }  // the card keeps the odd-index samples' sums
     const U32* counts() const { return static_cast<const U32*>(scene_.hostCounts->host()); }
     // The downloaded provisional film (partial shading): its sums and counts a pixel, before the CPU lane's renders
     // in full of its samples are taken out (HostFilm::settle).
@@ -3906,6 +3946,11 @@ private:
             keep.push_back(b);
             motion.normals1 = reinterpret_cast<const surface::V3*>(b->pointer);
         }
+        if (!m.turns.empty()) {
+            B b = upload(m.turns.data(), m.turns.size() * sizeof(float));
+            keep.push_back(b);
+            motion.turns = reinterpret_cast<const float*>(b->pointer);
+        }
         return motion;
     }
     size_t meshesReused_ = 0;
@@ -5262,7 +5307,7 @@ private:
     U32 itemsPerChunk_ = 0, parkedCapacity_ = 0;
     bool mayPark_ = false;  // the frame may park samples (sizeParked)
     bool singleLevel_ = false;  // a texture of one level, which partial shading cannot read a level up
-    bool adaptive_ = false;
+    bool adaptive_ = false;  // the card keeps the odd-index samples' sums and counts its passes (begin)
     // The AOV film's channels and closest depths a pixel, a sample's scratch for them, and the clock's seconds a tick.
     U32 aovChannels_ = 0, aovClosest_ = 0, aovClosestChannels_ = 0;
     std::vector<aov::Entry> aovEntries_;  // the tables' entries, for reading the closest filter's words
@@ -5287,6 +5332,7 @@ private:
     std::vector<float> pooled_;
     gpu::B errorSums_, errorOdd_, errorCounts_;  // the film read back with the errors, to pool them (poolErrors)
     bool countsWithErrors_ = false, filmAdded_ = false, previewAdded_ = false, errorsPooled_ = false;
+    bool previewHalves_ = false;  // the preview asked for last brings the odd-index samples' sums
     U64 published_ = 0, launches_ = 0;
     U64 parkedTail_ = 0, parkedIssued_ = 0;
     Completion completed_;

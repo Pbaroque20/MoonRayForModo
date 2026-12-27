@@ -14,6 +14,8 @@
 #include "async_cpu.h"
 #include "async_gpu.h"
 #include "device_suit.h"
+#include <atomic>
+#include <cstring>
 #include <functional>
 #include <limits>
 #include <map>
@@ -27,14 +29,26 @@ namespace xpu2::interactive::async {
 
 // Realtime's first sample in two passes, a pixel in each 2x2 of every tile and then the other three, so that a quarter of
 // the samples showed the whole picture (filled between, then denoised at half size and enlarged by OptiX). Off since
-// 2026-10-30 (asked): the filled picture flashed as scanlines before it settled, for little gain; each picture is the
-// whole first pass. XPU2_SESSION_RT_SPARSE=1 brings it back.
+// 2026-10-30 (asked): the filled picture flashed as scanlines before it settled, for little gain. A realtime frame starts coarse
+// as RenderOptions::coarseFirst has it since. XPU2_SESSION_RT_SPARSE=1 brings this one back (with XPU2_SESSION_STEP_COARSE=0).
 inline bool sparseStart(const cpu::Plan& p) {
     static const bool on = [] { const char* v = std::getenv("XPU2_SESSION_RT_SPARSE"); return v && v[0] == '1'; }();
     return on && p.realtime;
 }
 
+// The first sample in several passes over the whole view (RenderOptions::coarseFirst; the last two are sparseStart's): which of a
+// tile's 64 pixels a pass holds. Of three: a pixel in each 4x4, then the others of one in each 2x2, then the rest.
+constexpr std::uint64_t firstLevel(U32 levels, U32 pass) {
+    constexpr std::uint64_t quarter = 0x0055005500550055ull, sixteenth = 0x0000001100000011ull;  // rows and columns 0, 2, 4, 6; 0, 4
+    const U32 level = pass + 3 - levels;
+    return level == 0 ? sixteenth : level == 1 ? quarter & ~(levels == 3 ? sixteenth : 0ull) : ~quarter;
+}
+static_assert((firstLevel(3, 0) ^ firstLevel(3, 1)) == (firstLevel(3, 0) | firstLevel(3, 1)) && (firstLevel(3, 0) | firstLevel(3, 1)) == ~firstLevel(3, 2) &&
+                  firstLevel(2, 0) == ~firstLevel(2, 1),
+              "each of a tile's pixels once");
+
 struct ResumeState;  // below
+struct PictureRoom;  // below
 
 struct RenderOptions {
     // A frame taken up from a resumable checkpoint's state (null: from its start).
@@ -84,6 +98,13 @@ struct RenderOptions {
     // until that picture is taken, so that none shows a pass part way (its cells, the devices' squares). The watch is
     // told which passes each holds (Renderer::picturedPasses). No pictures between them.
     bool passPictures = false;
+    // An adaptive frame's first sample in three passes over the whole view (firstLevel), its first picture that of the first of
+    // them: the view whole, a pixel in sixteen of it, filled between. For the realtime frames XPU2 draws itself, first of all the
+    // steps of a drag, which the next step soon stops: their pictures were those of the first launches, a few tiles of the view
+    // stretched over the rest of it in squares of up to 128 pixels, or black where none was in yet (2026-12-27).
+    bool coarseFirst = false;
+    // The pictures' memory, kept by the caller (null: the frame's own). One frame's at a time.
+    PictureRoom* room = nullptr;
     // A stop (the watch's) returns at once, the GPU's launches out left to finish behind it: the caller wants nothing of a
     // stopped frame (Rhea: the next camera move's picture comes from the CPU's scene, ahead of the GPU) and drains the lane
     // before the GPU takes anything new (GpuLane::inFlight, poll). On the user's car the launches out took 0.25 to 1.3 s.
@@ -93,7 +114,7 @@ struct RenderOptions {
     bool cutOnAbandon = false;
     // A stop cuts the GPU's launches out short (GpuLane::cutShort): their remaining samples are not rendered, and the stop
     // waits for the samples in hand alone. For a frame whose film nobody takes once it is cancelled (the session's coarse
-    // first pass, its pictures already shown).
+    // first pass, its pictures already shown; a step of a drag, once the next one waits).
     bool cutShortOnCancel = false;
     // A preview session's watch over the frame (none: the frame runs to its end).
     struct Watch* watch = nullptr;
@@ -218,10 +239,10 @@ struct RenderResult {
     U64 cpuSamples = 0, gpuSamples = 0, parkedRun = 0, launches = 0, cardLaunches = 0 /* the other graphics cards' (multi_device.h) */, cpuSteals = 0, cpuMoves = 0,
         gpuStolenChunks = 0, fineLoaded = 0, fineEvicted = 0;
     double seconds = 0, gpuItemsPerSecond = 0, cpuSamplesPerSecond = 0;
-    // The pictures made beside the feeder (RenderOptions::picturesAside): how many, the time making them and that with the
-    // watch told.
+    // The pictures made (by the feeder or beside it, RenderOptions::picturesAside): how many, the time making them and that with
+    // the watch told; and of the feeder's, the film's copy waited for. setUpSeconds: before the frame's first launch could go.
     U32 pictures = 0;
-    double pictureSeconds = 0, pictureToldSeconds = 0;
+    double pictureSeconds = 0, pictureToldSeconds = 0, pictureCopySeconds = 0, setUpSeconds = 0;
     unsigned cpuWorkers = 0;
     Timeline timeline;
     // Adaptive frames: passes generated, tree updates, and samples a pixel on average.
@@ -247,6 +268,31 @@ struct RenderResult {
     bool failed = false;
     bool cancelled = false, drained = false;  // stopped or drained by a Watch
     std::string error;
+};
+
+// A picture at a half, a quarter ... of its size: what of it is there (Renderer::fillFrom).
+struct PictureLevel {
+    U32 w = 0, h = 0;
+    std::vector<float> sum, n;
+};
+
+// The working arrays of a picture with the frame's outputs (Renderer::snapshotResult).
+struct PictureScratch {
+    std::vector<double> sums, odd, aov, heat;
+    std::vector<U32> counts;
+    std::vector<float> depths;
+    std::vector<PictureLevel> levels;
+    std::vector<unsigned char> colours;  // joinColours'
+};
+
+// Room for the pictures of a frame in the making, for a caller to keep from one frame to the next (RenderOptions::room): in a drag's
+// step, which shows one picture, the memory's first use took longer than the picture did.
+struct PictureRoom {
+    std::vector<float> rgb;
+    std::vector<unsigned char> covered;
+    std::vector<PictureLevel> levels;
+    RenderResult result;        // a picture with the frame's outputs, and what it is made with
+    PictureScratch scratch;
 };
 
 // The kit's low-latency rendering (MoonRay Source Overrides, on by default): it starts the renderer below Modo's
@@ -472,10 +518,12 @@ public:
 
     RenderResult render(const RenderOptions& o) {
         using Clock = std::chrono::steady_clock;
+        const auto setUpFrom = Clock::now();
         RenderResult result;
         const auto config = mixed::config(plan_);
         // A share of a frame is uniform: exactly its samples a pixel.
         const bool share = o.share && o.sampleCount > 0;
+        fromTheFirst_ = !share || !o.sampleFirst;
         const bool adaptive = plan_->adaptive && !share;
         int shareView[4];
         if (share)
@@ -561,8 +609,15 @@ public:
         const bool chainFrame = adaptive && useGpu && o.deviceChain && !o.cellular && !plan_->sampleBudget && !standIns && gpu_->hasChain();
         const bool partial = o.partial && useGpu && !chainFrame && gpu_->followers().empty();  // one card's alone
         if (partial) film.initSettled();
-        if (useGpu) gpu_->begin(gridOptions.samplesPerChunk, adaptive, partial);
-        Adaptive state(*plan_, gridOptions.samplesPerChunk, o.cellular);
+        // The odd-index samples' half of a uniform frame: for the outputs made of it (Beauty Aux and Alpha Aux, from which the
+        // kit works out a picture's noise), and of a share of an adaptive frame, whose error whoever adds the shares works out
+        // from it (Rhizome's master). A pass's sample indices end where a range's first one has no more room beside its pass.
+        const bool halves = !adaptive && ((plan_->aovs && (plan_->aovs->beautyAux || plan_->aovs->alphaAux)) || (share && plan_->adaptive)) &&
+                            U64(share ? o.sampleFirst + o.sampleCount : plan_->spp) <= (U64(1) << PassShift);
+        if (useGpu) gpu_->begin(gridOptions.samplesPerChunk, adaptive, partial, halves);
+        if (useGpu && halves)
+            gpu_->uploadPass(0, std::vector<std::uint64_t>(size_t((plan_->width + 7) / 8) * ((plan_->height + 7) / 8), ~std::uint64_t(0)), 0);
+        Adaptive state(*plan_, gridOptions.samplesPerChunk, o.cellular, o.coarseFirst && !share && !chainFrame && o.regionalBatch.empty() ? 3 : 0);
         state.cpuSamples = adaptive && useGpu && useCpu;
         retired_.store(0, std::memory_order_release);
         whole_.store(0, std::memory_order_release);
@@ -654,6 +709,7 @@ public:
         }
         CpuLane& cpuLane = *cpu_;
         const auto start = Clock::now();
+        result.setUpSeconds = std::chrono::duration<double>(start - setUpFrom).count();
         auto at = [&] { return std::chrono::duration<double>(Clock::now() - start).count(); };
         {
             std::lock_guard<std::mutex> lock(activityMutex_);
@@ -717,9 +773,13 @@ public:
         bool passPicture = false;  // the picture under way is of whole passes: passesPictured of them
         U32 passesPictured = 0;
         double nextPreview = shown ? watch->previewSeconds : o.important && !adaptive ? 0.2 : -1;
-        std::vector<float> previewRgb;
-        std::vector<unsigned char> covered;
+        PictureRoom ownRoom;
+        PictureRoom& room = o.room ? *o.room : ownRoom;
+        std::vector<float>& previewRgb = room.rgb;
+        std::vector<unsigned char>& covered = room.covered;
         double nextScore = 0;  // important parts first: the pictures score the cells at most once a second
+        bool copiesProvisional = false;  // the film's copy under way holds the provisional samples too
+        double copyAsked = 0;
         // Checkpoints: the next one's time (-1: none), and whether the copy under way is for one.
         double nextCheckpoint = watch && watch->checkpoint && watch->checkpointSeconds > 0 ? watch->checkpointSeconds : -1;
         bool checkpointNow = false;
@@ -727,8 +787,8 @@ public:
         bool previewOfAov = false;
         // Pictures made beside the feeder (RenderOptions::picturesAside).
         const bool picturesAside = o.picturesAside && shown && adaptive && !chainFrame && watch->previewResult && watch->previewAov;
-        RenderResult asidePicture;
-        PictureScratch asideScratch;
+        RenderResult& asidePicture = room.result;
+        PictureScratch& asideScratch = room.scratch;
         std::function<bool()> asideStop;
         Aside aside;  // after what its thread uses: it leaves first
         asideStop = [&] { return aside.leaving() || (watch && watch->stop && watch->stop()); };
@@ -742,6 +802,7 @@ public:
                                                 useGpu && !cpuLane.counters.samples.load() && !cpuLane.counters.refined.load());
                 result.pictureSeconds += std::chrono::duration<double>(Clock::now() - began).count();
                 if (asideStop()) return;
+                if (!seen && !watch->tick) return;  // no sample in yet: no picture (Rhea, whose frames tick, has its own to show)
                 watch->previewResult(asidePicture, std::min(1.0, double(seen) / plannedSamples));
                 ++result.pictures;
                 result.pictureToldSeconds += std::chrono::duration<double>(Clock::now() - began).count();
@@ -756,13 +817,15 @@ public:
             const bool checkpointDue = nextCheckpoint >= 0 && at() >= nextCheckpoint && !draining;
             // Pictures of whole passes alone: one as soon as every pass out has completed, none between.
             const bool passDue = state.passPictures && !draining && state.pictureDue();
+            // A coarse start's first picture is its first pass, whole (RenderOptions::coarseFirst), but for a pass that takes long.
+            if (previewState == PreviewIdle && o.coarseFirst && state.levels > 1 && !state.retired && !checkpointDue && !draining && at() < 0.5) return;
             if (previewState == PreviewIdle && !checkpointDue && !passDue && (state.passPictures || nextPreview < 0 || at() < nextPreview)) return;
             // The passes a copy of the film asked for now holds: those complete; under full launches, with every sample put out
             // handed to the card, all of them, for it goes behind the running launch (a sample whose fine texture has yet to
             // come is in it as first rendered, a level coarser, where the pass itself waits for it to be rendered again).
             const U32 holds = state.inOrder() && grid.empty() ? state.generated : state.retired;
-            // Beside the feeder: nothing to show until it is a pass more.
-            if (previewState == PreviewIdle && picturesAside && !checkpointDue && !passDue && holds <= asidePasses &&
+            // Beside the feeder: nothing to show until it is a pass more. (Where the last picture was made so, or all are: Rhea's.)
+            if (previewState == PreviewIdle && picturesAside && (previewOfAov || watch->tick) && !checkpointDue && !passDue && holds <= asidePasses &&
                 (state.retired < state.regionalPasses || at() < asideAt + 0.25))
                 return;
             if (previewState == PreviewIdle) {
@@ -773,11 +836,17 @@ public:
                 whole_.store(asidePasses, std::memory_order_release);
             }
             if (previewState == PreviewIdle && useGpu) {
-                gpu_->downloadPreview(previewOfAov || checkpointNow);
+                copiesProvisional = partial && result.provisional && !previewOfAov;
+                gpu_->downloadPreview(previewOfAov || checkpointNow, checkpointNow, copiesProvisional);
                 previewState = PreviewCopying;
+                copyAsked = at();
                 return;
             }
             if (previewState == PreviewCopying && !gpu_->previewReady()) return;
+            const double makingFrom = at();
+            if (useGpu) result.pictureCopySeconds += makingFrom - copyAsked;
+            // The processor has added no sample to this frame yet: its film, zero, is not read.
+            const bool cardAlone = useGpu && !cpuLane.counters.samples.load() && !cpuLane.counters.refined.load();
             // A stop asked for meanwhile: this picture, a quarter of a second's work with its outputs, is not made.
             if (!checkpointNow && o.abandonOnCancel && watch && watch->stop && watch->stop()) return;
             if (picturesAside && previewOfAov && !checkpointNow) {
@@ -788,14 +857,20 @@ public:
             }
             if (previewOfAov || checkpointNow) {
                 if (useGpu) addCardAovs(film);
-                RenderResult sofar;
+                RenderResult saved;  // a checkpoint's is handed over with all it holds
+                RenderResult& sofar = checkpointNow ? saved : room.result;
                 const U64 seen = snapshotResult(film, sofar, adaptive, useGpu ? gpu_ : nullptr, checkpointNow,
-                                                !checkpointNow && o.abandonOnCancel && watch && watch->stop ? &watch->stop : nullptr);
+                                                !checkpointNow && o.abandonOnCancel && watch && watch->stop ? &watch->stop : nullptr,
+                                                checkpointNow ? nullptr : &room.scratch, cardAlone && !checkpointNow);
                 if (!checkpointNow && o.abandonOnCancel && watch && watch->stop && watch->stop()) return;
-                if (previewOfAov) {
+                const bool empty = !seen && !passPicture;  // no sample in yet: no picture (it was black, over the one before)
+                if (previewOfAov && !empty) {
+                    result.pictureSeconds += at() - makingFrom;
                     pictured_.store(passPicture ? passesPictured : NotPictured, std::memory_order_release);
                     watch->previewResult(sofar, std::min(1.0, double(seen) / plannedSamples));
                     pictured_.store(NotPictured, std::memory_order_release);
+                    ++result.pictures;
+                    result.pictureToldSeconds += at() - makingFrom;
                     if (passPicture) state.pictured = std::max(state.pictured, passesPictured), passPicture = false;
                 }
                 if (checkpointNow) {
@@ -806,14 +881,20 @@ public:
                 if (previewOfAov) {
                     previewState = PreviewIdle;
                     // An output's pictures are slower to make: at most two a second, but realtime's (denoised) as they come.
-                    nextPreview = at() + (plan_->realtime ? watch->previewSeconds : std::max(watch->previewSeconds, 0.5));
+                    nextPreview = at() + (empty ? 0.005 : plan_->realtime ? watch->previewSeconds : std::max(watch->previewSeconds, 0.5));
                     return;
                 }
             }
             previewRgb.resize(size_t(plan_->width) * plan_->height * 3);
             covered.resize(size_t(plan_->width) * plan_->height);
             const U64 seen = film.preview(previewRgb.data(), useGpu ? gpu_->sums() : nullptr, useGpu ? gpu_->counts() : nullptr,
-                                          partial ? gpu_->provSums() : nullptr, partial ? gpu_->provCounts() : nullptr, covered.data());
+                                          copiesProvisional ? gpu_->provSums() : nullptr, copiesProvisional ? gpu_->provCounts() : nullptr, covered.data(), cardAlone);
+            // No sample in yet: no picture, here either.
+            if (shown && !seen && !passPicture) {
+                previewState = PreviewIdle;
+                nextPreview = at() + 0.005;
+                return;
+            }
             if (o.important && !adaptive && !draining && at() >= nextScore) {
                 grid.setScores(cellScores(previewRgb, covered, gridOptions.cellSize));
                 nextScore = at() + 1.0;
@@ -830,10 +911,13 @@ public:
             // A frame by sampling generations runs for uniform's time: its share of it, once the seed has priced it.
             if (plan_->sampleBudget && plan_->budgetBySamples) fraction = std::min(1.0, double(seen) / double(plan_->sampleBudget));
             else if (plan_->sampleBudget && state.budgetSeconds > 0) fraction = std::min(1.0, state.at() / state.budgetSeconds);
-            fillUncovered(previewRgb, covered, plan_->width, plan_->height);
+            if (!joinColours(previewRgb.data(), 3, covered.data(), true, room.levels, room.scratch.colours)) fillUncovered(previewRgb, covered, plan_->width, plan_->height, room.levels);
+            result.pictureSeconds += at() - makingFrom;
             pictured_.store(passPicture ? passesPictured : NotPictured, std::memory_order_release);
             watch->preview(previewRgb, plan_->width, plan_->height, fraction);
             pictured_.store(NotPictured, std::memory_order_release);
+            ++result.pictures;
+            result.pictureToldSeconds += at() - makingFrom;
             if (passPicture) state.pictured = std::max(state.pictured, passesPictured), passPicture = false;
             nextPreview = at() + watch->previewSeconds;
         };
@@ -1068,12 +1152,11 @@ public:
                             }
                         }
                     }
-                    // Realtime's sparse passes (a pixel in each 2x2, then the other three): a chunk holds 16 or 48 of a tile's
-                    // 64 pixel samples, which the launch is sized by.
+                    // The first sample's passes over the whole view (firstLevel): a chunk holds 4 to 48 of a tile's 64 pixel samples,
+                    // which the launch is sized by.
                     // A regional seed's passes: a chunk holds what its pass gives a pixel, up to samplesPerChunk. Taken for that many,
                     // launches went out 2.5 to 4 times too small, the card's threads mostly idle (the user's Cobra, 2026-12-23).
-                    const double realtimeItems = sparseStart(*plan_) && adaptive && state.retired < 2 ? (state.retired == 0 ? 16.0 : 48.0)
-                                                 : adaptive ? state.regionalItems(gridOptions.samplesPerChunk) : 0.0;
+                    const double realtimeItems = !adaptive ? 0.0 : state.coarse() ? state.coarseItems() : state.regionalItems(gridOptions.samplesPerChunk);
                     const U32 want = std::min(launchSize(o, grid, gpuRate, cpuLane, queuedSamples, start, realtimeItems, nullptr, full && state.inOrder()),
                                               gpu_->chunkRoom(refineCount));
                     claim.resize(want);
@@ -1159,8 +1242,7 @@ public:
                     ++result.cardLaunches;
                 }
                 while (!held && failure.empty() && g.ready()) {
-                    const double realtimeItems = sparseStart(*plan_) && adaptive && state.retired < 2 ? (state.retired == 0 ? 16.0 : 48.0)
-                                                 : adaptive ? state.regionalItems(gridOptions.samplesPerChunk) : 0.0;
+                    const double realtimeItems = !adaptive ? 0.0 : state.coarse() ? state.coarseItems() : state.regionalItems(gridOptions.samplesPerChunk);
                     const U32 want = std::min(launchSize(o, grid, card.rate, cpuLane, card.queued, start, realtimeItems, &g), g.chunkRoom(0));
                     claim.resize(want);
                     U32 got = 0;
@@ -1274,7 +1356,7 @@ public:
             const bool cut = cancelled && o.cutShortOnCancel;
             while (gpu_->inFlight())
                 if (!gpu_->poll(c)) std::this_thread::yield();
-                else if (cut) {
+                else if (cut && !plan_->realtime) {  // (a drag's every step)
                     std::printf("MoonRay XPU2: a launch cut short: %.2f s on the card, out %.2f s after the stop (the one before it: %.2f s for %llu samples)\n",
                                 c.deviceSeconds, at() - stopBegan, lastLaunchSeconds, (unsigned long long)lastLaunchSamples);
                     std::fflush(stdout);
@@ -1313,9 +1395,7 @@ public:
         const size_t pixels = size_t(plan_->width) * plan_->height;
         result.rgba.resize(pixels * 4);
         result.counts.resize(pixels);
-        const bool aux = plan_->aovs && (plan_->aovs->beautyAux || plan_->aovs->alphaAux);
-        // A share of an adaptive frame too: whoever adds the shares (Rhizome's master) works out the error from them.
-        if (adaptive || aux || (share && plan_->adaptive)) result.odd.resize(pixels * 4);
+        if (adaptive || halves) result.odd.resize(pixels * 4);
         const auto& hs = film.sums();
         const auto& hc = film.counts();
         U64 planned = 0;
@@ -1324,6 +1404,11 @@ public:
         // one; pixels outside the sub viewport take none.
         const bool dropsRays = plan_->camera.type == surface::CameraFisheye || plan_->camera.type == surface::CameraBake;
         const int* view = frameView;
+        // A stopped frame's odd half (the kit works a picture's noise out from it). A pixel's samples after its first go out in
+        // ranges of an even number, so that every second one that landed is in it, whichever ranges the stop let go of. A pixel
+        // that lacks single samples (dropped where they waited for a texture's tile) or has provisional ones is given halves that
+        // agree, and a picture with more than one such in ten none at all, as if the half had not been asked for.
+        size_t halved = 0, unknown = 0;
         result.shareFrom = band_.first, result.shareTo = band_.second;
         for (size_t i = band_.first; i < band_.second; ++i) {
             double provisional[4] = {0, 0, 0, 0};
@@ -1347,6 +1432,13 @@ public:
             if (drained) {
                 for (int c = 0; c < 4; ++c)
                     result.rgba[i * 4 + c] = count ? float((hs[i * 4 + c] + (useGpu ? gpu_->sums()[i * 4 + c] : 0.0) + provisional[c]) / count) : 0.0f;
+                if (count > 1 && !result.odd.empty()) {
+                    const bool known = !left && count % 2 == expected % 2;
+                    ++halved, unknown += known ? 0 : 1;
+                    for (int c = 0; c < 4; ++c)
+                        result.odd[i * 4 + c] = known ? float((film.odd()[i * 4 + c] + (useGpu ? gpu_->odd()[i * 4 + c] : 0.0)) / count)
+                                                      : result.rgba[i * 4 + c] * (float(count / 2) / float(count));
+                }
                 result.cpuSamples += hc[i];
                 result.gpuSamples += gc;
                 continue;
@@ -1361,11 +1453,17 @@ public:
             for (int c = 0; c < 4; ++c) {
                 const double sum = hs[i * 4 + c] + (useGpu ? gpu_->sums()[i * 4 + c] : 0.0);
                 result.rgba[i * 4 + c] = count ? float(sum / count) : 0.0f;
-                if (adaptive || aux)
+                if (adaptive || halves)
                     result.odd[i * 4 + c] = count ? float((film.odd()[i * 4 + c] + (useGpu ? gpu_->odd()[i * 4 + c] : 0.0)) / count) : 0.0f;
             }
             result.cpuSamples += hc[i];
             result.gpuSamples += gc;
+        }
+        if (unknown * 10 > halved) std::fill(result.odd.begin(), result.odd.end(), 0.0f);
+        if (plan_->realtime) {
+            std::vector<PictureLevel> levels;
+            std::vector<unsigned char> there;
+            joinColours(result.rgba.data(), 4, result.counts.data(), false, levels, there);
         }
         resolveAovs(film, result, adaptive, useGpu ? gpu_ : nullptr);
         result.cpuSteals = cpuLane.counters.steals.load();
@@ -1402,7 +1500,10 @@ public:
     }
     // A picture's pixels no sample has reached filled from the nearest that have (fillUncovered), for the session's
     // own pictures: realtime's, denoised.
-    static void fillGaps(std::vector<float>& rgb, const std::vector<unsigned char>& covered, U32 w, U32 h) { fillUncovered(rgb, covered, w, h); }
+    static void fillGaps(std::vector<float>& rgb, const std::vector<unsigned char>& covered, U32 w, U32 h, std::vector<PictureLevel>* kept = nullptr) {
+        std::vector<PictureLevel> levels;
+        fillUncovered(rgb, covered, w, h, kept ? *kept : levels);
+    }
 
 private:
     // The frame so far, as its end would make it: the mean of each pixel's samples, the host's and the GPU's films
@@ -1412,12 +1513,9 @@ private:
     // result is left part way, for a caller that asks too.
     // kept: the working arrays, held from one picture to the next. cardAlone: the processor has added no sample to this
     // frame yet, so the host's film, a copy of 200 MB with Rhea's outputs at 1080x608, is left out.
-    struct PictureScratch {
-        std::vector<double> sums, odd, aov, heat;
-        std::vector<U32> counts;
-        std::vector<float> depths;
-    };
-    U64 snapshotResult(HostFilm& film, RenderResult& r, bool adaptive, const GpuLane* gpu, bool crypto = false,
+    // whole: a picture to be saved (a checkpoint, a pause), with what a picture shown does without: Cryptomatte's lists
+    // and the card's odd half, which came back with its film.
+    U64 snapshotResult(HostFilm& film, RenderResult& r, bool adaptive, const GpuLane* gpu, bool whole = false,
                        const std::function<bool()>* stop = nullptr, PictureScratch* kept = nullptr, bool cardAlone = false) const {
         PictureScratch own;
         PictureScratch& s = kept ? *kept : own;
@@ -1426,6 +1524,7 @@ private:
         std::vector<U32>& counts = s.counts;
         std::vector<float>& depths = s.depths;
         if (host) film.snapshot(sums, counts, odd, aov, depths, heat, stop);
+        else heat.clear();
         if (stop && (*stop)()) return 0;
         const size_t pixels = size_t(plan_->width) * plan_->height;
         r.rgba.resize(pixels * 4);
@@ -1433,6 +1532,7 @@ private:
         r.odd.resize(pixels * 4);
         const double* cardSums = gpu ? gpu->sums() : nullptr;
         const U32* cardCounts = gpu ? gpu->counts() : nullptr;
+        const double* cardOdd = whole && gpu && gpu->halves() ? gpu->odd() : nullptr;
         std::atomic<U64> all{0};
         cpu::parallelRange(pixels, [&](size_t from, size_t to) {
             U64 mine = 0;
@@ -1442,20 +1542,21 @@ private:
                 mine += count;
                 for (int c = 0; c < 4; ++c) {
                     r.rgba[i * 4 + c] = count ? float(((host ? sums[i * 4 + c] : 0.0) + (gpu ? cardSums[i * 4 + c] : 0.0)) / count) : 0.0f;
-                    r.odd[i * 4 + c] = count && host ? float(odd[i * 4 + c] / count) : 0.0f;
+                    r.odd[i * 4 + c] = count ? float(((host ? odd[i * 4 + c] : 0.0) + (cardOdd ? cardOdd[i * 4 + c] : 0.0)) / count) : 0.0f;
                 }
             }
             all.fetch_add(mine, std::memory_order_relaxed);
         });
         const U64 seen = all.load();
         if (stop && (*stop)()) return 0;
+        if (!whole) joinColours(r.rgba.data(), 4, r.counts.data(), false, s.levels, s.colours);
         resolveAovValues(film.aovTables(), host ? aov.data() : nullptr, host ? depths.data() : nullptr, gpu ? gpu->aovs() : nullptr,
                          gpu ? gpu->aovDepths() : nullptr, r.counts, adaptive, r.aov, nullptr, stop);
         if (!heat.empty()) {
             r.heat.resize(pixels);
             for (size_t p = 0; p < pixels; ++p) r.heat[p] = float(heat[p] + (gpu && gpu->heat() ? gpu->heat()[p] : 0.0));
         }
-        if (crypto && !film.crypto().empty()) {
+        if (whole && !film.crypto().empty()) {
             r.crypto = std::make_shared<aov::CryptoBuffer>();
             film.snapshotCrypto(*r.crypto);
             if (gpu) const_cast<GpuLane*>(gpu)->mergeCrypto(*r.crypto);  // the device's lists, read without being changed
@@ -1469,8 +1570,12 @@ private:
                           const float* gpuDepths, const std::vector<U32>& counts, bool adaptive, std::vector<float>& out,
                           RenderResult* raw = nullptr, const std::function<bool()>* stop = nullptr) const {
         const size_t pixels = size_t(plan_->width) * plan_->height;
-        if (!t.channels) return;
-        out.assign(pixels * t.channels, 0.0f);
+        if (!t.channels) {
+            out.clear();
+            return;
+        }
+        // Every value of the band is written below; outside it, where there is any, they are zero.
+        if (band_.first > 0 || band_.second < pixels || out.size() != pixels * t.channels) out.assign(pixels * t.channels, 0.0f);
         if (raw) {
             raw->aovRaw.assign((band_.second - band_.first) * t.channels, 0.0);
             raw->aovRawDepths.assign((band_.second - band_.first) * t.closestCount, 0.0f);
@@ -1588,6 +1693,11 @@ private:
         std::vector<std::uint16_t> regionalBatch;
         U32 regionalCount = 0;
         U32 regionalPasses = 0;  // those passes: regionalCount, or as many again for each share of the seed
+        // The first sample's passes over the whole view (firstLevel; 1: it goes out as one), whether one of them is out, and the
+        // samples a chunk of it holds.
+        U32 levels = 1;
+        bool coarse() const { return levels > 1 && retired < levels; }
+        double coarseItems() const { return double(__builtin_popcountll(firstLevel(levels, retired))); }
         // The pixel samples a chunk of the regional pass going out holds, on average (0: no regional pass is).
         double regionalItems(U32 samplesPerChunk) const {
             if (retired >= regionalPasses) return 0;
@@ -1649,7 +1759,7 @@ private:
         std::vector<U32> counts;
         std::vector<float> errors;
 
-        Adaptive(const cpu::Plan& p, U32 spc, bool cellularRules = false)
+        Adaptive(const cpu::Plan& p, U32 spc, bool cellularRules = false, U32 firstPasses = 0)
             : plan(p), samplesPerChunk(spc), tiles(((p.width + 7) / 8) * ((p.height + 7) / 8)), tilesX((p.width + 7) / 8),
               passes(p.adaptive ? adaptive::schedule(p.maxSamples) : std::vector<adaptive::Pass>{}),
               regions(int(p.width), int(p.height), p.adaptive ? p.targetError : 1.f),
@@ -1657,18 +1767,32 @@ private:
               cells(p.adaptive ? int(p.width) : 1, p.adaptive ? int(p.height) : 1, p.adaptive ? p.targetError : 1.f),
               planned(p.adaptive ? size_t(p.width) * p.height : 0, 0u) {
             if (!p.adaptive) return;
-            // Realtime: the first sample in two passes, a pixel in each 2x2 of every tile, then the other three, so that a
-            // quarter of the picture's samples shows the whole of it (filled between, fillUncovered).
-            if (sparseStart(p) && !passes.empty() && passes[0].start == 0 && passes[0].end == 1) passes.insert(passes.begin(), adaptive::Pass{0, 1});
+            // The first sample in several passes over the whole view (firstLevel), so that a share of the picture's samples shows
+            // the whole of it (filled between, fillUncovered); a view under a tile's size could have a pass with no pixel in it.
+            if (!firstPasses && sparseStart(p)) firstPasses = 2;
+            if (firstPasses > 1 && !passes.empty() && passes[0].start == 0 && passes[0].end == 1 && passes.size() + firstPasses <= MaxPasses &&
+                std::min(p.viewport[2], int(p.width)) - std::max(p.viewport[0], 0) >= 8 &&
+                std::min(p.viewport[3], int(p.height)) - std::max(p.viewport[1], 0) >= 8) {
+                passes.insert(passes.begin(), firstPasses - 1, adaptive::Pass{0, 1});
+                levels = firstPasses;
+            }
             cpu::need(passes.size() <= MaxPasses, "Adaptive pass budget");
             inImage.assign(tiles, 0);
-            for (U32 tile = 0; tile < tiles; ++tile)
+            // A tile inside the view whole, as most are, without asking for each of its pixels.
+            const int whole[4] = {std::max(p.viewport[0], 0), std::max(p.viewport[1], 0), std::min(p.viewport[2], int(p.width)), std::min(p.viewport[3], int(p.height))};
+            for (U32 tile = 0; tile < tiles; ++tile) {
+                const int x = int(tile % tilesX) * 8, y = int(tile / tilesX) * 8;
+                if (x >= whole[0] && y >= whole[1] && x + 8 <= whole[2] && y + 8 <= whole[3]) {
+                    inImage[tile] = ~std::uint64_t(0);
+                    continue;
+                }
                 for (U32 q = 0; q < TilePixels; ++q)
                     if (tilePixel(tile, q, p.width, p.height, p.viewport) != ~0u) inImage[tile] |= 1ull << q;
+            }
             if (cellular) cells.deadForever(inImage);
             for (U32 s = 0; s < PassSlots; ++s) {
                 tables.masks[s].assign(tiles, 0);
-                tables.bases[s].assign(planned.size(), 0);
+                tables.bases[s] = Zeroed<U32>(planned.size());
             }
         }
         U64 done(U32 pass, GpuLane* gpu) const {
@@ -1731,9 +1855,13 @@ private:
             // so far, and the rest of uniform's samples at that rate. Where the first ended about when the seed did (its
             // texture tiles still loading, a car's: 33 s of 34) that time says nothing, and priced uniform at a few
             // seconds more than the seed: all the seed's samples over all its time.
+            // (The first sample's passes over the whole view, firstLevel, count as one, the first.)
             double rate = samples / seconds;
-            if (seed >= 2 && firstEndedEarly(seed - 1))
-                rate = (samples - double(expected[0])) / (trace[seed - 1].completed - trace[0].completed);
+            if (seed > levels && firstEndedEarly(seed - 1)) {
+                double first = 0;
+                for (U32 j = 0; j < levels; ++j) first += double(expected[j]);
+                rate = (samples - first) / (trace[seed - 1].completed - trace[levels - 1].completed);
+            }
             budgetSeconds = seconds + std::max(0.0, double(plan.sampleBudget) - samples) / rate;
         }
         // The samples the time left buys, at the rate the last generation ran (its samples over the time since the
@@ -1786,7 +1914,7 @@ private:
             const bool uniform = uniformStage(j);
             auto& masks = tables.masks[slot];
             auto& bases = tables.bases[slot];
-            if (!gpu || cpuSamples) bases = planned;  // the CPU lane's; the GPU makes its own
+            if (!gpu || cpuSamples) std::copy(planned.begin(), planned.end(), bases.begin());  // the CPU lane's; the GPU makes its own
             U64 samples = 0;
             std::vector<std::vector<Chunk>> perCell(grid.cellCount());
             // A frame by sampling generations: a pass no larger than the time left buys, the tiles furthest above the
@@ -1817,11 +1945,8 @@ private:
                 std::uint64_t active = inImage[tile];
                 // A regional seed's pass: its region's tiles alone.
                 if (j < regionalPasses) active = regionalBatch[tile] == j % regionalCount ? active : 0;
-                // Realtime's first two passes (above): a pixel in each 2x2, then the rest.
-                else if (sparseStart(plan) && j < 2) {
-                    constexpr std::uint64_t sparse = 0x0055005500550055ull;  // even rows' even columns
-                    active &= j == 0 ? sparse : ~sparse;
-                }
+                // The first sample's passes over the whole view.
+                else if (levels > 1 && j < levels) active &= firstLevel(levels, j);
                 if (!uniform && passes[j].start < plan.maxSamples)
                     active &= cellular ? (cells.alive(tile) && (dropped.empty() || !dropped[tile]) ? ~std::uint64_t(0) : 0)
                                        : regions.sampleArea(int(tile % tilesX) * 8, int(tile / tilesX) * 8);
@@ -1829,11 +1954,12 @@ private:
                     active = 0;
                 masks[tile] = active;
                 if (!active) continue;
-                for (U32 q = 0; q < TilePixels; ++q)
-                    if (active >> q & 1) {
-                        planned[tilePixel(tile, q, plan.width, plan.height)] += size;
-                        samples += size;
-                    }
+                U32* const from = planned.data() + size_t(tile / tilesX) * 8 * plan.width + size_t(tile % tilesX) * 8;
+                for (std::uint64_t left = active; left; left &= left - 1) {
+                    const U32 q = U32(__builtin_ctzll(left));
+                    from[size_t(q / 8) * plan.width + q % 8] += size;
+                }
+                samples += U64(size) * U64(__builtin_popcountll(active));
                 auto& list = perCell[grid.cellOf(tile)];
                 for (U32 off = 0; off < size; off += samplesPerChunk)
                     list.push_back({tile, (j << PassShift) | off, std::min(samplesPerChunk, size - off), grid.cellOf(tile)});
@@ -2036,48 +2162,118 @@ private:
     // A picture's pixels no sample has reached yet, filled from the nearest ones that have samples (the finest level
     // of a pyramid of averages that covers them), so the whole frame shows from its first samples on, as MoonRay's
     // coarse passes show it. The picture alone: the film is untouched.
-    static void fillUncovered(std::vector<float>& rgb, const std::vector<unsigned char>& covered, U32 w, U32 h) {
-        bool any = false;
-        for (unsigned char c : covered)
-            if (!c) {
-                any = true;
-                break;
+    static void fillUncovered(std::vector<float>& rgb, const std::vector<unsigned char>& covered, U32 w, U32 h, std::vector<PictureLevel>& levels) {
+        if (!std::memchr(covered.data(), 0, covered.size())) return;
+        fillFrom<1>(rgb.data(), 3, w, h, levels, true, [&](size_t i) { return covered[i] ? 7u : 0u; });
+    }
+    // The lens the frame is seen through, if it parts the colours (each ray has one of the three, at three times its light) and
+    // a pixel's samples are its first: none otherwise.
+    const lenstrace::Lens* partingLens() const {
+        const auto* const lens = plan_->lens ? static_cast<const lenstrace::Lens*>(plan_->camera.map) : nullptr;
+        return lens && lens->bands > 1 && plan_->sampleBase.empty() && fromTheFirst_ ? lens : nullptr;
+    }
+    // How many of a pixel's first n samples have each colour (lenstrace::bandOf, one after another; pairPlace swaps within pairs).
+    static void coloursOf(const lenstrace::Lens& lens, U32 pixel, U32 n, U32* of) {
+        const U32 first = U32(lenstrace::bandOf(lens, pixel, 0)), paired = n & ~1u;
+        for (U32 c = 0; c < 3; ++c) of[c] = paired / 3 + ((c + 3 - first) % 3 < paired % 3);
+        if (n & 1) ++of[lenstrace::bandOf(lens, pixel, pairPlace(pixel, n - 1))];
+    }
+    // A picture through such a lens where pixels have few samples: red, green and blue dots. What a pixel has is brought to its
+    // own light, and a colour none of its samples has is taken from the nearest pixels that have it, as fillUncovered takes a
+    // pixel's. Of four samples one colour has two, of five one has a single one: grain on a plain wall. In realtime, whose
+    // frames end about there and which nothing is added to or saved from, every pixel's colours are weighed by their samples;
+    // in other frames only the pictures on the way are touched, where a pixel has fewer than four. The film never is. values:
+    // stride numbers a pixel, the first three its colour. counts: each pixel's samples. gaps: fill the pixels without a sample
+    // as well. there: room for the colours each pixel has, a bit each. Returns whether any pixel lacked some.
+    template <class Count>
+    bool joinColours(float* values, U32 stride, const Count* counts, bool gaps, std::vector<PictureLevel>& levels, std::vector<unsigned char>& there) const {
+        const auto* const lens = partingLens();
+        if (!lens) return false;
+        constexpr U32 Few = 4;  // from the fourth sample on a pixel has all three, whichever place pairPlace gives each
+        there.resize(size_t(plan_->width) * plan_->height);
+        std::atomic<bool> few{false};
+        cpu::parallelRange(there.size(), [&](size_t from, size_t to) {
+            bool mine = false;
+            for (size_t i = from; i < to; ++i) {
+                const U32 count = U32(counts[i]);
+                there[i] = count ? 7 : 0;
+                if (!count || (count >= Few && !plan_->realtime)) continue;
+                U32 of[3];
+                coloursOf(*lens, U32(i), count, of);
+                for (int c = 0; c < 3; ++c)
+                    if (of[c]) values[i * stride + c] *= float(count) / float(3 * of[c]);
+                    else there[i] ^= 1 << c;
+                mine = mine || count < Few;
             }
-        if (!any) return;
-        struct Level { U32 w, h; std::vector<float> sum; std::vector<float> n; };
-        std::vector<Level> levels;
-        levels.push_back({w, h, std::vector<float>(size_t(w) * h * 3), std::vector<float>(size_t(w) * h)});
-        for (size_t i = 0; i < covered.size(); ++i)
-            if (covered[i]) {
-                for (int c = 0; c < 3; ++c) levels[0].sum[i * 3 + c] = rgb[i * 3 + c];
-                levels[0].n[i] = 1;
-            }
-        while (levels.back().w > 1 || levels.back().h > 1) {
-            const Level& f = levels.back();
-            Level next{(f.w + 1) / 2, (f.h + 1) / 2, {}, {}};
-            next.sum.assign(size_t(next.w) * next.h * 3, 0.0f);
-            next.n.assign(size_t(next.w) * next.h, 0.0f);
-            for (U32 y = 0; y < f.h; ++y)
-                for (U32 x = 0; x < f.w; ++x) {
-                    const size_t from = size_t(y) * f.w + x, to = size_t(y / 2) * next.w + x / 2;
-                    for (int c = 0; c < 3; ++c) next.sum[to * 3 + c] += f.sum[from * 3 + c];
-                    next.n[to] += f.n[from];
+            if (mine) few = true;
+        });
+        if (!few) return false;
+        fillFrom<3>(values, stride, plan_->width, plan_->height, levels, gaps, [&](size_t i) { return unsigned(there[i]); });
+        return true;
+    }
+    // The colours a picture's pixels lack, from the nearest that have them: the finest level of a pyramid of averages with any.
+    // has(i): the colours of pixel i, a bit each. N: 3 where a pixel may have some of them, 1 where it has all or none. gaps: also
+    // of the pixels with none.
+    template <U32 N, class Has>
+    static void fillFrom(float* values, U32 stride, U32 w, U32 h, std::vector<PictureLevel>& levels, bool gaps, const Has& has) {
+        // Rows y of a picture w wide, split over the processor's threads where it is large.
+        const auto rows = [](U32 w, U32 h, const auto& f) {
+            cpu::parallelRange(size_t(w) * h, [&](size_t from, size_t to) {
+                for (U32 y = U32((from + w - 1) / w); y < U32((to + w - 1) / w); ++y) f(y);
+            });
+        };
+        // Level 1, 2 ...: a picture half as large each way, each of its pixels the sum of the up to four below it that have samples
+        // and their count; none past the first that has no hole, which no pixel looks beyond.
+        using Level = PictureLevel;
+        size_t made = 0;
+        for (std::atomic<bool> holes{true}; holes.load(); ++made) {
+            if (levels.size() <= made) levels.emplace_back();
+            const Level* const below = made ? &levels[made - 1] : nullptr;
+            const U32 fw = below ? below->w : w, fh = below ? below->h : h;
+            if (fw <= 1 && fh <= 1) break;
+            Level& next = levels[made];
+            next.w = (fw + 1) / 2, next.h = (fh + 1) / 2;
+            next.sum.resize(size_t(next.w) * next.h * 3);
+            next.n.resize(size_t(next.w) * next.h * N);
+            holes = false;
+            rows(next.w, next.h, [&](U32 y) {
+                bool hole = false;
+                for (U32 x = 0; x < next.w; ++x) {
+                    float sum[3] = {}, n[N] = {};
+                    for (U32 yy = 2 * y; yy < std::min(2 * y + 2, fh); ++yy)
+                        for (U32 xx = 2 * x; xx < std::min(2 * x + 2, fw); ++xx) {
+                            const size_t from = size_t(yy) * fw + xx;
+                            const unsigned there = below ? 7u : has(from);
+                            if (!there) continue;
+                            const float* const v = below ? &below->sum[from * 3] : &values[from * stride];
+                            for (int c = 0; c < 3; ++c)
+                                if (there >> c & 1) sum[c] += v[c];
+                            for (U32 c = 0; c < N; ++c) n[c] += below ? below->n[from * N + c] : float(there >> c & 1);
+                        }
+                    const size_t to = size_t(y) * next.w + x;
+                    std::copy_n(sum, 3, &next.sum[to * 3]);
+                    std::copy_n(n, N, &next.n[to * N]);
+                    for (U32 c = 0; c < N; ++c) hole = hole || !(n[c] > 0);
                 }
-            levels.push_back(std::move(next));
+                if (hole) holes = true;
+            });
         }
-        for (U32 y = 0; y < h; ++y)
+        rows(w, h, [&](U32 y) {
             for (U32 x = 0; x < w; ++x) {
                 const size_t i = size_t(y) * w + x;
-                if (covered[i]) continue;
-                for (size_t l = 1; l < levels.size(); ++l) {
-                    const Level& L = levels[l];
+                unsigned lacks = 7u & ~has(i);
+                if (lacks == 7 && !gaps) continue;
+                for (size_t l = 1; lacks && l <= made; ++l) {
+                    const Level& L = levels[l - 1];
                     const size_t at = size_t(y >> l) * L.w + (x >> l);
-                    if (L.n[at] > 0) {
-                        for (int c = 0; c < 3; ++c) rgb[i * 3 + c] = L.sum[at * 3 + c] / L.n[at];
-                        break;
-                    }
+                    for (U32 c = 0; c < 3; ++c)
+                        if (lacks >> c & 1 && L.n[at * N + c % N] > 0) {
+                            values[i * stride + c] = L.sum[at * 3 + c] / L.n[at * N + c % N];
+                            lacks &= ~(1u << c);
+                        }
                 }
             }
+        });
     }
 
     // The image's tiles cell by cell, each cell's row by row, as the work grid holds them.
@@ -2165,6 +2361,7 @@ private:
     std::vector<U32> live_;  // liveTiles()
     std::atomic<U32> retired_{0};  // retiredPasses()
     std::atomic<U32> pictured_{NotPictured};  // picturedPasses()
+    bool fromTheFirst_ = true;  // whether the frame's samples begin at each pixel's first (RenderOptions::sampleFirst)
     std::atomic<U32> whole_{0};               // wholePasses()
     U32 cellSize_ = 64;
     HandoffTiles handoff_;  // handoff(): where the GPU's deferred and provisional samples wait

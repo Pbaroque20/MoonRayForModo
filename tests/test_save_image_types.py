@@ -42,12 +42,14 @@ class SaveImage(unittest.TestCase):
         self.assertIn("SAVE_TYPES = (('PNG image (*.png)', 'png8', ('png',)), ('JPEG image (*.jpg *.jpeg)', 'jpg', ('jpg', 'jpeg')))", TOOLS)
         self.assertIn("self._save_shown(path, 'JPG', quality)", TOOLS)
         # JPEG holds no alpha, nor does a PNG saved without it: saved from an image without one.
-        self.assertIn('return self.preview.image.convertToFormat(QtGui.QImage.Format_RGB888).save(path, kind, quality)', TOOLS)
+        # And as it is seen: with the split, the difference or another take that is looked at (compare_view.Compare.flat).
+        self.assertIn('return self.preview.compare.flat().convertToFormat(QtGui.QImage.Format_RGB888).save(path, kind, quality)', TOOLS)
         self.assertIn("self._save_shown(path, 'PNG')", TOOLS)
 
     def test_a_png_of_the_beauty_asks_for_its_alpha(self):
         self.assertIn("PNG_ALPHA = ('straight', 'premultiplied', 'none')", TOOLS)
-        self.assertIn('if key in self.WITH_ALPHA and self._preview_has_alpha(key):\n            chosen = self._ask_png_alpha()', TOOLS)
+        # (Not while something is compared: what is saved then is the picture as it is seen.)
+        self.assertIn('if key in self.WITH_ALPHA and self.preview.compare.mode is None and self._preview_has_alpha(key):\n            chosen = self._ask_png_alpha()', TOOLS)
         self.assertIn("self._save_with_alpha(key, Path(path), chosen == 'premultiplied')", TOOLS)
         self.assertIn("self.settings.setValue('output/png_alpha', chosen)", TOOLS)
         # MoonLightIPR's alpha and Environment background are asked of its session with the picture.

@@ -420,14 +420,12 @@ class Tools:
             return
         try:
             if dialog.engine.currentData() == 'moonlightipr':
-                # MoonLightIPR as the engine: frames rendered as a playblast's are, at the render's resolution and Render
-                # samples, written as EXRs of its own picture (playblast.MoonLightIPRAnimation).
+                # MoonLightIPR as the engine: frames rendered as a playblast's are, at each frame's camera's resolution and
+                # Render samples, written as EXRs of its own picture (playblast.MoonLightIPRAnimation).
                 from .playblast import MoonLightIPRAnimation
-                import modo
-                widest = int(modo.Scene().renderItem.channel('resX').get())
                 denoise = self._denoiser_on() and self._settings_values().get('denoising', {}).get('final', True)
                 candidate = MoonLightIPRAnimation(self, directory, dialog.first.value(), dialog.last.value(), dialog.fps.value(),
-                                                  step=dialog.step.value(), prefix=dialog.prefix.text(), width=widest,
+                                                  step=dialog.step.value(), prefix=dialog.prefix.text(),
                                                   samples=moonlightipr_render_samples(), motion=None,
                                                   digits=dialog.digits.value(), export_as=dialog.export_as(), missing=dialog.missing.isChecked(),
                                                   denoise=denoise, keep_environment=dialog.environment.isChecked(),
@@ -535,7 +533,8 @@ class Tools:
         if self.preview.image.isNull():
             self.status.setText('Render a preview first.')
             return
-        QtWidgets.QApplication.clipboard().setImage(self.preview.image)
+        # (With two takes compared, as they are shown: takes_view.)
+        QtWidgets.QApplication.clipboard().setImage(self.preview.compare.flat())
         self.status.setText('Displayed image copied. Use Render EXR for linear output.')
 
     # Save Image's types: (the file dialog's entry, the type, its extensions).
@@ -560,7 +559,7 @@ class Tools:
             self.status.setText('Saved ' + path if self._save_shown(path, 'JPG', quality) else 'Could not save the preview image.')
             return
         key = self.buffer.currentData()
-        if key in self.WITH_ALPHA and self._preview_has_alpha(key):
+        if key in self.WITH_ALPHA and self.preview.compare.mode is None and self._preview_has_alpha(key):
             chosen = self._ask_png_alpha()
             if chosen is None:
                 self.status.setText('Not saved.')
@@ -579,7 +578,7 @@ class Tools:
     def _save_shown(self, path, kind, quality=-1):
         """The picture as the preview shows it, without an alpha channel: MoonLightIPR's come as RGBA, opaque, and a PNG
         of one had an alpha channel that said nothing."""
-        return self.preview.image.convertToFormat(QtGui.QImage.Format_RGB888).save(path, kind, quality)
+        return self.preview.compare.flat().convertToFormat(QtGui.QImage.Format_RGB888).save(path, kind, quality)
 
     def _save_preview_path(self):
         """Save Image's file and type, (path, 'png8' or 'jpg'), the type by the extension typed, else by the entry chosen in

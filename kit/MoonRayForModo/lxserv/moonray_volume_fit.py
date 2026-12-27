@@ -39,7 +39,7 @@ class Fit(lxu.command.BasicCommand):
     def basic_Execute(self, msg, flags):
         import modo
         from moonray_modo import entities, host
-        from moonray_modo.camera_navigation import place
+        from moonray_modo.camera_navigation import keys_everything, place, write
         view = host.rendered_view(modo.Scene())
         if view is None:
             modo.dialogs.alert(TITLE, 'The scene needs a perspective or orthographic render camera to fit to.', 'warning')
@@ -48,8 +48,7 @@ class Fit(lxu.command.BasicCommand):
         for item in curtains():
             size = [float(item.channel(prefix + 'modo_size.' + axis).get()) for axis in 'XYZ']
             matrix, (width, height, _) = entities.curtain_fit(host.world_matrix(item), size, *view)
-            item.channel(prefix + 'modo_size.X').set(width)
-            item.channel(prefix + 'modo_size.Y').set(height)
+            write([item.channel(prefix + 'modo_size.' + axis) for axis in 'XY'], (width, height), keys_everything())
             place(modo.LocatorSuperType(item), matrix)
 
 

@@ -865,6 +865,12 @@ struct Renderer::Impl {
         params.meshes = meshTable.ptr;
     }
 
+    // Which of an instance's own moments (Instance::steps) is the last one at or before a time, the closing's never.
+    static size_t stepBefore(const Instance& held, float time) {
+        const size_t count = held.steps.size() / 12;
+        return count < 2 ? 0 : std::min(count - 2, size_t(std::max(time, 0.0f) * float(count - 1)));
+    }
+
     // time runs from 0, the shutter opening, to 1, its closing.
     void buildInstances(float time = 0.0f) {
         std::vector<OptixInstance> input(instances.size());
@@ -873,8 +879,11 @@ struct Renderer::Impl {
         for (size_t i = 0; i < instances.size(); ++i) {
             const Instance& held = instances[i];
             if (!held.moves) std::copy(held.transform, held.transform + 12, input[i].transform);
+            else if (held.framed && std::fabs(time - held.frameMoment) < 1e-5f) std::copy(held.frameTransform, held.frameTransform + 12, input[i].transform);
+            // Its own moments, between the two about the time.
+            else if (const size_t k = stepBefore(held, time), last = held.steps.size() / 12; last > 1)
+                blendTransform(&held.steps[12 * k], &held.steps[12 * (k + 1)], time * float(last - 1) - float(k), input[i].transform, meshes[held.mesh]->centre);
             else if (!held.framed) blendTransform(held.transform, held.closeTransform, time, input[i].transform, meshes[held.mesh]->centre);
-            else if (std::fabs(time - held.frameMoment) < 1e-5f) std::copy(held.frameTransform, held.frameTransform + 12, input[i].transform);
             // Each half of the shutter from where it stands at the frame: the frame itself where the moment is held.
             else if (time < held.frameMoment)
                 blendTransform(held.transform, held.frameTransform, time / held.frameMoment, input[i].transform, meshes[held.mesh]->centre);
@@ -898,6 +907,14 @@ struct Renderer::Impl {
                 for (int k = 0; k < 12; ++k) {
                     ends[i * 24 + k] = instances[i].transform[k];
                     ends[i * 24 + 12 + k] = instances[i].moves ? instances[i].closeTransform[k] : instances[i].transform[k];
+                    // With moments of its own, as fast as it goes at this one: it is where it was as the shutter closes after
+                    // a whole turn, and has not stood still.
+                    if (const size_t count = instances[i].steps.size() / 12; instances[i].moves && count > 1) {
+                        const float* step = &instances[i].steps[12 * stepBefore(instances[i], time)];
+                        const float speed = (step[12 + k] - step[k]) * float(count - 1);
+                        ends[i * 24 + k] = input[i].transform[k] - speed * time;
+                        ends[i * 24 + 12 + k] = input[i].transform[k] + speed * (1.0f - time);
+                    }
                 }
             instanceMotion.upload(ends);
             params.instanceMotion = instanceMotion.ptr;

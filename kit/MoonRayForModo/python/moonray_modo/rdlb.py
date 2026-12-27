@@ -146,12 +146,13 @@ class Pieces:
 
 
 class Sink:
-    """Collects the scene's binary records while its text is written, and how each list would be written as text
-    (for a loaded preview session's changes: scene_delta.difference)."""
+    """Collects the scene's binary records while its text is written, and how each list would be written as text, or
+    beside a change's text (for a loaded preview session's changes: scene_delta.change)."""
 
     def __init__(self, fingerprints=True):
         self.objects = {}
         self.texts = {}
+        self.lists = {}
         # Only a loaded preview session compares one scene's text with the next's (scene_delta).
         self.fingerprints = fingerprints
 
@@ -159,6 +160,14 @@ class Sink:
         """The text of one list now in the binary file, by its object as the scene text names it, or None."""
         written = self.texts.get((owner, attribute))
         return written() if written is not None else None
+
+    def only(self, wanted):
+        """A binary scene of these lists alone, each an (object as the scene text names it, attribute)."""
+        few = Sink()
+        for key in wanted:
+            klass, name, kind, encoded = self.lists[key]
+            few.object(klass, name).add(kind, key[1], encoded)
+        return few.pieces()
 
     def object(self, klass, name):
         held = self.objects.get(name)
@@ -227,8 +236,11 @@ def heavy(klass, name, attribute, kind, source, label, encode, owner=None, writt
     _SINK.object(klass, name).add(kind, attribute, encoded)
     if not _SINK.fingerprints:
         return ''
-    if owner is not None and written is not None:
-        _SINK.texts[(owner, attribute)] = written
+    if owner is not None:
+        # (The first written of an object named by what it holds, as its record keeps: SceneObject.add.)
+        _SINK.lists.setdefault((owner, attribute), (klass, name, kind, encoded))
+        if written is not None:
+            _SINK.texts[(owner, attribute)] = written
     # Kept apart from the encodings, which a heavy scene's fill their cache with (serialization.small).
     return _small('rdlb-fingerprint-' + label, source, lambda: rows.mark(encoded)[:24])
 

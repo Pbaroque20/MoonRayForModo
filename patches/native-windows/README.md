@@ -1119,3 +1119,41 @@ where MoonRay fills in the beauty and the filters' input by two rules of its own
 finished beauty in every tile, and half way through the preview is nearly twice as near the finished picture as before
 (0.15 against 0.24 after four seconds of twelve). The render takes as long as before in both (960 x 1200 in XPU mode: 17.2
 and 16.8 s with the switch on, 17.2 and 16.5 s off). `tests/test_settled_filters.py` holds the patch and the switch.
+
+## `features/lens-lights.moonray.patch`: visible lights where a lens shows them (`MOONRAY_MODO_LENS_LIGHTS`)
+
+Behind the preference "Lights seen through a lens stay in place", on by default (`tools/port_lens_lights.py`).
+
+### What MoonRay does
+
+A camera ray that meets a surface may pass a light the camera sees (Visible in Camera) on its way there. Vector and XPU modes
+look for it after the ray has been moved to the surface (`PathIntegratorBundled.ispc`), and take the origin of render space
+for where the ray started. That is where a pinhole camera stands. Scalar mode looks from the ray's own start.
+
+### Why that fails
+
+- **Rays that start elsewhere.** With depth of field or a dwVintageCamera a ray starts at a point of the lens, with an
+  orthographic camera at its own place on the image plane, with a stereo camera at the eye. The light stood in the wrong
+  place: in a coffee maker scene through a Helios 44-2 at f/5.5, six pixels of 280 to the left, its edge 34 to 48 percent too
+  bright. An orthographic camera did not show the light at all.
+- **Partly see-through surfaces.** Such a surface makes two rays of one. Its own takes the presence's share of a light in
+  front of it, the one that goes on should take the rest, and looked for it no further away than its own length from the
+  surface to the next, or, meeting nothing more (`RayHandlers.cc`, `XPURayHandlers.cc`), from the surface on. A light before
+  a half see-through card came out at half its brightness, and one behind the card could be missed.
+
+### The change
+
+`core/ModoLensLights.h`: the light is looked for from where the ray's path started, the see-through surfaces it came through
+counted in (`PathVertex::pathDistance`), as far as what it met. A path from render space's origin keeps exactly that origin.
+With `MOONRAY_MODO_LENS_LIGHTS=0` MoonRay looks as before. XPU2 had copied one part of this, for a ray that goes on from a
+see-through surface, and follows the same switch.
+
+### How it was checked
+
+`tools/check_lens_lights.py <runtime>` renders an area light through depth of field, an orthographic and a stereo camera, and
+past half see-through cards (before the light, behind it, behind it with nothing further back), in vector and XPU mode, and
+compares each picture with scalar mode's by blocks of 8 x 8 pixels. The light's own radiance is 1. With the switch on no block is
+more than 0.001 apart. Off, blocks are up to 0.14 apart with depth of field, 0.5 past the cards, and 1 through the other two
+cameras. Through a pinhole camera without cards, on and off give the same picture to the last bit. The coffee maker through its
+Helios, 64 samples a pixel in both modes, against XPU2's picture of 1,024: the light's edge, 35 to 48 percent too bright before,
+is within the noise, and the means are 0.4 percent apart. `tests/test_lens_lights.py` holds the patch and the switch.

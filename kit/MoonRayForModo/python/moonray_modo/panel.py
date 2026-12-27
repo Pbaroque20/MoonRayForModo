@@ -290,11 +290,18 @@ class Panel(Tools, QtWidgets.QWidget):
         self.preview.set_worker_overlay(self.preferences.get('worker_tiles'))
         self.preview.set_show_buckets(self.preferences.get('show_buckets'))
         self.preview.set_show_handoff(self.preferences.get('handoff_tiles'))
-        layout.addWidget(self.preview, 1)
+        # The renders kept, and two of them compared: what they differ in at the right of the picture, the strip under it.
+        from .takes_view import Board,SPACING
+        self.takes=Board(self)
+        middle=QtWidgets.QHBoxLayout();middle.setContentsMargins(0,0,0,0);middle.setSpacing(SPACING)
+        middle.addWidget(self.preview,1);middle.addWidget(self.takes.differences)
+        layout.addLayout(middle,1)
         self.render_progress=QtWidgets.QProgressBar()
         self.render_progress.setRange(0,100);self.render_progress.setValue(0)
         self.render_progress.setTextVisible(False);self.render_progress.setFixedHeight(4)
         layout.addWidget(self.render_progress)
+        layout.addWidget(self.takes.strip)
+        self.takes_button.setChecked(bool(self.preferences.get('takes/open')))
         layout.addLayout(self._status_line())
         self.warnings=QtWidgets.QPlainTextEdit();self.warnings.setReadOnly(True);self.warnings.hide()
         self.warnings.setPlaceholderText('What the renderer could not carry over from the scene is listed here after a render.')
@@ -408,9 +415,9 @@ class Panel(Tools, QtWidgets.QWidget):
         # which take the box's own text colour: the box's yellow (_camera_colour) turned every camera of the list yellow
         # (the user, 2026-12-18: "it should only be the one that's actually active").
         self.camera.setItemDelegate(CameraEntries(self.camera))
-        self.camera.setToolTip("The camera this preview looks through: the render camera, or any of the scene's cameras. It is the preview's own: the scene's render camera, Render to a File and Render Animation are not changed. Camera Navigation in RT moves it. MoonRay camera items are added from MoonRay > Add MoonRay Item.")
+        self.camera.setToolTip("The camera this preview looks through: the render camera, or any of the scene's cameras. It is the preview's own: the scene's render camera, Render to a File and Render Animation are not changed. Camera Navigation moves it. MoonRay camera items are added from MoonRay > Add MoonRay Item.")
         # A long camera name is cut short in a narrow window: the whole of it is in the tip.
-        self.camera.currentTextChanged.connect(lambda text:self.camera.setToolTip((text+'\n' if text else '')+"The camera this preview looks through: the render camera, or any of the scene's cameras. It is the preview's own: the scene's render camera, Render to a File and Render Animation are not changed. Camera Navigation in RT moves it. MoonRay camera items are added from MoonRay > Add MoonRay Item."))
+        self.camera.currentTextChanged.connect(lambda text:self.camera.setToolTip((text+'\n' if text else '')+"The camera this preview looks through: the render camera, or any of the scene's cameras. It is the preview's own: the scene's render camera, Render to a File and Render Animation are not changed. Camera Navigation moves it. MoonRay camera items are added from MoonRay > Add MoonRay Item."))
         self.camera.activated.connect(self._camera_chosen)
         self.camera.currentIndexChanged.connect(lambda *args:self._camera_colour())
         row.addWidget(self.camera)
@@ -494,8 +501,15 @@ class Panel(Tools, QtWidgets.QWidget):
         row.addWidget(self.focus_pick)
         gear=self.options_button=QtWidgets.QToolButton();gear.setText('Options');gear.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         gear.setMenu(self._options_menu())
+        # The finished renders, kept to be compared (takes_view): its strip under the picture, shown or not.
+        self.takes_button=QtWidgets.QToolButton();self.takes_button.setText('History');self.takes_button.setCheckable(True)
+        self.takes_button.setStyleSheet('QToolButton:checked { background-color: #8fb8de; color: #101010; border: 1px solid #8fb8de; border-radius: 3px; }')
+        self.takes_button.setToolTip('Show the renders you have finished, each kept with its settings, time and noise: look at two in turn, '
+                                     'drag a line between them or see how they differ, and bring the settings of one back.')
+        self.takes_button.toggled.connect(lambda on:self.takes.open(on))
         # Everything stands together from the left, in groups; what room is over is at the right.
         row.addSpacing(5)
+        row.addWidget(self.takes_button)
         row.addWidget(gear)
         row.addStretch(1)
         # One height for everything in the row, and as wide as each needs as Modo's own style draws it (its padding
@@ -573,13 +587,14 @@ class Panel(Tools, QtWidgets.QWidget):
                                   'Render to a File and Render Animation always blur as the scene asks.')
         self.rt_motion.setChecked(bool(self.preferences.get('rt_motion_blur')))
         self.rt_motion.toggled.connect(self._rt_motion_changed)
-        # Navigating the render camera from the picture (the user, 2026-12-17; camera_navigation): with RT on, Alt drags
-        # as in Modo's viewports. Off by default.
-        self.rt_navigation=checkable(menu,'Camera Navigation in RT')
-        self.rt_navigation.setToolTip('On: with RT on, drag in the picture with Alt held to move the render camera as in a Modo '
+        # Navigating the render camera from the picture (the user, 2026-12-17; camera_navigation): with RT on, or in Draft (the
+        # user, 2026-12-27), Alt drags as in Modo's viewports. Off by default.
+        self.rt_navigation=checkable(menu,'Camera Navigation in RT and Draft')
+        self.rt_navigation.setToolTip('On: with RT or Draft on, drag in the picture with Alt held to move the render camera as in a Modo '
                                       'viewport: Alt to tumble, Alt+Shift to pan, Alt+Ctrl to dolly (or the middle and right '
                                       'buttons with Alt). Each move is a step you can undo. A click in the picture selects the mesh '
-                                      'under it, as in a Modo viewport: Shift-click adds it to the selection, Ctrl-click takes it out. '
+                                      'under it, as in a Modo viewport, and highlights its material in the item list and the Shader Tree: '
+                                      'Shift-click adds them to the selection, Ctrl-click takes them out. '
                                       'Without Alt, a drag pans and zooms the picture as before.')
         self.rt_navigation.setChecked(bool(self.preferences.get('rt_camera_navigation')))
         self.rt_navigation.toggled.connect(lambda on:self.preferences.set('rt_camera_navigation',bool(on)))
@@ -801,13 +816,15 @@ class Panel(Tools, QtWidgets.QWidget):
         self.status.setText(text)
 
     def _navigating(self):
-        """Whether an Alt drag in the picture moves the render camera: Camera Navigation in RT on, and RT following the scene."""
-        return bool(self.preferences.get('rt_camera_navigation')) and self.ipr_mode.isChecked() and bool(getattr(self,'_following',False))
+        """Whether an Alt drag in the picture moves the render camera: Camera Navigation on, and the picture following the scene, as
+        RT's does and a draft's."""
+        if not self.preferences.get('rt_camera_navigation'):return False
+        return bool(self.draft.isChecked() or (self.ipr_mode.isChecked() and getattr(self,'_following',False)))
 
     def _navigation_event(self,event):
         """An Alt drag in the picture as a move of the render camera (camera_navigation): its start, its steps (at most one
-        every NAVIGATION_STEP_MS, each the command moonray.preview.placeCamera, which RT follows as a viewport's drag) and
-        its end. True where the event was taken."""
+        every NAVIGATION_STEP_MS, which RT follows as a viewport's drag) and its end, one undo in all (camera_navigation.Drag).
+        True where the event was taken."""
         import time
         kind=event.type()
         nav=getattr(self,'_nav',None)
@@ -835,7 +852,7 @@ class Panel(Tools, QtWidgets.QWidget):
             try:pivot=camera_navigation.selection_centre(scene)
             except Exception:pivot=None
             self._nav={'kind':move,'start':event.pos(),'last':event.pos(),'matrix':world_matrix(camera),'distance':distance,'fov':fov,'camera':camera.id,'pivot':pivot,
-                       'sent':0.0,'pending':False,'moved':False}
+                       'sent':0.0,'pending':False,'moved':False,'drag':None}
             return True
         if nav is None:return False
         if kind==QtCore.QEvent.MouseMove:
@@ -851,6 +868,9 @@ class Panel(Tools, QtWidgets.QWidget):
         if kind==QtCore.QEvent.MouseButtonRelease:
             if nav['pending']:self._navigation_send()
             self._nav=None
+            if nav['drag'] is not None:
+                try:nav['drag'].end()
+                except Exception as exc:self.status.setText('Camera navigation stopped: %s'%exc)
             # An Alt click that moved nothing: MoonLightIPR's held picture refined, as before navigation.
             if not nav['moved'] and getattr(self,'renderer',None) is not None and self.renderer.moonlightipr_first_held():
                 self.renderer.moonlightipr_refine()
@@ -887,7 +907,14 @@ class Panel(Tools, QtWidgets.QWidget):
         nav=getattr(self,'_nav',None)
         if not nav:return
         nav['pending']=False;nav['sent']=time.monotonic()
-        try:lx.eval('moonray.preview.placeCamera {%s} {%s}'%(' '.join('%.9g'%v for v in nav['matrix']),nav.get('camera','')))
+        try:
+            if nav['drag'] is None:
+                import modo
+                from . import camera_navigation
+                from .host import world_matrix
+                camera=modo.Scene().item(nav['camera'])
+                nav['drag']=camera_navigation.Drag(lx.eval,nav['camera'],world_matrix(camera),camera_navigation.makes_new(camera))
+            nav['drag'].to(nav['matrix'])
         except Exception as exc:
             self._nav=None
             self.status.setText('Camera navigation stopped: %s'%exc)
@@ -902,7 +929,7 @@ class Panel(Tools, QtWidgets.QWidget):
         # And Shift+A fits the view to the selection, as in a Modo viewport (_fit_selected; the user, 2026-12-18): taken
         # before any shortcut of the application's (ShortcutOverride accepted), the picture taking the keyboard when the
         # pointer comes over it, as Modo's viewports do, unless something is being typed into.
-        if watched is self.preview and event.type()==QtCore.QEvent.Enter and self._navigating():
+        if watched is self.preview and event.type()==QtCore.QEvent.Enter and (self._navigating() or self.takes.comparing()):
             typing=QtWidgets.QApplication.focusWidget()
             if not isinstance(typing,(QtWidgets.QLineEdit,QtWidgets.QAbstractSpinBox,QtWidgets.QTextEdit,QtWidgets.QPlainTextEdit)):
                 self.preview.setFocus(QtCore.Qt.MouseFocusReason)
@@ -912,6 +939,8 @@ class Panel(Tools, QtWidgets.QWidget):
             event.accept()
             if event.type()==QtCore.QEvent.KeyPress and not event.isAutoRepeat():self._fit_selected()
             return True
+        # A and B: the two takes compared, in turn (takes_view).
+        if watched is self.preview and event.type() in (QtCore.QEvent.ShortcutOverride,QtCore.QEvent.KeyPress) and self.takes.key(event):return True
         # The mode's line keeps its place at the foot of the picture as the picture is made larger or smaller.
         if watched is self.preview and event.type()==QtCore.QEvent.Resize and hasattr(self,'hud') and self.hud.isVisible():self._hud_place()
         if watched is self.preview and event.type()==QtCore.QEvent.Resize and hasattr(self,'memory_meter'):self._meter_place()
@@ -1025,18 +1054,14 @@ class Panel(Tools, QtWidgets.QWidget):
             scene=self._picked_scene()
             if not scene or not scene.get('camera'):
                 self.status.setText('Render once, then pick the material.');return
-            from .focus import hit
+            from .focus import hit,worn
             found=hit(scene,(point.x()-rect.left())/rect.width(),(point.y()-rect.top())/rect.height())
             if found is None:
                 self.status.setText('No surface there.');return
             _,mesh,face=found
-            tags=mesh.get('face_materials') or []
-            tag=tags[face] if face<len(tags) else mesh.get('material','')
-            material=(scene.get('materials') or {}).get(tag) or (scene.get('materials') or {}).get('') or {}
-            owner=material.get('item') or next((layer.get('item') for layer in reversed(material.get('material_stack') or []) if layer.get('item')),None)
-            if not owner:
+            tag,identity=worn(scene,mesh,face)
+            if not identity:
                 self.status.setText('The material there (%s) is not an item Modo can select.'%(tag or 'the base material'));return
-            identity=str(owner).split('|')[0]
             lx.eval('select.drop item')
             lx.eval('select.item {%s} add'%identity)
             import modo
@@ -1047,8 +1072,9 @@ class Panel(Tools, QtWidgets.QWidget):
     def mesh_at(self,point,mode='set',clicked=False):
         """Select in Modo the mesh under a point of the image, found as Select Material Here finds its surface (focus.hit):
         the mesh item, or the instance of it the ray met where it is placed more than once. mode: 'set' (it alone), 'add'
-        (to the selection) or 'remove' (from it). clicked: a left click with Camera Navigation in RT on (_click_select),
-        which says nothing where it is outside the picture."""
+        (to the selection) or 'remove' (from it). clicked: a left click with Camera Navigation on (_click_select), which says
+        nothing where it is outside the picture, and highlights the material clicked on as well, in Modo's item list and Shader
+        Tree (the user, 2026-12-27)."""
         try:
             rect=self.preview.image_rect()
             if rect.isEmpty() or not rect.contains(QtCore.QPointF(point)):
@@ -1057,21 +1083,19 @@ class Panel(Tools, QtWidgets.QWidget):
             scene=self._picked_scene()
             if not scene or not scene.get('camera'):
                 self.status.setText('Render once, then pick the mesh.');return
-            from .focus import hit
+            from .focus import hit,items_of,worn
             found=hit(scene,(point.x()-rect.left())/rect.width(),(point.y()-rect.top())/rect.height(),placed=True)
             if found is None:
                 self.status.setText('No mesh there.');return
-            _,mesh,_,number=found
+            _,mesh,face,number=found
+            material=worn(scene,mesh,face)[1] if clicked else None
             # A Render Boolean's cut face: the mesh it is the cut face of (render_booleans, boolean_owner).
             if mesh.get('boolean_owner') is not None:
                 mesh=next((m for m in scene.get('meshes') or [] if m.get('identity')==mesh['boolean_owner']),mesh);number=0
-            # The item: the instance met (its identifier first in the instance's own), else the last item the mesh's
-            # identity names (an instance read apart has its own identifier after its mesh's).
+            # The item: the instance met, else the mesh's own.
             import modo
-            instances=mesh.get('instance_ids') or []
-            names=[str(instances[number]).split('|')[0]] if number<len(instances) else list(reversed(str(mesh.get('identity') or '').split('|')))
             item=None
-            for identity in names:
+            for identity in items_of(mesh,number):
                 try:item=modo.Scene().item(identity);break
                 except LookupError:continue
             if item is None:
@@ -1079,12 +1103,23 @@ class Panel(Tools, QtWidgets.QWidget):
             identity=item.id
             if mode=='remove':
                 lx.eval('select.item {%s} remove'%identity)
+                # Its material with it, but where a mesh still selected wears it.
+                kept={one.id for one in modo.Scene().selected}
+                if material in kept and not any(material in worn(scene,one) for one in scene.get('meshes') or [] if kept.intersection(items_of(one))):
+                    lx.eval('select.item {%s} remove'%material)
                 self.status.setText('Deselected %s.'%item.name)
                 return
             if mode!='add':lx.eval('select.drop item')
+            # (The material first: Modo shows the properties of what was selected last, the mesh.)
+            wearing=''
+            if material:
+                try:
+                    lx.eval('select.item {%s} add'%material)
+                    wearing=' and its material '+modo.Scene().item(material).name
+                except (RuntimeError,LookupError):pass
             lx.eval('select.item {%s} add'%identity)
-            self.status.setText('Selected %s.'%item.name)
-            # A click with Camera Navigation in RT: the mesh outlined in orange for a moment (_outline_selected), drawn once
+            self.status.setText('Selected %s%s.'%(item.name,wearing))
+            # A click with Camera Navigation on: the mesh outlined in orange for a moment (_outline_selected), drawn once
             # Modo has shown the selection.
             if clicked:QtCore.QTimer.singleShot(0,lambda:self._outline_selected(scene,mesh,number))
         except Exception as exc:
@@ -1453,17 +1488,19 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _probe(self,x,y):
         """Say what is under the pointer: the render's own linear values where they are held, else what is on screen."""
-        if x<0 or self.preview.image.isNull():
+        # (With two takes compared, of the one there: takes_view.)
+        picture,own=self.preview.compare.pointed();seen=self.preview.looked()
+        if x<0 or picture.isNull():
             self.probe.setText('');self.swatch.setVisible(False);return
         # A draft is drawn finer than it is spoken of: the place given is found again in the picture as it is drawn.
-        named=self.preview.nominal or (self.preview.image.width(),self.preview.image.height())
-        shown=QtGui.QColor(self.preview.image.pixel(min(self.preview.image.width()-1,x*self.preview.image.width()//named[0]),min(self.preview.image.height()-1,y*self.preview.image.height()//named[1])))
+        named=self.preview.nominal or (seen.width(),seen.height())
+        shown=QtGui.QColor(picture.pixel(min(picture.width()-1,x*picture.width()//named[0]),min(picture.height()-1,y*picture.height()//named[1])))
         self.swatch.setStyleSheet('background-color: %s; border: 1px solid #101010;'%shown.name());self.swatch.setVisible(True)
         import struct
         frame=self.renderer.buffers.displayed or {}
         def linear(key,count):
             # A picture that came drawn (buffer_cache.show_ready): the numbers held are of one before it.
-            if self.renderer.buffers.ready_shown:return None
+            if self.renderer.buffers.ready_shown or not own:return None
             # A buffer held in memory is rows of three floats, the bottom row first.
             held=(frame.get('linear') or {}).get(key) or ((self.renderer.buffers.progressive_frames.get(key) or {}).get('linear') or {}).get(key)
             if not held or (held[0],held[1])!=(self.preview.image.width(),self.preview.image.height()):return None
@@ -1516,7 +1553,7 @@ class Panel(Tools, QtWidgets.QWidget):
     def _camera_chosen(self,index):
         # The preview's own camera: nothing in the scene changes (host.through).
         self.preferences.set('preview_camera',str(self.camera.itemData(index) or ''))
-        self._sync_cameras()
+        self._sync_cameras();self._fit_kept=None
         if self._following:self.preview_timer.start()
         else:self.status.setText('Applies to the next render in this window.')
 
@@ -1725,6 +1762,7 @@ class Panel(Tools, QtWidgets.QWidget):
             values=self._settings_values()
         except Exception:return
         opened=scene_id!=self._scene_id
+        self.takes.look_at_scene(scene_id[0])
         if opened:
             from .moonlightipr_detail import forget_sea
             self._scene_id=scene_id;self._geometry_cache=None;self._shown=None;forget_sea()
@@ -2358,7 +2396,7 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _follow(self,following):
         """Start or stop following the scene's edits."""
-        self._following=bool(following)
+        self._following=bool(following);self._fit_kept=None;self._fit_again=self._fit_dragged=False
         self.refine_timer.stop();self.preview_timer.stop();self.timer.stop()
         self._pending_preview=False;self.release_timer.stop()
         self.preview.set_show_buckets(self.show_buckets.isChecked() and not self._following)
@@ -2403,13 +2441,38 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _fit_width(self, scene_w, scene_h):
         """The width a picture of the render's shape takes drawn as large as the preview window shows it, in the screen's
-        own pixels, never wider than the render (Fit to window); None where the window is not shown."""
+        own pixels, never wider than the render (Fit to window); None where the window is not shown.
+
+        With RT on, the size the picture is made at stands while the window itself keeps its size, whatever comes up in it (the
+        History, a line of the status), and the picture is drawn a little smaller for it: until the camera or an item is moved,
+        which takes the size there then is (_fit_moved). The user, 2026-12-27: "fit to window shouldn't be disturbed in RT when
+        the history panel or status indicator comes up but only until there is a new camera or transform input from the user".
+        Of a Render, the History and its Diagnostics count as put away, open or not: the pictures compared there are of one size."""
         try:
             ratio=float(self.preview.devicePixelRatioF())
             across,down=self.preview.width()*ratio,self.preview.height()*ratio
+            if across<64 or down<64:return None
+            kept=getattr(self,'_fit_kept',None) if self._following else None
+            if kept is not None and kept[1:3]!=(scene_w,scene_h):kept=None
+            if kept is not None and kept[3]==self._fit_window() and getattr(self,'_fit_again',False) is not True:return kept[0]
+            if not self._following:
+                beside,under=self.takes.room()
+                across+=beside*ratio;down+=under*ratio
         except Exception:return None
-        if across<64 or down<64:return None
-        return max(16,min(int(scene_w),int(across),int(down*scene_w/max(1,scene_h))))
+        width=max(16,min(int(scene_w),int(across),int(down*scene_w/max(1,scene_h))))
+        # (Within what _fit_resized lets pass, the size it was made at: _dimensions.)
+        return kept[0] if kept is not None and abs(width-kept[0])<=max(2,0.02*kept[0]) else width
+
+    def _fit_window(self):
+        """The preview window's own size, which what comes up in it leaves as it is."""
+        return self.width(),self.height(),float(self.preview.devicePixelRatioF())
+
+    def _fit_moved(self,held,moving):
+        """An edit realtime follows, looked at: where it moves something or is of a camera (moving: incremental.moved_or_camera), a
+        fitted preview takes the size the window now shows it at (_fit_width). A drag does with the first of its steps that is
+        sent, and keeps that to its end."""
+        self._fit_again=bool(moving and not getattr(self,'_fit_dragged',False))
+        if not held:self._fit_dragged=False
 
     def _preview_share(self, scene):
         """The realtime previews' share of the render's resolution (Realtime preview resolution): a whole share, or with
@@ -2433,6 +2496,11 @@ class Panel(Tools, QtWidgets.QWidget):
         if fit is None or abs(fit-made[0])<=max(2,0.02*made[0]):return
         self._preview_changed(0)
 
+    def _shared(self):
+        """Whether the preview, as it now renders, is made at a share of the render's resolution (_dimensions): not where MoonRay or
+        XPU2, chosen as the engine, renders the picture itself."""
+        return bool(self._live() or self._low() or (self.ipr_mode.isChecked() and self._rt_capable()))
+
     def _dimensions(self, scene, final=False):
         """The size a render is made at. MoonRay, chosen as the engine, renders the picture itself: at the camera's
         resolution, or the scene's where the camera does not override it. MoonRay LS, MoonLightIPR and RT are previews, at
@@ -2443,7 +2511,7 @@ class Panel(Tools, QtWidgets.QWidget):
         # A MoonLightIPR Render (realtime off) at the active camera's resolution, where Preview Preferences asks for it;
         # realtime keeps its share, as XPU2's does.
         if self._engine()=='moonlightipr' and self.preferences.get('moonlightipr/camera_resolution') and not getattr(self,'_following',False):share=1
-        width = scene_w if final or not (self._live() or self._low() or (self.ipr_mode.isChecked() and self._rt_capable())) else max(16,round(scene_w/share))
+        width = scene_w if final or not self._shared() else max(16,round(scene_w/share))
         # Fit to window: the size made at kept while the window shows the picture within what _fit_resized lets pass (2
         # pixels, or 2%), the render's resolution the same. The preview window a pixel narrower after a camera drag made
         # the picture 431 wide where it had been 432, and XPU2 read the Christmas Tree whole again for it (7 s, "image_width
@@ -2452,11 +2520,19 @@ class Panel(Tools, QtWidgets.QWidget):
         if not final and made is not None and made[1:]==(scene_w,scene_h) and width!=made[0] and abs(width-made[0])<=max(2,0.02*made[0]):
             from .preferences import FIT
             if self.preferences.get('preview_fraction')==FIT:width=made[0]
-        # The size a fitted preview was made at, for a later resize to be measured against (_fit_resized).
-        if not final:self._fit_made=(width,scene_w,scene_h)
-        # A playblast has a width of its own, whichever engine is chosen.
+        # The size a fitted preview was made at, for a later resize to be measured against (_fit_resized), and with RT on for
+        # the next pictures to keep (_fit_width).
+        if not final:
+            self._fit_made=(width,scene_w,scene_h)
+            if self._following:
+                from .preferences import FIT
+                self._fit_kept=(width,scene_w,scene_h,self._fit_window()) if self.preferences.get('preview_fraction')==FIT else None
+                if getattr(self,'_fit_again',False):self._fit_again=None      # (taken: _live_tick)
+        # A playblast has a width of its own, whichever engine is chosen; Render Animation with MoonLightIPR has none, and its
+        # frames are as wide as the camera each is seen through renders. (It had the Render item's: a camera with a wider
+        # resolution of its own gave smaller frames than MoonRay's.)
         blast=None if final else self._playblasting()
-        if blast is not None:width=min(scene_w,blast.width)
+        if blast is not None:width=min(scene_w,blast.width or scene_w)
         return width, max(16, round(width * scene_h / max(1, scene_w)))
 
     def _reading(self):
@@ -2794,6 +2870,7 @@ class Panel(Tools, QtWidgets.QWidget):
         """Keep the Render button saying what pressing it will do."""
         was=getattr(self,'_rendering',False)
         self._rendering=bool(rendering)
+        if was!=self._rendering:self.takes.turned()
         if self._rendering and not was:
             # A render begun: nothing shown of it yet, and the drives looked at with the next poll (_watch_room).
             import time
@@ -2916,6 +2993,8 @@ class Panel(Tools, QtWidgets.QWidget):
             # Whether realtime made it: the reading kept (_geometry_cache) is then in step with what Modo has told since
             # (_kept_in_step). A render's reading may have been read with its shutter's ends, the scene kept as it was.
             self._kept_followed=bool(self._following)
+        # The render before this one is kept as a take first, if it ended only now (takes_view).
+        self.takes.settle()
         # A render to files is shown as it comes, over a picture that was being held as well.
         if output:self._held=False
         if not output:
@@ -3047,6 +3126,7 @@ class Panel(Tools, QtWidgets.QWidget):
             self.renderer.moonlightipr_wanted=self._denoised_chosen()
         self.renderer.submit(scene, self.runtime_path(), width, height, grid,
                              values['environment'], values['threads'], output, persistent_preview=get('persistent_preview'), engine=engine, resume=resume)
+        self.takes.began(scene,values,output,by_itself=refining or fine,resumed=resume)
         if resume:self.status.setText('Continuing the stopped render.')
         self.last_digest = original_digest
         self._rendered_scene=self._scene_key()
@@ -3177,8 +3257,10 @@ class Panel(Tools, QtWidgets.QWidget):
         dropped=('preview_buffer','display','aovs','moonlightipr_aovs','recovery','_geometry_revision','denoising','compositor')+(('time','frame') if timeless else ())
         render_scene={key:value for key,value in scene.items() if key not in dropped}
         stored=self._settings_values();get=self.preferences.get
-        # The preview's share as it now is: with Fit to window, the window's size counts (a resize is a new picture).
-        values = [render_scene, self._clay(), self.runtime_path(), round(float(self._preview_share(scene)), 4), stored['samples'], stored['environment'], stored['threads'], get('persistent_preview'), self._following, get('ipr/samples'), get('ipr/error'), get('moonlightipr/samples'), self._engine()]
+        # The preview's share as it now is: with Fit to window, the window's size counts (a resize is a new picture). Not of a
+        # picture made at the render's own size: a window two pixels lower than it was had a stopped render begun anew where
+        # Continue was asked for (the status line grows by as much with the first render).
+        values = [render_scene, self._clay(), self.runtime_path(), round(float(self._preview_share(scene)), 4) if self._shared() else 1.0, stored['samples'], stored['environment'], stored['threads'], get('persistent_preview'), self._following, get('ipr/samples'), get('ipr/error'), get('moonlightipr/samples'), self._engine()]
         # Keep Metallic Flakes asks the render for the flakes' light (a buffer of its own): switched with glitter in the
         # scene, the preview is rendered again for it.
         from . import denoising
@@ -3307,8 +3389,8 @@ class Panel(Tools, QtWidgets.QWidget):
         found=[]
         for owner in owners:
             if category=='material':
-                material=(frame.get('snapshot') or {}).get('materials',{}).get(owner,{})
-                owner=material.get('item') or next((layer.get('item') for layer in reversed(material.get('material_stack') or []) if layer.get('item')),None)
+                from .focus import material_item
+                owner=material_item((frame.get('snapshot') or {}).get('materials',{}).get(owner))
             if owner and str(owner).split('|')[0] not in found:found.append(str(owner).split('|')[0])
         # Modo's own selection commands, as a click in the Item List selects.
         try:
@@ -4027,8 +4109,11 @@ class Panel(Tools, QtWidgets.QWidget):
             # A drag held at its first samples, let go with nothing more told: its scene is sampled to the end all the same.
             released=not held and getattr(self,'_drag_held',False)
             if not (full or items or changed or settling or released):
+                if not held:self._fit_dragged=False
                 self._drag_count('nothing told');return
             self._drag_told(items)
+            from .incremental import moved_or_camera
+            self._fit_moved(held,moved_or_camera(modo.Scene(),items))
             if held and self._touches_booleans(items) and self._engine()!='moonlightipr':
                 # A Render Boolean, or what it cuts, dragged: rendered once the mouse is let go (_touches_booleans), but in
                 # MoonLightIPR, which follows it again (the user, 2026-12-14: "moonlight IPR should follow drags live
@@ -4342,6 +4427,9 @@ class Panel(Tools, QtWidgets.QWidget):
         except Exception as exc:
             self.changes.invalidate();self._failed(str(exc))
         finally:
+            # A fitted preview's size, taken anew with this edit or not (_fit_moved): a drag's first step sent has it for the drag.
+            if held and getattr(self,'_fit_again',False) is None:self._fit_dragged=True
+            self._fit_again=False
             # Looked at: nothing of the edit is on its way, or its sending ends the hold (_edit_heard).
             hold=getattr(self.renderer,'hold_work',None)
             if hold is not None:hold(False)
@@ -4436,6 +4524,8 @@ class Panel(Tools, QtWidgets.QWidget):
         self._settle_token=None
         self._set_rendering(False)
         note=getattr(self,'_smart_note','');self._smart_note=''
+        # Smart Render's own stop is the render's end, and it is kept as a take; one by hand is not.
+        self.takes.finished(stopped=not (note and done))
         self.status.setText((note+' The picture is kept and denoised.' if note else 'Stopped. The picture is kept as it stood.') if done else 'Stopped.')
         self._settle_stopped(done)
 
@@ -4618,6 +4708,8 @@ class Panel(Tools, QtWidgets.QWidget):
             except Exception as exc:self._failed(str(exc))
             return
         self._settle_token=None
+        # Whether it was stopped by hand, its picture kept as it stood: no take, then (takes_view.Board.finished).
+        stopped=bool(getattr(self,'_stopping',False)) and not getattr(self,'_smart_note','')
         # A preview stopped under Safe Denoising can be taken up again while the scene stays as it was.
         self._continuable=self.last_digest if not output and getattr(self.renderer,'resumable',None) else None
         self._set_rendering(False)
@@ -4634,7 +4726,8 @@ class Panel(Tools, QtWidgets.QWidget):
             # XPU2 paused under Safe Denoising, saved where it stood: said as paused, with Continue (_kept_status).
             if not (self._continuable and getattr(self,'_pausing',False)):
                 self.status.setText(note+' The picture is kept with all its buffers.' if note else 'Stopped. The picture is kept with all its buffers.')
-        if not output and self._engine()!='moonlightipr' and self._playblasting() is None:
+        if not output:self.takes.finished(stopped)
+        if not output and self._engine()!='moonlightipr' and self._playblasting() is None and not self.draft.isChecked():
             engine=self._preview_denoiser()
             self.renderer.buffers.denoiser.request(engine)
             # The finished picture shown is the beauty: the denoised one is made and is there in the list to choose.
@@ -4719,6 +4812,7 @@ class Panel(Tools, QtWidgets.QWidget):
             self.poll_timer.stop()
             if self.sequence is not None:
                 self.sequence.stop()
+            self.takes.close()
             self.renderer.close()
 
     def closeEvent(self, event):

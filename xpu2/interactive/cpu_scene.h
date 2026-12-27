@@ -16,6 +16,7 @@
 #include "volume_core.h"
 #include "../../booleans/sdf_booleans.h"
 #include "round_xpu2.h"
+#include "open_surface.h"
 #include <atomic>
 #include <chrono>
 #include <thread>
@@ -98,6 +99,9 @@ struct MeshData {std::string name;std::vector<V3> positions;std::vector<Tri> tri
  // A moving instance: shaded between its time steps about the ray's time (as the instance transform there moves it),
  // with its smooth normals at each later step.
  bool stepShading=false;std::vector<std::vector<V3>> stepNormals;
+ // How the normals a turning part was given turn with it, nine numbers a step, the opening's first (shade::turnNormals):
+ // rows of three, from where they were made (shadeAlongArc). Empty where they do not turn, or are made at each step.
+ std::vector<float> turns;
  // A subdivision surface under motion: tessellated at each time step (steps), its limit normals (stepNormals) and
  // derivatives at the later steps.
  bool subdSteps=false;std::vector<std::vector<V3>> stepDpds,stepDpdt;
@@ -109,6 +113,8 @@ struct MeshData {std::string name;std::vector<V3> positions;std::vector<Tri> tri
  std::vector<std::vector<float>> curveSteps;std::vector<const float*> curveStepPointers;
  // Made for the coarse first pass (coarse_geometry.h): rendered for pictures only, never taken over by a later plan.
  bool coarse=false;
+ // How long MoonRay's tessellation of it took, in seconds (0: a plain mesh): what the cache keeps of it goes by that (MeshShapes).
+ double madeSeconds=0;
  // Whether the surface is open (an edge with one triangle on it), worked out once (openSurface): -1 not yet.
  mutable signed char openCached=-1;};
 // Whether a mesh is an open surface: an edge that borders one triangle alone, its vertices told apart by place (so a
@@ -118,34 +124,10 @@ struct MeshData {std::string name;std::vector<V3> positions;std::vector<Tri> tri
 // twin, and a mosquito wing was dark on one side.
 inline bool openSurface(const MeshData& m){
  if(m.openCached>=0)return m.openCached!=0;  // made when the scene was (CpuScene, the card's upload): a read at each hit
- bool open=false;
  // MoonRay's Source Override, MOONRAY_MODO_OPEN_MESH_REFRACTION (tools/port_open_mesh_refraction.py): off, as MoonRay.
+ // A sheet with a border (open_surface.h): the quick question first.
  static const bool on=modoSourceOverride("MOONRAY_MODO_OPEN_MESH_REFRACTION");
- if(on&&!m.points&&!m.curveBasis&&!m.triangles.empty()&&!m.positions.empty()){
-  struct Key{uint32_t x,y,z;bool operator==(const Key& o)const{return x==o.x&&y==o.y&&z==o.z;}};
-  struct Hash{size_t operator()(const Key& k)const{return size_t(k.x)*0x9E3779B97F4A7C15ull^size_t(k.y)*0xC2B2AE3D27D4EB4Full^size_t(k.z)*0x165667B19E3779F9ull;}};
-  std::unordered_map<Key,uint32_t,Hash> places;places.reserve(m.positions.size());
-  std::vector<uint32_t> canon(m.positions.size());
-  for(size_t i=0;i<m.positions.size();++i){Key k;std::memcpy(&k.x,&m.positions[i].x,4);std::memcpy(&k.y,&m.positions[i].y,4);std::memcpy(&k.z,&m.positions[i].z,4);
-   canon[i]=places.emplace(k,uint32_t(places.size())).first->second;}
-  std::unordered_map<uint64_t,uint32_t> edges;edges.reserve(m.triangles.size()*2);
-  for(const auto& t:m.triangles){
-   if(t.a>=canon.size()||t.b>=canon.size()||t.c>=canon.size())continue;
-   const uint32_t v[3]={canon[t.a],canon[t.b],canon[t.c]};
-   if(v[0]==v[1]||v[1]==v[2]||v[0]==v[2])continue;  // degenerate: no edge of the surface
-   for(int e=0;e<3;++e){const uint32_t a=v[e],b=v[(e+1)%3];++edges[(uint64_t(std::min(a,b))<<32)|std::max(a,b)];}}
-  for(const auto& e:edges)if(e.second==1){open=true;break;}
-  // A sheet, not a solid with a hole (a glass ball open at its poles, a room missing a wall): what it encloses about its
-  // vertices' middle, against its area^1.5, under 0.04 (a flat sheet 0, a strip curved 30 degrees 0.02, a ball 0.094).
-  if(open){double c[3]={0,0,0};for(const auto& p:m.positions){c[0]+=p.x;c[1]+=p.y;c[2]+=p.z;}
-   for(double& x:c)x/=double(m.positions.size());double volume=0,area=0;
-   for(const auto& t:m.triangles){if(t.a>=m.positions.size()||t.b>=m.positions.size()||t.c>=m.positions.size())continue;
-    const V3&A=m.positions[t.a];const V3&B=m.positions[t.b];const V3&C=m.positions[t.c];
-    const double a[3]={A.x-c[0],A.y-c[1],A.z-c[2]},b[3]={B.x-c[0],B.y-c[1],B.z-c[2]},d[3]={C.x-c[0],C.y-c[1],C.z-c[2]};
-    volume+=(a[0]*(b[1]*d[2]-b[2]*d[1])+a[1]*(b[2]*d[0]-b[0]*d[2])+a[2]*(b[0]*d[1]-b[1]*d[0]))/6.0;
-    const double e[3]={b[0]-a[0],b[1]-a[1],b[2]-a[2]},f[3]={d[0]-a[0],d[1]-a[1],d[2]-a[2]};
-    const double x=e[1]*f[2]-e[2]*f[1],y=e[2]*f[0]-e[0]*f[2],z=e[0]*f[1]-e[1]*f[0];area+=0.5*std::sqrt(x*x+y*y+z*z);}
-   open=area>0&&std::fabs(volume)<0.04*area*std::sqrt(area);}}
+ const bool open=on&&!m.points&&!m.curveBasis&&!m.triangles.empty()&&!m.positions.empty()&&openmesh::sheet(m.positions,m.triangles)&&openmesh::border(m.positions,m.triangles);
  static std::mutex held;std::lock_guard<std::mutex> lock(held);m.openCached=open?1:0;return open;}
 // A vertex at a time in the shutter: between the two time steps about it, as Embree interpolates them.
 inline V3 positionAt(const MeshData& m,unsigned i,float time){
@@ -156,13 +138,25 @@ inline V3 positionAt(const MeshData& m,unsigned i,float time){
  return V3{(1.0f-u)*a.x+u*b.x,(1.0f-u)*a.y+u*b.y,(1.0f-u)*a.z+u*b.z};}
 // Motion blur's parameters (geom::MotionBlurParams, cpu_scene.h motionParams): on, the shutter's open and close as
 // fractions of the first two motion steps' span, and the steps' times in seconds.
+// given: motion sub-samples (the kit's motion_steps.py, motionSteps below). Where a geometry's two ends do not tell its way (a
+// propeller three quarters of a turn on, a wheel that rolls, what flies along a curve), where it stands in the world at even
+// moments from the first motion step to the second, as Modo has it there; by geometry, then by an instancer's copy (0 for a
+// geometry placed alone). MoonRay takes its two ends and no more. Not compared: a mesh's signature holds its own.
+struct MotionSteps {const rdl::SceneObject* object=nullptr;std::map<int,std::vector<scene_rdl2::math::Xform3f>> copies;};
 struct MotionParams {bool on=false;float openDelta=0,closeDelta=0,t0=0,t1=0,dt=0;float shutterOpen=0,shutterClose=0;
+ std::shared_ptr<const std::map<std::string,MotionSteps>> given;
+ const MotionSteps* stepsOf(const std::string& geometry)const{
+  if(!given)return nullptr;const auto i=given->find(geometry);return i==given->end()?nullptr:&i->second;}
+ const std::vector<scene_rdl2::math::Xform3f>* steps(const std::string& geometry,int copy=0)const{
+  const MotionSteps* s=stepsOf(geometry);if(!s)return nullptr;const auto i=s->copies.find(copy);return i==s->copies.end()?nullptr:&i->second;}
  bool operator==(const MotionParams& o)const{return on==o.on&&openDelta==o.openDelta&&closeDelta==o.closeDelta&&t0==o.t0&&t1==o.t1&&dt==o.dt;}};
 // What the mesh loop renders: a geometry of the layer, or an instancer's instance (instancerItems): its reference,
 // the instancer, the instance's index and name suffix, its transform at the shutter's ends and whether it moves, and
 // the instancer's instance count (its primitive attributes' length).
+// steps: its moments between them, where it was given them (MotionParams::given).
 struct RenderItem {const rdl::SceneObject* geom;const rdl::SceneObject* instancer=nullptr;int instance=-1;
- std::string suffix;scene_rdl2::math::Xform3f sample[2];bool moves=false;size_t count=0;};
+ std::string suffix;scene_rdl2::math::Xform3f sample[2];bool moves=false;size_t count=0;
+ const std::vector<scene_rdl2::math::Xform3f>* steps=nullptr;};
 // A mesh: its data, its material (~0u: none, a volume alone), and the volume it bounds (volume_core.h; -1: none).
 // visibility: rdl2::Geometry::getVisibilityMask's eight surface bits (camera, shadow, the six lobe types), which a ray's
 // mask must share; singleSided: side_type single (a mesh bounding no volume), its back faces culled.
@@ -334,6 +328,8 @@ struct Plan {
     // A VintageCamera's lens as both lanes trace it (vintage/lens_table.h, camera_core.h's lensSample), which plan.camera
     // points into; none: another camera, or its depth of field off.
     std::shared_ptr<const lenstrace::Table> lens;
+    // Its rays carry all three colours together, not one each (lensRays; a step of a drag).
+    bool plainLens=false;
     // The pixels rendered (SceneVariables::getRezedSubViewport: min x, min y, max x, max y, half open, rows from the
     // bottom); the rest of the frame keeps no sample.
     int viewport[4]={0,0,0x7fffffff,0x7fffffff};
@@ -400,7 +396,7 @@ constexpr size_t HardGeometryCount=size_t(1)<<29;
 // The count the default Limits allow, and the least a card's memory sets (a smaller card keeps what it had).
 constexpr size_t DefaultGeometryCount=16000000;
 struct Limits {size_t vertices=DefaultGeometryCount,triangles=DefaultGeometryCount,bytes=1ull<<30,objects=1000000,pixels=size_t(16384)*16384,gpuBytes=~size_t(0);bool coarse=false;
- std::shared_ptr<const std::set<std::string>> fullDetail;std::shared_ptr<const std::atomic<bool>> cancel;};
+ std::shared_ptr<const std::set<std::string>> fullDetail;std::shared_ptr<const std::atomic<bool>> cancel;bool plainLens=false;};
 // A preparation abandoned (Limits::cancel).
 struct Cancelled:std::exception{const char* what()const noexcept override{return "preparation abandoned";}};
 // Whether the plan being prepared is the coarse first pass's (cpu::prepare sets it about the preparation; coarse_geometry.h).
@@ -809,6 +805,12 @@ inline void admitCamera(const rdl::SceneObject& camera,const rdl::SceneVariables
   need(std::isfinite(get<rdl::Float>(camera,"map_factor")),name+": invalid map factor");
  }
 }
+// The rays of a plan's vintage lens: one colour each, as its glass parts them, or, for a step of a drag in a realtime plan, whose
+// picture has a ray or less a pixel, all three together (lenstrace::Table::plain). Said again wherever the camera is taken anew.
+inline void lensRays(Plan& plan,bool together){
+ plan.plainLens=together&&plan.realtime;
+ if(plan.lens&&plan.camera.map)plan.camera.map=plan.lens->rays(plan.plainLens).data();
+}
 // A bake camera's position map (BakeCamera::bakeUvMapsImpl over the mesh's TriMesh::bakePosMap or QuadMesh::bakePosMap,
 // Mesh::rasterizeTrianglePos, interpolatePosInTri and udimxform): each face's triangles laid out by their texture
 // coordinates in the camera's UDIM tile, each covered texel holding its interpolated position (w 1) and, where the bake
@@ -900,7 +902,8 @@ struct SubdAttribute{unsigned key=0,components=1;int kind=1;std::vector<float> v
 struct SubdSurface{std::vector<V3> positions,normals,dpds,dpdt;std::vector<float> st;std::vector<unsigned> quads;std::vector<int> controlFace;
  std::vector<SubdAttribute> attributes;
  // A deforming mesh's later time steps on the same tessellation (tessellateSubdivision's laterSteps).
- std::vector<std::vector<V3>> steps,stepNormals,stepDpds,stepDpdt;};
+ std::vector<std::vector<V3>> steps,stepNormals,stepDpds,stepDpdt;
+ double seconds=0;};  // how long it took (MeshData::madeSeconds)
 inline void primitiveAttributes(const rdl::SceneObject& o,struct MeshData& m,size_t uniformCount,size_t vertexCount,size_t varyingCount,size_t faceVaryingCount,
                                 std::vector<std::pair<std::string,unsigned>>* named);
 // scene_rdl2 xfmPoint with an Xform3f made of a Mat4d: (x vx + (y vy + z vz)) + p in floats.
@@ -1052,7 +1055,7 @@ inline std::shared_ptr<const SubdSurface> tessellateSubdivision(const rdl::Scene
  subdTimes().meshes++;subdTimes().tessellateNs+=nowNs()-began;
  need(made!=0,o.getName()+": MoonRay's subdivision failed: "+std::string(error));
  PrepPart converting{"tessellation's output read"};
- auto s=std::make_shared<SubdSurface>();
+ auto s=std::make_shared<SubdSurface>();s->seconds=double(nowNs()-began)*1e-9;
  // Back to world space: render to world is the camera's node transform (rigid: its vectors turn alone).
  const rdl::Mat4d r2w=w2r.inverse();
  auto point=[&](const float* p){return V3{float(p[0]*r2w[0][0]+p[1]*r2w[1][0]+p[2]*r2w[2][0]+r2w[3][0]),float(p[0]*r2w[0][1]+p[1]*r2w[1][1]+p[2]*r2w[2][1]+r2w[3][1]),
@@ -1081,7 +1084,7 @@ inline std::shared_ptr<const SubdSurface> tessellateSubdivision(const rdl::Scene
 // one's input face, its vertices at each time step, its shading normals (3: a vertex's, at two time steps when it
 // moves; 4: a face corner's), each face corner's st and its primitive attributes (SubdAttribute's kinds, 2 a face's).
 struct PolySurface{std::vector<V3> positions,normals,normals1;std::vector<std::vector<V3>> steps;int normalKind=0;std::vector<unsigned> faces;
- std::vector<int> controlFace;std::vector<float> st;bool fourCorners=true;std::vector<SubdAttribute> attributes;};
+ std::vector<int> controlFace;std::vector<float> st;bool fourCorners=true;std::vector<SubdAttribute> attributes;double seconds=0;};
 inline std::shared_ptr<const PolySurface> tessellatePolygons(const rdl::SceneObject& o,const rdl::Layer& layer,const Plan& plan,const rdl::Mat4d& objectToWorld,
                                                            const std::vector<std::vector<V3>>* worldSteps,const SubdDisplaceCall& displaceCall,bool reference=false){
  const auto& lib=subdLibrary();need(lib.polyTessellate&&lib.polyRelease,o.getName()+": MoonRay's polygon tessellation (xpu2_geom.dll) did not load");
@@ -1099,7 +1102,7 @@ inline std::shared_ptr<const PolySurface> tessellatePolygons(const rdl::SceneObj
   subdTimes().meshes++;subdTimes().tessellateNs+=nowNs()-began;
   need(made!=0,o.getName()+": MoonRay's polygon tessellation failed: "+std::string(error));
   PrepPart converting{"tessellation's output read"};
-  auto s=std::make_shared<PolySurface>();
+  auto s=std::make_shared<PolySurface>();s->seconds=double(nowNs()-began)*1e-9;
   // Back to world space: render to world is the camera's node transform (rigid: its vectors turn alone).
   const rdl::Mat4d r2w=w2r.inverse();
   auto point=[&](const float* p){return V3{float(p[0]*r2w[0][0]+p[1]*r2w[1][0]+p[2]*r2w[2][0]+r2w[3][0]),float(p[0]*r2w[0][1]+p[1]*r2w[1][1]+p[2]*r2w[2][1]+r2w[3][1]),
@@ -1140,7 +1143,7 @@ inline std::shared_ptr<MeshData> polygonMesh(const PolySurface& s,const std::vec
  auto m=std::make_shared<MeshData>();m->name=name;m->signature=std::move(signature);
  {const auto w=objectToWorld.inverse();const double rows[12]={w[0][0],w[1][0],w[2][0],w[3][0],w[0][1],w[1][1],w[2][1],w[3][1],w[0][2],w[1][2],w[2][2],w[3][2]};
   for(int i=0;i<12;++i)m->worldToObject[i]=float(rows[i]);}
- m->positions=s.positions;m->steps=s.steps;
+ m->positions=s.positions;m->steps=s.steps;m->madeSeconds=s.seconds;
  if(s.normalKind==3){m->normals=s.normals;m->normals1=s.normals1;m->normalRate=shade::RateVertex;}
  static const unsigned corners[2][3]={{0,1,3},{2,3,1}};
  std::vector<std::pair<size_t,unsigned>> made;  // each triangle's face and half
@@ -1183,7 +1186,7 @@ inline std::shared_ptr<MeshData> subdivisionMesh(const SubdSurface& s,const std:
  auto m=std::make_shared<MeshData>();m->name=name;m->signature=std::move(signature);
  {const auto w=objectToWorld.inverse();const double rows[12]={w[0][0],w[1][0],w[2][0],w[3][0],w[0][1],w[1][1],w[2][1],w[3][1],w[0][2],w[1][2],w[2][2],w[3][2]};
   for(int i=0;i<12;++i)m->worldToObject[i]=float(rows[i]);}
- m->positions=s.positions;m->normals=s.normals;m->normalRate=shade::RateVertex;m->uvs=s.st;m->uvRate=shade::RateVertex;m->dpds=s.dpds;m->dpdt=s.dpdt;
+ m->positions=s.positions;m->normals=s.normals;m->normalRate=shade::RateVertex;m->uvs=s.st;m->uvRate=shade::RateVertex;m->dpds=s.dpds;m->dpdt=s.dpdt;m->madeSeconds=s.seconds;
  std::vector<unsigned> triangleQuads,triangleHalves;  // each triangle's quad and which half of it
  for(size_t q=0;q<s.controlFace.size();++q){
   const int f=s.controlFace[q];if(faceMask&&(f<0||size_t(f)>=faceMask->size()||!(*faceMask)[size_t(f)]))continue;
@@ -1214,6 +1217,26 @@ inline MotionParams motionParams(const rdl::SceneVariables& sv,const rdl::SceneO
   if(!sm::isEqual(m0,m1)){p.openDelta=(open-m0)/(m1-m0);p.closeDelta=(close-m0)/(m1-m0);}
   p.t0=m0*invFps;p.t1=m1*invFps;p.dt=p.t1-p.t0;}
  return p;}
+// The motion sub-samples the scene holds (MotionParams::given): the UserData named /modo/xpu2/motion and the geometry's own
+// name, its int_values the instancer's copies they are of (none: a geometry placed alone), its float_values_0 twelve numbers
+// a moment (a transform's four rows of three), every moment of a copy after those of the copy before, as many for each.
+inline std::shared_ptr<const std::map<std::string,MotionSteps>> motionSteps(const std::map<std::string,const rdl::SceneObject*>& sorted){
+ namespace sm=scene_rdl2::math;const std::string named="/modo/xpu2/motion";
+ auto out=std::make_shared<std::map<std::string,MotionSteps>>();
+ for(auto i=sorted.upper_bound(named);i!=sorted.end()&&i->first.compare(0,named.size(),named)==0;++i){
+  const rdl::SceneObject& u=*i->second;if(u.getSceneClass().getName()!="UserData")continue;
+  const auto& copies=get<rdl::IntVector>(u,"int_values");const auto& v=get<rdl::FloatVector>(u,"float_values_0");
+  const size_t count=std::max<size_t>(1,copies.size()),moments=v.size()/(12*count);
+  need(moments>=2&&v.size()==moments*12*count,i->first+": its moments do not match its copies");
+  for(float f:v)X2_NEED(std::isfinite(f),i->first+": invalid transform");
+  MotionSteps s;s.object=&u;
+  for(size_t c=0;c<count;++c){std::vector<sm::Xform3f> at;at.reserve(moments);
+   for(size_t k=0;k<moments;++k){const float* m=v.data()+12*(c*moments+k);
+    at.push_back(sm::Xform3f(sm::Mat3f(sm::Vec3f(m[0],m[1],m[2]),sm::Vec3f(m[3],m[4],m[5]),sm::Vec3f(m[6],m[7],m[8])),sm::Vec3f(m[9],m[10],m[11])));}
+   s.copies.emplace(copies.empty()?0:int(copies[c]),std::move(at));}
+  out->emplace(i->first.substr(named.size()),std::move(s));}
+ if(out->empty())return nullptr;
+ return out;}
 
 // A mesh's vertices over the shutter, world space (geom::Primitive::transformVertexBuffer and RdlMeshProcedural::
 // getVertexData): the positions, velocities and accelerations its motion_blur_type picks (static without motion blur,
@@ -1258,6 +1281,38 @@ inline scene_rdl2::math::Xform3f turnedAt(const scene_rdl2::math::XformComponent
  scene_rdl2::math::Xform3f x=scene_rdl2::math::slerp(c0,c1,t).combined();
  if(axis.on)x.p=(1.0f-t)*axis.w0+t*axis.w1-(axis.q.x*x.l.vx+axis.q.y*x.l.vy+axis.q.z*x.l.vz);
  return x;}
+// Where a part given its moments (MotionParams::given) stands at t of the shutter: as it was given there, or between the two
+// moments about it as between two ends.
+inline scene_rdl2::math::Xform3f stepAt(const std::vector<scene_rdl2::math::Xform3f>& s,float t){
+ namespace sm=scene_rdl2::math;
+ const float at=std::min(std::max(t,0.0f),1.0f)*float(s.size()-1);const size_t k=std::min(s.size()-2,size_t(at));const float f=at-float(k);
+ if(f<1e-4f)return s[k];
+ if(f>1.0f-1e-4f)return s[k+1];
+ sm::XformComponent3f c0,c1;sm::decompose(s[k],c0);sm::decompose(s[k+1],c1);if(sm::dot(c0.r,c1.r)<0.0f)c1.r=-c1.r;
+ return turnedAt(c0,c1,turnAxis(s[k],s[k+1]),f);}
+// How a part's normals turn from where they were made (its placement from) to where it stands at a step (to), nine numbers
+// added to turns: the rows r of n' = n.x r0 + n.y r1 + n.z r2. A normal goes by its placement's inverse's transpose, so
+// this is from's transpose times to's inverse's transpose; a part flattened to nothing there keeps them as they are.
+inline void addTurn(std::vector<float>& turns,const scene_rdl2::math::Xform3f& from,const scene_rdl2::math::Xform3f& to){
+ const double a[3][3]={{from.l.vx.x,from.l.vx.y,from.l.vx.z},{from.l.vy.x,from.l.vy.y,from.l.vy.z},{from.l.vz.x,from.l.vz.y,from.l.vz.z}};
+ const double b[3][3]={{to.l.vx.x,to.l.vx.y,to.l.vx.z},{to.l.vy.x,to.l.vy.y,to.l.vy.z},{to.l.vz.x,to.l.vz.y,to.l.vz.z}};
+ double cof[3][3];for(int i=0;i<3;++i)for(int j=0;j<3;++j){const int p=(i+1)%3,q=(i+2)%3,r=(j+1)%3,s=(j+2)%3;cof[i][j]=b[p][r]*b[q][s]-b[p][s]*b[q][r];}
+ const double det=b[0][0]*cof[0][0]+b[0][1]*cof[0][1]+b[0][2]*cof[0][2];
+ for(int i=0;i<3;++i)for(int j=0;j<3;++j){
+  const double t=(a[0][i]*cof[0][j]+a[1][i]*cof[1][j]+a[2][i]*cof[2][j])/det;
+  turns.push_back(std::abs(det)>0.0&&std::isfinite(t)?float(t):i==j?1.0f:0.0f);}}
+// A mesh turned along its arc over the shutter (meshMotionSteps' and instanceMotionSteps' turns, nine numbers a step; none:
+// left as it is) is shaded about the ray's time, between the two steps there (stepShading): its derivatives, its motion
+// vector and its polygons' corners are that moment's, and the normals it was given turn with it. Read at the shutter's
+// opening alone, a propeller's blade was lit all the way round as it stood then. (MoonRay makes such a mesh an instance,
+// convertForMotionBlur, whose hits go through its transform at the ray's time.)
+inline void shadeAlongArc(MeshData& m,const std::vector<float>& turns){
+ if(turns.empty()||m.steps.empty())return;
+ need(turns.size()==9*(m.steps.size()+1),m.name+": its turns do not match its time steps");
+ m.stepShading=true;m.subdSteps=false;
+ if(!m.stepNormals.empty()||m.normals.empty())return;
+ m.normals1.clear();
+ for(size_t i=0;i<turns.size();++i)if(std::fabs(turns[i]-((i%9)%4==0?1.0f:0.0f))>1e-6f){m.turns=turns;return;}}
 // How many time steps a mesh turning under use_rotation_motion_blur is given across the shutter: its points placed by
 // the turned transform at each, the renderer moving them in straight lines between. The mesh's own
 // curved_motion_blur_sample_count, MoonRay's count of its motion samples (2 to 129), which the kit writes as the
@@ -1272,7 +1327,11 @@ inline bool rotationMotionBlur(const rdl::SceneObject& o){
 inline std::vector<std::vector<V3>> meshMotionSteps(const rdl::SceneObject& o,const MotionParams& mp,const rdl::Mat4d& xform0,const rdl::Mat4d& xform1,
                                                     bool staticTakesSecond=true,std::vector<float>* radiusScales=nullptr,
                                                     const std::vector<float>* w0=nullptr,const std::vector<float>* w1=nullptr,
-                                                    std::vector<std::vector<float>>* widths=nullptr){
+                                                    std::vector<std::vector<float>>* widths=nullptr,
+                                                    const std::vector<scene_rdl2::math::Xform3f>* given=nullptr,std::vector<float>* turns=nullptr){
+ // given: the moments between the transform's two ends (MotionParams::given), in place of a turn from one to the other.
+ // turns: where the mesh is turned along its arc, how its normals turn at each step from the first end (addTurn).
+ if(turns)turns->clear();
  namespace sm=scene_rdl2::math;
  const auto& pos0=o.get<rdl::Vec3fVector>("vertex_list_0");const auto& pos1=o.get<rdl::Vec3fVector>("vertex_list_1");
  const auto& vel0=o.get<rdl::Vec3fVector>("velocity_list_0");const auto& vel1=o.get<rdl::Vec3fVector>("velocity_list_1");
@@ -1350,8 +1409,8 @@ inline std::vector<std::vector<V3>> meshMotionSteps(const rdl::SceneObject& o,co
  // points' own steps resampled to as many, so that a turning wheel's points follow the arc and not the straight line
  // between the shutter's ends, which shrank it toward its middle halfway through (the user, 2026-12-17: "at 1/500 it
  // should be an arc").
- const bool turning=moves&&mp.on&&rotationMotionBlur(o);
- const int rotationKeys=turning?rotationSteps(o):2;
+ const bool turning=mp.on&&(given||(moves&&rotationMotionBlur(o)));
+ const int rotationKeys=given&&turning?int(given->size()):turning?rotationSteps(o):2;
  if(turning&&sets.size()<size_t(rotationKeys)){
   const size_t was=sets.size();std::vector<std::vector<P>> more(static_cast<size_t>(rotationKeys),std::vector<P>(n));
   for(int j=0;j<rotationKeys;++j){const float u=float(j)/float(rotationKeys-1);
@@ -1364,22 +1423,23 @@ inline std::vector<std::vector<V3>> meshMotionSteps(const rdl::SceneObject& o,co
     for(size_t i=0;i<n;++i)wmore[size_t(j)][i]=sm::lerp(ws[k][i],ws[k+1][i],f);}
    ws=std::move(wmore);}}
  sm::XformComponent3f c0,c1;TurnAxis axis;
- if(turning){sm::decompose(sm::xform<sm::Xform3f>(x0),c0);sm::decompose(sm::xform<sm::Xform3f>(x1),c1);if(sm::dot(c0.r,c1.r)<0.0f)c1.r=-c1.r;
+ if(turning&&!given){sm::decompose(sm::xform<sm::Xform3f>(x0),c0);sm::decompose(sm::xform<sm::Xform3f>(x1),c1);if(sm::dot(c0.r,c1.r)<0.0f)c1.r=-c1.r;
   axis=turnAxis(sm::xform<sm::Xform3f>(x0),sm::xform<sm::Xform3f>(x1));}
  if(moves&&sets.size()==1)sets.push_back(sets[0]);
  if(!ws.empty()&&ws.size()<sets.size())ws.resize(sets.size(),ws[0]);
  const size_t steps=sets.size();const float du=steps>1?1.0f/float(steps-1):0.0f;
  std::vector<std::vector<V3>> result(steps,std::vector<V3>(n));
  for(size_t j=0;j<steps;++j){const float u=float(j)*du,t=sm::lerp(ds0,ds1,u);
-  const sm::Xform3f p2r=turning?turnedAt(c0,c1,axis,t):
+  const sm::Xform3f p2r=turning&&given?stepAt(*given,t):turning?turnedAt(c0,c1,axis,t):
                        moves?sm::Xform3f(sm::lerp(sm::xform<sm::Xform3f>(x0),sm::xform<sm::Xform3f>(x1),t)):sm::xform<sm::Xform3f>(x0);
   if(radiusScales)radiusScales->push_back((sm::length(p2r.l.vx)+sm::length(p2r.l.vy)+sm::length(p2r.l.vz))/3.f);
+  if(turns&&turning)addTurn(*turns,sm::xform<sm::Xform3f>(x0),p2r);
   for(size_t i=0;i<n;++i){const P q=sm::transformPoint(p2r,sets[j][i]);result[j][i]=V3{q.x,q.y,q.z};
    need(surface::finite(result[j][i])&&std::abs(q.x)<=X2_WORLD_BOUND&&std::abs(q.y)<=X2_WORLD_BOUND&&std::abs(q.z)<=X2_WORLD_BOUND,"Transformed vertex bound");}}
  // A mesh with two identical steps is still (motion blur off, or nothing moving).
  if(steps==2){bool same=true;for(size_t i=0;i<n&&same;++i)same=result[0][i].x==result[1][i].x&&result[0][i].y==result[1][i].y&&result[0][i].z==result[1][i].z;
   if(same&&(!radiusScales||(*radiusScales)[0]==(*radiusScales)[1])&&(ws.size()<2||ws[0]==ws[1])){
-   result.pop_back();if(radiusScales)radiusScales->pop_back();if(ws.size()==2)ws.pop_back();}}
+   result.pop_back();if(radiusScales)radiusScales->pop_back();if(ws.size()==2)ws.pop_back();if(turns)turns->clear();}}
  if(widths)*widths=std::move(ws);
  return result;}
 // MoonRay's light filters (pbr/lightfilter/*.cc update) as the path tracer's records (light_filter_core.h), in world
@@ -2531,7 +2591,7 @@ inline bool hasPrim(const MeshData& m,const char* name,unsigned type){const unsi
 inline std::vector<std::vector<V3>> instanceMotionSteps(const rdl::SceneObject& o,const MotionParams& mp,const RenderItem& item,
                                                        bool staticTakesSecond,std::vector<float>* scales,
                                                        const std::vector<float>* w0,const std::vector<float>* w1,
-                                                       std::vector<std::vector<float>>* widths);
+                                                       std::vector<std::vector<float>>* widths,std::vector<float>* turns=nullptr);
 inline void admitCurves(const rdl::SceneObject& o,const rdl::Mat4d& transform,MeshData& m,const MotionParams* motion=nullptr,
                         const RenderItem* item=nullptr){
  // The raw time steps' radii under motion (screen-space radii make each step's its own): widths for meshMotionSteps.
@@ -2867,17 +2927,19 @@ inline void instancerItems(const rdl::SceneObject& o,const rdl::SceneVariables& 
   sm::Xform3f s0=x[0],s1=x.size()>1?x[1]:x[0];
   s0=s0*p0;s1=s1*(parentMoves?p1:p0);
   RenderItem item{ref,&o,int(i)};item.count=count;item.suffix="@"+o.getName()+"#"+std::to_string(i);item.sample[0]=s0;item.sample[1]=s1;
-  item.moves=mp.on&&!(s0==s1)&&!(mp.openDelta==0.0f&&mp.closeDelta==0.0f);
+  item.steps=mp.steps(o.getName(),int(i));
+  item.moves=mp.on&&(item.steps||!(s0==s1))&&!(mp.openDelta==0.0f&&mp.closeDelta==0.0f);
   if(!item.moves&&!(s0==s1)){
    // A static MotionTransform of two samples: their slerp at the shutter's open delta.
    sm::XformComponent3f c0,c1;sm::decompose(s0,c0);sm::decompose(s1,c1);if(sm::dot(c0.r,c1.r)<0.0f)c1.r=-c1.r;
    item.sample[0]=item.sample[1]=sm::slerp(c0,c1,mp.openDelta).combined();}
   items.push_back(item);}
 }
-// The instance's transform at a time in the shutter (MotionTransform::eval).
+// The instance's transform at a time in the shutter (MotionTransform::eval), or as it was given it (MotionParams::given).
 inline scene_rdl2::math::Xform3f instanceXformAt(const RenderItem& item,const MotionParams& mp,float t){
  namespace sm=scene_rdl2::math;
  if(!item.moves)return item.sample[0];
+ if(item.steps)return stepAt(*item.steps,mp.openDelta+t*(mp.closeDelta-mp.openDelta));
  sm::XformComponent3f c0,c1;sm::decompose(item.sample[0],c0);sm::decompose(item.sample[1],c1);if(sm::dot(c0.r,c1.r)<0.0f)c1.r=-c1.r;
  return turnedAt(c0,c1,turnAxis(item.sample[0],item.sample[1]),mp.openDelta+t*(mp.closeDelta-mp.openDelta));}
 inline rdl::Mat4d instanceMatrix(const RenderItem& item){
@@ -2897,38 +2959,41 @@ inline void frozenAtClose(MeshData& m){
  if(!m.stepDpdt.empty())m.dpdt=m.stepDpdt.back();
  m.steps.clear();m.stepNormals.clear();m.stepDpds.clear();m.stepDpdt.clear();m.normals1.clear();m.subdSteps=false;}
 // A moving instance's vertices over the shutter: the reference's own time steps in its space (meshMotionSteps with no
-// transform), each moved by the instance's transform at its time; a turning instance is baked at 17 steps.
+// transform), each moved by the instance's transform at its time; a turning instance is baked at 17 steps, one given its
+// moments at those (instanceSteps). turns: how its normals turn at each from the first (addTurn).
+inline size_t instanceSteps(const RenderItem& item){
+ if(!item.moves)return 1;
+ if(item.steps)return item.steps->size();
+ scene_rdl2::math::XformComponent3f c0,c1;scene_rdl2::math::decompose(item.sample[0],c0);scene_rdl2::math::decompose(item.sample[1],c1);
+ return c0.r==c1.r||c0.r==-c1.r?2:17;}
 inline std::vector<std::vector<V3>> instanceMotionSteps(const rdl::SceneObject& o,const MotionParams& mp,const RenderItem& item,
                                                        bool staticTakesSecond=true,std::vector<float>* scales=nullptr,
                                                        const std::vector<float>* w0=nullptr,const std::vector<float>* w1=nullptr,
-                                                       std::vector<std::vector<float>>* widths=nullptr){
+                                                       std::vector<std::vector<float>>* widths=nullptr,std::vector<float>* turns){
  namespace sm=scene_rdl2::math;
  const rdl::Mat4d one(sm::one);
  std::vector<std::vector<float>> lw;
  auto local=meshMotionSteps(o,mp,one,one,staticTakesSecond,nullptr,w0,w1,widths?&lw:nullptr);
  // The reference's deformation as MoonRay's instances take it: its shape at the close (instanceDeformationBlur).
  if(local.size()>1&&!instanceDeformationBlur()){local.erase(local.begin(),local.end()-1);if(lw.size()>1)lw.erase(lw.begin(),lw.end()-1);}
- sm::XformComponent3f c0,c1;sm::decompose(item.sample[0],c0);sm::decompose(item.sample[1],c1);
- const bool turns=item.moves&&!(c0.r==c1.r||c0.r==-c1.r);
- const size_t n=std::max<size_t>(local.size(),item.moves?(turns?17:2):1);
+ const size_t n=std::max<size_t>(local.size(),instanceSteps(item));
  std::vector<std::vector<V3>> out(n,std::vector<V3>(local[0].size()));
  for(size_t j=0;j<n;++j){const float u=n>1?float(j)/float(n-1):0.0f;const sm::Xform3f x=instanceXformAt(item,mp,u);
   const float f=local.size()>1?u*float(local.size()-1):0.0f;const size_t k=std::min<size_t>(size_t(f),local.size()>1?local.size()-2:0);const float w=f-float(k);
   for(size_t i=0;i<local[0].size();++i){V3 p=local[k][i];if(local.size()>1){const V3& q=local[k+1][i];p=V3{(1-w)*p.x+w*q.x,(1-w)*p.y+w*q.y,(1-w)*p.z+w*q.z};}
    const sm::Vec3f r=sm::transformPoint(x,sm::Vec3f(p.x,p.y,p.z));out[j][i]=V3{r.x,r.y,r.z};}
   if(scales)scales->push_back((sm::length(x.l.vx)+sm::length(x.l.vy)+sm::length(x.l.vz))/3.f);
+  if(turns)addTurn(*turns,item.sample[0],x);
   if(widths&&!lw.empty()){std::vector<float> step(lw[0].size());
    for(size_t i=0;i<step.size();++i)step[i]=lw.size()>1?(1-w)*lw[k][i]+w*lw[k+1][i]:lw[0][i];
    widths->push_back(std::move(step));}}
  return out;}
 inline void instanceSurface(MeshData& m,const RenderItem& item,const MotionParams& mp){
  namespace sm=scene_rdl2::math;
- sm::XformComponent3f c0,c1;sm::decompose(item.sample[0],c0);sm::decompose(item.sample[1],c1);
- const bool turns=item.moves&&!(c0.r==c1.r||c0.r==-c1.r);
  // A prototype that deforms (its own time steps, tessellated on one topology): its shape at each of the instance's
  // samples, between its steps about that time; at least as many samples as it has steps.
  const size_t shapes=m.steps.size()+1;
- const size_t n=std::max(item.moves?(turns?size_t(17):size_t(2)):size_t(1),shapes);
+ const size_t n=std::max(instanceSteps(item),shapes);
  const std::vector<V3> base[4]={m.positions,m.normals,m.dpds,m.dpdt};
  std::vector<std::vector<V3>> later[4]={m.steps,m.stepNormals,m.stepDpds,m.stepDpdt};
  std::vector<V3> p0,n0,s0,t0;
@@ -3237,6 +3302,20 @@ inline bool admitMeshLight(const rdl::SceneObject& o,float sceneScale,const rdl:
 // that changed (geometry in motion is read over it), light filters (evaluated at the render origin), adaptive
 // tessellation (cameraDependent). A mapped volume's settings are worked out again at the new render origin.
 inline void admitCamera(const rdl::SceneObject& camera,const rdl::SceneVariables& sv,Plan& plan,const Plan* previous);
+// The picture's size as the scene now has it, for a plan that is kept (the kit's Fit to window with RT on, 2026-12-27: another size was
+// a scene loaded whole): its width and height, the pixels rendered, and the samples its budget comes to over them, as prepare works them
+// out. Its camera's windows are admitCamera's, its outputs' the session's. False where there is no picture, or too large a one.
+inline bool takeSize(Plan& plan,const rdl::SceneVariables& sv){
+ const auto window=sv.getRezedRegionWindow();const auto view=sv.getRezedSubViewport();
+ const int width=int(window.width()),height=int(window.height());
+ if(width<=0||height<=0||size_t(width)*height>Limits{}.pixels||view.max().x<=view.min().x||view.max().y<=view.min().y)return false;
+ auto rendered=[&]{return (unsigned long long)(plan.viewport[2]-plan.viewport[0])*(unsigned long long)(plan.viewport[3]-plan.viewport[1]);};
+ const unsigned long long before=rendered();
+ plan.width=unsigned(width);plan.height=unsigned(height);
+ plan.viewport[0]=view.min().x;plan.viewport[1]=view.min().y;plan.viewport[2]=view.max().x;plan.viewport[3]=view.max().y;
+ if(plan.sampleBudget&&before)plan.sampleBudget=plan.sampleBudget/before*rendered();
+ return true;
+}
 // why, where given: what kept the camera from being taken alone (the session's log).
 // keepCameraGeometry: geometry tessellated for the camera (cameraDependent) kept as it was tessellated, for the camera it
 // was made for (XPU2 RT's drag steps: the user's sea re-tessellated at every step, 0.7 s each; the release tessellates it
@@ -3252,6 +3331,8 @@ inline bool updateCamera(Plan& plan,const rdl::SceneContext& context,std::string
  if(!plan.pixelSamples.empty()||!get<rdl::String>(*camera,"pixel_sample_map").empty())return refuse("a pixel sample map");
  if(!(motionParams(sv,camera)==plan.motion))return refuse("the camera's motion blur changed");
  if(plan.motion.on&&get<rdl::Float>(*camera,"mb_shutter_bias")!=plan.shutterBias)return refuse("the shutter bias changed");
+ if(!takeSize(plan,sv))return refuse("the picture's size");
+ plan.frustumC2S.clear();plan.frustumPlanes.clear();plan.frustumViewports.clear();  // (admitCamera adds this camera's)
  const auto cm=rigid(*camera);const auto w=cm.inverse();
  {const double rows[12]={w[0][0],w[1][0],w[2][0],w[3][0],w[0][1],w[1][1],w[2][1],w[3][1],w[0][2],w[1][2],w[2][2],w[3][2]};
   for(int i=0;i<12;++i)plan.worldToRender[i]=float(rows[i]);
@@ -3441,15 +3522,16 @@ inline std::filesystem::path geometryCacheFolder(){
  return std::filesystem::path(l?l:".")/"MoonRayForModo"/"xpu2-geometry";}
 // What the cache did in this preparation (the session's log).
 struct GeometryCacheCounts{std::atomic<unsigned> reused{0},saved{0};std::atomic<size_t> reusedBytes{0};
- // The files it took or gave (the session notes them for the next start), and those that were cut short, not asked for again.
- std::mutex lock;std::vector<std::filesystem::path> files;std::set<std::filesystem::path> broken;
- void used(const std::filesystem::path& p){std::lock_guard<std::mutex> g(lock);files.push_back(p);}};
+ // The files that were cut short, not asked for again.
+ std::mutex lock;std::set<std::filesystem::path> broken;};
 inline GeometryCacheCounts& geometryCacheCounts(){static GeometryCacheCounts c;return c;}
 constexpr uint32_t GeometryCacheMagic=0x58324743u,GeometryCacheVersion=1u;  // "X2GC"
 template<class T>inline void writeVector(std::ofstream& f,const std::vector<T>& v){const uint64_t n=v.size();f.write(reinterpret_cast<const char*>(&n),8);
  if(n)f.write(reinterpret_cast<const char*>(v.data()),std::streamsize(n*sizeof(T)));}
 template<class T>inline bool readVector(std::ifstream& f,std::vector<T>& v,uint64_t limit){uint64_t n=0;f.read(reinterpret_cast<char*>(&n),8);
  if(!f||n>limit/sizeof(T))return false;v.resize(size_t(n));if(n)f.read(reinterpret_cast<char*>(v.data()),std::streamsize(n*sizeof(T)));return bool(f);}
+#include "mesh_shapes.h"
+inline MeshShapes& meshShapes(){static MeshShapes s;return s;}
 // A kept mesh whose arrays are still to be read, and their reading. False for a file that does not hold them (cut short).
 struct KeptMesh{std::shared_ptr<MeshData> mesh;std::filesystem::path path;uint64_t size=0;};
 constexpr std::streamoff KeptHead=8+12+std::streamoff(sizeof MeshData::worldToObject);
@@ -3486,7 +3568,7 @@ public:
  ~KeptReads(){{std::lock_guard<std::mutex> g(lock);queue.clear();}end();for(auto& t:pool)t.join();}
 };
 // A mesh's prepared data from the cache, its arrays to be read by reads, or null.
-inline std::shared_ptr<MeshData> loadGeometry(const std::string& key,KeptReads& reads){
+inline std::shared_ptr<MeshData> loadGeometry(const std::string& key,const std::string& mesh,KeptReads& reads){
  namespace sf=std::filesystem;const sf::path path=geometryCacheFolder()/(key+".x2g");std::error_code ec;
  if(!sf::exists(path,ec))return nullptr;const uint64_t size=uint64_t(sf::file_size(path,ec));if(ec||size<uint64_t(KeptHead))return nullptr;
  {auto& c=geometryCacheCounts();std::lock_guard<std::mutex> g(c.lock);if(c.broken.count(path))return nullptr;}
@@ -3494,7 +3576,7 @@ inline std::shared_ptr<MeshData> loadGeometry(const std::string& key,KeptReads& 
  if(!f||head[0]!=GeometryCacheMagic||head[1]!=GeometryCacheVersion)return nullptr;
  auto m=std::make_shared<MeshData>();uint32_t rates[3]={0,0,0};f.read(reinterpret_cast<char*>(rates),12);f.read(reinterpret_cast<char*>(m->worldToObject),sizeof m->worldToObject);
  if(!f)return nullptr;m->normalRate=rates[0];m->uvRate=rates[1];m->instanced=rates[2]!=0;  // (its displacement's key is the caller's)
- auto& c=geometryCacheCounts();c.reused++;c.reusedBytes+=size_t(size);c.used(path);reads.add({m,path,size});
+ auto& c=geometryCacheCounts();c.reused++;c.reusedBytes+=size_t(size);meshShapes().now(mesh,path,false);reads.add({m,path,size});
  return m;}
 // The cache's writer: one thread taking the meshes to write in turn (saveGeometry), started with the first and joined
 // before the session ends (finishGeometryCache): a session that exited while it wrote left the file unfinished, and the
@@ -3526,7 +3608,8 @@ inline void finishGeometryCache(){
  std::lock_guard<std::mutex> g(w.lock);w.stopping=false;}
 // A mesh's prepared data into the cache, by the writer (written under another name, then renamed, so that a file the
 // cache holds is whole). A mesh's data is never changed once made (a move places it by an instance's transform), so the
-// writer reads it while the session goes on.
+// writer reads it while the session goes on. One quickly made that another shape of its mesh has followed before the writer
+// came to it is not written (a disk slower than the poses).
 // A job for the writer (a file into the cache), done in turn after those before it.
 inline void cacheWrite(std::function<void()> job){
  CacheWriter& w=cacheWriter();std::lock_guard<std::mutex> g(w.lock);
@@ -3542,8 +3625,11 @@ inline void cacheWrite(std::function<void()> job){
  w.wake.notify_one();}
 inline void saveGeometry(const std::string& key,std::shared_ptr<const MeshData> m){
  if(!m->steps.empty()||m->points||m->curveBasis||m->gate)return;
- geometryCacheCounts().saved++;geometryCacheCounts().used(geometryCacheFolder()/(key+".x2g"));
- cacheWrite([key,m=std::move(m)]{writeGeometryFile(key,*m);});}
+ geometryCacheCounts().saved++;
+ const bool quick=m->madeSeconds<2;const std::filesystem::path path=geometryCacheFolder()/(key+".x2g"),old=meshShapes().now(m->name,path,quick);
+ cacheWrite([key,path,old,quick,m=std::move(m)]{
+  if(!quick||meshShapes().isNewest(m->name,path))writeGeometryFile(key,*m);
+  if(!old.empty()){std::error_code ec;std::filesystem::remove(old,ec);}});}
 // A mesh's key: what shaped its tessellation.
 inline std::string geometryKey(const rdl::SceneObject& o,const std::vector<std::shared_ptr<const ix::Buffer>>& sig,const std::string& displacementKey,
                                const Plan& plan,bool shared,const rdl::SceneVariables& sv){
@@ -3613,7 +3699,7 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
  // The coarse first pass's tessellation for as long as this plan is prepared (coarse_geometry.h).
  struct CoarseFor{explicit CoarseFor(bool on){coarseTessellation()=on;}~CoarseFor(){coarseTessellation()=false;}} coarseFor(limits.coarse);
  need(bool(frame),"Missing canonical snapshot");{auto& l=prepLaps();l.laps.clear();l.parts.clear();l.last=std::chrono::steady_clock::now();}subdTimes().reset();
- {auto& c=geometryCacheCounts();c.reused=0;c.saved=0;c.reusedBytes=0;std::lock_guard<std::mutex> g(c.lock);c.files.clear();}
+ {auto& c=geometryCacheCounts();c.reused=0;c.saved=0;c.reusedBytes=0;}
  const Limits hard{};
  need(limits.vertices>0&&limits.vertices<=HardGeometryCount&&limits.triangles>0&&limits.triangles<=HardGeometryCount&&
       limits.bytes>0&&limits.bytes<=HardGeometryBytes&&limits.objects>0&&limits.objects<=hard.objects&&limits.pixels>0&&limits.pixels<=hard.pixels,"Invalid preparation limits");
@@ -3772,7 +3858,7 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
  if(paths){
   // Motion blur's steps and shutter (motionParams), and the samples' shutter bias.
   sceneTimeRescale=timeRescale(sv,camera);
-  plan->motion=motionParams(sv,camera);plan->shutterBias=plan->motion.on?get<rdl::Float>(*camera,"mb_shutter_bias"):0.0f;
+  plan->motion=motionParams(sv,camera);if(plan->motion.on)plan->motion.given=motionSteps(sorted);plan->shutterBias=plan->motion.on?get<rdl::Float>(*camera,"mb_shutter_bias"):0.0f;
   need(std::isfinite(plan->shutterBias),camera->getName()+": invalid shutter bias");
   // The path tracer's camera: every MoonRay camera type, its windows and lens (admitCamera, camera_core.h).
   admitCamera(*camera,sv,*plan,previous.get());
@@ -3806,7 +3892,7 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
      g.noise=std::isfinite(v[4])?std::max(0.0f,v[4]):0.0f;g.seed=unsigned(std::clamp(v[5],0.0f,16384.0f));
      g.most=unsigned(std::clamp(v[6],0.0f,16384.0f));g.cpu=v[7]!=0;if(v.size()>=9)g.realtime=v[8]!=0;if(v.size()>=10)g.guiding=v[9]!=0;}}
    const char* off=std::getenv("XPU2_SESSION_UNIFORM_BUDGET");if(off&&off[0]=='0')g.on=false;
-   plan->generationsCpu=g.cpu;plan->realtime=g.realtime;
+   plan->generationsCpu=g.cpu;plan->realtime=g.realtime;lensRays(*plan,limits.plainLens);
    // Path guiding (guide_core.h; the user, 2026-12-09): the kit's tenth value (XPU2 Path Guiding), or
    // XPU2_SESSION_PATH_GUIDING (1 on, 0 off).
    if(const char* e=std::getenv("XPU2_SESSION_PATH_GUIDING"))g.guiding=e[0]!='0';
@@ -4090,7 +4176,8 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
   for(const auto& [name,index]:materialIds){const auto kept=plan->keptMaterials.find(name);
    if(kept!=plan->keptMaterials.end()&&kept->second->glitter&&kept->second->textures.empty())plan->flaked[index]=1;}
   plan->modoSwitches=(on("MOONRAY_MODO_TOON_ALBEDO")?1u:0u)|(on("MOONRAY_MODO_FOG_ALPHA")?2u:0u)|(on("MOONRAY_MODO_CRYPTO_VOLUMES")?4u:0u)|(on("MOONRAY_MODO_CAMERA_LIGHT_LPE")?8u:0u)|(on("MOONRAY_MODO_MIRRORED_MESHES")?16u:0u)|
-                     (on("MOONRAY_MODO_GLASS_ALPHA")?32u:0u);}  // glass in alpha (tools/port_glass_alpha.py)
+                     (on("MOONRAY_MODO_GLASS_ALPHA")?32u:0u)|  // glass in alpha (tools/port_glass_alpha.py)
+                     (on("MOONRAY_MODO_LENS_LIGHTS")?128u:0u);}  // lights past a see-through surface (tools/port_lens_lights.py)
  // Overlapping dielectrics (dielectric_core.h): every Material's priority (rdl2 Material "priority", which the kit sets
  // from an object's Dielectric Priority) and its index (Material::ior: a DwaBase material's refractive_index, 1 for
  // others). A scene with any priority turns the integrator's handling on (modoSwitches 64).
@@ -4169,7 +4256,12 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
  double lightMade=0;unsigned lightWhole=0;
  std::map<const rdl::SceneObject*,bool> seeThroughCache;  // seeThroughMaterial by material
  KeptReads keptReads;  // the arrays of the meshes the cache holds, read beside this loop
+ std::map<const rdl::SceneObject*,std::vector<float>> arcTurns;  // shadeAlongArc's, of the tessellated meshes that turn
  for(const RenderItem& item:items){auto& o=*item.geom;
+  // The moments a mesh placed alone was given (MotionParams::given): it moves, though its two ends may agree (a propeller a
+  // whole turn on).
+  const std::vector<scene_rdl2::math::Xform3f>* given=item.instancer?nullptr:plan->motion.steps(o.getName());
+  const bool meshMoves=given||meshHasMotion(o);
   if(limits.cancel&&limits.cancel->load())throw Cancelled{};
   // A coarse plan's geometry named for full detail (Limits::fullDetail): tessellated as the full plan's, the rest coarse.
   if(limits.coarse)coarseTessellation()=!(limits.fullDetail&&limits.fullDetail->count(o.getName()));
@@ -4242,7 +4334,7 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
   // in motion, the bake camera's mesh or a volume's. XPU2_SESSION_COARSE_CAGE=0: subdivided at a quarter of its
   // resolution, as before.
   static const bool cageOn=[]{const char* v=std::getenv("XPU2_SESSION_COARSE_CAGE");return !(v&&v[0]=='0');}();
-  const bool cage=cageOn&&coarseTessellation()&&paths&&subdGeometry&&!item.instancer&&!item.moves&&!meshHasMotion(o)&&&o!=bakeGeometry&&
+  const bool cage=cageOn&&coarseTessellation()&&paths&&subdGeometry&&!item.instancer&&!item.moves&&!meshMoves&&&o!=bakeGeometry&&
                   !volumeShader;
   // A stand-in is not displaced (its full plan's mesh is): a displaced cage of quads went to the plain mesh's displacement,
   // which takes triangles alone, and the whole scene was left to MoonRay.
@@ -4314,11 +4406,12 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
   // Instances share it only with those whose materials want the same polygon corners (polysWanted).
   const std::string sharedKey=o.getName()+piece.suffix+(polysWanted&&paths?"|polyvertices":"");
   const bool shareInstance=paths&&item.instancer&&!item.moves&&o.getSceneClass().getName()=="RdlMeshGeometry"&&volumeIndex<0&&mat&&
-   !meshHasMotion(o)&&&o!=bakeGeometry&&!(displacementShader&&!subdGeometry&&!polyGeometry)&&sharedInstances();
+   !meshMoves&&&o!=bakeGeometry&&!(displacementShader&&!subdGeometry&&!polyGeometry)&&sharedInstances();
   const long long lookupBegan=nowNs();
   auto sig=signature(o,frame);std::shared_ptr<const MeshData> data;bool reusedData=false,sharedHit=false;launched.reset();
+  if(given)for(auto& b:deepSignature(*plan->motion.stepsOf(o.getName())->object,frame))sig.push_back(b);
   // On a worker (TessellationJob): a still, single-part mesh of its own, no volume's bound nor the bake camera's.
-  const bool onWorker=paths&&!item.instancer&&!item.moves&&!meshHasMotion(o)&&pieces.size()==1&&volumeIndex<0&&&o!=bakeGeometry&&
+  const bool onWorker=paths&&!item.instancer&&!item.moves&&!meshMoves&&pieces.size()==1&&volumeIndex<0&&&o!=bakeGeometry&&
    o.getSceneClass().getName()=="RdlMeshGeometry"&&tessellationJobs()>1&&!limits.fullDetail&&!(limits.coarse&&lightMost>0);
   if(shareInstance){auto it=sharedMeshes.find(sharedKey);if(it!=sharedMeshes.end()){data=it->second;sharedHit=true;}}
   // Adaptive tessellation (a subdivision surface, or a displaced polygon mesh MoonRay's PolyMesh tessellates) follows the
@@ -4349,13 +4442,13 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
   // a car's four tyres were made again for any edit of anything (3.3 s), and every instance's geometry after them.
   if(!data&&previous&&previous->domain==domain&&(!item.instancer||shareInstance)&&o.getSceneClass().getName()!="ModoFurGeometry"&&(!objectDisplaced||!displacementKey.empty())&&&o!=bakeGeometry&&
    !(adaptiveMesh&&!dicingCamera))for(auto& old:previous->meshes)if(old.data->name==meshName&&old.data->signature==sig&&(!shareInstance||old.data->instanced)&&old.data->displacementKey==displacementKey&&
-   (!old.data->coarse||coarseTessellation())&&old.data->polyVertices.empty()==!(polysWanted&&paths)&&((o.getSceneClass().getName()!="RdlMeshGeometry"&&o.getSceneClass().getName()!="RdlCurveGeometry"&&!isPoints(o.getSceneClass().getName()))||!meshHasMotion(o)||previous->motion==plan->motion)){data=old.data;++plan->reusedMeshes;reusedData=true;break;}
+   (!old.data->coarse||coarseTessellation())&&old.data->polyVertices.empty()==!(polysWanted&&paths)&&((o.getSceneClass().getName()!="RdlMeshGeometry"&&o.getSceneClass().getName()!="RdlCurveGeometry"&&!isPoints(o.getSceneClass().getName()))||!meshMoves||previous->motion==plan->motion)){data=old.data;++plan->reusedMeshes;reusedData=true;break;}
   // A plain mesh whose node_xform alone changed since it was made (MeshData::shape): its data taken over, placed anew as
   // an instance from where it was made to where it is (below, once its plan entry is made). A car turned whole, then a
   // mesh edited, made every mesh again (2.2 s).
   bool placedAnew=false;rdl::Mat4d placedFrom(scene_rdl2::math::one);
   if(!data&&previous&&previous->domain==domain&&paths&&!item.instancer&&!objectDisplaced&&!volumeShader&&&o!=bakeGeometry&&
-     o.getSceneClass().getName()=="RdlMeshGeometry"&&!get<rdl::Bool>(o,"is_subd")&&!meshHasMotion(o)){
+     o.getSceneClass().getName()=="RdlMeshGeometry"&&!get<rdl::Bool>(o,"is_subd")&&!meshMoves){
    const auto shape=shapeSignature(o,frame);
    for(auto& old:previous->meshes)if(old.data->placeable&&old.data->name==meshName&&old.data->shape==shape&&old.data->steps.empty()&&(!old.data->coarse||coarseTessellation())&&
     old.data->displacementKey==displacementKey&&old.data->polyVertices.empty()==!(polysWanted&&paths)){
@@ -4392,17 +4485,17 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
   {static const bool say=[]{const char* v=std::getenv("XPU2_SESSION_GEOMETRY_CACHE_SAY");return v&&v[0]=='1';}();
    if(say&&!data)std::printf("MoonRay XPU2: geometry cache: %s%s: displaced %d subdivision %d poly %d paths %d coarse %d instancer %d shared %d moves %d motion %d volume %d dicing %d adaptive %g%c",
                             o.getName().c_str(),piece.suffix.c_str(),int(objectDisplaced),int(subdGeometry),int(polyGeometry),int(bool(paths)),int(coarseTessellation()),
-                            int(item.instancer!=nullptr),int(shareInstance),int(bool(item.moves)),int(meshHasMotion(o)),int(volumeIndex>=0),
+                            int(item.instancer!=nullptr),int(shareInstance),int(bool(item.moves)),int(meshMoves),int(volumeIndex>=0),
                             int(get<rdl::SceneObject*>(sv,"dicing_camera")||get<rdl::SceneObject*>(o,"dicing_camera")),double(get<rdl::Float>(o,"adaptive_error")),char(10));}
   if(!data&&paths&&geometryCacheOn()&&(!coarseTessellation()||coarseCacheGate())&&((objectDisplaced&&(subdGeometry||polyGeometry))||subdivisionOnly)&&
      o.getSceneClass().getName()=="RdlMeshGeometry"&&
-     (!item.instancer||shareInstance)&&!item.moves&&!meshHasMotion(o)&&&o!=bakeGeometry&&volumeIndex<0&&
+     (!item.instancer||shareInstance)&&!item.moves&&!meshMoves&&&o!=bakeGeometry&&volumeIndex<0&&
      // A dicing camera too: it shapes only adaptive tessellation, and an adaptive mesh's key holds its frustums
      // (geometryKey). Modo's preview names one wherever the scene's displacement tessellation is fixed, and no
      // subdivision surface or displaced mesh of such a scene had been kept (9Spheres, 2026-11-21).
      true){
    cacheKey=geometryKey(o,sig,subdivisionOnly?"subdivision|"+piece.suffix+(polysWanted?"|polyvertices":""):displacementKey,*plan,shareInstance,sv);
-   if(auto m=loadGeometry(cacheKey,keptReads)){m->name=meshName;m->signature=sig;m->displacementKey=displacementKey;if(shareInstance)m->instanced=true;
+   if(auto m=loadGeometry(cacheKey,meshName,keptReads)){m->name=meshName;m->signature=sig;m->displacementKey=displacementKey;if(shareInstance)m->instanced=true;
     data=std::move(m);cacheHit=true;++plan->preparedMeshes;
     // A coarse plan's mesh the cache holds at full detail: read as the full plan reads it, sooner than a coarse one is made.
     if(coarseTessellation())fullFromCache.insert(data.get());}
@@ -4414,9 +4507,9 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
   // making it places it (MeshData::placeable), for a later move to place it anew.
   else if(!data&&paths&&spatial&&geometryCacheOn()&&(!coarseTessellation()||coarseCacheGate())&&!objectDisplaced&&!subdGeometry&&!polyGeometry&&
           o.getSceneClass().getName()=="RdlMeshGeometry"&&!get<rdl::Bool>(o,"is_subd")&&(!item.instancer||shareInstance)&&!item.moves&&
-          !meshHasMotion(o)&&&o!=bakeGeometry&&volumeIndex<0&&!volumeShader){
+          !meshMoves&&&o!=bakeGeometry&&volumeIndex<0&&!volumeShader){
    cacheKey=geometryKey(o,sig,"plain|"+piece.suffix+(polysWanted?"|polyvertices":""),*plan,shareInstance,sv);
-   if(auto m=loadGeometry(cacheKey,keptReads)){m->name=meshName;m->signature=sig;m->displacementKey.clear();
+   if(auto m=loadGeometry(cacheKey,meshName,keptReads)){m->name=meshName;m->signature=sig;m->displacementKey.clear();
     if(shareInstance)m->instanced=true;
     else{const auto transform=affine(o);m->placeable=true;m->shape=shapeSignature(o,frame);
      for(int i=0;i<4;++i)for(int j=0;j<4;++j)m->placedBy[4*i+j]=transform[i][j];}
@@ -4432,7 +4525,7 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
    "use_rotation_motion_blur"};
    allowed.insert(geometryVisibilityAttributes().begin(),geometryVisibilityAttributes().end());attributes(o,allowed,{},{"node_xform"});}
   else attributes(o,{"vertex_list_0","face_vertex_count","vertices_by_index","is_subd","node_xform","smooth_normal"});
-  const bool meshMotion=paths&&o.getSceneClass().getName()=="RdlMeshGeometry"&&(meshHasMotion(o)||item.moves);
+  const bool meshMotion=paths&&o.getSceneClass().getName()=="RdlMeshGeometry"&&(meshMoves||item.moves);
   need(paths||!item.instancer||!displacementShader||!get<rdl::Bool>(sv,"enable_displacement"),o.getName()+": a displaced instance is not rendered yet");
   need(!meshMotion||&o!=bakeGeometry,o.getName()+": a baked mesh in motion is not rendered yet");
   // A displaced mesh MoonRay is about to tessellate uniformly (subdivision or PolyMesh): its size told from its faces and
@@ -4466,7 +4559,7 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
     // each instance then takes its shape at each of its own time samples (instanceSurface).
     auto& surface=subdRefCache[&o];
     if(!surface){
-     if(meshMotion&&meshHasMotion(o)){const rdl::Mat4d one(scene_rdl2::math::one);
+     if(meshMotion&&meshMoves){const rdl::Mat4d one(scene_rdl2::math::one);
       auto steps=meshMotionSteps(o,plan->motion,one,one);const std::vector<std::vector<V3>> later(steps.begin()+1,steps.end());
       surface=tessellateSubdivision(o,layer,*plan,one,&steps[0],displaceCall,true,&later);}
      else surface=tessellateSubdivision(o,layer,*plan,rdl::Mat4d(scene_rdl2::math::one),nullptr,displaceCall,true);
@@ -4483,13 +4576,14 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
     // the tessellation is adaptive.
     auto& surface=subdMotionCache[&o];
     if(!surface){
-     auto steps=meshMotionSteps(o,plan->motion,o.get<rdl::Mat4d>("node_xform",rdl::TIMESTEP_BEGIN),o.get<rdl::Mat4d>("node_xform",rdl::TIMESTEP_END));
+     auto steps=meshMotionSteps(o,plan->motion,o.get<rdl::Mat4d>("node_xform",rdl::TIMESTEP_BEGIN),o.get<rdl::Mat4d>("node_xform",rdl::TIMESTEP_END),
+                                true,nullptr,nullptr,nullptr,nullptr,given,&arcTurns[&o]);
      const std::vector<std::vector<V3>> later(steps.begin()+1,steps.end());
      surface=tessellateSubdivision(o,layer,*plan,transform,&steps[0],displaceCall,false,&later);subdDisplacement.check(o);
      need(surface->steps.size()+1==steps.size(),o.getName()+": MoonRay's subdivision gave "+std::to_string(surface->steps.size()+1)+" time steps of "+std::to_string(steps.size()));}
     auto m=subdivisionMesh(*surface,faceMask,meshName,std::move(sig),transform,polys);
     m->steps=surface->steps;m->stepNormals=surface->stepNormals;m->stepDpds=surface->stepDpds;m->stepDpdt=surface->stepDpdt;
-    m->subdSteps=!surface->steps.empty();
+    m->subdSteps=!surface->steps.empty();shadeAlongArc(*m,arcTurns[&o]);
     data=std::move(m);++plan->preparedMeshes;
    }else if(onWorker&&!subdCache.count(&o)){
     // On a worker: its own displacement (the material pool copied), the mesh made there too.
@@ -4543,11 +4637,12 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
    // An instance's prototype: tessellated and displaced once in its own space; one that deforms over the shutter at its
    // time steps in its own space, on one topology, each instance then taking its shape at its own samples (instanceSurface).
    if(!surface&&item.instancer){const rdl::Mat4d one(scene_rdl2::math::one);std::vector<std::vector<V3>> steps;
-    if(meshMotion&&meshHasMotion(o))steps=meshMotionSteps(o,plan->motion,one,one);
+    if(meshMotion&&meshMoves)steps=meshMotionSteps(o,plan->motion,one,one);
     surface=tessellatePolygons(o,layer,*plan,one,steps.size()>1?&steps:nullptr,displaceCall,true);polyDisplacement.check(o);
     need(steps.size()<2||surface->steps.size()+1==steps.size(),o.getName()+": MoonRay's polygon tessellation gave "+std::to_string(surface->steps.size()+1)+" time steps of "+std::to_string(steps.size()));}
    if(!surface){std::vector<std::vector<V3>> steps;
-    if(meshMotion)steps=meshMotionSteps(o,plan->motion,o.get<rdl::Mat4d>("node_xform",rdl::TIMESTEP_BEGIN),o.get<rdl::Mat4d>("node_xform",rdl::TIMESTEP_END));
+    if(meshMotion)steps=meshMotionSteps(o,plan->motion,o.get<rdl::Mat4d>("node_xform",rdl::TIMESTEP_BEGIN),o.get<rdl::Mat4d>("node_xform",rdl::TIMESTEP_END),
+                                        true,nullptr,nullptr,nullptr,nullptr,given,&arcTurns[&o]);
     surface=tessellatePolygons(o,layer,*plan,transform,steps.empty()?nullptr:&steps,displaceCall);polyDisplacement.check(o);}
    if(item.instancer){
     // An instance: the prototype tessellated and displaced once in its own space, moved by the instance's transform.
@@ -4559,7 +4654,8 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
     if(shareInstance)m->instanced=true;  // in its own space, placed by each instance (placeInstance)
     else{instanceSurface(*m,item,plan->motion);instanceAttributes(*item.instancer,item.instance,item.count,*m);}
     data=std::move(m);}
-   else{PrepPart t{"polygon mesh from the tessellation"};data=polygonMesh(*surface,faceMask,meshName,std::move(sig),transform,polys);}
+   else{PrepPart t{"polygon mesh from the tessellation"};auto m=polygonMesh(*surface,faceMask,meshName,std::move(sig),transform,polys);
+    shadeAlongArc(*m,arcTurns[&o]);data=std::move(m);}
    ++plan->preparedMeshes;}
   }else{
   // A subdivision surface only as the coarse pass's stand-in (cage), its control cage as it is.
@@ -4572,17 +4668,19 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
    {const auto w=transform.inverse();const double rows[12]={w[0][0],w[1][0],w[2][0],w[3][0],w[0][1],w[1][1],w[2][1],w[3][1],w[0][2],w[1][2],w[2][2],w[3][2]};
     for(int i=0;i<12;++i)m->worldToObject[i]=float(rows[i]);}
    // Where it is made (MeshData::placeable): a plain spatial mesh of its own, still and not displaced.
-   if(paths&&spatial&&!shareInstance&&!item.instancer&&!objectDisplaced&&!volumeShader&&!meshHasMotion(o)){
+   if(paths&&spatial&&!shareInstance&&!item.instancer&&!objectDisplaced&&!volumeShader&&!meshMoves){
     m->placeable=true;m->shape=shapeSignature(o,frame);for(int i=0;i<4;++i)for(int j=0;j<4;++j)m->placedBy[4*i+j]=transform[i][j];}
    const auto& v=o.get<rdl::Vec3fVector>("vertex_list");const auto& counts=o.get<rdl::IntVector>("face_vertex_count");const auto& indices=o.get<rdl::IntVector>("vertices_by_index");need(!v.empty()&&!counts.empty(),"Empty mesh unsupported");
    m->positions.reserve(v.size());m->triangles.reserve(counts.size());
    for(auto p:v){need(std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z)&&(spatial||p.z==0),"Invalid spatial/planar vertex");
     V3 point{float(p.x*transform[0][0]+p.y*transform[1][0]+p.z*transform[2][0]+transform[3][0]),float(p.x*transform[0][1]+p.y*transform[1][1]+p.z*transform[2][1]+transform[3][1]),float(p.x*transform[0][2]+p.y*transform[1][2]+p.z*transform[2][2]+transform[3][2])};
     need(surface::finite(point)&&(!spatial||(std::abs(point.x)<=X2_WORLD_BOUND&&std::abs(point.y)<=X2_WORLD_BOUND&&std::abs(point.z)<=X2_WORLD_BOUND)),"Transformed vertex bound");m->positions.push_back(point);}
+   std::vector<float> turns;  // shadeAlongArc's
    if(meshMotion){
     // Motion blur: the vertices at the shutter's time steps (the first, the open's, in place of the positions).
-    auto steps=item.instancer?instanceMotionSteps(o,plan->motion,item):
-                 meshMotionSteps(o,plan->motion,o.get<rdl::Mat4d>("node_xform",rdl::TIMESTEP_BEGIN),o.get<rdl::Mat4d>("node_xform",rdl::TIMESTEP_END));
+    auto steps=item.instancer?instanceMotionSteps(o,plan->motion,item,true,nullptr,nullptr,nullptr,nullptr,&turns):
+                 meshMotionSteps(o,plan->motion,o.get<rdl::Mat4d>("node_xform",rdl::TIMESTEP_BEGIN),o.get<rdl::Mat4d>("node_xform",rdl::TIMESTEP_END),
+                                 true,nullptr,nullptr,nullptr,nullptr,given,&turns);
     m->positions=std::move(steps[0]);for(size_t k=1;k<steps.size();++k)m->steps.push_back(std::move(steps[k]));}
    prepLaps().add("made: positions",double(nowNs()-pieceBegan)*1e-9);
    PolygonSplit split;
@@ -4671,8 +4769,12 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
      {const auto& d=get<rdl::Vec3fVector>(*object,"vec3f_values_0");std::vector<float> f;for(auto c:d){f.push_back(c.x);f.push_back(c.y);f.push_back(c.z);}add(get<rdl::String>(*object,"vec3f_key"),shade::PrimVec3f,3,f,d.size());}
     }
     if(item.instancer){if(!shareInstance)instanceAttributes(*item.instancer,item.instance,item.count,*m);m->instanced=true;}
-    if(item.instancer&&item.moves&&!m->steps.empty()){m->stepShading=true;
-     if(!m->normals1.empty())for(const auto& step:m->steps)m->stepNormals.push_back(split.quads?displace::smoothNormals(step,split.quadVertices,4):displace::smoothNormals(step,split.vertices,3));}
+    if(item.instancer&&item.moves&&!m->steps.empty())m->stepShading=true;
+    // Normals made of its points: a moving instance's, or those of a part turned along its arc, made at each step.
+    if(!m->steps.empty()&&!m->normals1.empty()&&(m->stepShading||!turns.empty()))for(const auto& step:m->steps){
+     m->stepNormals.push_back(split.quads?displace::smoothNormals(step,split.quadVertices,4):displace::smoothNormals(step,split.vertices,3));
+     if(mirrored&&!reversed&&split.quads)for(auto& n:m->stepNormals.back())n=surface::mul(n,-1.0f);}
+    shadeAlongArc(*m,turns);
     if(reversed){for(auto& n:m->normals)n=surface::mul(n,-1.0f);for(auto& n:m->normals1)n=surface::mul(n,-1.0f);
      for(auto& s:m->stepNormals)for(auto& n:s)n=surface::mul(n,-1.0f);}
     const auto& ul=o.get<rdl::Vec2fVector>("uv_list");m->uvRate=rate(ul.size());
@@ -4939,8 +5041,11 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
    for(size_t k=0;k<base.steps.size();++k){MeshData step=base;step.positions=base.steps[k];step.steps.clear();step.normals1.clear();
     auto moved=displace::displaceMesh(step,d.edgeVertices,d.shader,plan->materialPool.data(),textures,plan->worldToRender);
     need(moved->positions.size()==out->positions.size(),base.name+": a time step's displacement does not match the first");
-    if(k==0)out->normals1=moved->normals;
+    // One turned along its arc (shadeAlongArc) is shaded about the ray's time: its displaced normals at each step.
+    if(base.stepShading)out->stepNormals.push_back(moved->normals);
+    else if(k==0)out->normals1=moved->normals;
     out->steps.push_back(std::move(moved->positions));}
+   out->stepShading=base.stepShading;
    need(out->positions.size()<=limits.vertices&&out->triangles.size()<=limits.triangles&&!out->triangles.empty(),base.name+": displaced mesh budget");
    // Kept for the next plan under what shaped it (the mesh's signature and displacement key).
    out->signature=base.signature;out->displacementKey=base.displacementKey;

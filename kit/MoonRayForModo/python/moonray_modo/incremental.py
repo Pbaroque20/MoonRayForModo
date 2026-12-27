@@ -82,6 +82,18 @@ def _judged_as(kind):
     return kind
 
 
+def moved_or_camera(scene, identities):
+    """Whether an edit of these items moves something or is of a camera, Modo's or a MoonRay one: where a preview that fits its
+    window takes the window's size anew (panel._fit_width)."""
+    from .entities import TYPE_PREFIX,catalog
+    for identity in identities:
+        try:kind=scene.item(identity).type
+        except LookupError:continue
+        if kind in ('camera','translation','rotation','scale'):return True
+        if kind.startswith(TYPE_PREFIX) and (catalog().get(kind[len(TYPE_PREFIX):]) or {}).get('category')=='camera':return True
+    return False
+
+
 def classify(scene, identities, cache, known=None):
     """What of the scene is to be read again for an edit of these items: True, nothing of the meshes; 'materials';
     'transforms', where the meshes stand; {'dirty_meshes': ...}, those meshes; False, all of it. cache: the reading kept.
@@ -406,6 +418,9 @@ def refresh_transforms(scene,snapshot,identities=None,loose=()):
             if index is None:held[key]=list(placed)
             elif isinstance(held[key],list) and index<len(held[key]):
                 held[key]=list(held[key]);held[key][index]=list(placed)
+        # And no moments of its shutter (motion_steps): it is sharp.
+        if index is None:held.pop('matrix_steps',None)
+        elif held.get('instances_steps'):held['instances_steps']=[None if k==index else steps for k,steps in enumerate(held['instances_steps'])]
     for mesh in snapshot['meshes']:
         if mesh.get('volumetric'):continue
         # A Render Boolean's cut face is no item of Modo's: placed anew with its mesh (render_booleans.again, panel). Asked

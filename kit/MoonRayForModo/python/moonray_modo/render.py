@@ -12,7 +12,7 @@ from .threads import forgotten
 from . import native, rdla, options, denoising, outputs
 from .progress import Progress, duration
 from .buffer_cache import BufferCache
-from .persistent import Session, supported as persistent_supported, saves as persistent_saves, refusal as xpu2_refusal, tell_not_kept
+from .persistent import Session, supported as persistent_supported, saves as persistent_saves, refusal as xpu2_refusal, takes_lists, tell_not_kept
 from .moonlightipr_session import Session as MoonLightIPRSession, supported as moonlightipr_supported, directory as moonlightipr_directory, shows_film as moonlightipr_shows_film
 
 MOONLIGHTIPR_STATUS = 'MoonLightIPR (GPU preview, approximate)'
@@ -91,74 +91,86 @@ def deep_beside(path):
 
 # How long after a move of the camera sent alone the whole scene is looked over (Renderer._check_moved), in milliseconds.
 CHECK_MOVED=1500
+# An edit is waited for on Modo's thread, at most so many milliseconds, where the one before it was written in no more than this,
+# in seconds (Renderer._begin_pass).
+QUICK=.05;QUICK_WAIT=70
 
 
 class SceneWriter(QtCore.QThread):
     """A snapshot written as MoonRay's scene text away from Modo's own thread, for a scene that is being followed.
     The snapshot is plain data and writing it asks Modo nothing, so Modo is free to move its view meanwhile."""
 
-    def __init__(self, arguments, path, context, generation, parent=None, applied=None, moved=False, check=False):
+    def __init__(self, arguments, path, context, generation, parent=None, applied=None, moved=False, check=False, beside=False):
         super().__init__(parent)
         self.arguments, self.path, self.context, self.generation = arguments, path, context, generation
         # moved: the camera alone may have moved since the scene applied (camera_text tells). check: the text alone, to compare
         # with the one a move was sent as (Renderer._check_moved).
         self.moved, self.check = moved, check
+        # beside: the session takes a change's long lists beside its text (persistent.takes_lists).
+        self.beside = beside
         self.outcome = None
+        # How long it took to write, in seconds (Renderer._begin_pass).
+        self.took = None
         self.applied, self.prepared = applied, None
         # Set when something newer was asked for before this was written.
         self.abandoned = False
 
     @forgotten
     def run(self):
+        began = time.perf_counter()
         try:
-            from .scene_delta import difference
-            if self.check:
-                from . import rdlb
-                with rdlb.collecting():
-                    self.outcome = (rdla.scene_text(*self.arguments), '')
-                return
-            if self.moved:
-                from . import camera_text
-                text = camera_text.moved(self.applied, self.arguments)
-                delta = camera_text.with_place(difference(self.applied['text'], text), self.arguments[0]) if text is not None else None
-                if delta is not None:
-                    self.prepared = dict(base=self.applied, delta=delta, delta_bytes=delta.encode('utf-8'), full_bytes=text.encode('utf-8'),
-                                         heavy=None, binary=None, again=self.arguments, moved=True)
-                    self.outcome = (text, '')
-                    return
-            if native.binary_geometry() and self.context and binary_sessions(self.context[0].get('runtime')):
-                # The loaded MoonRay takes a scene as its text and a binary file of its geometry's lists (rdlb.py),
-                # when it is started and when it reloads: the text in the binary file's place holds each list's
-                # fingerprint, so a changed list is a change to the text, and the change carries the list as text.
-                from . import rdlb
-                with rdlb.collecting() as sink:
-                    text = rdla.scene_text(*self.arguments)
-                # Render Booleans' changes let through, marked (scene_delta.LIVE): the session decides (persistent._dispatch).
-                delta = difference(self.applied['text'], text, sink.text_of, booleans=True) if self.applied else None
-                binary = sink.pieces() if sink.objects else None
-                # The lists as text (the binary file's), kept with the delta: a delta made again against a newer scene
-                # (persistent._dispatch) carries a changed list as this one does, rather than loading the scene again.
-                heavy = sink.text_of
-            else:
-                text = rdla.scene_text(*self.arguments)
-                delta = difference(self.applied['text'], text, booleans=True) if self.applied else None
-                binary = None
-                heavy = None
-            self.prepared = dict(base=self.applied, delta=delta, full_bytes=text.encode('utf-8'), heavy=heavy,
-                                 delta_bytes=delta.encode('utf-8') if delta is not None else None, binary=binary,
-                                 again=self.arguments)
-            if binary is None and not self.applied and native.binary_geometry():
-                # A MoonRay that reloads from text alone still starts with the geometry as binary; later changes
-                # are found against the full text, as before.
-                from . import rdlb
-                with rdlb.collecting() as sink:
-                    split = rdla.scene_text(*self.arguments)
-                if sink.objects:
-                    self.prepared['split'] = (split.encode('utf-8'), sink.pieces())
-            self.path.write_bytes(self.prepared['full_bytes'])
-            self.outcome = (text, '')
+            self._write()
         except Exception as exc:
             self.outcome = (None, str(exc) or type(exc).__name__)
+        self.took = time.perf_counter() - began
+
+    def _write(self):
+        from .scene_delta import change, difference
+        if self.check:
+            from . import rdlb
+            with rdlb.collecting():
+                self.outcome = (rdla.scene_text(*self.arguments), '')
+            return
+        if self.moved:
+            from . import camera_text
+            text = camera_text.moved(self.applied, self.arguments)
+            delta = camera_text.with_place(difference(self.applied['text'], text), self.arguments) if text is not None else None
+            if delta is not None:
+                self.prepared = dict(base=self.applied, delta=delta, delta_bytes=delta.encode('utf-8'), full_bytes=text.encode('utf-8'),
+                                     heavy=None, binary=None, again=self.arguments, moved=True)
+                self.outcome = (text, '')
+                return
+        if native.binary_geometry() and self.context and binary_sessions(self.context[0].get('runtime')):
+            # The loaded MoonRay takes a scene as its text and a binary file of its geometry's lists (rdlb.py),
+            # when it is started and when it reloads: the text in the binary file's place holds each list's
+            # fingerprint, so a changed list is a change to the text, and the change carries the list as text.
+            from . import rdlb
+            with rdlb.collecting() as sink:
+                text = rdla.scene_text(*self.arguments)
+            # Render Booleans' changes let through, marked (scene_delta.LIVE): the session decides (persistent._dispatch).
+            delta, lists = change(self.applied['text'], text, sink, self.beside, booleans=True) if self.applied else (None, None)
+            binary = sink.pieces() if sink.objects else None
+            # The lists as text (the binary file's), kept with the delta: a delta made again against a newer scene
+            # (persistent._dispatch) carries a changed list as this one does, rather than loading the scene again.
+            heavy = sink.text_of
+        else:
+            text = rdla.scene_text(*self.arguments)
+            delta = difference(self.applied['text'], text, booleans=True) if self.applied else None
+            binary = lists = sink = None
+            heavy = None
+        self.prepared = dict(base=self.applied, delta=delta, full_bytes=text.encode('utf-8'), heavy=heavy,
+                             delta_bytes=delta.encode('utf-8') if delta is not None else None, binary=binary,
+                             lists=lists, sink=sink, again=self.arguments)
+        if binary is None and not self.applied and native.binary_geometry():
+            # A MoonRay that reloads from text alone still starts with the geometry as binary; later changes
+            # are found against the full text, as before.
+            from . import rdlb
+            with rdlb.collecting() as sink:
+                split = rdla.scene_text(*self.arguments)
+            if sink.objects:
+                self.prepared['split'] = (split.encode('utf-8'), sink.pieces())
+        self.path.write_bytes(self.prepared['full_bytes'])
+        self.outcome = (text, '')
 
 
 class Renderer(QtCore.QObject):
@@ -216,6 +228,8 @@ class Renderer(QtCore.QObject):
         self.session.notice.connect(self._session_notice)
         self.session_serial=0;self.gather=None
         self.using_session=False
+        # How long the last edit took to write, in seconds (_begin_pass).
+        self.write_took=0
         # A render to files under way in the session, whose own process is not self.process.
         self.session_output=False
         # Approximate GPU preview; final frames never use it.
@@ -223,6 +237,7 @@ class Renderer(QtCore.QObject):
         self.moonlightipr.output.connect(self._consume_log)
         self.moonlightipr.ready.connect(self._moonlightipr_ready)
         self.moonlightipr.memory_image.connect(self._moonlightipr_memory)
+        self.moonlightipr.acknowledged.connect(self._moonlightipr_under_way)
         self.moonlightipr.warnings.connect(self._moonlightipr_said)
         # A display filter's buffer while MoonLightIPR renders: its pictures through the filter (live_filters).
         from .live_filters import LiveFilters
@@ -259,7 +274,7 @@ class Renderer(QtCore.QObject):
         self.process.readyReadStandardOutput.connect(self._read)
         self.process.finished.connect(self._exited)
         self.process.errorOccurred.connect(self._error)
-        self.directory = tempfile.TemporaryDirectory(prefix='MoonRayForModo-')
+        self.directory = tempfile.TemporaryDirectory(prefix=rdla.RENDERS)
         self.pending = None
         self.active = None
         self.canceled = False
@@ -276,6 +291,10 @@ class Renderer(QtCore.QObject):
         self.watchdog.timeout.connect(self._timed_out)
         self.process.started.connect(self._started)
         self.progress_state=None
+        # How long the last render took (_progress_end), and what is asked of the renderer of its noise (_ask_readings).
+        self.took=(None,0.0);self.readings=None
+        # What the renderer kept loaded last said it renders with: said as it starts, not again for each render (backend_status).
+        self.backend_known=''
         self.progress_timer=QtCore.QTimer(self)
         self.progress_timer.setInterval(500)
         self.progress_timer.timeout.connect(self._progress_tick)
@@ -315,6 +334,10 @@ class Renderer(QtCore.QObject):
         self.progress_timer.stop()
         if self.progress_state:
             elapsed=self.progress_state.clock()-self.progress_state.started
+            # What the render took, for its take: as the renderer says, else from the moment it got under way (None: it never
+            # said so); and with the scene made ready before that.
+            began,said=self.progress_state.under_way,self.progress_state.said
+            self.took=(said if said is not None else None if began is None else self.progress_state.clock()-began,elapsed)
             # XPU2 paused under Safe Denoising, kept to be continued (_keep_xpu2_saves): paused where it stood, not complete.
             if success and getattr(self,'pass_xpu2',False) and getattr(self,'draining',False) and getattr(self,'resumable',None):
                 self.progress.emit(int(round(self.progress_state.percent or 0)),'Paused · Elapsed '+duration(elapsed));return
@@ -419,7 +442,8 @@ class Renderer(QtCore.QObject):
         # What the two scenes differ in (each made from the one before it, all else the same objects): the camera.
         moved={key:value for key,value in snapshot.items() if before.get(key) is not value}
         scene=dict(last,**moved)
-        prepared=dict(base=applied,delta=snapshot['_camera_delta'],delta_bytes=None,full_bytes=None,heavy=None,binary=None,
+        # (The size too, the step before's: a step that takes the place of one still waiting must hold all that one did.)
+        prepared=dict(base=applied,delta=snapshot['_camera_delta']+rdla.size_delta(*again[1:3]),delta_bytes=None,full_bytes=None,heavy=None,binary=None,
                       again=(scene,)+tuple(again[1:]),absolute=True,written=applied.get('written') or applied.get('again'))
         if not session.step(self.session_serial+1,prepared):return False
         self.session_serial+=1;self.generation+=1
@@ -1141,8 +1165,13 @@ class Renderer(QtCore.QObject):
         if compiling:
             self.moonlightipr_compile=time.monotonic();self.moonlightipr_compile_tick.start();self._moonlightipr_compile_status()
             return
-        self.moonlightipr_compile=None;self.moonlightipr_compile_tick.stop()
+        self.moonlightipr_compile=None;self.moonlightipr_compile_tick.stop();self._moonlightipr_under_way()
         if self.using_moonlightipr and not self.closed and not self.canceled:self.status.emit('Rendering · '+self.backend_status)
+
+    def _moonlightipr_under_way(self,serial=None):
+        """MoonLightIPR has this scene on the card, or has compiled what it needed first (None): it renders from now on (took)."""
+        state=self.progress_state
+        if state and self.using_moonlightipr and (serial is None or serial==self.moonlightipr_serial):state.under_way=state.clock()
 
     def _moonlightipr_compile_status(self):
         if self.moonlightipr_compile is None:return
@@ -1169,6 +1198,7 @@ class Renderer(QtCore.QObject):
         self.progress_state.reset_pass()
         self._progress_tick()
         self.original_published=False
+        self.recovery=None
         self.post_jobs=[]
         self.denoise_result=None
         self.backend_log = ''
@@ -1273,7 +1303,7 @@ class Renderer(QtCore.QObject):
                     self.deep_path=self.current_base.with_suffix('.deep.exr');snapshot['_deep_file']=self.deep_path.as_posix()
             if request['output']:
                 from .recovery import prepare as prepare_recovery
-                snapshot['_recovery']=prepare_recovery(snapshot,request['output'],request['width'],request['height'],self.sample_grid,request['environment'],request['runtime'])
+                self.recovery=snapshot['_recovery']=prepare_recovery(snapshot,request['output'],request['width'],request['height'],self.sample_grid,request['environment'],request['runtime'])
             # Safe denoising: MoonRay saves each file it is writing every few seconds, to be finished with on Stop.
             self.safe_files=[];snapshot.pop('_safe',None)
             # XPU2's too: it saves between its sampling generations and where a stop leaves it, which Continue takes up.
@@ -1285,7 +1315,7 @@ class Renderer(QtCore.QObject):
                 data=self.current_base.with_suffix('.resume-data.exr')
                 snapshot['_safe']={'data':str(data)}
                 self.safe_written=set();self.safe_whole=False;self.safe_tail='';self.saved_at=None;self.kept_behind=None
-                self.safe_files=([Path(self.image_path)] if request['output'] else [Path(path) for path in self.preview_files.values()])+[Path(path) for path in self.denoise_guides.values()]+[data]
+                self.safe_files=([Path(self.image_path)] if request['output'] else [Path(path) for path in self.preview_files.values()])+[Path(path) for path in self.denoise_guides.values()]+[data]+self._saved_inputs(request,snapshot)
                 snapshot['_safe']['minutes']=self.safe_minutes=denoising.safe_minutes(len(self.safe_files),request['width'],request['height'])
                 if request.get('resume') and getattr(self,'resumable',None):
                     # Each file is taken up from what was saved of it, known by the end of its name.
@@ -1295,6 +1325,7 @@ class Renderer(QtCore.QObject):
                 # What was kept is spent on this render: there is something to continue again only if this one is
                 # stopped in its turn. It is held on to in case this one is stopped before it has saved anything.
                 self.resumable_before,self.resumable=getattr(self,'resumable',None),None
+            self._ask_readings(request,snapshot)
             arguments = (snapshot, request['width'], request['height'], self.sample_grid, request['environment'],
                          str(self.image_path) if request['output'] else None)
             applied=getattr(self.session,'applied',None)
@@ -1304,7 +1335,9 @@ class Renderer(QtCore.QObject):
                 # place, handed over as it is (persistent: absolute), the scene neither written again nor compared with the
                 # last (the user, 2026-11-22: "it's not drag fast in modo"). The scene text kept as the one applied: the
                 # release, written whole, brings it up to date (and anything that follows the camera, a dicing camera).
-                prepared=dict(base=applied,delta=snapshot['_camera_delta'],delta_bytes=None,full_bytes=None,heavy=None,binary=None,
+                # The picture's size goes with it: a drag's first step may take another (panel._fit_width).
+                prepared=dict(base=applied,delta=snapshot['_camera_delta']+rdla.size_delta(request['width'],request['height']),delta_bytes=None,
+                              full_bytes=None,heavy=None,binary=None,
                               again=arguments,absolute=True,written=applied.get('written') or applied.get('again'))
                 self._pass_ready(request,snapshot,scene,mode,applied['text'],prepared=prepared)
                 return
@@ -1326,9 +1359,14 @@ class Renderer(QtCore.QObject):
                             base=applied,delta=delta,delta_bytes=delta.encode('utf-8'),full_bytes=text.encode('utf-8'),heavy=None,binary=None,
                             again=arguments,moved=True,absolute=self._after_steps()))
                         return
-                self.writer = SceneWriter(arguments, scene, (request, snapshot, scene, mode), generation, self, applied=self.session.applied, moved=moved)
+                self.writer = SceneWriter(arguments, scene, (request, snapshot, scene, mode), generation, self, applied=self.session.applied, moved=moved,
+                                          beside=takes_lists(self.session))
                 self.writer.finished.connect(self._written)
                 self.writer.start()
+                # An edit written in a moment (as the one before it was) goes on from here: the word that the thread is done waits
+                # until Modo has drawn its own view anew, a fifth of a second after a character's joint is turned (2026-12-27).
+                if self.session.applied and self.write_took<=QUICK and self.writer.wait(QUICK_WAIT):
+                    self._written()
                 return
             if native.binary_geometry():
                 # The geometry's heavy lists go in a binary file beside the text (rdlb.py): MoonRay reads them as
@@ -1408,6 +1446,8 @@ class Renderer(QtCore.QObject):
         if not worker.wait(0):
             QtCore.QTimer.singleShot(5, self._written);return
         self.writer = None
+        # (How long a scene took to write whole says nothing of the edit after it.)
+        self.write_took = worker.took if worker.applied else 0
         text, error = worker.outcome or (None, 'The scene was not written')
         worker.deleteLater()
         if self.closed:
@@ -1616,6 +1656,7 @@ class Renderer(QtCore.QObject):
                 self.cpu_fallback=True
                 QtCore.QTimer.singleShot(0,self._fall_back_to_cpu)
             selected=native.execution_status(self.backend_log)
+            if selected:self.backend_known=selected
             if selected and selected!=self.backend_status:
                 self.backend_status=selected
                 # Rhea's line alone: that it is cold, or how much of the view it knows and whether it is learning.
@@ -1780,6 +1821,19 @@ class Renderer(QtCore.QObject):
                 return
             self.failed.emit('Cannot start '+('denoising tool' if self.phase=='denoise' else 'render tool')+': '+self.process.errorString()+(' Original EXR was preserved.' if getattr(self,'original_published',False) else ''))
 
+    def _ask_readings(self,request,snapshot):
+        """How noisy the picture is in the end, asked of the renderer with a render that becomes a take (takes, render_noise): two or
+        three outputs in a file of their own, or, under Safe Denoising, the file that is saved for Continue, which has the same
+        in it. Not with what follows the scene, a draft or a render to files."""
+        snapshot.pop('_readings',None);self.readings=None
+        if request['output'] or request.get('linear_preview') or snapshot.get('_realtime') or snapshot.get('_draft') or snapshot.get('_drag') or self.passes:return
+        from . import render_noise
+        if snapshot.get('_safe'):
+            self.readings={'file':snapshot['_safe']['data'],'how':'resumable'};return
+        try:how=render_noise.plan(snapshot,outputs.preview(snapshot),xpu2=bool(snapshot.get('_xpu2')))
+        except (KeyError,TypeError,ValueError):how=None
+        if how:self.readings=snapshot['_readings']={'file':str(self.current_base.with_suffix('.readings.exr')),'how':how}
+
     def _exited(self, code, exit_status):
         self.watchdog.stop()
         self._read()
@@ -1842,7 +1896,7 @@ class Renderer(QtCore.QObject):
         if self.phase=='render' and self.post_jobs:
             if not self.active['output'] and not self.active.get('linear_preview'):
                 try:
-                    self.buffers.publish(dict(self.preview_files,beauty=self.buffer_path,**{'denoise_'+k:v for k,v in self.denoise_guides.items()}),self.active['runtime'],self.active['snapshot'],self.backend_status)
+                    self.buffers.publish(dict(self.preview_files,beauty=self.buffer_path,**{'denoise_'+k:v for k,v in self.denoise_guides.items()}),self.active['runtime'],self.active['snapshot'],self.backend_status,readings=self.readings)
                 except Exception as exc:
                     self.failed.emit('Cannot retain original preview buffers: '+str(exc));return
             if self.active['output']:
@@ -1857,7 +1911,7 @@ class Renderer(QtCore.QObject):
                 files=dict(self.preview_files,beauty=self.buffer_path,**{'denoise_'+k:v for k,v in self.denoise_guides.items()})
                 if self.phase=='postdone' and self.denoise_result:
                     files['denoised_beauty']=self.denoise_result
-                self.buffers.publish(files,self.active['runtime'],self.active['snapshot'],self.backend_status,filter_inputs=self._filter_inputs())
+                self.buffers.publish(files,self.active['runtime'],self.active['snapshot'],self.backend_status,filter_inputs=self._filter_inputs(),readings=self.readings)
                 if self.phase=='postdone':self.buffers.frame['denoise_engine']=denoising.settings(self.active['snapshot']['denoising'])['engine']
             except Exception as exc:
                 if self.active['snapshot'].get('_realtime') and 'missing rendered buffer' in str(exc).lower():
@@ -1926,6 +1980,7 @@ class Renderer(QtCore.QObject):
                     if denoised.is_file() and keep_environment(runtime,denoised):self.log+='The environment kept in the denoised beauty\n'
                 except Exception as exc:
                     self.status.emit('The OpenEXR was left with its alpha: '+str(exc))
+                self._recovery_done(destination)
                 self.finished.emit(str(destination))
                 return
             try:
@@ -1938,10 +1993,18 @@ class Renderer(QtCore.QObject):
                     if sky and take_out_environment(runtime,denoised,sky,premultiplied=chosen):self.log+='The environment taken out of the denoised beauty\n'
             except Exception as exc:
                 self.status.emit('The OpenEXR was left with the environment in its colour: '+str(exc))
+            self._recovery_done(destination)
             self.finished.emit(str(destination))
             return
         self.image_ready.emit(str(self.image_path))
         self._preview_pass_finished()
+
+    def _recovery_done(self,destination):
+        """What this render's checkpoints saved is let go of, once its picture is written whole (recovery.done)."""
+        held=getattr(self,'recovery',None)
+        if held:
+            from .recovery import done
+            done(held,destination)
 
     def _show_output(self,destination):
         """A render to files is done. The session showed it as it came: its files are let go of, frame after frame adding
@@ -1989,6 +2052,16 @@ class Renderer(QtCore.QObject):
             first=next((path for key,path in getattr(self,'preview_files',{}).items() if key.startswith(FILTER_PREFIX)),None)
             return rdla.filter_inputs_file(first) if first else None
         except Exception:return None
+
+    def _saved_inputs(self,request,snapshot):
+        """The file with what this render's display filters take in, as a list, to be saved and taken up with the render's other files:
+        empty where no filter is rendered, or none takes anything in."""
+        try:
+            from .entities import filter_inputs
+            if not filter_inputs(snapshot):return []
+            path=rdla.filter_inputs_file(self.image_path) if request['output'] else self._filter_inputs()
+            return [Path(path)] if path else []
+        except Exception:return []
 
     def _post_fallen_back(self):
         """A step after the denoiser that may fail without the denoised picture failing (the display filters made again

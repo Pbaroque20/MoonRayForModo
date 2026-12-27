@@ -430,9 +430,16 @@ def scene_summary():
     tried('Volumes, fur and particles', lambda: ', '.join('%s %d' % (kind, n) for kind, n in sorted(volumes.items())))
 
     def picture():
+        # As it is rendered: the camera's own where it has a resolution of its own or a film gate that is locked.
         render = scene.renderItem
-        return '%d x %d, frames %d to %d' % (int(render.channel('resX').get()), int(render.channel('resY').get()),
-                                              int(round(float(render.channel('first').get()))), int(round(float(render.channel('last').get()))))
+        plain = int(render.channel('resX').get()), int(render.channel('resY').get())
+        try:
+            from . import host
+            size = tuple(host.picture_size(scene, host.rendered_camera(scene)))
+        except Exception:
+            size = plain
+        return '%d x %d%s, frames %d to %d' % (size + ('' if size == plain else " (the camera's; %d x %d in the Render item)" % plain,
+                                                       int(round(float(render.channel('first').get()))), int(round(float(render.channel('last').get())))))
     tried('Picture', picture)
     tried('Items by kind', lambda: ', '.join('%s %d' % (kind, n) for kind, n in kinds.most_common(14)))
     return rows

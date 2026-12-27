@@ -28,7 +28,8 @@ class Playblast(QtCore.QObject):
         if not re.fullmatch(r'[A-Za-z0-9_-]+', prefix):
             raise ValueError('File prefix must use letters, digits, underscores or hyphens')
         self.panel, self.directory, self.prefix, self.fps = panel, Path(directory), prefix, float(fps)
-        self.width, self.samples = max(16, int(width)), max(1, int(samples))
+        # None: every frame as wide as the camera it is seen through renders (Render Animation).
+        self.width, self.samples = None if width is None else max(16, int(width)), max(1, int(samples))
         self.motion = None if motion is None else bool(motion)  # None: each frame as the scene asks (Render Animation)
         self.frames = list(range(first, last+1, step))
         self.total = len(self.frames)
@@ -141,14 +142,14 @@ class Playblast(QtCore.QObject):
 
 
 class MoonLightIPRAnimation(Playblast):
-    """Render Animation with MoonLightIPR (its Engine): each frame rendered as a playblast's is, at the render's own
+    """Render Animation with MoonLightIPR (its Engine): each frame rendered as a playblast's is, at its camera's own
     resolution and Render Samples a pixel (Render Settings, MoonLightIPR), and written as an EXR from MoonLightIPR's own
     numbers; where the Denoiser is on, its denoised beauty beside it as MoonRay's renders have it (denoising.sidecar,
     frame.denoised.0001.exr), denoised from the same samples, not rendered again. The picture type chosen goes beside them
     or in their place (image_formats), denoised where the render is. Frames already in the folder are kept: refused, or
     passed over with Render missing frames."""
 
-    def __init__(self, panel, directory, first, last, fps, step=1, prefix='frame', width=640, samples=500, motion=False,
+    def __init__(self, panel, directory, first, last, fps, step=1, prefix='frame', width=None, samples=500, motion=False,
                  digits=6, export_as=None, missing=False, denoise=False, keep_environment=False, through=None,
                  premultiplied=None):
         super().__init__(panel, directory, first, last, fps, step=step, prefix=prefix, width=width, samples=samples, motion=motion)

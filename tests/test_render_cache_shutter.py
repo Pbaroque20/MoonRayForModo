@@ -193,7 +193,7 @@ class TurnAxis(unittest.TestCase):
             self.assertIn('MOONRAY_MODO_ROTATION_AXIS', text)
             self.assertIn('1e-7', text)
         self.assertIn('return turnedAt(c0,c1,turnAxis(item.sample[0],item.sample[1])', xpu2)
-        self.assertIn('const sm::Xform3f p2r=turning?turnedAt(c0,c1,axis,t):', xpu2)
+        self.assertIn('turning?turnedAt(c0,c1,axis,t):', xpu2)
 
     def test_the_kit_starts_the_renderers_with_it(self):
         native = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/native.py').read_text(encoding='utf-8')

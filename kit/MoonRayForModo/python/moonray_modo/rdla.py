@@ -201,6 +201,13 @@ def camera_delta(scene):
     return '%s("/modo/camera") {\n  ["node_xform"] = %s,\n}\n'%('OrthographicCamera' if orthographic else 'PerspectiveCamera',node_matrix(camera))
 
 
+def size_delta(width,height):
+    """The picture's size alone as a scene edit, as scene_text writes it. A step of a drag carries it beside the camera's place:
+    its first is where a preview that fits its window takes the window's size anew (panel._fit_width), and a newer step takes
+    the place of one still waiting to be sent."""
+    return 'SceneVariables {\n  ["image_width"] = %d,\n  ["image_height"] = %d,\n}\n'%(int(width),int(height))
+
+
 def array(values):
     return '{' + ', '.join(values) + '}'
 
@@ -498,25 +505,55 @@ def dicing_lines(scene, entity_camera, lines):
     return 'dicing'
 
 
-def filter_inputs_file(target):
-    """Where the outputs display filters take in are written: MoonRay writes every output it renders, and these are
-    no part of what was asked for. A file of the temporary folder, one for each picture rendered."""
-    import hashlib
+# What the temporary folder of a window's renders begins with (render.Renderer.directory).
+RENDERS = 'MoonRayForModo-'
+
+
+def _filter_inputs_folder():
     import tempfile
     from pathlib import Path
-    folder = Path(tempfile.gettempdir()) / 'MoonRayForModo' / 'display-filter-inputs'
+    return Path(tempfile.gettempdir()) / 'MoonRayForModo' / 'display-filter-inputs'
+
+
+def filter_inputs_file(target):
+    """Where the outputs display filters take in are written: MoonRay writes every output it renders, and these are
+    no part of what was asked for. Beside a picture that is written to a window's own folder, under the name of its render, so
+    that it goes when the render's files do; for any other, a file of the temporary folder."""
+    import hashlib
+    from pathlib import Path
+    target = Path(target)
+    if target.parent.name.startswith(RENDERS):
+        return target.with_name(target.name.split('.')[0] + '.filter-inputs.exr')
+    folder = _filter_inputs_folder()
     folder.mkdir(parents=True, exist_ok=True)
     return folder / (hashlib.sha1(str(target).encode('utf-8')).hexdigest()[:16] + '.exr')
 
 
-def display_filter_lines(scene, lines, target):
-    """The scene's display filters, and the outputs they take in, for a picture written to target."""
+def clear_filter_inputs(days=1.0):
+    """What renders left in the temporary folder, deleted once it is a day old: until 0.6.4.2 every render with a display filter
+    left a file there that nothing took away."""
+    import time
+    try:
+        left = list(_filter_inputs_folder().iterdir())
+    except OSError:
+        return
+    for path in left:
+        try:
+            if path.is_file() and time.time() - path.stat().st_mtime > days * 86400:
+                path.unlink()
+        except OSError:
+            pass
+
+
+def display_filter_lines(scene, lines, target, kept=None):
+    """The scene's display filters, and the outputs they take in, for a picture written to target. kept: gives the lines that
+    say what a file is saved as while the render goes on, and what it is taken up from."""
     from . import entities
     entities.emit_display_filters(scene, lines)
     inputs = filter_inputs_file(target)
     for index, name in enumerate(entities.filter_inputs(scene)):
         attributes = entities.input_attributes(name, scene.get('custom_aovs', []))
-        lines += ['RenderOutput(%s) {' % string(entities.INPUT_PREFIX + name), '  ["file_name"] = %s,' % string(str(inputs)),
+        lines += ['RenderOutput(%s) {' % string(entities.INPUT_PREFIX + name), '  ["file_name"] = %s,' % string(str(inputs)), *(kept(inputs) if kept else []),
                   '  ["channel_name"] = %s,' % string('input%d' % index), '  ["channel_format"] = 0,', '  ["compression"] = 1,']
         lines += ['  [%s] = %s,' % (string(attr), string(value) if isinstance(value, str) else ('true' if value else 'false') if isinstance(value, bool) else number(value))
                   for attr, value in attributes.items()]
@@ -1218,6 +1255,10 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
                              (string('part%d' % part_index), string(face_tag),string(lighting.owner(mesh))))
         else:
             lines.append('  assign(geometry, "", %s, %s)' % (string(tag),string(lighting.owner(mesh))))
+        if mesh.get('matrix_steps') and 'instances' not in mesh:
+            # Where the shutter's ends do not tell its way, its moments between them, for XPU2 (motion_steps).
+            from . import motion_steps
+            lines += motion_steps.lines('/modo/mesh/%s' % index, [], [mesh['matrix_steps']])
         if mesh.get('instance_transform_motion') and mesh.get('instances'):
             from .instance_motion import emit as emit_instance_motion
             emit_instance_motion(mesh,index,tag,scene,crypto,lines)
@@ -1237,6 +1278,9 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
                              '    ["evaluation_frame"] = %s,'%number(mesh['instance_evaluation_frame'])] if 'instance_velocities' in mesh else []),
                           '  }', '  table.insert(geometries, instances)',
                           '  assign(instances, "", %s, %s)' % (string(tag),string(lighting.owner(mesh)))]
+                if mesh.get('instances_steps'):
+                    from . import motion_steps
+                    lines += motion_steps.lines('/modo/instances/%s' % index, *motion_steps.of_copies(mesh['instances_steps']))
         else:
             lines.append('  table.insert(geometries, geometry)')
         lines.append('end')
@@ -1325,12 +1369,26 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         # is one being continued, to begin from what was saved of it before.
         lines += ['  ["checkpoint_active"] = true,', '  ["checkpoint_bg_write"] = false,', '  ["checkpoint_interval"] = %s,' % number(safe['minutes']),
                   '  ["resumable_output"] = true,', '  ["resume_render"] = %s,' % ('true' if safe.get('resume') else 'false')]
+    # How noisy the finished picture is, for the preview window's takes: the renderer's own readings, in a file of their own.
+    readings = None if output_file or recovery or safe else scene.get('_readings')
+    if readings:
+        from . import render_noise
+        lines += render_noise.lines(readings)[0]
     def kept(path):
         from .denoising import safe_name
         if not safe:
             return []
         before = (safe.get('resume') or {}).get(str(path))
         return ['  ["checkpoint_file_name"] = %s,' % string(safe_name(path))] + (['  ["resume_file_name"] = %s,' % string(str(before))] if before else [])
+    def kept_inputs(path):
+        """What the display filters take in is saved with the rest, under a name of its own. Without one it went to MoonRay's
+        default, checkpoint.exr in the folder the renderer runs in, and with it, under XPU2, where the render stood: a render
+        that was stopped was begun anew (to 0.6.4.2)."""
+        if not recovery:
+            return kept(path)
+        from pathlib import Path
+        saved = Path(recovery['file']).with_name('filter-inputs.exr')
+        return ['  ["checkpoint_file_name"] = %s,' % string(str(saved))] + (['  ["resume_file_name"] = %s,' % string(str(saved))] if recovery['resume'] and saved.is_file() else [])
     region = scene.get('region')
     if region is not None:
         if len(region) != 4 or any(not math.isfinite(float(v)) for v in region):
@@ -1389,7 +1447,7 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         # Each display filter's picture is a channel of the EXR, named after its item; what the filters take in goes
         # to a file of its own, out of the way.
         if entities.display_filters(scene):
-            display_filter_lines(scene, lines, output_file)
+            display_filter_lines(scene, lines, output_file, kept_inputs)
             render_outputs += [(entities.filter_key(e), entities.filter_output(e), e['name']) for e in entities.display_filters(scene)]
         if (scene.get('exr') or {}).get('multipart'):
             render_outputs=outputs.in_parts(render_outputs)
@@ -1448,7 +1506,7 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
     if not output_file:
         # A display filter is shown: the filters are written, with what they take in.
         if any(key.startswith(entities.FILTER_PREFIX) for key in preview_files):
-            display_filter_lines(scene, lines, next(path for key, path in preview_files.items() if key.startswith(entities.FILTER_PREFIX)))
+            display_filter_lines(scene, lines, next(path for key, path in preview_files.items() if key.startswith(entities.FILTER_PREFIX)), kept_inputs)
         else:
             entities.emit_front_filters(scene, lines)
         for key,path in preview_files.items():
@@ -1506,6 +1564,8 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         for name, result in (('weight', 11), ('beauty_aux', 12), ('alpha_aux', 14), ('alpha', 1)):
             lines += ['RenderOutput(%s) {' % string('/modo/safe/' + name), '  ["file_name"] = %s,' % string(safe['data']), *kept(safe['data']),
                       '  ["channel_name"] = %s,' % string(name), '  ["channel_format"] = 0,', '  ["compression"] = 1,', '  ["result"] = %d,' % result, '}']
+    if readings:
+        lines += render_noise.lines(readings)[1]
     if entity_camera and entity_camera['class'] == 'BakeCamera':
         from .bake import resolve
         resolve(lines, render_meshes)

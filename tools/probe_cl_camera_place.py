@@ -4,7 +4,9 @@
 """Command line: how a camera is placed from a world matrix (the user, 2026-12-17: camera navigation in the preview with
 RT on). Reads the render camera's world matrix as the kit does (host.world_matrix), turns and moves it with
 camera_navigation.place (in the camera's rotation order, through a parent), reads it back, and checks the two agree;
-also under a rotated, moved parent and in each rotation order. Writes test-results/camera-place/report.json."""
+also under a rotated, moved parent and in each rotation order. Then the same on a camera with keys, half way between two
+and after a single one, in each of Auto Key's modes: the keys it has afterwards beside those Modo's own transform.channel
+leaves. Writes test-results/camera-place/report.json."""
 import json
 import math
 import pathlib
@@ -73,6 +75,53 @@ try:
             except Exception:
                 entry['error'] = traceback.format_exc()[-2000:]
             result['cases'][name] = entry
+            save()
+
+    from modo import channel as mc
+
+    def keys(channel):
+        reader = lx.object.ChannelRead(scene.scene.Channels(lx.symbol.s_ACTIONLAYER_EDIT, 0.0))
+        try:
+            envelope = mc.Envelope(reader.Envelope(channel.item, channel.index))
+        except (LookupError, RuntimeError):
+            return []
+        return [(round(key[0], 3), round(key[1], 4)) for key in envelope.keyframes]
+
+    def at(channel, when):
+        reader = lx.object.ChannelRead(scene.scene.Channels(None, when))
+        return round(reader.Double(channel.item, channel.index), 4)
+
+    result['keys'] = {}
+    camera.rotation.channel('order').set('zxy')
+    camera.position.set((0.0, 0.75, 4.0))
+    camera.rotation.set((0.0, 0.0, 0.0))
+    for mode in ('anim', 'all', 'off'):
+        for held in (0, 1, 2):
+            found = {}
+            for way in ('Modo', 'the kit'):
+                lx.eval('anim.autoKey mode:off')
+                lx.eval('select.item {%s} set' % camera.id)
+                for name, first, last in (('pos.X', 0.0, 1.0), ('rot.Y', math.radians(360.0), math.radians(380.0))):
+                    part = camera.position if name.startswith('pos') else camera.rotation
+                    lx.eval('select.channel {%s:%s} set' % (part.id, name))
+                    lx.eval('!channel.clear')
+                    part.channel(name).set(first)
+                    for when, value in ((0, first), (1, last))[:held]:
+                        lx.eval('channel.key %g %r' % (when, value if name.startswith('pos') else math.degrees(value)))
+                lx.eval('select.time 0.5')
+                lx.eval('anim.autoKey mode:%s' % mode)
+                if way == 'Modo':
+                    lx.eval('transform.channel pos.X 5.0')
+                    lx.eval('transform.channel rot.Y 375.0')
+                else:
+                    wanted = host.world_matrix(camera)
+                    turn = math.radians(375.0)
+                    wanted[0:3], wanted[8:11], wanted[12] = [math.cos(turn), 0.0, -math.sin(turn)], [math.sin(turn), 0.0, math.cos(turn)], 5.0
+                    camera_navigation.place(camera, wanted)
+                lx.eval('select.item {%s} set' % camera.id)
+                where = [camera.position.channel('pos.X'), camera.rotation.channel('rot.Y')]
+                found[way] = [[keys(channel) for channel in where], [[at(channel, when) for when in (0.0, 0.5, 1.0)] for channel in where]]
+            result['keys']['%s, %d keys' % (mode, held)] = dict(found, same=found['Modo'] == found['the kit'])
             save()
 except Exception:
     result['error'] = traceback.format_exc()

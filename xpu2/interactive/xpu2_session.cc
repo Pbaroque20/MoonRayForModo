@@ -794,16 +794,13 @@ void noteFiles(const cpu::Plan& plan) {
     }();
     if (to.empty()) return;
     static std::mutex lock;
-    static std::set<fs::path> noted;
+    static std::set<fs::path> pictures, noted;
     std::lock_guard<std::mutex> g(lock);
-    const size_t before = noted.size();
-    {
-        auto& c = cpu::geometryCacheCounts();
-        std::lock_guard<std::mutex> held(c.lock);
-        noted.insert(c.files.begin(), c.files.end());
-    }
-    for (const auto& image : plan.lightImages) noted.insert(fs::u8path(image->key.substr(0, image->key.find('|'))));
-    if (noted.size() == before) return;
+    for (const auto& image : plan.lightImages) pictures.insert(fs::u8path(image->key.substr(0, image->key.find('|'))));
+    std::set<fs::path> now = cpu::meshShapes().files();  // each mesh's as it is now: not every pose it had
+    now.insert(pictures.begin(), pictures.end());
+    if (now == noted) return;
+    noted = std::move(now);
     std::string text;
     const auto line = [&text](const fs::path& file) { text += file.u8string() + "\n"; };
     wchar_t windows[MAX_PATH] = L"";
@@ -863,6 +860,7 @@ struct Scene {
     cpu::PlanView plan;
     std::unique_ptr<async::CpuScene> cpuScene;
     aov::DisplayFilters displayFilters;  // the scene's display filters, MoonRay's own (aov_display.h)
+    std::shared_ptr<const aov::Plan> displayFiltersOf;  // the outputs they were made for, and point into
     bool changed = true;
     // The camera-only fast path (realtime): whether the changes since the last preparation are the camera's alone, and
     // the plan the last camera-only one was made from (the GPU's configuration alone goes again, GpuLane::updateCamera).
@@ -876,6 +874,9 @@ struct Scene {
     // and phase one's picture stopped at its coarse stage). cameraGeometryStale: kept so since the last full preparation;
     // the next command not a drag's step tessellates it again for its camera (apply, prepare).
     bool keepCameraGeometry = false, cameraGeometryStale = false;
+    // A drag's steps (the session's, for each command): a vintage lens's rays carry all three colours together (cpu::lensRays);
+    // the next command not a step has them parted again, though it changes nothing else (apply).
+    bool plainLens = false;
     // The plan the last placement-only one was made from (the card's instances, mesh records and lights go again,
     // GpuLane::updatePlacements).
     cpu::PlanView placedFrom;
@@ -983,7 +984,7 @@ struct Scene {
         for (auto it = source->beginSceneObject(); it != source->endSceneObject(); ++it) {
             const rdl::SceneObject* o = it->second;
             if (!o->isDirty() || o == dicing) continue;
-            if (o == camera) {
+            if (o == camera || sizeAlone(*o)) {
                 placementCamera = true;
                 continue;
             }
@@ -1107,6 +1108,21 @@ struct Scene {
             return nullptr;
         }
     }
+    // Whether an edited object is the scene's variables with nothing of them edited but the picture's size: the camera's own
+    // windows, which a kept plan takes with it (cpu::takeSize). The kit's Fit to window with RT on (the user, 2026-12-27):
+    // a line of its status coming or going, or its window resized, was a scene loaded and prepared whole.
+    bool sizeAlone(const rdl::SceneObject& o) const {
+        if (&o != &source->getSceneVariables()) return false;
+        const auto& cls = o.getSceneClass();
+        for (auto a = cls.beginAttributes(); a != cls.endAttributes(); ++a)
+            if (o.isAttributeSet(*a) && (*a)->getName() != "image_width" && (*a)->getName() != "image_height") return false;
+        return true;
+    }
+    // Whether the scene's picture is of another size than this plan's.
+    bool resized(const cpu::Plan& p) const {
+        const auto window = source->getSceneVariables().getRezedRegionWindow();
+        return int(window.width()) != int(p.width) || int(window.height()) != int(p.height);
+    }
     // Whether every object edited since the last full preparation is the camera the scene renders through (the source's
     // objects stay dirty until a full preparation has taken them into the canonical copy and commits them).
     // Render outputs may be edited too (outputsRenamed): the kit names each preview's files anew, so every edit of a
@@ -1120,7 +1136,7 @@ struct Scene {
         outputsRenamed = false;
         for (auto it = source->beginSceneObject(); it != source->endSceneObject(); ++it) {
             if (!it->second->isDirty()) continue;
-            if (it->second == camera || it->second == dicing) {
+            if (it->second == camera || it->second == dicing || sizeAlone(*it->second)) {
                 cameraDirty = true;
                 continue;
             }
@@ -1141,7 +1157,7 @@ struct Scene {
         bool any = false;
         for (auto it = source->beginSceneObject(); it != source->endSceneObject(); ++it) {
             const rdl::SceneObject& o = *it->second;
-            if (!o.isDirty() || &o == dicing || o.isA<rdl::RenderOutput>() || o.isA<rdl::Camera>()) continue;
+            if (!o.isDirty() || &o == dicing || o.isA<rdl::RenderOutput>() || o.isA<rdl::Camera>() || sizeAlone(o)) continue;
             if (!o.isA<rdl::Material>() && !o.isA<rdl::Map>() && !o.isA<rdl::NormalMap>()) {
                 std::printf("MoonRay XPU2: not materials alone: %s changed\n", o.getName().c_str());
                 return false;
@@ -1182,9 +1198,18 @@ struct Scene {
                a.metadataName == b.metadataName && a.metadataNames == b.metadataNames && a.metadataTypes == b.metadataTypes &&
                a.metadataValues == b.metadataValues;
     }
+    // The same display filters, by class and name: a plan's are those of the scene it was made from, the canonical copy or the
+    // source, and no two plans' are the same objects. (Compared as objects, a camera's edit that named the outputs' files, or
+    // the picture's size, prepared the whole scene again wherever a display filter was among the outputs; 2026-12-27.)
+    static bool sameFilters(const std::vector<const rdl::SceneObject*>& a, const std::vector<const rdl::SceneObject*>& b) {
+        return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const rdl::SceneObject* x, const rdl::SceneObject* y) {
+            return x == y || (x && y && x->getName() == y->getName() && x->getSceneClass().getName() == y->getSceneClass().getName());
+        });
+    }
     // Two plans of the outputs the same but for their files' names: the same files, images, entries, channels, labels
-    // and expressions, so that what the scene's plan took of the one holds for the other.
-    static bool sameButFiles(const aov::Plan& a, const aov::Plan& b) {
+    // and expressions, so that what the scene's plan took of the one holds for the other. anySize: nor need their pictures
+    // be of one size.
+    static bool sameButFiles(const aov::Plan& a, const aov::Plan& b, bool anySize = false) {
         if (a.files.size() != b.files.size() || a.all.size() != b.all.size() || a.entries.size() != b.entries.size() ||
             a.channels != b.channels || a.closestCount != b.closestCount || a.types != b.types || a.materials.size() != b.materials.size() ||
             a.materialSchemas != b.materialSchemas || a.materialExpressions != b.materialExpressions || a.labelLists != b.labelLists ||
@@ -1193,9 +1218,9 @@ struct Scene {
             a.lpeLabels != b.lpeLabels || a.lpeStride != b.lpeStride || a.lpeWords != b.lpeWords || a.lpeCamera != b.lpeCamera ||
             a.wireframe != b.wireframe || a.motion != b.motion || a.weight != b.weight || a.heatMap != b.heatMap || a.beautyAux != b.beautyAux ||
             a.alphaAux != b.alphaAux || a.cryptomatte != b.cryptomatte || a.deep != b.deep || a.resumable != b.resumable ||
-            a.checkpoint != b.checkpoint || a.resume != b.resume || a.displayFilters != b.displayFilters ||
-            !std::equal(std::begin(a.aperture), std::end(a.aperture), std::begin(b.aperture)) ||
-            !std::equal(std::begin(a.region), std::end(a.region), std::begin(b.region)))
+            a.checkpoint != b.checkpoint || a.resume != b.resume || !sameFilters(a.displayFilters, b.displayFilters) ||
+            (!anySize && (!std::equal(std::begin(a.aperture), std::end(a.aperture), std::begin(b.aperture)) ||
+                          !std::equal(std::begin(a.region), std::end(a.region), std::begin(b.region)))))
             return false;
         for (size_t i = 0; i < a.entries.size(); ++i)
             if (std::memcmp(&a.entries[i], &b.entries[i], sizeof a.entries[i]) != 0) return false;
@@ -1237,8 +1262,12 @@ struct Scene {
         epoch = 0;
         changed = outputsTold = true;
     }
-    void apply(const std::string& delta) {
-        if (readInto(*source, delta)) outputsTold = true;
+    void apply(const std::string& change) {
+        // Its text, and beside it, after a bar, the long lists of it as a binary scene, on objects the scene has (the kit's
+        // scene_delta.change; session() says that these are taken).
+        const size_t bar = change.find('|');
+        if (readInto(*source, change.substr(0, bar))) outputsTold = true;
+        if (bar != std::string::npos) readInto(*source, change.substr(bar + 1));
         // An edit that changed nothing (the kit telling of the camera again where it stands: a drag's release, Modo telling
         // of a viewport's camera only once the mouse is let go): the scene as it was, prepared as it is, nothing forgotten
         // (Rhea's picture and its colours kept, its phase one finished and XPU2's frame fading in after it).
@@ -1249,6 +1278,11 @@ struct Scene {
             // camera where the drag left it, as a camera edit (Rhea's store kept).
             if (cameraGeometryStale && !keepCameraGeometry) {
                 std::printf("MoonRay XPU2: the geometry tessellated for the camera made again where the drag left it\n");
+                changed = cameraOnly = true;
+                return;
+            }
+            if (plan->lens && plan->plainLens && !plainLens) {
+                std::printf("MoonRay XPU2: the colours parted by the camera's lens again after a drag\n");
                 changed = cameraOnly = true;
                 return;
             }
@@ -1278,11 +1312,13 @@ struct Scene {
             const auto began = std::chrono::steady_clock::now();
             auto next = std::make_shared<cpu::Plan>(*plan);
             bool renamed = true;
-            if (outputsRenamed && outputsTold && next->aovs) {
-                // The outputs' plan made again for their files' new names, taken where it is the same in all else.
+            const bool sized = resized(*plan);
+            if (((outputsRenamed && outputsTold) || sized) && next->aovs) {
+                // The outputs' plan made again for their files' new names, or the picture's new size, taken where it is the
+                // same in all else.
                 try {
                     auto outputs = aov::buildPlan(*source);
-                    renamed = sameButFiles(*outputs, *next->aovs);
+                    renamed = sameButFiles(*outputs, *next->aovs, sized);
                     if (renamed) next->aovs = outputs;
                 } catch (...) {
                     renamed = false;
@@ -1296,15 +1332,18 @@ struct Scene {
                 std::printf("MoonRay XPU2: not the camera alone: %s\n",
                             renamed ? ("the plan cannot take a camera alone: " + refused).c_str() : "the outputs changed besides their files");
             if (moved) {
+                cpu::lensRays(*next, plainLens);
                 cameraFrom = plan;
                 plan = next;
                 cpuScene = std::make_unique<async::CpuScene>(plan, std::move(*cpuScene));
                 changed = cameraOnly = outputsTold = false;
                 if (keep) cameraGeometryStale = true;
                 if (coarse) coarseCamera = true;
-                std::printf("MoonRay XPU2: the camera alone changed: prepared in %.1f ms%s\n",
+                keepDisplayFilters(sized);
+                std::printf("MoonRay XPU2: the camera alone changed: prepared in %.1f ms%s%s\n",
                             std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() * 1000.0,
-                            keep ? " (the geometry tessellated for the camera kept for the drag)" : "");
+                            keep ? " (the geometry tessellated for the camera kept for the drag)" : "",
+                            sized ? (", its picture now " + std::to_string(plan->width) + " x " + std::to_string(plan->height)).c_str() : "");
                 return;
             }
         }
@@ -1315,12 +1354,14 @@ struct Scene {
             const auto began = std::chrono::steady_clock::now();
             auto next = std::make_shared<cpu::Plan>(*basePlan);
             std::string why;
+            // (The base plan may be of a size the picture had before.)
+            const bool sizedSinceBase = resized(*basePlan), sized = !plan || resized(*plan);
             bool ok = !placementCamera || cpu::updateCamera(*next, *source);
             if (!ok) why = "the plan cannot take the camera";
-            if (ok && outputsRenamed && next->aovs) {
+            if (ok && (outputsRenamed || sizedSinceBase) && next->aovs) {
                 try {
                     auto outputs = aov::buildPlan(*source);
-                    ok = sameButFiles(*outputs, *next->aovs);
+                    ok = sameButFiles(*outputs, *next->aovs, sizedSinceBase);
                     if (ok) next->aovs = outputs;
                 } catch (...) {
                     ok = false;
@@ -1330,6 +1371,7 @@ struct Scene {
             if (ok) ok = cpu::placeMoved(*next, moved, instancePlaces, baseW2R, why, &pendingBakes);
             if (ok) ok = cpu::updateLights(*next, *source, editedLights, why);
             if (ok) {
+                cpu::lensRays(*next, plainLens);
                 placedFrom = plan;
                 plan = next;
                 // The CPU's Embree scenes taken over where no mesh is placed otherwise (lights alone, or the moves undone),
@@ -1352,6 +1394,7 @@ struct Scene {
                             movedAlone, remade, std::chrono::duration<double>(std::chrono::steady_clock::now() - planned).count() * 1000.0);
                 changed = placementOnly = cameraOnly = outputsTold = false;
                 placementEdit = true;
+                keepDisplayFilters(sized);
                 std::printf("MoonRay XPU2: placements and lights alone changed (%zu geometries, %zu lights): prepared in %.1f ms\n",
                             moved.size(), editedLights.size(),
                             std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() * 1000.0);
@@ -1389,6 +1432,7 @@ struct Scene {
             // (carryOn), so a render shows its first picture as soon as realtime does and never seems to start again (the
             // user, 2026-12-13: "first pixel timing and accumulative updates without restart").
             limits.coarse = coarseFirst && !plan && heavyTessellation();
+            limits.plainLens = plainLens;
             if (alongside) {
                 // The plan, and the CPU's scene where there is none to take over, on a worker from the canonical replica (as
                 // the full plan behind a coarse first pass is: refine), while this thread does its own work. The canonical
@@ -1489,11 +1533,17 @@ struct Scene {
         else basePlan.reset();
     }
     // The display filters of the plan's outputs (aov_display.h), which they point into: made again with each plan, a
-    // coarse first pass's full plan too (its own outputs; the coarse plan's are let go with it).
+    // coarse first pass's full plan too (its own outputs; the coarse plan's are let go with it), and with a kept plan of another
+    // size (the canonical copy they are read from has the size of the last full preparation).
     void prepareDisplayFilters() {
         displayFilters = aov::DisplayFilters();
+        displayFiltersOf = plan->aovs;
         if (plan->aovs && !plan->aovs->displayFilters.empty())
-            displayFilters.prepare(canonical->replica(), *plan->aovs, dso.string(), plan->width, plan->height);
+            displayFilters.prepare(canonical->replica(), *plan->aovs, dso.string(), plan->width, plan->height, &source->getSceneVariables());
+    }
+    // The same for a plan made of a kept one: its display filters stand while its outputs and its size do.
+    void keepDisplayFilters(bool sized) {
+        if (sized || plan->aovs != displayFiltersOf) prepareDisplayFilters();
     }
     // The full plan after a coarse one (the coarse first pass): from the same canonical frame, the coarse plan's
     // materials, textures and lights taken over (its coarse meshes never are), and its CPU scene. On a thread of its own,
@@ -2110,7 +2160,8 @@ async::RenderResult stagedFrame(async::Renderer& renderer, const async::RenderOp
 // A frame by sampling generations as its resumable checkpoint saves it (async::ResumeState), beside its checkpoint files
 // as <checkpoint file>.xpu2resume, under its own mark ("X2RG"; a uniform frame's staged film is "X2RS"): the frame's
 // size and sampling first, to be checked when it is read back, then the films and the generations.
-constexpr uint32_t GenerationsMagic = 0x47523258u, GenerationsVersion = 1;
+// (2: the generations' own state holds more, adaptive::Cellular::save; one saved before is begun again.)
+constexpr uint32_t GenerationsMagic = 0x47523258u, GenerationsVersion = 2;
 struct GenerationsHeader {
     uint32_t magic = GenerationsMagic, version = GenerationsVersion, width = 0, height = 0, minSamples = 0, maxSamples = 0;
     unsigned long long budget = 0;
@@ -2874,6 +2925,11 @@ private:
 // fast quality on a six-core machine, and as long again for each guide it cleans: too slow for realtime.)
 class RealtimeDenoiser {
 public:
+    // f(y) for each of a picture's rows, by several threads at once.
+    template <class F>
+    static void eachRow(U32 height, const F& f) {
+        rhea::parallel(std::max(1u, std::thread::hardware_concurrency()), height, [&](size_t y) { f(U32(y)); });
+    }
     struct Picture {
         std::string id;  // the frame it is of
         U32 width = 0, height = 0;
@@ -2883,6 +2939,9 @@ public:
         // detail, and it left such a picture all but as it was (a mean change of 0.0001 against 0.03 once every
         // pixel had a sample).
         U32 shownWidth = 0, shownHeight = 0;  // its size shown, where it is denoised at half
+        // Where most of those two by two pixels had no sample either (a coarse start's first picture has one in each four by four):
+        // denoised at a quarter of its size, that half size made by OptiX's upscaling, and shown enlarged once more.
+        U32 halfWidth = 0, halfHeight = 0;
         // The view it is published as: the denoised beauty chosen, or the beauty itself while the view or the scene moves
         // (Lower Resolution While Moving: a picture from a quarter of its pixels, denoised and upscaled by OptiX).
         std::string view = "denoised_beauty";
@@ -2890,7 +2949,7 @@ public:
     using Publish = std::function<void(const Picture&, const std::vector<float>&)>;
     // The half-size pictures denoised by OptiX's upscaling model, made at their own size (Denoiser upscale).
     // lane: the first graphics card's (null: none); the pictures go to whichever device can (DenoiseEngine).
-    RealtimeDenoiser(async::GpuLane* lane, Publish publish) : engine_(lane, false), half_(lane, true), publish_(std::move(publish)) {
+    RealtimeDenoiser(async::GpuLane* lane, Publish publish) : engine_(lane, false), half_(lane, true), quarter_(lane, true), publish_(std::move(publish)) {
         thread_ = std::thread([this] { loop(); });
     }
     ~RealtimeDenoiser() {
@@ -2980,21 +3039,23 @@ private:
             out = which == "albedo" ? p.albedo : which == "normal" ? p.normal : p.color;
             if (which == "normal")
                 for (float& v : out) v = 0.5f * v + 0.5f;
-            if (p.shownWidth) out = upscale(out, p.width, p.height, p.shownWidth, p.shownHeight);
+            enlarge(out, p, false);
             ++count_;
             return true;
         }
-        auto& engine = p.shownWidth ? half_ : engine_;
-        // Upscaled by the denoiser itself: twice the half size each way, cut to the size shown (an odd side's pixel over),
+        auto& engine = p.halfWidth ? quarter_ : p.shownWidth ? half_ : engine_;  // one for each size: set up anew, one takes 0.5 s
+        // Upscaled by the denoiser itself: twice its size each way, cut to the size it was halved from (an odd side's pixel over),
         // where the device that took it has OptiX's upscaling model.
         if (p.shownWidth) out.resize(size_t(p.width) * p.height * 12);
         if (!engine.run(p.color.data(), p.albedo.data(), p.normal.data(), out.data(), p.width, p.height, error_)) {
             failed_.store(!error_.empty(), std::memory_order_release);
             return false;
         }
+        // (Until 2026-12-27 every such picture but a session's first was enlarged once more than that: the view's upper part, its
+        // left and right halves row by row in turn.)
         const bool twice = p.shownWidth && engine.upscaled();
         if (p.shownWidth && !twice) out.resize(n);
-        if (twice) out = cut(out, 2 * p.width, p.shownWidth, p.shownHeight);
+        enlarge(out, p, twice);
         if (p.shownWidth && !said_) {
             // Once a session: how realtime's pictures from a quarter of their pixels are made full size.
             said_ = true;
@@ -3002,22 +3063,29 @@ private:
                         twice ? "and upscaled by OptiX" : "and enlarged", p.shownWidth, p.shownHeight);
             std::fflush(stdout);
         }
-        else if (p.shownWidth) out = upscale(out, p.width, p.height, p.shownWidth, p.shownHeight);
         ms_.store(std::chrono::duration<double, std::milli>(Clock::now() - began).count());
         ++count_;
         return true;
     }
+    // A picture as denoised, or made twice its size by the denoiser (twice), brought to the size it is shown at.
+    static void enlarge(std::vector<float>& v, const Picture& p, bool twice) {
+        if (!p.shownWidth) return;
+        const U32 w = p.halfWidth ? p.halfWidth : p.shownWidth, h = p.halfWidth ? p.halfHeight : p.shownHeight;
+        v = twice ? cut(v, 2 * p.width, w, h) : upscale(v, p.width, p.height, w, h);
+        if (p.halfWidth) v = upscale(v, w, h, p.shownWidth, p.shownHeight);
+    }
     // A picture's top left width x height (it is wide pixels a row).
     static std::vector<float> cut(const std::vector<float>& in, U32 wide, U32 width, U32 height) {
         std::vector<float> out(size_t(width) * height * 3);
-        for (U32 y = 0; y < height; ++y)
+        eachRow(height, [&](U32 y) {
             std::copy(in.begin() + (size_t(y) * wide) * 3, in.begin() + (size_t(y) * wide + width) * 3, out.begin() + size_t(y) * width * 3);
+        });
         return out;
     }
     // A half-size picture back at its own size, bilinearly.
     static std::vector<float> upscale(const std::vector<float>& half, U32 w, U32 h, U32 width, U32 height) {
         std::vector<float> out(size_t(width) * height * 3);
-        for (U32 y = 0; y < height; ++y) {
+        eachRow(height, [&](U32 y) {
             const float fy = std::clamp((y + 0.5f) * 0.5f - 0.5f, 0.0f, float(h - 1));
             const U32 y0 = U32(fy), y1 = std::min(y0 + 1, h - 1);
             const float ty = fy - float(y0);
@@ -3032,11 +3100,11 @@ private:
                     out[(size_t(y) * width + x) * 3 + c] = top + (bottom - top) * ty;
                 }
             }
-        }
+        });
         return out;
     }
 
-    DenoiseEngine engine_, half_;
+    DenoiseEngine engine_, half_, quarter_;
     bool said_ = false;
     Publish publish_;
     std::thread thread_;
@@ -3099,6 +3167,8 @@ int session(const Args& args, const fs::path& directory) {
     const double previewSeconds = std::getenv("XPU2_SESSION_PREVIEW_MS") ? std::atof(std::getenv("XPU2_SESSION_PREVIEW_MS")) / 1000.0 : 0.1;
     std::cout << "MoonRay XPU2 preview session: " << (mode == 0 ? "CPU only" : mode == 1 ? "GPU only" : "CPU and GPU")
               << ", adaptive passes " << (deviceChain ? "on the GPU" : "on the host") << std::endl;
+    // What a kit may send that an earlier XPU2 could not read: an edit's long lists beside its text (Scene::apply).
+    if (!standalone().on) std::cout << "@@MODO_XPU2 TAKES lists" << std::endl;
 
     Scene scene;
     // A render on its own (moonray_xpu2 render) has no one to show a coarse first pass to.
@@ -3136,6 +3206,7 @@ int session(const Args& args, const fs::path& directory) {
     };
     std::mutex denoisedMutex;
     DenoisedPicture lastDenoised;
+    std::atomic<unsigned> denoisedOut{0};  // realtime's denoised pictures on screen so far
     std::unique_ptr<RealtimeDenoiser> denoiser;
     std::string denoiserError;
     // XPU2 RT (Rhea) (rhea/rhea_realtime.h, rhea/DESIGN.md 21): realtime by persistent probes where the scene lets it
@@ -3267,6 +3338,15 @@ int session(const Args& args, const fs::path& directory) {
     // shows its phase one alone for it and XPU2 waits for the release (the user, 2026-11-22: "if we remove phase 2, and have
     // Rhea phase 1 use both gpu/cpu, i think that's where we need to go": no XPU2 during drags, XPU2 after the release).
     bool rheaDragStep = false;
+    bool stepOfOwn = false;  // the frame before was such a step, drawn by XPU2 itself, not by Rhea
+    async::PictureRoom pictureRoom;  // the pictures' memory of XPU2's own realtime frames, from one to the next
+    // A picture for the denoiser at its full size, before it is halved (realtimePicture): its memory, one picture's at a time.
+    struct {
+        std::mutex mutex;
+        std::vector<float> color, albedo, normal;
+        std::vector<unsigned char> covered;
+        std::vector<async::PictureLevel> levels;
+    } fullPicture;
     cpu::PlanView rheaKeepLater;  // a drag's step whose picture is on screen, kept if the next command ends the drag
     // The step whose picture is on screen as a command comes. A camera's move was told by the camera of XPU2's last frame, that
     // from before the drag: a drag let go where it began kept its last step's picture, of another view, until XPU2's frame had
@@ -4017,6 +4097,7 @@ int session(const Args& args, const fs::path& directory) {
             auto moved = std::make_shared<cpu::Plan>(*st.first);
             std::string refused;
             if (cpu::updateCamera(*moved, *scene.source, &refused)) {
+                cpu::lensRays(*moved, scene.plainLens);
                 moved->aovs = scene.plan->aovs;
                 st.second = std::make_unique<async::CpuScene>(moved, std::move(*st.second));
                 st.first = moved;
@@ -4045,6 +4126,7 @@ int session(const Args& args, const fs::path& directory) {
             auto moved = std::make_shared<cpu::Plan>(*full.first);
             std::string refused;
             if (cpu::updateCamera(*moved, *scene.source, &refused)) {
+                cpu::lensRays(*moved, scene.plainLens);
                 moved->aovs = scene.plan->aovs;  // their files' names as the last edit left them
                 full.second = std::make_unique<async::CpuScene>(moved, std::move(*full.second));
                 full.first = moved;
@@ -4494,7 +4576,7 @@ int session(const Args& args, const fs::path& directory) {
                         const char* why = !gpuButLook ? "more than materials and the camera changed since it was made"
                                           : !envOn("XPU2_SESSION_MATERIALS_ALONE", true) ? "XPU2_SESSION_MATERIALS_ALONE=0"
                                           : !async::GpuLane::cpuOnly(scene.plan).empty() ? "something of it is the processor's alone"
-                                          : !(gpuPlan->aovs && scene.plan->aovs ? Scene::sameButFiles(*gpuPlan->aovs, *scene.plan->aovs)
+                                          : !(gpuPlan->aovs && scene.plan->aovs ? Scene::sameButFiles(*gpuPlan->aovs, *scene.plan->aovs, true)
                                                                                 : gpuPlan->aovs == scene.plan->aovs)
                                               ? "other outputs"
                                               : gpu->updateMaterials(scene.plan);
@@ -4597,6 +4679,7 @@ int session(const Args& args, const fs::path& directory) {
                 // held back keeps that picture, the one shown.
                 std::vector<float> heldPicture;
                 bool frameShown = false;
+                bool coarseStart = false;  // the frame's pictures begin coarse (RenderOptions::coarseFirst)
                 std::atomic<bool> handedOut{false};  // a picture of this frame's own was sent, or given to the denoiser to send
                 // Pictures that go on from one plan to the next (the coarse first pass, a visible-first plan, the full plan;
                 // the frame before a moved volume's grid): the picture on screen when the frame began again on another plan
@@ -4631,11 +4714,7 @@ int session(const Args& args, const fs::path& directory) {
                 };
                 auto publish = [&](const std::vector<float>& rgb, U32 w, U32 h) {
                     std::lock_guard<std::mutex> lock(sharedMutex);
-                    return useShared && shared.publish(id, "beauty", w, h, [&](size_t i, float* out) {
-                        out[0] = rgb[i * 3];
-                        out[1] = rgb[i * 3 + 1];
-                        out[2] = rgb[i * 3 + 2];
-                    });
+                    return useShared && shared.publishRows(id, "beauty", w, h, [&](unsigned y, float* to) { std::copy_n(&rgb[size_t(y) * w * 3], size_t(w) * 3, to); });
                 };
                 // An output the kit asks to see (its view.txt, a key of hold.txt): /modo/preview/<key>, of at most three
                 // channels, neither Cryptomatte nor deep (as the kit's MoonRay session takes it).
@@ -4664,13 +4743,25 @@ int session(const Args& args, const fs::path& directory) {
                             if (o->result == aov::ResultDisplayFilter && k < filtered.size()) r.displayFilters[o->name] = std::move(filtered[k++]);
                     }
                     const size_t n = out.channels.size();
-                    std::vector<float> v(std::max<size_t>(n, 3) + 8);
+                    // A pixel no sample has reached yet: the one of its 2x2, 4x4 or 8x8 that a coarse start sampled first
+                    // (async::firstLevel), as the beauty's are filled.
+                    auto sampled = [&](size_t i) {
+                        if (i >= r.counts.size() || r.counts[i]) return i;
+                        const size_t x = i % width, y = i / width;
+                        for (size_t part = 1; part < 8; part = part * 2 + 1)
+                            if (const size_t at = (y & ~part) * width + (x & ~part); r.counts[at]) return at;
+                        return i;
+                    };
                     std::lock_guard<std::mutex> lock(sharedMutex);
-                    return useShared && shared.publish(id, key, width, height, [&](size_t i, float* px) {
-                        aov::outputValues(*scene.plan->aovs, out, r, i, v.data());
-                        px[0] = v[0];
-                        px[1] = n > 1 ? v[1] : v[0];
-                        px[2] = n > 2 ? v[2] : n == 1 ? v[0] : 0.0f;
+                    return useShared && shared.publishRows(id, key, width, height, [&](unsigned y, float* px) {
+                        thread_local std::vector<float> v;
+                        v.resize(std::max(v.size(), n + 8));
+                        for (size_t i = size_t(y) * width, end = i + width; i < end; ++i, px += 3) {
+                            aov::outputValues(*scene.plan->aovs, out, r, sampled(i), v.data());
+                            px[0] = v[0];
+                            px[1] = n > 1 ? v[1] : v[0];
+                            px[2] = n > 2 ? v[2] : n == 1 ? v[0] : 0.0f;
+                        }
                     });
                 };
                 // Realtime with the kit's Denoised Beauty chosen: its pictures are denoised here (RealtimeDenoiser), with
@@ -4702,10 +4793,11 @@ int session(const Args& args, const fs::path& directory) {
                     p.width = width;
                     p.height = height;
                     const size_t pixels = size_t(width) * height;
-                    p.color.assign(pixels * 3, 0.0f);
-                    p.albedo.assign(pixels * 3, 0.0f);
-                    p.normal.assign(pixels * 3, 0.0f);
-                    std::vector<unsigned char> covered(pixels, 0);
+                    std::lock_guard<std::mutex> one(fullPicture.mutex);
+                    p.color.swap(fullPicture.color), p.albedo.swap(fullPicture.albedo), p.normal.swap(fullPicture.normal);
+                    p.color.resize(pixels * 3), p.albedo.resize(pixels * 3), p.normal.resize(pixels * 3);
+                    auto& covered = fullPicture.covered;
+                    covered.resize(pixels);
                     bool gaps = false;
                     // The normals in camera space, as OptiX's denoiser takes them. The normal output (the state variable
                     // N) is in render space, which is the camera's own space at the first motion step (plan.worldToRender
@@ -4721,8 +4813,11 @@ int session(const Args& args, const fs::path& directory) {
                     cpu::parallelRange(pixels, [&](size_t begin, size_t end) {
                         std::vector<float> v(16);
                         for (size_t i = begin; i < end; ++i) {
-                            if (i >= r.counts.size() || !r.counts[i]) continue;
-                            covered[i] = 1;
+                            covered[i] = i < r.counts.size() && r.counts[i];
+                            if (!covered[i]) {
+                                for (auto* v : {&p.color, &p.albedo, &p.normal}) std::fill_n(&(*v)[i * 3], 3, 0.0f);
+                                continue;
+                            }
                             for (int c = 0; c < 3; ++c) {
                                 const float x = r.rgba[i * 4 + c];
                                 p.color[i * 3 + c] = std::isfinite(x) ? std::max(0.0f, x) : 0.0f;
@@ -4741,31 +4836,38 @@ int session(const Args& args, const fs::path& directory) {
                             break;
                         }
                     if (gaps) {
-                        async::Renderer::fillGaps(p.color, covered, width, height);
-                        async::Renderer::fillGaps(p.albedo, covered, width, height);
-                        async::Renderer::fillGaps(p.normal, covered, width, height);
-                        // Denoised at half its size (RealtimeDenoiser::Picture), each two by two pixels averaged.
-                        const U32 hw = (width + 1) / 2, hh = (height + 1) / 2;
-                        auto halve = [&](std::vector<float>& v) {
-                            std::vector<float> half(size_t(hw) * hh * 3, 0.0f);
-                            for (U32 y = 0; y < hh; ++y)
+                        for (auto* v : {&p.color, &p.albedo, &p.normal}) async::Renderer::fillGaps(*v, covered, width, height, &fullPicture.levels);
+                        // Denoised at half its size (RealtimeDenoiser::Picture), each two by two pixels averaged; at a quarter while
+                        // most of those have no sample: filled in, they read to it as detail too.
+                        auto halve = [](std::vector<float>& v, U32 w, U32 h) {
+                            const U32 hw = (w + 1) / 2, hh = (h + 1) / 2;
+                            std::vector<float> half(size_t(hw) * hh * 3);
+                            RealtimeDenoiser::eachRow(hh, [&](U32 y) {
                                 for (U32 x = 0; x < hw; ++x) {
                                     float sum[3] = {};
                                     int n = 0;
-                                    for (U32 yy = 2 * y; yy < std::min(2 * y + 2, height); ++yy)
-                                        for (U32 xx = 2 * x; xx < std::min(2 * x + 2, width); ++xx, ++n)
-                                            for (int c = 0; c < 3; ++c) sum[c] += v[(size_t(yy) * width + xx) * 3 + c];
+                                    for (U32 yy = 2 * y; yy < std::min(2 * y + 2, h); ++yy)
+                                        for (U32 xx = 2 * x; xx < std::min(2 * x + 2, w); ++xx, ++n)
+                                            for (int c = 0; c < 3; ++c) sum[c] += v[(size_t(yy) * w + xx) * 3 + c];
                                     for (int c = 0; c < 3; ++c) half[(size_t(y) * hw + x) * 3 + c] = sum[c] / float(std::max(n, 1));
                                 }
+                            });
                             v.swap(half);
+                            return half;  // what it was made from: its memory is the next picture's
                         };
-                        halve(p.color);
-                        halve(p.albedo);
-                        halve(p.normal);
-                        p.shownWidth = width;
-                        p.shownHeight = height;
-                        p.width = hw;
-                        p.height = hh;
+                        fullPicture.color = halve(p.color, width, height);
+                        fullPicture.albedo = halve(p.albedo, width, height);
+                        fullPicture.normal = halve(p.normal, width, height);
+                        p.shownWidth = width, p.shownHeight = height;
+                        p.width = (width + 1) / 2, p.height = (height + 1) / 2;
+                        // One pixel in sixteen has a sample after a coarse start's first pass, one in four after its second.
+                        size_t sampled = 0;
+                        for (unsigned char c : covered) sampled += c;
+                        if (coarseStart && sampled < pixels / 6) {
+                            p.halfWidth = p.width, p.halfHeight = p.height;
+                            for (auto* v : {&p.color, &p.albedo, &p.normal}) halve(*v, p.halfWidth, p.halfHeight);
+                            p.width = (p.halfWidth + 1) / 2, p.height = (p.halfHeight + 1) / 2;
+                        }
                     }
                     return p;
                 };
@@ -4776,30 +4878,36 @@ int session(const Args& args, const fs::path& directory) {
                         const U32 w = p.shownWidth ? p.shownWidth : p.width, h = p.shownWidth ? p.shownHeight : p.height;
                         std::lock_guard<std::mutex> lock(sharedMutex);
                         if (p.id != liveId || !useShared) return;
-                        shared.publish(p.id, p.view, w, h, [&](size_t i, float* px) {
-                            px[0] = out[i * 3];
-                            px[1] = out[i * 3 + 1];
-                            px[2] = out[i * 3 + 2];
-                        });
+                        shared.publishRows(p.id, p.view, w, h, [&](unsigned y, float* to) { std::copy_n(&out[size_t(y) * w * 3], size_t(w) * 3, to); });
+                        ++denoisedOut;
                         if (p.view == "denoised_beauty") {
                             std::lock_guard<std::mutex> held(denoisedMutex);
                             lastDenoised.rgb = out, lastDenoised.w = w, lastDenoised.h = h, lastDenoised.id = p.id, lastDenoised.ready = true;
                         }
                     });
                 std::string currentView = "beauty";
+                std::mutex viewMutex;  // it is asked for by the thread that feeds the card while a picture is made beside it (picturesAside)
                 // Rhea's first pictures in the Beauty view (rheaFrames sets it): its frame and XPU2's first pictures folded
                 // into it, denoised as the pictures with gaps are (XPU2_SESSION_RHEA_DENOISE; a picture XPU2's samples
                 // have mostly made is shown as it is).
                 bool rheaDenoiseNow = false;
                 watch.previewAov = [&] {
-                    currentView = viewKey();
+                    std::string asked = viewKey();
+                    std::lock_guard<std::mutex> lock(viewMutex);
+                    currentView = std::move(asked);
                     if (denoiser && denoiserError.empty()) denoiserError = denoiser->error();
                     return previewOutput(currentView) != nullptr || denoising(currentView) || (moving(currentView) && denoiser);
                 };
                 watch.previewResult = [&](const async::RenderResult& sofar, double fraction) {
                     if (fraction < hideBelow) return;
                     frameShown = true;
-                    if (moving(currentView) && denoiser) {
+                    std::string view;
+                    bool moves = false, denoises = false;
+                    {
+                        std::lock_guard<std::mutex> lock(viewMutex);
+                        view = currentView, moves = moving(view) && denoiser, denoises = denoising(view) && denoiser;
+                    }
+                    if (moves) {
                         const U32 w = scene.plan->width, h = scene.plan->height;
                         const size_t pixels = size_t(w) * h;
                         bool gaps = sofar.counts.size() < pixels;
@@ -4810,18 +4918,24 @@ int session(const Args& args, const fs::path& directory) {
                             denoiser->submit(std::move(p));
                         } else {
                             // Every pixel reached: the beauty as it is.
-                            std::vector<float> rgb(pixels * 3, 0.0f);
-                            for (size_t i = 0; i < pixels; ++i)
-                                for (int c = 0; c < 3; ++c) {
-                                    const float x = sofar.rgba[i * 4 + c];
-                                    rgb[i * 3 + c] = std::isfinite(x) ? x : 0.0f;
-                                }
-                            publish(rgb, w, h);
+                            std::lock_guard<std::mutex> lock(sharedMutex);
+                            if (useShared)
+                                shared.publishRows(id, "beauty", w, h, [&](unsigned y, float* to) {
+                                    for (size_t i = size_t(y) * w, end = i + w; i < end; ++i)
+                                        for (int c = 0; c < 3; ++c) {
+                                            const float x = sofar.rgba[i * 4 + c];
+                                            *to++ = std::isfinite(x) ? x : 0.0f;
+                                        }
+                                });
                         }
-                    } else if (denoising(currentView) && denoiser) denoiser->submit(realtimePicture(sofar));
-                    else if (const aov::Output* out = previewOutput(currentView)) {
-                        async::RenderResult r = sofar;
-                        publishOutput(currentView, *out, r);
+                    } else if (denoises) denoiser->submit(realtimePicture(sofar));
+                    else if (const aov::Output* out = previewOutput(view)) {
+                        // The display filters' pictures are kept in the result they are made from: in a copy of this one, 160 MB at
+                        // 1920 x 1080 with the denoiser's guides. Any other output only reads it.
+                        if (out->result == aov::ResultDisplayFilter) {
+                            async::RenderResult r = sofar;
+                            publishOutput(view, *out, r);
+                        } else publishOutput(view, *out, const_cast<async::RenderResult&>(sofar));
                     }
                     handedOut = true;
                     std::ostringstream progress;
@@ -5099,10 +5213,29 @@ int session(const Args& args, const fs::path& directory) {
                 // through a dwVintageCamera, 2026-12-26: 46 steps and no picture). The release, an edit, any other command
                 // stops it at once, as before; two seconds is the longest it keeps a step waiting. XPU2_SESSION_STEP_SHOWN=0:
                 // each step stops the one before it.
-                if (rheaDragStep && !rheaNow && scene.plan->realtime && command.enabled() && envOn("XPU2_SESSION_STEP_SHOWN", true))
-                    watch.stop = [&, began = Clock::now()] {
+                // The view whole in it, coarse first (RenderOptions::coarseFirst), and so in the first pictures of every other realtime
+                // frame of XPU2's own, the release's, an edit's and at rest (the user, 2026-12-27: "yes do the coarse start for XPU2
+                // RT"): its first launches' squares stood in its place. XPU2_SESSION_STEP_COARSE=1: the steps' and their release's
+                // alone; =0: none.
+                const bool own = !rheaNow && scene.plan->realtime, ownStep = own && rheaDragStep;
+                static const int coarseSteps = [] { const char* v = std::getenv("XPU2_SESSION_STEP_COARSE"); return v ? std::atoi(v) : 2; }();
+                options.coarseFirst = coarseStart = own && (coarseSteps > 1 || (coarseSteps && (ownStep || stepOfOwn)));
+                stepOfOwn = ownStep;
+                if (own) options.room = &pictureRoom;
+                else pictureRoom = {};
+                // A picture of an output, or for the denoiser, is made beside the thread that feeds the card, as Rhea's are: made on
+                // it, a frame of 16 samples a pixel at 1920 x 1080 took 40 s with Denoised Beauty chosen, 10 s with the beauty.
+                // XPU2_SESSION_RT_ASIDE=0: on it.
+                // (A drag's step is stopped once its picture is out: the card's time is the denoiser's meanwhile.)
+                options.picturesAside = own && !ownStep && envOn("XPU2_SESSION_RT_ASIDE", true);
+                // The next step need not wait for what the card was given behind this one's picture.
+                options.cutShortOnCancel = ownStep;
+                // (A denoised picture of it on screen, or none asked for: the denoiser has the next in hand as it puts one out.)
+                if (ownStep && command.enabled() && envOn("XPU2_SESSION_STEP_SHOWN", true))
+                    watch.stop = [&, began = Clock::now(), before = denoisedOut.load()] {
                         if (!waiting()) return false;
-                        return (handedOut && (!denoiser || denoiser->idle())) || !command.step() || Clock::now() - began > std::chrono::seconds(2);
+                        return (handedOut && (!denoiser || denoisedOut != before || denoiser->idle())) || !command.step() ||
+                               Clock::now() - began > std::chrono::seconds(2);
                     };
                 auto rheaFrames = [&](const async::RenderOptions& base) {
                     async::RenderResult shown;
@@ -6268,8 +6401,14 @@ int session(const Args& args, const fs::path& directory) {
                                 "fine-detail tiles loaded %llu, evicted %llu\n",
                                 result.timeline.gridEmpty, result.seconds, (unsigned long long)result.launches, result.gpuItemsPerSecond,
                                 (unsigned long long)result.parkedRun, (unsigned long long)result.fineLoaded, (unsigned long long)result.fineEvicted);
-                // XPU2_SESSION_LAUNCH_LOG=1: each launch: when it was queued and collected (s), its samples and its time on the card.
+                // XPU2_SESSION_LAUNCH_LOG=1: each launch: when it was queued and collected (s), its samples and its time on the card;
+                // and what setting the frame up, its pictures and its stop took.
                 if (envOn("XPU2_SESSION_LAUNCH_LOG", false)) {
+                    const double each = 1e3 / std::max(1u, result.pictures);
+                    std::printf("MoonRay XPU2 pictures: the frame set up in %.1f ms; %u pictures, each %.1f ms for its copy, %.1f to make, %.1f to hand on; "
+                                "the stop %.1f ms\n",
+                                result.setUpSeconds * 1e3, result.pictures, result.pictureCopySeconds * each, result.pictureSeconds * each,
+                                (result.pictureToldSeconds - result.pictureSeconds) * each, (result.stopCpuSeconds + result.stopGpuSeconds) * 1e3);
                     std::string row;
                     for (size_t k = 0; k < result.launchTrace.size(); ++k) {
                         const auto& l = result.launchTrace[k];
@@ -6489,6 +6628,8 @@ int session(const Args& args, const fs::path& directory) {
         // A drag's step under Rhea keeps geometry tessellated for the camera (Scene::keepCameraGeometry); the release, any
         // other command, tessellates it again. XPU2_SESSION_RHEA_DRAG_KEEP_TESSELLATION=0: each step tessellates it.
         scene.keepCameraGeometry = rheaDragStep && rheaWanted && envOn("XPU2_SESSION_RHEA_DRAG_KEEP_TESSELLATION", true);
+        // XPU2_SESSION_STEP_PLAIN_LENS=0: a vintage lens parts the colours in a drag's steps too, a ray each.
+        scene.plainLens = rheaDragStep && envOn("XPU2_SESSION_STEP_PLAIN_LENS", true);
         if (!command.enabled()) fs::remove(mailbox, ignored);
         if (mode_ == "quit") {
             // Rhea's radiance cache: a flush the kit asked for first (Clear Radiance Cache leaves nothing to write), then

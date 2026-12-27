@@ -92,9 +92,10 @@ class Engines(unittest.TestCase):
         self.assertEqual(cpu.count('attributes.openSurface = cpu::openSurface(data);'), 3)
         self.assertIn('attributes.openSurface = cpu::openSurface(m);', text('xpu2/interactive/async_gpu.h'))
         scene = text('xpu2/interactive/cpu_scene.h')
-        # Vertices told apart by place, so a split at a seam opens nothing; worked out once.
+        # Vertices told apart by place, so a split at a seam opens nothing; worked out once. The questions themselves:
+        # open_surface.h, tried in test_xpu2_open_surface.
         self.assertIn('mutable signed char openCached=-1;', scene)
-        self.assertIn('if(e.second==1){open=true;break;}', scene)
+        self.assertIn('openmesh::sheet(m.positions,m.triangles)&&openmesh::border(m.positions,m.triangles);', scene)
 
     def test_moonlightipr_bends_the_back_as_the_front(self):
         kernel = text('moonlightipr/src/device/kernel.cu')
@@ -110,7 +111,7 @@ class Engines(unittest.TestCase):
     def test_only_sheets_count_as_open(self):
         # A glass ball open at its poles (the booleans test scene's) or a room missing a wall is a solid: only a mesh that
         # encloses next to nothing for its area is a sheet, by one rule in all three engines.
-        self.assertIn('std::fabs(volume)<0.04*area*std::sqrt(area)', text('xpu2/interactive/cpu_scene.h'))
+        self.assertIn('std::fabs(volume) < 0.04 * area * std::sqrt(area)', text('xpu2/interactive/open_surface.h'))
         self.assertIn('std::fabs(volume) < 0.04 * area * std::sqrt(area)', text('tools/port_open_mesh_refraction.py'))
         self.assertIn('std::fabs(volume) < 0.04 * area * std::sqrt(area)', text('moonlightipr/src/renderer.cpp'))
 

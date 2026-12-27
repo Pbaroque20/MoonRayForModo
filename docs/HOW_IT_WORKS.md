@@ -278,9 +278,14 @@ or a mix of morphs, is left to the cache), and asks the cache only for what it a
 - **Threads then read plain polygons,** each mesh by one: its points, Modo's own normal at every corner, every UV map.
   They cut a polygon as Modo does (`Cutter`): along the axis its first corner faces most, one ear after another, always
   from the first corner on. A polygon whose cut hangs on rounding is left to Modo.
-- **Modo's sampler cuts the rest** (`ILxTableauSurface`): subdivision surfaces and those polygons. Modo samples one
-  surface at a time, whichever thread asks. With the Render item's Adaptive Subdivision on (it is off in a new scene) the
-  renderer cuts subdivision surfaces by their size in the view, and meshes with any are left to the render cache.
+- **A mesh that is most of the scene's work is read by all of them,** a thousand polygons at a time, once one thread has
+  asked for each of its normals. Modo works a normal out when it is first asked for, and that has to be one thread's doing:
+  where twelve asked first, 9 corners of 21 million came out wrong, and it took them twice as long.
+- **Modo's sampler cuts the rest** (`ILxTableauSurface`): subdivision surfaces, and those polygons, for which it is let into
+  the boxes alone that hold the first corner of one. Modo samples one surface at a time, whichever thread asks. With the
+  Render item's Adaptive Subdivision on (it is off in a new scene) the renderer cuts subdivision surfaces by their size in
+  the view, and meshes with any are left to the render cache. A spaceship that is one mesh of 3.6 million polygons is read in
+  23 s since these two, where it took 44, and in 3 where it took 19 once it is edited.
 - **The render cache lists the surfaces** (`MR_geometry_snapshot_but`): where they stand, whether they are seen, under
   which Shader Tree layers, with which UV maps. A mesh has a surface for each material, part and selection set a group
   mask names (`scene_meshes.splitting`). One the cache lists otherwise than it was read, by its tags or by its box, or
@@ -295,6 +300,27 @@ Reading on many threads asks more of Modo than its render cache does. No scene i
 did would do so each time it is opened. So a file says that a reading is under way (`unfinished.py`); where Modo is gone
 before it ends, that scene is read by the render cache alone from then on, and after a second such scene every scene is,
 until the adapter is another. Report a Problem says so. `MOONRAY_MODO_STRAIGHT_MESHES=0` reads every scene so, `1` none.
+
+### Motion blur: moments between the shutter's ends
+
+A reading asks Modo for each part twice more than the frame: where it stands as the shutter opens and as it closes. An
+engine turns it from one to the other the shorter way round, which is wrong for a propeller three quarters of a turn on, for
+one a whole turn on (it stands still), for what speeds up on the way, and for what flies along a curve. For XPU2 and
+MoonLightIPR the kit reads more (`motion_steps.py`), where it has to:
+
+- **One question finds the parts that need it.** Each part whose ends differ is asked for once more, at 29 % of the shutter,
+  a share at which no whole number of turns looks like none. If either engine's own way between the ends leads anywhere else,
+  or misses where the part stands at the frame, by more than a hundredth of its size or of its way, it needs its moments. The
+  two engines go different ways: XPU2 turns a part about the point that moves least, MoonLightIPR goes by way of the frame's
+  place.
+- **As many moments as the camera's Rotation Motion Keys,** spread evenly over the shutter, and more where a part would turn
+  further than 12 degrees from one to the next. They are world matrices as Modo has them (`WorldMatrix` at that time), so
+  expressions, rigs and paths are in them.
+- **They travel beside the two ends,** which stay as they were for MoonRay: in the scene file as a `UserData` that MoonRay does
+  not look at, `/modo/xpu2/motion` and the geometry's name; in MoonLightIPR's scene after each placement.
+- **Not covered:** a part that stands in the same place as the shutter opens, at the frame and as it closes is taken to stand
+  still, as one that turns exactly twice in the shutter does. Asking for every still item of a scene as well would cost more
+  than it is worth. What is evaluated point by point (a rig's skin, copies Modo's replicators place) keeps its two ends.
 
 ### Keeping meshes between readings
 

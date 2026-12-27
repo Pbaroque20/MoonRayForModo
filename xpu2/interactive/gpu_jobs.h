@@ -57,7 +57,8 @@ struct Config {path::Epoch epoch;surface::Camera camera;surface::V3 sky;U32 widt
     // Light filters (light_filter_core.h): whether any light has some at any shading point.
     U32 lightFilters=0;
     // The kit's MoonRay source switches the integrator reads (Plan::modoSwitches): 1 MOONRAY_MODO_TOON_ALBEDO, 2
-    // MOONRAY_MODO_FOG_ALPHA, 4 MOONRAY_MODO_CRYPTO_VOLUMES, 8 MOONRAY_MODO_CAMERA_LIGHT_LPE.
+    // MOONRAY_MODO_FOG_ALPHA, 4 MOONRAY_MODO_CRYPTO_VOLUMES, 8 MOONRAY_MODO_CAMERA_LIGHT_LPE, 32 MOONRAY_MODO_GLASS_ALPHA,
+    // 64 MOONRAY_MODO_DIELECTRICS (a scene with priorities), 128 MOONRAY_MODO_LENS_LIGHTS.
     U32 modoSwitches=0;
     // Render Settings' Shadows (enable_shadowing): off, every shadow ray reaches its light, as MoonRay's isRayOccluded.
     U32 shadows=1;

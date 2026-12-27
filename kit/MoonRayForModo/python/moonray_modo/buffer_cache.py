@@ -3,6 +3,7 @@
 """Retain completed linear preview buffers and convert views independently of rendering."""
 import hashlib
 import json
+import os
 import shutil
 import tempfile
 import threading
@@ -42,7 +43,8 @@ class BufferCache(QtCore.QObject):
 
     def __init__(self,parent=None):
         super().__init__(parent)
-        self.directory=tempfile.TemporaryDirectory(prefix='MoonRayBuffers-')
+        # (Named for this Modo: one that ends without putting its pictures away leaves them to the next, takes.clear_left.)
+        self.directory=tempfile.TemporaryDirectory(prefix='MoonRayBuffers-%d-'%os.getpid())
         self.root=Path(self.directory.name)
         # The pictures' folders there are on the disk (_on_disk), and whether the converter has written a view into one since
         # they were last counted (_prune).
@@ -80,6 +82,9 @@ class BufferCache(QtCore.QObject):
         self.quiet=False
         # Whether a buffer the frame lacks is being made for it at this moment (render._moonlightipr_making): nothing to say then.
         self.making=lambda key:False
+        # The renders kept as takes (takes.STORE): their folders are left alone, and moved out of this window's as it closes.
+        from .takes import STORE
+        self.takes=STORE
 
     def ready(self,words):
         """Something made after a render is there: said, but in realtime, which goes back to what it says at rest."""
@@ -192,10 +197,11 @@ class BufferCache(QtCore.QObject):
         frames={id(frame):frame for frame in self.progressive_frames.values()}
         return sum(len(held[2]) for frame in frames.values() for held in frame.get('linear',{}).values())
 
-    def publish(self,files,runtime,snapshot,backend,partial=False,filter_inputs=None):
+    def publish(self,files,runtime,snapshot,backend,partial=False,filter_inputs=None,readings=None):
         """Keep a render's buffers (files: {key: file}). filter_inputs: the file MoonRay wrote what its display filters
         take in to (rdla.filter_inputs_file), kept where a filter made again over the denoised beauty also reads
-        another of the render's outputs (denoised_filters)."""
+        another of the render's outputs (denoised_filters). readings: what the renderer says of its samples (render_noise), kept for
+        the render's take."""
         # A film the renderer makes itself is none of these files: the last one it drew stays up, its numbers to follow.
         self.ready_shown=self.ready_shown and not partial and self.making(self.key)
         if partial and (self.worker is not None or (self.job and self.process.state()!=QtCore.QProcess.NotRunning)):return
@@ -215,6 +221,14 @@ class BufferCache(QtCore.QObject):
                 if reads_others(snapshot):
                     frame['filter_inputs']=folder/'filter-inputs.exr';shutil.copyfile(str(filter_inputs),str(frame['filter_inputs']))
             except (OSError,KeyError,ValueError):frame.pop('filter_inputs',None)
+        if readings and not partial:
+            kept=folder/'readings.exr'
+            try:
+                # A second name for the file, which the renderer's folder then lets go of: nothing is copied.
+                try:os.link(str(readings['file']),str(kept))
+                except OSError:shutil.copyfile(str(readings['file']),str(kept))
+                frame['readings']=dict(readings,file=kept)
+            except OSError:pass
         if partial:
             if self.progressive_scene is not snapshot:self.progressive_frames.clear()
             self.progressive_scene=snapshot;self.progressive=frame
@@ -431,7 +445,7 @@ class BufferCache(QtCore.QObject):
             self.job=None;self.notice.emit('Cannot start buffer display converter: '+self.process.errorString());self._prune()
 
     def _prune(self):
-        keep={entry['folder'] for entry in list(self.progressive_frames.values())+[self.frame,self.job['frame'] if self.job else None] if entry}
+        keep={entry['folder'] for entry in list(self.progressive_frames.values())+[self.frame,self.job['frame'] if self.job else None] if entry}|self.takes.folders()
         gone=self.folders-keep
         if gone:self.folders-=gone;self._remove(gone)
         # Bound converted views too; retain the current displayed image and in-flight file.
@@ -469,6 +483,7 @@ class BufferCache(QtCore.QObject):
         if self.process.state()!=QtCore.QProcess.NotRunning:
             self.process.kill();self.process.waitForFinished(2000)
         if self.removing is not None:self.removing.join(2)
+        self.takes.leave(self.root)
         if not retired and self.process.state()==QtCore.QProcess.NotRunning:
             try:self.directory.cleanup()
             except OSError:pass

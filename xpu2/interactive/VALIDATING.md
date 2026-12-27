@@ -55,6 +55,29 @@ either is unavailable. The `all` suite skips this comparison on an AVX-only host
 | `reference` | XPU2 and MoonRay XPU (`--moonray`), at 1024 samples a pixel | no pixel past 0.08, no 8x8 block mean past 0.015; exact rule: identical at one thread |
 | `flags` | The built code: `objdump -d` of `moonray_xpu2.exe` and `xpu2*.dll`; the GPU programs' PTX | no fused multiply-add and no approximate reciprocal in CPU code every processor runs |
 
+**Kept nets** (`python check_subd_keep.py --exe <moonray_xpu2.exe> --output <new folder>`), a program of its own: subdivision
+surfaces posed several times, each tessellated both by MoonRay's own function and with what was kept of the net
+([INDEXER.md](INDEXER.md), section 22), and what they made compared value for value. It exits 1 where anything differs, or where
+fewer comparisons were made than there should be. Run it when `subd_keep.h`, `build_geom.py` or MoonRay's `OpenSubdivMesh.cc` changes.
+
+**Parts that turn, speed up or fly along a curve** (`python tools/check_motion_steps.py <folder with moonray_xpu2.exe> [out] [--card]
+[--moonray <runtime>]`), a program of its own: each part blurred in one picture against the mean of 48 still pictures of it at even
+moments of its way ([INDEXER.md](INDEXER.md), section 23). It exits 1 where a picture is further from the stills than noise, or where
+leaving the moments out made no difference. The processor lane renders unless `--card` is given. MoonLightIPR has the same check,
+`tools/check_moonlightipr_steps.py <folder with moonlightipr_session.exe>`. Run them when the kit's `motion_steps.py`, a mesh's time
+steps or what is read at a hit changes.
+
+**What a drag shows** (`python tools/check_drag_pictures.py <folder with moonray_xpu2.exe> [out]`), a program of its own: a drag's
+steps, a release after them, and each picture XPU2 hands over on the way, for the drags Rhea does not draw. It exits 1 where a
+picture has samples in too little of the view (`--whole`), is not like the last one (`--like`: striped, stretched, or of another
+part of the view), or where fewer than a third of the steps were shown. `--view` and `--scene guides` try another buffer or the
+denoised picture, `--film` a film as the kit looks through one, `--rhea` Rhea's. `--rest` looks at a frame at rest and at an edit
+instead of a drag: the first four pictures of each are the whole view too. The harness has what it needs: `--channel` sends the
+commands through shared memory as the kit does (a step not taken yet is written over by the next), and `--keep-pictures` writes the
+pictures out. Run it when `async_render.h`'s passes or pictures, or the session's, change. It knows a tile with samples by its
+green alone: through a lens that parts the colours, where a pixel takes the ones it lacks from around it, ask for `--whole 0.1`.
+In a scene as noisy as the coffee maker through its hooded lens the first pictures are up to 0.23 from the last: `--like 0.4`.
+
 Each comparison reports the values that are identical, the pixels that differ, the largest difference, the first
 differing pixels (x, y from the top left) and a heat map (`heat-<a>-<b>.png`: black identical; dark red about 1e-7,
 white 1 or more, on a log scale).

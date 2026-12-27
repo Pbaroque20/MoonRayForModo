@@ -85,6 +85,80 @@ class KeptAside(unittest.TestCase):
         self.assertIsNone(self.renderer.resumable_before)
 
 
+class WhatDisplayFiltersTakeInIsSavedWithTheRest(unittest.TestCase):
+    """It had no name to be saved under: it went to MoonRay's default, checkpoint.exr in the folder the renderer runs in, and with
+    it, under XPU2, where the render stood. A render with a display filter that was stopped was begun anew."""
+
+    FILM = {'identity': 'film', 'name': 'Film', 'class': 'RgbToHsvDisplayFilter', 'parameters': {'input': 'Beauty'}}
+
+    def blocks(self, text):
+        """The scene's outputs: {name: lines}."""
+        found = {}
+        for part in text.split('RenderOutput("')[1:]:
+            name, rest = part.split('")', 1)
+            if rest.lstrip().startswith('{'):
+                found[name] = rest[:rest.index('\n}')].splitlines()
+        return found
+
+    def scene(self, **more):
+        from moonray_modo import rdla
+        return dict({'camera': {'matrix': rdla.IDENTITY, 'focal_mm': 50, 'film_mm': 36}, 'meshes': [], 'entities': [dict(self.FILM)]}, **more)
+
+    def test_every_file_of_a_preview_has_a_name_to_be_saved_and_taken_up_under(self):
+        from moonray_modo import entities, rdla
+        base = 'C:/Temp/%s123/abc' % rdla.RENDERS
+        files = {'beauty': base + '.beauty.exr', entities.filter_key(self.FILM): base + '.film.exr'}
+        inputs = str(rdla.filter_inputs_file(files[entities.filter_key(self.FILM)]))
+        self.assertEqual(Path(inputs), Path(base + '.filter-inputs.exr'), 'one of the render\'s own files, which go together')
+        saves = {'data': base + '.resume-data.exr', 'minutes': .05}
+        found = self.blocks(rdla.scene_text(self.scene(preview_buffer_files=files, _safe=saves), 16, 16, 1))
+        self.assertIn(entities.INPUT_PREFIX + 'Beauty', found)
+        self.assertGreaterEqual(len(found), 3)
+        for name, lines in found.items():
+            self.assertTrue(any('"checkpoint_file_name"' in line for line in lines), name)
+            self.assertFalse(any('"resume_file_name"' in line for line in lines), name)
+        held = {path: path + '.kept' for path in [*files.values(), inputs, saves['data']]}
+        found = self.blocks(rdla.scene_text(self.scene(preview_buffer_files=files, _safe=dict(saves, resume=held)), 16, 16, 1))
+        for name, lines in found.items():
+            self.assertTrue(any('"resume_file_name"' in line for line in lines), name)
+        found = self.blocks(rdla.scene_text(self.scene(preview_buffer_files=files), 16, 16, 1))
+        self.assertFalse(any('checkpoint_file_name' in line for lines in found.values() for line in lines), 'saved only where that is asked for')
+
+    def test_a_final_render_saves_it_in_its_recovery_folder(self):
+        from moonray_modo import entities, rdla
+        with tempfile.TemporaryDirectory() as folder:
+            recovery = {'file': str(Path(folder) / 'frame.exr'), 'guides': {}, 'minutes': 1.0, 'resume': True}
+            name, saved = entities.INPUT_PREFIX + 'Beauty', Path(folder) / 'filter-inputs.exr'
+            def lines():
+                return '\n'.join(self.blocks(rdla.scene_text(self.scene(_recovery=recovery), 16, 16, 1, output_file=str(Path(folder) / 'out.exr')))[name])
+            text = lines()
+            self.assertIn('["checkpoint_file_name"] = %s' % rdla.string(str(saved)), text)
+            self.assertNotIn('resume_file_name', text, 'a folder from before it was saved there is taken up as it was')
+            saved.write_bytes(b'saved')
+            self.assertIn('["resume_file_name"] = %s' % rdla.string(str(saved)), lines())
+
+    def test_the_window_waits_for_it_and_keeps_it(self):
+        text = RENDER.read_text(encoding='utf-8')
+        self.assertIn('+[data]+self._saved_inputs(request,snapshot)', text)
+        self.assertIn('tempfile.TemporaryDirectory(prefix=rdla.RENDERS)', text)
+
+    def test_what_older_renders_left_is_cleared_after_a_day(self):
+        import os
+        import time
+        from unittest import mock
+        from moonray_modo import rdla
+        with tempfile.TemporaryDirectory() as folder:
+            old, new = Path(folder) / 'old.exr', Path(folder) / 'new.exr'
+            for path in (old, new):
+                path.write_bytes(b'x')
+            os.utime(str(old), (time.time() - 2 * 86400,) * 2)
+            with mock.patch.object(rdla, '_filter_inputs_folder', lambda: Path(folder)):
+                rdla.clear_filter_inputs()
+            self.assertEqual([path.name for path in Path(folder).iterdir()], ['new.exr'])
+            with mock.patch.object(rdla, '_filter_inputs_folder', lambda: Path(folder) / 'none'):
+                rdla.clear_filter_inputs()
+
+
 class WaitedForAsLongAsItsSaveTakes(unittest.TestCase):
     def test_xpu2_paused_on_a_big_picture_with_many_outputs_is_given_its_save(self):
         wait = method('keep_wait')

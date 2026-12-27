@@ -44,6 +44,9 @@ KEYS = {
     # Off, they show over renders only: realtime starts again at every edit, and its hand-offs flicker over the picture.
     'handoff_tiles_realtime': (False, bool),
     'display_gamma': (1.0, float),
+    # The strip of takes under the picture, the list of what two of them differ in beside it, and how many times over their
+    # difference is shown (takes_view).
+    'takes/open': (False, bool), 'takes/settings': (True, bool), 'takes/gain': (8, int),
     # Set on the MoonRay page of Modo's Preferences: what Assign Material starts with, the ink of a draft, whether a
     # preview starts as its window opens, how bright a new MoonRay light is, and whether notices open by themselves.
     'assign/shader': ('DwaBaseMaterial', str), 'assign/smooth': (True, bool), 'assign/angle': (40.0, float),
@@ -104,6 +107,8 @@ KEYS = {
     'open_sheet_refraction': (False, bool),
     # A light seen by the camera alone is seen: Camera Background Color and Image (native.camera_only_lights).
     'camera_only_lights': (True, bool),
+    # A light the camera sees stays where it is through a lens, and past a see-through surface (native.lens_lights).
+    'lens_lights': (True, bool),
     # A cookie filter or IES profile with no blur lights as it should, not NaN (native.cookie_unblurred).
     'cookie_unblurred': (True, bool),
     # MoonRay XPU places a turning part at the camera's Rotation Motion Keys along its arc (native.rotation_keys).

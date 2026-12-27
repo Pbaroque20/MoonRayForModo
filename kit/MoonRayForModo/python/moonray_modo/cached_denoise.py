@@ -5,8 +5,12 @@ from pathlib import Path
 import shutil
 import tempfile
 from PySide2 import QtCore
-from . import denoising, native
+from . import denoising, native, takes
 from . import terminal
+
+# Said where the picture kept was rendered with the Denoiser off, and one is chosen now.
+NOT_FOR_DENOISING='This picture was rendered with the Denoiser off. Render again for a denoised one.'
+
 
 class CachedDenoise(QtCore.QObject):
     def __init__(self, cache):
@@ -33,14 +37,22 @@ class CachedDenoise(QtCore.QObject):
         if self.job is not None:return
         frame=self.cache.frame
         if engine=='off' or frame is None:return
+        # A draft's lines are no render: there is nothing in them to denoise. (Asked for as the draft was drawn, with a
+        # denoiser chosen for the scene: "Cannot denoise cached beauty: 'denoise_albedo'"; the user, 2026-12-27.)
+        if frame.get('snapshot',{}).get('_draft'):return
+        whole=all(key in frame['files'] for key in ('beauty','denoise_albedo','denoise_normal'))
         if engine=='auto':
             # Any denoised picture of this frame will do.
             if 'denoised_beauty' in frame['files']:return
-            if not all(key in frame['files'] for key in ('beauty','denoise_albedo','denoise_normal')):return
+            if not whole:return
             self.fallbacks=list(self.AUTO[1:]);engine=self.AUTO[0]
         else:
             self.fallbacks=[]
             if frame.get('denoise_engine')==engine and 'denoised_beauty' in frame['files']:return
+            if not whole:
+                # Rendered without what a denoiser needs beside the beauty: with the Denoiser off.
+                if 'beauty' in frame['files']:self.cache.notice.emit(NOT_FOR_DENOISING)
+                return
         self.begin(frame,engine)
 
     def begin(self, frame, engine):
@@ -113,17 +125,21 @@ class CachedDenoise(QtCore.QObject):
             self.failed('Denoising failed; original beauty remains available.');return
         if self.jobs:self.next();return
         frame,engine=self.job
-        if self.cache.frame is frame and not self.cache.closed and self.requested in (engine,'auto'):
+        current=self.cache.frame is frame and self.requested in (engine,'auto')
+        # (A take keeps it, though another render has begun since: takes.)
+        if (current or takes.STORE.holds(frame)) and not self.cache.closed:
             try:
                 target=frame['folder']/('denoised-'+engine+'.exr')
                 shutil.copyfile(str(self.result),str(target))
                 frame['files']['denoised_beauty']=target;frame['denoise_engine']=engine
-                self.cache.serial+=1;self.cache._request()
-                self.cache.ready('Denoised Beauty ready')
-                # A composite that takes the denoised picture can be made now.
-                self.cache.compositor.again()
-                # And the display filters' buffers, over it (denoised_filters).
-                self.cache.films.again()
+                if current:
+                    self.cache.serial+=1;self.cache._request()
+                    self.cache.ready('Denoised Beauty ready')
+                    # A composite that takes the denoised picture can be made now.
+                    self.cache.compositor.again()
+                    # And the display filters' buffers, over it (denoised_filters).
+                    self.cache.films.again()
+                takes.STORE.tell()
             except OSError as exc:self.cache.notice.emit('Cannot retain denoised beauty: '+str(exc))
         repeat=self.cache.frame is not frame or self.requested not in (engine,'auto')
         self.cleanup()

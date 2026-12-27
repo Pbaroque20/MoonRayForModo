@@ -439,10 +439,11 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     const uint32_t mark = in.value<uint32_t>();
     if ((mark & 0x00ffffff) != 0x00534c4d) throw std::runtime_error("Not a MoonLightIPR scene: " + path);
     // 'm' since a rain fog may be an iridescent cloud on a grid (its edge droplets, depth grid and core depth); 'n' since
-    // it may hold oriented ice crystals (their shares, wobble and maps); 'o' since a dwVintageCamera's lens is.
-    if (mark != 0x6f534c4d)
+    // it may hold oriented ice crystals (their shares, wobble and maps); 'o' since a dwVintageCamera's lens is; 'p' since
+    // a moving instance may have moments of its own between the shutter's ends.
+    if (mark != 0x70534c4d)
         throw std::runtime_error("This MoonLightIPR and the plugin are of different versions (the scene is form '" + std::string(1, char(mark >> 24))
-                                 + "', this MoonLightIPR reads 'o'). Install the kit and its runtime from the same release.");
+                                 + "', this MoonLightIPR reads 'p'). Install the kit and its runtime from the same release.");
     ++generation;
     SceneSettings settings;
     settings.width = in.value<uint32_t>();
@@ -1284,7 +1285,12 @@ SceneSettings SceneLoader::apply(const std::string& path) {
             in.floats(instance.frameTransform, 12);
             instance.framed = true;
             instance.frameMoment = frameMoment;
-            instance.moves = !std::equal(instance.transform, instance.transform + 12, instance.closeTransform)
+            // And its moments between the shutter's ends, where those do not tell its way (form 'p').
+            const uint32_t moments = in.value<uint32_t>();
+            if (moments == 1 || moments > 4096) throw std::runtime_error("MoonLightIPR scene instance has an invalid number of moments");
+            instance.steps.resize(size_t(moments) * 12);
+            if (moments) in.floats(instance.steps.data(), instance.steps.size());
+            instance.moves = moments || !std::equal(instance.transform, instance.transform + 12, instance.closeTransform)
                              || !std::equal(instance.transform, instance.transform + 12, instance.frameTransform);
         }
     }
@@ -1334,9 +1340,10 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     // A back material that is not among the scene's is none.
     for (auto& m : materials)
         if (m.backMaterial >= int(materials.size())) m.backMaterial = -1;
-    // Before the materials: both choose the kernel. Its words are the table's own, which goes on living with them.
+    // Before the materials: both choose the kernel. Its words are the table's own, which goes on living with them. A step of a
+    // drag, one sample a pixel, has all three colours in each ray; the release has them parted again.
     lens = lensUnit > 0.0f ? lenstrace::Table::of(lensOptions, lensUnit, lens) : nullptr;
-    renderer.setLens(lens ? std::shared_ptr<const std::vector<uint32_t>>(lens, &lens->words) : nullptr);
+    renderer.setLens(lens ? std::shared_ptr<const std::vector<uint32_t>>(lens, &lens->rays((sceneFlags & SCENE_DRAG) != 0)) : nullptr);
     renderer.setMaterials(materials.data(), materials.size(), layers.data(), layers.size(), tiles.data(), tiles.size());
     renderer.setWorkingSpace(sceneFlags & SCENE_WORKING_SPACE ? workingSpace : nullptr);
     for (auto entry = grids.begin(); entry != grids.end();) {
@@ -1505,6 +1512,7 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     // full render is a scene of its own, without the flag, so the settings come back with it.
     const bool drag = (sceneFlags & SCENE_DRAG) != 0;
     settings.drag = drag;
+    settings.colours = lens && !drag && lens->lens().bands > 1 ? 3u : 1u;
     renderer.setDragShading(drag);
     if (drag)
         renderer.setMaxDepth(std::min(maxDepth, 1u), std::min(maxDiffuseDepth, 1u), std::min(maxGlossyDepth, 1u), 0u,

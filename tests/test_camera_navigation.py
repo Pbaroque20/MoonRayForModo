@@ -7,7 +7,9 @@ in Modo through a parent and each rotation order is tools/probe_cl_camera_place.
 import math
 import pathlib
 import sys
+import types
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
@@ -95,15 +97,147 @@ class Moves(unittest.TestCase):
         self.assertEqual(nav.local_of(world, None), world)
 
 
+class OneUndo(unittest.TestCase):
+    """A drag in the picture: one command of it all leaves an undo."""
+
+    def ran(self, steps, **how):
+        ran = []
+        drag = nav.Drag(ran.append, 'camera7', CAMERA, **how)
+        for step in steps:
+            drag.to(step)
+        drag.end()
+        drag.end()
+        return ran
+
+    def test_the_steps_leave_none_and_the_end_one(self):
+        steps = [nav.tumbled(CAMERA, turn, 0.0, 4.0) for turn in (5.0, 10.0, 15.0)]
+        ran = self.ran(steps)
+        self.assertEqual([line.split(' ')[0] for line in ran], ['!moonray.preview.moveCamera'] * 4 + ['!moonray.preview.placeCamera'])
+        # Put back where it began before it is placed: the undo then brings back that, and not the last step but one.
+        self.assertEqual(ran[3], nav.command('moveCamera', CAMERA, 'camera7'))
+        self.assertEqual(ran[4], nav.command('placeCamera', steps[-1], 'camera7'))
+        self.assertTrue(ran[4].endswith(' {camera7}'))
+
+    def test_what_placing_makes_new_has_an_undo_of_its_own(self):
+        moved = nav.tumbled(CAMERA, 5.0, 0.0, 4.0)
+        self.assertEqual(self.ran([moved], makes=True),
+                         [nav.command('placeCamera', CAMERA, 'camera7'), nav.command('moveCamera', moved, 'camera7'),
+                          nav.command('moveCamera', CAMERA, 'camera7'), nav.command('placeCamera', moved, 'camera7')])
+
+    def test_a_click_places_nothing(self):
+        self.assertEqual(self.ran([], makes=True), [])
+
+    def test_when_placing_makes_something_new(self):
+        def item(position=True, rotation=True, keys=''):
+            held = [(kind, name) for kind, name, there in (('translation', 'pos.X', position), ('rotation', 'rot.Y', rotation), ('scale', 'scl.X', True)) if there]
+            made = [types.SimpleNamespace(type=kind, channels=lambda kind=kind, name=name: [Channel(name, keys=[0.0] if kind == keys else [])]) for kind, name in held]
+            return types.SimpleNamespace(itemGraph=lambda name: types.SimpleNamespace(reverse=lambda: made))
+        for state in ('off', 'anim'):
+            with modo_says(state):
+                self.assertFalse(nav.makes_new(item()))
+                self.assertFalse(nav.makes_new(item(keys='scale')), 'its scale is left alone')
+                self.assertTrue(nav.makes_new(item(position=False)))
+                self.assertTrue(nav.makes_new(item(rotation=False)))
+                self.assertTrue(nav.makes_new(item(keys='rotation')), 'a single key too')
+        with modo_says('all'):
+            self.assertTrue(nav.makes_new(item()), 'Auto Key')
+
+
+class Channel:
+    """A Modo channel as the kit's writing of it sees one: its keys, and what was written of them."""
+
+    def __init__(self, name, keys=(), value=0.0):
+        self.name, self.index, self.keys, self.value, self.item, self.wrote, self.layers = name, 7, list(keys), value, self, [], []
+        self.scene = types.SimpleNamespace(chanRead=self, chanWrite=self)
+
+    @property
+    def isAnimated(self):
+        return len(self.keys) > 1
+
+    def set(self, *layer):
+        self.layers.append(layer)
+
+    def Envelope(self, item, index):
+        if not self.keys:
+            raise LookupError('no envelope')
+        return self.keys
+
+    def DoubleKey(self, item, index, value, create):
+        self.wrote.append((item is self, index, value, create))
+
+
+def modo_says(state):
+    """Auto Key's mode, as anim.autoKey answers it; an exception for a Modo that does not."""
+    def ask(line):
+        if line != 'anim.autoKey ?' or isinstance(state, Exception):
+            raise state if isinstance(state, Exception) else RuntimeError(line)
+        return state
+    return mock.patch.dict('sys.modules', lx=types.SimpleNamespace(eval=ask, symbol=types.SimpleNamespace(s_ACTIONLAYER_EDIT='edit')))
+
+
+class Keys(unittest.TestCase):
+    """An animated camera keeps its animation: a move is a key at the current time (tools/probe_cl_camera_place.py, in Modo)."""
+
+    def test_a_value_is_written_as_a_key(self):
+        channels = [Channel('pos.X', keys=[0.0, 1.0]), Channel('pos.Y')]
+        nav.write(channels, (2, 3.5), False)
+        self.assertEqual([channel.wrote for channel in channels], [[(True, 7, 2.0, False)], [(True, 7, 3.5, False)]])
+        self.assertEqual(channels[0].layers, [()], 'the edit layer, at the current time')
+        nav.write(channels[1:], (4.0,), True)
+        self.assertEqual(channels[1].wrote[-1], (True, 7, 4.0, True))
+
+    def test_auto_key(self):
+        for state, wanted in (('all', True), ('anim', False), ('off', False), (RuntimeError('no such command'), False)):
+            with modo_says(state):
+                self.assertEqual(nav.keys_everything(), wanted, state)
+
+    def test_a_single_key_is_one(self):
+        with modo_says('anim'):
+            self.assertEqual([nav.keyed(Channel('pos.X', keys=keys)) for keys in ([], [0.0], [0.0, 1.0])], [False, True, True])
+
+    def test_nothing_places_a_camera_by_a_plain_write(self):
+        for name in ('python/moonray_modo/camera_navigation.py', 'lxserv/moonray_volume_fit.py'):
+            source = (ROOT / 'kit/MoonRayForModo' / name).read_text(encoding='utf-8')
+            self.assertNotRegex(source, r"(position|rotation|\)|channel)\.set\([^)]", name)
+
+    def test_the_angles_nearest_to_those_there(self):
+        def turn(angles, order='zxy'):
+            """The rows of the turn about X, Y and Z in this order."""
+            made = [[float(i == j) for j in range(3)] for i in range(3)]
+            for axis in order:
+                a = 'xyz'.index(axis); b, c = (a + 1) % 3, (a + 2) % 3; s, k = math.sin(angles[a]), math.cos(angles[a])
+                step = [[float(i == j) for j in range(3)] for i in range(3)]
+                step[b][b], step[b][c], step[c][b], step[c][c] = k, s, -s, k
+                made = [[sum(made[i][n] * step[n][j] for n in range(3)) for j in range(3)] for i in range(3)]
+            return made
+        degrees = math.radians
+        for order in ('zxy', 'xyz', 'yxz'):
+            middle = 'xyz'.index(order[1])
+            for angles, now in (((-.1, degrees(10), .02), (-.12, degrees(368), 0.0)), ((degrees(170), degrees(-175), degrees(179)), (degrees(10), degrees(4), 0.0)),
+                                ((.3, .2, .1), (.3, .2, .1)), ((.3, .2, .1), (.3 - 4 * math.pi, .2, .1 + 2 * math.pi))):
+                found = nav.nearest_angles(angles, now, middle)
+                for a, b in zip(sum(turn(angles, order), []), sum(turn(found, order), [])):
+                    self.assertAlmostEqual(a, b, places=12)
+                self.assertLessEqual(sum(abs(a - b) for a, b in zip(found, now)), sum(abs(a - b) for a, b in zip(angles, now)) + 1e-12)
+        self.assertAlmostEqual(math.degrees(nav.nearest_angles((0.0, degrees(10), 0.0), (0.0, degrees(368), 0.0), 0)[1]), 370.0)
+        self.assertEqual(nav.nearest_angles((.3, .2, .1), (.3, .2, .1), 0), [.3, .2, .1])
+
+
 class Wiring(unittest.TestCase):
     def test_off_by_default_and_wired(self):
         source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/preferences.py').read_text(encoding='utf-8')
         self.assertIn("'rt_camera_navigation': (False, bool)", source)
         panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
-        self.assertIn("checkable(menu,'Camera Navigation in RT')", panel)
+        self.assertIn("checkable(menu,'Camera Navigation in RT and Draft')", panel)
         self.assertIn("moonray.preview.placeCamera", panel)
+        self.assertIn("nav['drag'].to(nav['matrix'])", panel)
+        self.assertIn("nav['drag'].end()", panel)
         commands = (ROOT / 'kit/MoonRayForModo/lxserv/moonray_commands.py').read_text(encoding='utf-8')
         self.assertIn("lx.bless(PlaceCamera, 'moonray.preview.placeCamera')", commands)
+        self.assertIn("lx.bless(MoveCamera, 'moonray.preview.moveCamera')", commands)
+        step = commands[commands.index('class MoveCamera(PlaceCamera):'):commands.index("lx.bless(MoveCamera")]
+        self.assertIn('fCMD_INTERNAL', step)
+        self.assertNotIn('fCMD_UNDO', step)
         self.assertIn("self.dyna_Add('camera', lx.symbol.sTYPE_STRING)", commands)
 
     def test_the_preview_has_its_own_camera(self):

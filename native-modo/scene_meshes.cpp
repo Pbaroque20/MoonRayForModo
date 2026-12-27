@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Raphael Tobar
 // Many meshes' surfaces read straight from the meshes, as Modo's render cache would hand them over, each mesh by one of the
-// machine's threads: a scene's first reading (scene_meshes.py), and an edited mesh's. The render cache cuts a scene up on one
-// thread: a car of 213 meshes and ten million triangles took it 50 s, besides the 30 it takes to look the scene over, and
-// another 25 went into finding which of the meshes a later edit could read directly.
+// machine's threads, or by all of them where it is as much work as many others: a scene's first reading (scene_meshes.py), and
+// an edited mesh's. The render cache cuts a scene up on one thread: a car of 213 meshes and ten million triangles took it 50 s,
+// besides the 30 it takes to look the scene over, and another 25 went into finding which of the meshes a later edit could read
+// directly.
 //
 // A surface for each material, part and selection set that splits one (Named), its triangles with their corners among the mesh's
 // own points, Modo's normal of each corner for its polygon (ILxPoint::Normal) and the value of every UV map there. How Modo cuts a
@@ -35,6 +36,7 @@
 #include <cstring>
 #include <deque>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -76,12 +78,6 @@ struct SceneMeshes {
 namespace {
 double now() { return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
-struct Walk : public CLxImpl_AbstractVisitor {
-    std::function<void()> step;
-    explicit Walk(std::function<void()> f) : step(std::move(f)) {}
-    LxResult Evaluate() override { step(); return LXe_OK; }
-};
-
 struct UvMaps : public CLxImpl_AbstractVisitor {
     CLxUser_MeshMap* maps = nullptr;
     std::vector<std::pair<std::string, LXtMeshMapID>> found;   // in the mesh's own order
@@ -101,12 +97,13 @@ class Places {
     static std::size_t spot(LXtPointID id) { return std::size_t((std::uint64_t(reinterpret_cast<std::uintptr_t>(id)) >> 3) * 0x9E3779B97F4A7C15ull >> 20); }
 
 public:
-    explicit Places(std::size_t count) {
+    Places(const LXtPointID* ids, std::size_t count) {
         std::size_t size = 16;
         while (size < count * 2) size *= 2;
         mask = size - 1;
         keys.assign(size, nullptr);
         values.resize(size);
+        for (std::size_t i = 0; i < count; ++i) add(ids[i], std::int32_t(i));
     }
     void add(LXtPointID id, std::int32_t place) {
         std::size_t at = spot(id) & mask;
@@ -259,6 +256,56 @@ public:
     }
 };
 
+// Which boxes may hold one of the polygons asked about: those with the first corner of one in them. The corners lie in the cells of a
+// grid over them all, for Modo asks about its boxes by the hundred thousand: a mesh of 3.6 million polygons had 7,500 of them.
+class Wanted {
+    int side = 0;                               // cells along each axis; none: every box, as nothing was asked about by itself
+    float low[3], by[3], slack[3];
+    std::vector<float> points;                  // three numbers each, one cell's after another's
+    std::vector<std::uint32_t> first;           // where each cell's begin
+    int cell(int c, float v) const { return int(std::min(std::max(0.0f, (v - low[c]) * by[c]), float(side - 1))); }
+    std::size_t cell(const float* at) const { return (std::size_t(cell(0, at[0])) * std::size_t(side) + std::size_t(cell(1, at[1]))) * std::size_t(side) + std::size_t(cell(2, at[2])); }
+
+public:
+    // asked: those corners, three numbers each.
+    void of(const std::vector<float>& asked) {
+        const std::size_t count = asked.size() / 3;
+        side = count ? std::clamp(int(std::cbrt(double(count)) * 2), 1, 64) : 0;
+        if (!count) return;
+        for (int c = 0; c < 3; ++c) {
+            float high = -std::numeric_limits<float>::max();
+            low[c] = -high;
+            for (std::size_t i = std::size_t(c); i < asked.size(); i += 3) {        // one that is no number is passed over
+                if (asked[i] < low[c]) low[c] = asked[i];
+                if (asked[i] > high) high = asked[i];
+            }
+            by[c] = high > low[c] ? float(side) / (high - low[c]) : 0.0f;
+            slack[c] = 1e-5f * std::max(std::fabs(low[c]), std::fabs(high));
+        }
+        first.assign(std::size_t(side) * std::size_t(side) * std::size_t(side) + 1, 0);
+        for (std::size_t i = 0; i < count; ++i) ++first[cell(&asked[i * 3]) + 1];
+        for (std::size_t i = 1; i < first.size(); ++i) first[i] += first[i - 1];
+        points.resize(asked.size());
+        std::vector<std::uint32_t> next(first.begin(), first.end() - 1);
+        for (std::size_t i = 0; i < count; ++i) std::memcpy(&points[std::size_t(next[cell(&asked[i * 3])]++) * 3], &asked[i * 3], 12);
+    }
+    bool holds(const float* box) const {
+        if (!side) return true;
+        int from[3], to[3];
+        for (int c = 0; c < 3; ++c) { from[c] = cell(c, box[c] - slack[c]); to[c] = cell(c, box[c + 3] + slack[c]); }
+        for (int x = from[0]; x <= to[0]; ++x) for (int y = from[1]; y <= to[1]; ++y) {
+            const std::size_t row = std::size_t(x * side + y) * std::size_t(side);
+            for (std::size_t i = first[row + std::size_t(from[2])]; i < first[row + std::size_t(to[2]) + 1]; ++i) {
+                const float* at = &points[i * 3];
+                bool in = true;
+                for (int c = 0; c < 3; ++c) in = in && at[c] >= box[c] - slack[c] && at[c] <= box[c + 3] + slack[c];
+                if (in) return true;
+            }
+        }
+        return false;
+    }
+};
+
 // What Modo's sampler hands over: polygon after polygon, each one's points and then its triangles among them, which it counts
 // from the first point of each segment it starts. Of each point its place, its normal and its UV maps' values are kept.
 class Soup : public CLxImpl_TriangleSoup, public CLxSingletonPolymorph {
@@ -271,19 +318,13 @@ public:
     std::size_t surface = 0;
     unsigned place = 0, normal = 0, size = 6;
     std::vector<unsigned> uvs;      // where each map's value lies in a point as sampled
-    std::vector<float> only;        // the boxes of the polygons asked about, six numbers each; none: all of the surface
+    Wanted only;                    // where the polygons asked about lie
     int others = 0;
     std::vector<float> values;      // a point: its place, its normal, its UVs
     std::vector<unsigned> corners;
     std::vector<Piece> pieces;
     Soup() { AddInterface(new CLxIfc_TriangleSoup<Soup>); }
-    unsigned int soup_TestBox(const LXtTableauBox box) override {
-        for (std::size_t i = 0; i < only.size(); i += 6) {
-            const float* held = &only[i];
-            if (held[0] <= box[3] && held[3] >= box[0] && held[1] <= box[4] && held[4] >= box[1] && held[2] <= box[5] && held[5] >= box[2]) return 1;
-        }
-        return only.empty();
-    }
+    unsigned int soup_TestBox(const LXtTableauBox box) override { return only.holds(box); }
     LxResult soup_Segment(unsigned int, unsigned int type) override {
         filling = false;
         before = values.size() / size;
@@ -362,11 +403,12 @@ struct Box {
             at[c + 3] = std::max(at[c + 3], place[c]);
         }
     }
+    void hold(const Box& other) { hold(other.at); hold(other.at + 3); }
 };
 
 struct Surface {
     std::string material, part, pick;
-    std::size_t triangles = 0, written = 0;
+    std::size_t triangles = 0;
     int plain = 0, subdivided = 0;      // polygons
     std::unique_ptr<std::int32_t[]> corners;    // the mesh's points until joined; -1 at the first of a triangle left out
     std::unique_ptr<float[]> normals;
@@ -383,15 +425,44 @@ struct Surface {
     Box box, inner;
 };
 
+using Tags = std::array<std::string, 3>;    // a material, a part, selection sets
+
+// What one thread reads a mesh with, made by the thread that asked.
+struct Hand {
+    CLxUser_Point points;
+    CLxUser_Polygon polygons;
+    CLxLoc_StringTag tags;
+    Cutter cutter;
+    explicit Hand(CLxUser_Mesh& mesh) {
+        if (!mesh.GetPoints(points) || !mesh.GetPolygons(polygons)) throw std::runtime_error("Mesh accessors unavailable");
+        tags.set(polygons);
+    }
+};
+
+// A run of a mesh's polygons, read by one thread: what they are, where their triangles then go in each surface's, and what they
+// give beside those, which is put after the runs' before it (Mesh::read).
+struct Piece {
+    struct Part {                               // of one surface
+        int surface;
+        std::size_t triangles = 0;              // how many it has, then where its next one goes
+        int plain = 0, subdivided = 0;
+        Box box;
+        std::vector<std::uint64_t> marks;
+    };
+    std::vector<Tags> tags;                     // as its polygons have them, in the order met
+    std::vector<Part> parts;                    // one for each of these at first, then for each surface
+    std::vector<int> part;                      // which of the parts those tags are of
+    std::vector<Asked> asked;
+    std::vector<std::int32_t> corners;          // of the polygons asked about
+    std::vector<float> normals;
+    std::vector<std::vector<float>> uvs;
+};
+
 class Mesh {
     CLxUser_Mesh mesh;
-    CLxUser_Point points, point;
-    CLxUser_Polygon polygons;
     CLxUser_MeshMap maps;
     const Named& named;
-    using Tags = std::array<std::string, 3>;    // a material, a part, selection sets
-    Tags now, last;
-    int lastSurface = -1;
+    std::vector<std::unique_ptr<Hand>> hands;
     std::map<Tags, int> byOwn, byKey;           // the surface of a polygon's own tags, and of those among them that split surfaces
     std::vector<float> places;
     std::vector<Asked> asked;
@@ -410,8 +481,8 @@ public:
     Mesh(void* object, const Named& named) : named(named) {
         mesh.set(static_cast<ILxUnknownID>(object));
         if (!mesh.test()) throw std::runtime_error("Not a mesh");
-        if (!mesh.GetPoints(points) || !mesh.GetPoints(point) || !mesh.GetPolygons(polygons) || !mesh.GetMaps(maps))
-            throw std::runtime_error("Mesh accessors unavailable");
+        hands.push_back(std::make_unique<Hand>(mesh));
+        if (!mesh.GetMaps(maps)) throw std::runtime_error("Mesh accessors unavailable");
     }
     std::size_t work() { return std::size_t(mesh.NPoints()) + std::size_t(mesh.NPolygons()); }
     bool wantsSampling() const {
@@ -419,29 +490,33 @@ public:
         for (const Surface& s : surfaces) if (s.subdivided) return true;
         return false;
     }
-    int surfaceOf(CLxLoc_StringTag& tags, bool make);
+    void tagsOf(CLxLoc_StringTag& tags, Tags& own) const;
+    int surfaceOf(const Tags& own, bool make);
     void prepare(ILxUnknownID item, ILxUnknownID channels);
-    void read();
-    void boxes(std::size_t surface, std::vector<float>& into) const;
+    void ask();
+    void read(crew::Crew* crew = nullptr);
     void sample(ILxUnknownID item, ILxUnknownID channels);
     void sort();
     void finish();
 };
 
-// The surface of the polygon, or the sampler's bin, the tags are of; -1 where there is none and none is to be made.
-int Mesh::surfaceOf(CLxLoc_StringTag& tags, bool make) {
+// A polygon's own tags, or a sampler's bin's: those of a kind no mask is for left out.
+void Mesh::tagsOf(CLxLoc_StringTag& tags, Tags& own) const {
     static const LXtID4 kinds[3] = {LXi_POLYTAG_MATERIAL, LXi_POLYTAG_PART, LXi_POLYTAG_PICK};
     for (std::size_t k = 0; k < 3; ++k) {
         const char* tag = nullptr;
         if (named.known[k].empty() || !tags.test() || LXx_FAIL(tags.Get(kinds[k], &tag)) || !tag) tag = "";
-        now[k].assign(tag);
+        own[k].assign(tag);
     }
-    if (lastSurface >= 0 && now == last) return lastSurface;        // most polygons follow one of the same
-    auto found = byOwn.find(now);
+}
+
+// The surface these tags are of; -1 where there is none and none is to be made.
+int Mesh::surfaceOf(const Tags& own, bool make) {
+    auto found = byOwn.find(own);
     if (found == byOwn.end()) {
         Tags key;
-        for (std::size_t k = 0; k < 2; ++k) if (named.known[k].count(now[k])) key[k] = now[k];
-        key[2] = named.chosen(now[2]);
+        for (std::size_t k = 0; k < 2; ++k) if (named.known[k].count(own[k])) key[k] = own[k];
+        key[2] = named.chosen(own[2]);
         auto held = byKey.find(key);
         if (held == byKey.end()) {
             if (!make) return -1;
@@ -449,12 +524,11 @@ int Mesh::surfaceOf(CLxLoc_StringTag& tags, bool make) {
             surfaces.emplace_back();
             surfaces.back().material = key[0];
             surfaces.back().part = key[1];
-            if (!key[2].empty()) surfaces.back().pick = now[2];
+            if (!key[2].empty()) surfaces.back().pick = own[2];
         }
-        found = byOwn.emplace(now, held->second).first;
+        found = byOwn.emplace(own, held->second).first;
     }
-    last = now;
-    return lastSurface = found->second;
+    return found->second;
 }
 
 // On Modo's own thread, before any other reads the mesh: Modo groups its polygons by the materials that split them, and is asked for
@@ -469,6 +543,8 @@ void Mesh::prepare(ILxUnknownID item, ILxUnknownID channels) {
     source.set(item);
     if (!source.test() || LXx_FAIL(source.GetSurface(channels, 1u, whole)) || !whole.test() || LXx_FAIL(whole.BinCount(&groups)))
         throw std::runtime_error("no surface to read by");
+    CLxUser_Polygon& polygons = hands[0]->polygons;
+    CLxUser_Point& point = hands[0]->points;
     for (int i = 0, count = mesh.NPolygons(); i < count; ++i) {
         LXtID4 type = 0;
         LXtPointID corner = nullptr;
@@ -479,7 +555,27 @@ void Mesh::prepare(ILxUnknownID item, ILxUnknownID channels) {
     }
 }
 
-void Mesh::read() {
+// Every normal read asks for, asked for once by one thread, before several read them. Modo works each out as it is first asked
+// for: where twelve threads asked first, 9 corners of 21 million got a wrong one, and all of them together took twice as long as
+// one thread. Once it has them, any number may ask.
+void Mesh::ask() {
+    Hand& hand = *hands[0];
+    LXtVector direction;
+    for (int i = 0, count = mesh.NPolygons(); i < count; ++i) {
+        LXtID4 type = 0;
+        unsigned sides = 0;
+        if (LXx_FAIL(hand.polygons.SelectByIndex(unsigned(i))) || LXx_FAIL(hand.polygons.Type(&type)) || type != LXiPTYP_FACE) continue;
+        hand.polygons.VertexCount(&sides);
+        const LXtPolygonID id = hand.polygons.ID();
+        for (unsigned k = 0; k < sides; ++k) {
+            LXtPointID corner = nullptr;
+            if (LXx_OK(hand.polygons.VertexByIndex(k, &corner)) && LXx_OK(hand.points.Select(corner))) hand.points.Normal(id, direction);
+        }
+    }
+}
+
+// By this thread, or by the crew's, each a piece of the points or polygons at a time: the same numbers in the same order.
+void Mesh::read(crew::Crew* crew) {
     UvMaps list;
     list.maps = &maps;
     maps.FilterByType(LXi_VMAP_TEXTUREUV);
@@ -487,34 +583,67 @@ void Mesh::read() {
     for (const auto& map : list.found) uvNames.push_back(map.first);
     const std::size_t uvCount = uvNames.size();
     uvs.resize(uvCount);
-    const std::size_t pointCount = std::size_t(mesh.NPoints()), polygonCount = std::size_t(mesh.NPolygons());
+    const int pointCount = mesh.NPoints(), polygonCount = mesh.NPolygons();
+    if (crew) while (hands.size() < crew->count()) hands.push_back(std::make_unique<Hand>(mesh));
+    const auto share = [&](int count, int size, const auto& work) {
+        crew::share(crew, unsigned(hands.size()), count, size, [&](unsigned which, int from, int to) { work(*hands[which], from, to); });
+    };
 
-    // Which surface each polygon is of (a subdivided one's as its complement), and how many triangles each surface has.
-    std::vector<std::int32_t> of;
-    of.reserve(polygonCount);
-    CLxLoc_StringTag tags;
-    tags.set(polygons);
-    const char* failed = nullptr;       // nothing is thrown inside Modo's walks
-    Walk count([&]() {
-        if (failed) return;
-        LXtID4 type = 0;
-        unsigned sides = 0;
-        polygons.Type(&type);
-        polygons.VertexCount(&sides);
-        const bool smooth = type == LXiPTYP_SUBD || type == LXiPTYP_PSUB;
-        if (!smooth && type != LXiPTYP_FACE) { failed = "curves, lines or loose points"; return; }
-        if (smooth && named.viewed) { failed = "subdivision surfaces cut by the view"; return; }
-        if (sides < 3) { failed = "a polygon of fewer than three corners"; return; }
-        const int at = surfaceOf(tags, true);
-        Surface& surface = surfaces[std::size_t(at)];
-        if (smooth) { ++surface.subdivided; of.push_back(~at); return; }
-        ++surface.plain;
-        surface.triangles += sides - 2;
-        of.push_back(at);
+    // Which tags each polygon has among its piece's (a subdivided one's as their complement), and how many triangles they give.
+    const int size = 1024;
+    std::vector<Piece> pieces(std::size_t(polygonCount + size - 1) / size);
+    auto of = room<std::int32_t>(std::size_t(polygonCount));
+    share(polygonCount, size, [&](Hand& hand, int from, int to) {
+        Piece& piece = pieces[std::size_t(from) / size];
+        std::map<Tags, int> met;
+        Tags own;
+        int last = -1;
+        for (int i = from; i < to; ++i) {
+            LXtID4 type = 0;
+            unsigned sides = 0;
+            if (LXx_FAIL(hand.polygons.SelectByIndex(unsigned(i)))) throw std::runtime_error("Polygon unavailable");
+            hand.polygons.Type(&type);
+            hand.polygons.VertexCount(&sides);
+            const bool smooth = type == LXiPTYP_SUBD || type == LXiPTYP_PSUB;
+            if (!smooth && type != LXiPTYP_FACE) throw std::runtime_error("curves, lines or loose points");
+            if (smooth && named.viewed) throw std::runtime_error("subdivision surfaces cut by the view");
+            if (sides < 3) throw std::runtime_error("a polygon of fewer than three corners");
+            tagsOf(hand.tags, own);
+            if (last < 0 || piece.tags[std::size_t(last)] != own) {     // most polygons follow one of the same
+                const auto added = met.emplace(own, int(piece.tags.size()));
+                if (added.second) { piece.tags.push_back(own); piece.parts.emplace_back(); }
+                last = added.first->second;
+            }
+            Piece::Part& part = piece.parts[std::size_t(last)];
+            of[i] = smooth ? ~last : last;
+            if (smooth) ++part.subdivided;
+            else { ++part.plain; part.triangles += sides - 2; }
+        }
     });
-    polygons.Enum(&count);
-    if (failed) throw std::runtime_error(failed);
-    if (of.size() != polygonCount) throw std::runtime_error("Polygons walked are not the mesh's");
+    // The surfaces, in the order their first polygons come, and where each piece's triangles go in them.
+    for (Piece& piece : pieces) {
+        std::vector<Piece::Part> parts;
+        for (std::size_t t = 0; t < piece.tags.size(); ++t) {
+            const int surface = surfaceOf(piece.tags[t], true);
+            const Piece::Part& counted = piece.parts[t];
+            std::size_t at = 0;
+            while (at < parts.size() && parts[at].surface != surface) ++at;
+            if (at == parts.size()) { parts.emplace_back(); parts.back().surface = surface; }
+            parts[at].triangles += counted.triangles;
+            parts[at].plain += counted.plain;
+            parts[at].subdivided += counted.subdivided;
+            piece.part.push_back(int(at));
+        }
+        for (Piece::Part& part : parts) {
+            Surface& surface = surfaces[std::size_t(part.surface)];
+            surface.plain += part.plain;
+            surface.subdivided += part.subdivided;
+            std::swap(part.triangles, surface.triangles);       // those before it
+            surface.triangles += part.triangles;
+        }
+        piece.parts = std::move(parts);
+        piece.uvs.resize(uvCount);
+    }
     for (Surface& surface : surfaces) {
         surface.corners = room<std::int32_t>(surface.triangles * 3);
         surface.normals = room<float>(surface.triangles * 9);
@@ -522,113 +651,104 @@ void Mesh::read() {
         surface.patchUvs.resize(uvCount);
         if (surface.subdivided) surface.marks.reserve(std::size_t(surface.plain));
     }
-    Places placed(pointCount);
-    places.reserve(pointCount * 3);
-    Walk position([&]() {
-        LXtFVector at;
-        if (LXx_FAIL(points.Pos(at))) { failed = "Point unavailable"; return; }
-        placed.add(points.ID(), std::int32_t(places.size() / 3));
-        places.insert(places.end(), at, at + 3);
+    places.resize(std::size_t(pointCount) * 3);
+    auto ids = room<LXtPointID>(std::size_t(pointCount));
+    share(pointCount, 4096, [&](Hand& hand, int from, int to) {
+        for (int i = from; i < to; ++i) {
+            LXtFVector at;
+            if (LXx_FAIL(hand.points.SelectByIndex(unsigned(i))) || LXx_FAIL(hand.points.Pos(at)) || !(ids[i] = hand.points.ID()))
+                throw std::runtime_error("Point unavailable");
+            std::memcpy(&places[std::size_t(i) * 3], at, 12);
+        }
     });
-    points.Enum(&position);
-    if (failed) throw std::runtime_error(failed);
-    if (places.size() != pointCount * 3) throw std::runtime_error("Points walked are not the mesh's");
+    const Places placed(ids.get(), std::size_t(pointCount));
+    ids.reset();
 
-    std::size_t which = 0;
-    std::vector<std::int32_t> own;
-    std::vector<float> normal;
-    std::vector<std::vector<float>> value(uvCount);
-    std::vector<const float*> place;
-    std::vector<char> mapped;
-    const std::vector<int> whole = {0, 1, 2};
-    Cutter cutter;
-    Walk fill([&]() {
-        if (failed) return;
-        const std::int32_t told = of[which++];
-        const int at = told < 0 ? ~told : told;
-        Surface& surface = surfaces[std::size_t(at)];
-        unsigned sides = 0;
-        polygons.VertexCount(&sides);
-        if (told < 0) {                     // its cage's box alone: Modo's own sampling gives the rest
+    share(polygonCount, size, [&](Hand& hand, int from, int to) {
+        Piece& piece = pieces[std::size_t(from) / size];
+        CLxUser_Polygon& polygons = hand.polygons;
+        std::vector<std::int32_t> own;
+        std::vector<float> normal;
+        std::vector<std::vector<float>> value(uvCount);
+        std::vector<const float*> place;
+        std::vector<char> mapped;
+        const std::vector<int> whole = {0, 1, 2};
+        for (int i = from; i < to; ++i) {
+            const std::int32_t told = of[i];
+            Piece::Part& part = piece.parts[std::size_t(piece.part[std::size_t(told < 0 ? ~told : told)])];
+            Surface& surface = surfaces[std::size_t(part.surface)];
+            unsigned sides = 0;
+            if (LXx_FAIL(polygons.SelectByIndex(unsigned(i)))) throw std::runtime_error("Polygon unavailable");
+            polygons.VertexCount(&sides);
+            if (told < 0) {                     // its cage's box alone: Modo's own sampling gives the rest
+                for (unsigned k = 0; k < sides; ++k) {
+                    LXtPointID corner = nullptr;
+                    const std::int32_t one = LXx_OK(polygons.VertexByIndex(k, &corner)) ? placed.of(corner) : -1;
+                    if (one < 0) throw std::runtime_error("Polygon corner unavailable");
+                    part.box.hold(&places[std::size_t(one) * 3]);
+                }
+                continue;
+            }
+            const LXtPolygonID id = polygons.ID();
+            own.resize(sides);
+            normal.resize(std::size_t(sides) * 3);
+            for (auto& held : value) held.assign(std::size_t(sides) * 2, 0.0f);
+            // A map without a value at each of its corners is 0 at all of them, as the render cache has it.
+            mapped.assign(uvCount, 1);
             for (unsigned k = 0; k < sides; ++k) {
                 LXtPointID corner = nullptr;
-                const std::int32_t one = LXx_OK(polygons.VertexByIndex(k, &corner)) ? placed.of(corner) : -1;
-                if (one < 0) { failed = "Polygon corner unavailable"; return; }
-                surface.box.hold(&places[std::size_t(one) * 3]);
+                LXtVector direction = {0, 0, 0};
+                if (LXx_FAIL(polygons.VertexByIndex(k, &corner)) || (own[k] = placed.of(corner)) < 0 || LXx_FAIL(hand.points.Select(corner)) ||
+                    LXx_FAIL(hand.points.Normal(id, direction))) throw std::runtime_error("Polygon corner unavailable");
+                // A vertex normal map's are as long as it says: made one long, as the render cache makes them.
+                const double length = direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2];
+                const double by = length > 0 && std::fabs(length - 1) > 1e-6 ? 1 / std::sqrt(length) : 1;
+                for (int c = 0; c < 3; ++c) normal[std::size_t(k) * 3 + c] = float(direction[c] * by);
+                for (std::size_t u = 0; u < uvCount; ++u)
+                    if (mapped[u] && polygons.MapEvaluate(list.found[u].second, corner, &value[u][std::size_t(k) * 2]) != LXe_OK) mapped[u] = 0;
             }
-            return;
-        }
-        const LXtPolygonID id = polygons.ID();
-        own.resize(sides);
-        normal.resize(std::size_t(sides) * 3);
-        for (auto& held : value) held.assign(std::size_t(sides) * 2, 0.0f);
-        // A map without a value at each of its corners is 0 at all of them, as the render cache has it.
-        mapped.assign(uvCount, 1);
-        for (unsigned k = 0; k < sides; ++k) {
-            LXtPointID corner = nullptr;
-            LXtVector direction = {0, 0, 0};
-            if (LXx_FAIL(polygons.VertexByIndex(k, &corner)) || (own[k] = placed.of(corner)) < 0 || LXx_FAIL(point.Select(corner)) ||
-                LXx_FAIL(point.Normal(id, direction))) { failed = "Polygon corner unavailable"; return; }
-            // A vertex normal map's are as long as it says: made one long, as the render cache makes them.
-            const double length = direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2];
-            const double by = length > 0 && std::fabs(length - 1) > 1e-6 ? 1 / std::sqrt(length) : 1;
-            for (int c = 0; c < 3; ++c) normal[std::size_t(k) * 3 + c] = float(direction[c] * by);
-            for (std::size_t u = 0; u < uvCount; ++u)
-                if (mapped[u] && polygons.MapEvaluate(list.found[u].second, corner, &value[u][std::size_t(k) * 2]) != LXe_OK) mapped[u] = 0;
-        }
-        for (std::size_t u = 0; u < uvCount; ++u) if (!mapped[u]) std::fill(value[u].begin(), value[u].end(), 0.0f);
-        place.resize(sides);
-        for (unsigned k = 0; k < sides; ++k) surface.box.hold(place[k] = &places[std::size_t(own[k]) * 3]);
-        const auto mark = [&]() { Mark made; for (const float* each : place) made.corner(each); return made.value; };
-        const std::size_t first = surface.written;
-        surface.written += sides - 2;
-        if (surface.subdivided) surface.marks.push_back(mark());
-        if (sides == 3 || cutter.of(place)) {
-            const std::vector<int>& cut = sides == 3 ? whole : cutter.cut;
-            const std::size_t n = std::size_t(sides - 2) * 3;
-            std::int32_t* into = &surface.corners[first * 3];
-            float* turned = &surface.normals[first * 9];
-            for (std::size_t c = 0; c < n; ++c) {
-                into[c] = own[std::size_t(cut[c])];
-                std::memcpy(turned + c * 3, &normal[std::size_t(cut[c]) * 3], 12);
+            for (std::size_t u = 0; u < uvCount; ++u) if (!mapped[u]) std::fill(value[u].begin(), value[u].end(), 0.0f);
+            place.resize(sides);
+            for (unsigned k = 0; k < sides; ++k) part.box.hold(place[k] = &places[std::size_t(own[k]) * 3]);
+            const auto mark = [&]() { Mark made; for (const float* each : place) made.corner(each); return made.value; };
+            const std::size_t first = part.triangles;
+            part.triangles += sides - 2;
+            if (surface.subdivided) part.marks.push_back(mark());
+            if (sides == 3 || hand.cutter.of(place)) {
+                const std::vector<int>& cut = sides == 3 ? whole : hand.cutter.cut;
+                const std::size_t n = std::size_t(sides - 2) * 3;
+                std::int32_t* into = &surface.corners[first * 3];
+                float* turned = &surface.normals[first * 9];
+                for (std::size_t c = 0; c < n; ++c) {
+                    into[c] = own[std::size_t(cut[c])];
+                    std::memcpy(turned + c * 3, &normal[std::size_t(cut[c]) * 3], 12);
+                }
+                for (std::size_t u = 0; u < uvCount; ++u) {
+                    float* into = &surface.uvs[u][first * 6];
+                    for (std::size_t c = 0; c < n; ++c) std::memcpy(into + c * 2, &value[u][std::size_t(cut[c]) * 2], 8);
+                }
+                for (std::size_t c = 0; c < n; c += 3) if (cut[c] == cut[c + 1]) into[c] = -1;      // lost
+                continue;
             }
-            for (std::size_t u = 0; u < uvCount; ++u) {
-                float* into = &surface.uvs[u][first * 6];
-                for (std::size_t c = 0; c < n; ++c) std::memcpy(into + c * 2, &value[u][std::size_t(cut[c]) * 2], 8);
-            }
-            for (std::size_t c = 0; c < n; c += 3) if (cut[c] == cut[c + 1]) into[c] = -1;      // lost
-            return;
+            piece.asked.push_back({first, piece.corners.size(), part.surface, int(sides), mark(), false});
+            piece.corners.insert(piece.corners.end(), own.begin(), own.end());
+            piece.normals.insert(piece.normals.end(), normal.begin(), normal.end());
+            for (std::size_t u = 0; u < uvCount; ++u) piece.uvs[u].insert(piece.uvs[u].end(), value[u].begin(), value[u].end());
         }
-        asked.push_back({first, corners.size(), at, int(sides), mark(), false});
-        corners.insert(corners.end(), own.begin(), own.end());
-        normals.insert(normals.end(), normal.begin(), normal.end());
-        for (std::size_t u = 0; u < uvCount; ++u) uvs[u].insert(uvs[u].end(), value[u].begin(), value[u].end());
     });
-    polygons.Enum(&fill);
-    if (failed) throw std::runtime_error(failed);
-    if (which != polygonCount) throw std::runtime_error("Polygons walked are not the mesh's");
-}
-
-// The boxes of the polygons of a surface asked about, a little wide; none where they are so many that looking them through for each
-// box the sampler asks about would take longer than its sampling.
-void Mesh::boxes(std::size_t surface, std::vector<float>& into) const {
-    for (const Asked& polygon : asked) {
-        if (std::size_t(polygon.surface) != surface) continue;
-        float box[6];
-        for (int c = 0; c < 3; ++c) box[c] = box[c + 3] = places[std::size_t(corners[polygon.at]) * 3 + std::size_t(c)];
-        for (std::size_t k = 1; k < std::size_t(polygon.corners); ++k) for (int c = 0; c < 3; ++c) {
-            const float v = places[std::size_t(corners[polygon.at + k]) * 3 + std::size_t(c)];
-            box[c] = std::min(box[c], v);
-            box[c + 3] = std::max(box[c + 3], v);
+    for (Piece& piece : pieces) {
+        for (Asked& polygon : piece.asked) { polygon.at += corners.size(); asked.push_back(polygon); }
+        corners.insert(corners.end(), piece.corners.begin(), piece.corners.end());
+        normals.insert(normals.end(), piece.normals.begin(), piece.normals.end());
+        for (std::size_t u = 0; u < uvCount; ++u) uvs[u].insert(uvs[u].end(), piece.uvs[u].begin(), piece.uvs[u].end());
+        for (const Piece::Part& part : piece.parts) {
+            Surface& surface = surfaces[std::size_t(part.surface)];
+            surface.box.hold(part.box);
+            surface.marks.insert(surface.marks.end(), part.marks.begin(), part.marks.end());
         }
-        for (int c = 0; c < 3; ++c) {
-            const float wide = 1e-5f * std::max(std::fabs(box[c]), std::fabs(box[c + 3]));
-            box[c] -= wide;
-            box[c + 3] += wide;
-        }
-        into.insert(into.end(), box, box + 6);
-        if (into.size() > 6 * 4000) { into.clear(); return; }
+        piece = Piece();
     }
+    hands.resize(1);
 }
 
 // Modo's own sampling of the item's surface, for its subdivided polygons and those asked about.
@@ -648,7 +768,9 @@ void Mesh::sample(ILxUnknownID item, ILxUnknownID channels) {
         if (!whole.GetBin(b, bin)) throw std::runtime_error("a surface's bin unavailable");
         CLxLoc_StringTag tags;
         tags.set(bin);
-        const int which = surfaceOf(tags, false);
+        Tags own;
+        tagsOf(tags, own);
+        const int which = surfaceOf(own, false);
         if (which < 0) throw std::runtime_error("a surface's bin of another material");
         const std::size_t s = std::size_t(which);
         if (!wanted[s]) continue;
@@ -660,7 +782,15 @@ void Mesh::sample(ILxUnknownID item, ILxUnknownID channels) {
         // place and normal alone, a subdivision surface's points came with other numbers where those should lie).
         auto soup = std::make_unique<Soup>();
         soup->surface = s;
-        if (!surfaces[s].subdivided) boxes(s, soup->only);
+        if (!surfaces[s].subdivided) {
+            std::vector<float> first;
+            for (const Asked& polygon : asked) {
+                if (std::size_t(polygon.surface) != s) continue;
+                const float* at = &places[std::size_t(corners[polygon.at]) * 3];
+                first.insert(first.end(), at, at + 3);
+            }
+            soup->only.of(first);
+        }
         soup->uvs.assign(uvNames.size(), 0);
         unsigned index = 0;
         for (const char* name : {LXsTBLX_FEATURE_POS, LXsTBLX_FEATURE_OBJPOS, LXsTBLX_FEATURE_NORMAL, LXsTBLX_FEATURE_VEL})
@@ -681,7 +811,8 @@ void Mesh::sample(ILxUnknownID item, ILxUnknownID channels) {
         soup->size = 6 + 2 * unsigned(uvNames.size());
         ILxUnknownID given = *soup;
         LXtTableauBox box;
-        if (LXx_FAIL(tableau.Bound(box)) || LXx_FAIL(tableau.Sample(box, 0.0f, given))) throw std::runtime_error("the sampling failed");
+        std::memcpy(box, surfaces[s].box.at, sizeof surfaces[s].box.at);        // as read; a subdivided one's is Modo's to say
+        if ((surfaces[s].subdivided && LXx_FAIL(tableau.Bound(box))) || LXx_FAIL(tableau.Sample(box, 0.0f, given))) throw std::runtime_error("the sampling failed");
         if (soup->others) throw std::runtime_error("lines or points in its surface");
         soups.push_back(std::move(soup));
     }
@@ -868,13 +999,26 @@ extern "C" __declspec(dllexport) const SceneMeshes* MR_scene_meshes(void* const*
           catch (...) { made->why[std::size_t(i)] = "Unknown mesh error"; }
     }
     std::sort(sizes.begin(), sizes.end(), [](const auto& a, const auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
+    // One that is more work than its share of the scene's for a thread would be read by one long after the others are done: such
+    // a mesh is read by all of them (HEAVY: fewer points and polygons are read before a crew has shared them out).
+    constexpr std::size_t HEAVY = 200000;
+    std::size_t total = 0;
+    for (const auto& each : sizes) total += each.first;
+    std::unique_ptr<crew::Crew> all;
+    if (threads != 1 && !sizes.empty() && (sizes.size() > 1 || sizes[0].first >= HEAVY)) all = std::make_unique<crew::Crew>(threads);
     std::vector<int> order;
-    for (const auto& each : sizes) order.push_back(each.second);
+    std::set<int> heavy;
+    for (const auto& each : sizes) {
+        order.push_back(each.second);
+        if (all && each.first >= HEAVY && each.first * all->count() > total) heavy.insert(each.second);
+    }
     step(0);
     for (int i : order) trying(i, [&](Mesh& mesh) { mesh.prepare(items ? static_cast<ILxUnknownID>(items[i]) : nullptr, static_cast<ILxUnknownID>(channels)); });
     step(1);
     // All of them read before any is sampled: Modo is asked by the threads or by this one, never by both.
-    crew::each(order, threads, [&](int i) { trying(i, [](Mesh& mesh) { mesh.read(); }); });
+    // One that is much of the scene is asked by one thread for its normals, beside the others' reading, and is then read by all.
+    crew::each(order, all.get(), [&](int i) { trying(i, [&](Mesh& mesh) { if (heavy.count(i)) mesh.ask(); else mesh.read(); }); });
+    for (int i : heavy) trying(i, [&](Mesh& mesh) { mesh.read(all.get()); });
     step(2);
     // This thread samples one mesh after another, for the others to sort out and finish meanwhile, which asks nothing of Modo.
     std::deque<int> ready;
@@ -883,8 +1027,7 @@ extern "C" __declspec(dllexport) const SceneMeshes* MR_scene_meshes(void* const*
     std::mutex lock;
     std::condition_variable more;
     bool over = false;
-    crew::Crew all(order.size() < 2 ? 1 : threads);
-    all.all(all.count(), [&](unsigned who) {
+    const std::function<void(unsigned)> finishing = [&](unsigned who) {
         if (!who) {
             for (int i : sampling) {
                 trying(i, [&](Mesh& mesh) { mesh.sample(items ? static_cast<ILxUnknownID>(items[i]) : nullptr, static_cast<ILxUnknownID>(channels)); });
@@ -906,7 +1049,9 @@ extern "C" __declspec(dllexport) const SceneMeshes* MR_scene_meshes(void* const*
             }
             trying(i, [](Mesh& mesh) { if (mesh.wantsSampling()) mesh.sort(); mesh.finish(); });
         }
-    });
+    };
+    if (all && order.size() > 1) all->all(all->count(), finishing);
+    else finishing(0);
     step(4);
     for (int i = 0; i < count; ++i) {
         const Mesh* mesh = made->held[std::size_t(i)].get();

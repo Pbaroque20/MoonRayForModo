@@ -145,5 +145,37 @@ class RdlbTests(unittest.TestCase):
         self.assertNotIn('/modo/mesh/1', delta)
 
 
+    def test_a_changed_list_goes_beside_the_text_where_the_session_takes_it(self):
+        """(scene_delta.change, for XPU2: persistent.takes_lists.) A binary scene of the changed lists alone, the text without them."""
+        from moonray_modo.scene_delta import change, difference
+        with rdlb.collecting():
+            old = rdla.scene_text(scene())
+        moved = scene()
+        moved['meshes'][0]['vertices'] = [[0, 0, 0], [2, 0, 0], [2, 2, 0], [0, 2, 0]]
+        moved['camera']['focal_mm'] = 35
+        with rdlb.collecting() as sink:
+            new = rdla.scene_text(moved)
+        text, lists = change(old, new, sink, True)
+        self.assertNotIn('vertex_list_0', text)
+        self.assertNotIn('/modo/mesh/0', text)
+        self.assertIn('["focal"] = 35', text)
+        alone = rdlb.Sink()
+        alone.object('RdlMeshGeometry', '/modo/mesh/0').add(rdlb.VEC3F_VECTOR, 'vertex_list_0', rdlb.float_list(moved['meshes'][0]['vertices'], 3))
+        self.assertEqual(bytes(lists), alone.payload())
+        # As text where it does not (MoonRay's own session, an earlier XPU2), as before.
+        self.assertEqual(change(old, new, sink, False), (difference(old, new, sink.text_of), None))
+        self.assertIn('["vertex_list_0"] = {Vec3(0, 0, 0), Vec3(2, 0, 0)', change(old, new, sink)[0])
+        # Nothing changed, nothing beside; another structure, a full reload as ever.
+        with rdlb.collecting() as same:
+            again = rdla.scene_text(moved)
+        self.assertEqual(change(new, again, same, True), ('\n', None))
+        faces = scene()
+        faces['meshes'][0]['faces'] = [[0, 1, 2], [0, 2, 3]]
+        faces['meshes'][0]['uvs'] = [[0, 0], [1, 0], [1, 1], [0, 0], [1, 1], [0, 1]]
+        with rdlb.collecting() as split:
+            other = rdla.scene_text(faces)
+        self.assertEqual(change(old, other, split, True), (None, None))
+
+
 if __name__ == '__main__':
     unittest.main()

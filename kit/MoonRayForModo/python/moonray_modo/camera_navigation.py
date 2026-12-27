@@ -185,9 +185,90 @@ def local_of(world, parent_world):
     return list(world) if parent_world is None else _times(world, _inverse(parent_world))
 
 
+def keys_everything():
+    """Whether Modo's Auto Key is set to All: a value then makes a key on a channel without one too. (Animated, its default, and Off
+    key what has keys: transform.channel does so in both, tools/probe_cl_camera_place.py.)"""
+    import lx
+    try:
+        return str(lx.eval('anim.autoKey ?')).lower() == 'all'
+    except Exception:
+        return False
+
+
+def keyed(channel):
+    """Whether a channel has a key. (Its isAnimated says no of a single one.)"""
+    import lx
+    reader = channel.item.scene.chanRead
+    reader.set(lx.symbol.s_ACTIONLAYER_EDIT)
+    try:
+        return reader.Envelope(channel.item, channel.index) is not None
+    except (LookupError, RuntimeError):
+        return False
+
+
+def write(channels, values, everything):
+    """Channels given values as Modo's own tools give them: a key at the current time where a channel has keys, and where
+    everything is keyed. (modo's Channel.set leaves the keys of a channel and hides them under one value for all times: an
+    animated camera navigated in the preview stood still in the animation, up to 2026-12-27.)"""
+    for channel, value in zip(channels, values):
+        writer = channel.item.scene.chanWrite
+        writer.set()  # the edit layer, at the current time
+        writer.DoubleKey(channel.item, channel.index, float(value), everything)
+
+
+def nearest_angles(angles, now, middle):
+    """The same turn in the angles nearest to those there now (radians, about X, Y and Z): a key of 10 degrees between keys of 370
+    would have the camera spin on its way from one to the next. middle: the one turned second, by which the turn's other set of
+    angles goes the rest of the half turn."""
+    def near(values):
+        return [value + 2.0 * math.pi * round((there - value) / (2.0 * math.pi)) for value, there in zip(values, now)]
+    other = [math.pi - value if i == middle else value + math.pi for i, value in enumerate(angles)]
+    return min((near(values) for values in (angles, other)), key=lambda values: sum(abs(a - b) for a, b in zip(values, now)))
+
+
+def command(name, matrix, camera):
+    return '!moonray.preview.%s {%s} {%s}' % (name, ' '.join('%.9g' % value for value in matrix), camera)
+
+
+class Drag:
+    """A camera moved step by step, so that one Undo takes all of it back, as after a drag in a viewport (a step every 50 ms with
+    an undo each filled Modo's list of them, up to 2026-12-27). The steps are run by moonray.preview.moveCamera, which leaves no
+    undo; at the end the camera is put back so where it began, and placed once by moonray.preview.placeCamera, which does.
+    run: runs a command (lx.eval). makes: placing the camera makes something new (makes_new), which is then done first, where it
+    stands, with an undo of its own."""
+
+    def __init__(self, run, camera, start, makes=False):
+        self.run, self.camera, self.start, self.makes, self.last = run, camera, list(start), makes, None
+
+    def to(self, matrix):
+        if self.last is None and self.makes:
+            self.run(command('placeCamera', self.start, self.camera))
+        self.last = list(matrix)
+        self.run(command('moveCamera', self.last, self.camera))
+
+    def end(self):
+        last, self.last = self.last, None
+        if last is not None:
+            self.run(command('moveCamera', self.start, self.camera))
+            self.run(command('placeCamera', last, self.camera))
+
+
+def makes_new(item):
+    """Whether placing an item makes something it had not: a position or a rotation of its own, or a key (write)."""
+    if keys_everything():
+        return True
+    kinds = {'translation': False, 'rotation': False}
+    for held in item.itemGraph('xfrmCore').reverse():
+        if held.type in kinds:
+            kinds[held.type] = True
+            if any(keyed(channel) for channel in held.channels() if channel.name[:4] in ('pos.', 'rot.')):
+                return True
+    return not all(kinds.values())
+
+
 def place(item, world):
-    """The item put at a world matrix through its parent, in its own rotation order, its scale kept. In Modo (a command's
-    body: the channels are written as the command's edits)."""
+    """The item put at a world matrix through its parent, in its own rotation order, its scale kept, with keys where Modo's own
+    tools make them (write). In Modo (a command's body: the channels are written as the command's edits)."""
     import modo
     from .host import world_matrix
     parent = item.parent
@@ -200,5 +281,7 @@ def place(item, world):
         order = 'xyz'
     order = order.lower() if len(order) == 3 and set(order.lower()) == set('xyz') else 'xyz'
     turned = modo.Matrix4([row + [0.0] for row in rows] + [[0.0, 0.0, 0.0, 1.0]])
-    item.position.set(p)
-    item.rotation.set(list(turned.asEuler(order=order)))
+    everything = keys_everything()
+    position, rotation = ([held.channel(name + axis) for axis in 'XYZ'] for held, name in ((item.position, 'pos.'), (item.rotation, 'rot.')))
+    write(position, p, everything)
+    write(rotation, nearest_angles(turned.asEuler(order=order), [channel.get() for channel in rotation], 'xyz'.index(order[1])), everything)

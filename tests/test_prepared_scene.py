@@ -35,6 +35,41 @@ class PreparedSceneTests(unittest.TestCase):
     def test_matching_base_uses_worker_delta(self):
         self.check_dispatch(True)
 
+    def test_the_lists_go_beside_the_text(self):
+        """A change's long lists as the writer made them (scene_delta.change): behind a bar, in the memory XPU2 reads; and again
+        from the writer's sink where the change is made against the scene applied since."""
+        Session = persistent_session()
+        base = {'id': 1, 'text': 'old'}
+        sink = object()
+        for same in (True, False):
+            request = {'id': 3, 'text': 'full', 'prepared': {'base': base, 'delta': 'edit', 'full_bytes': b'full', 'delta_bytes': b'edit',
+                                                             'heavy': None, 'sink': sink, 'lists': 'lists'}}
+            from pathlib import Path
+            state = SimpleNamespace(latest=request, applied=base if same else {'id': 2, 'text': 'other'}, root=Path('.'), scene_memory=True,
+                                    xpu2_active=True, _takes=frozenset(['lists']), command_channel=Mock(), status=Mock(),
+                                    _write_scene=lambda request, suffix, text, payload=None: 'modo-memory:' + text,
+                                    _write_binary=lambda request, payload, memory: 'modo-memory-rdlb:%s:%s' % (payload, memory))
+            made = Mock(return_value=('again', 'other lists'))
+            with patch.dict(Session._dispatch.__globals__, change=made, difference=Mock(side_effect=AssertionError('as text'))):
+                Session._dispatch(state)
+            command = state.command_channel.send.call_args[0][0]
+            self.assertEqual(command, '3\ndelta\nmodo-memory:edit|modo-memory-rdlb:lists:True\nnone\n' if same else
+                             '3\ndelta\nmodo-memory:again|modo-memory-rdlb:other lists:True\nnone\n')
+            self.assertEqual(made.call_count, 0 if same else 1)
+            if not same: self.assertEqual(made.call_args[0], ('other', 'full', sink, True))
+
+    def test_a_renderer_says_that_it_takes_lists(self):
+        takes = persistent_session()._dispatch.__globals__['takes_lists']
+        ready = SimpleNamespace(_takes=frozenset(['lists']), xpu2_active=True, scene_memory=True)
+        self.assertTrue(takes(ready))
+        for change in ({'_takes': frozenset()}, {'xpu2_active': False}, {'scene_memory': False}):
+            self.assertFalse(takes(SimpleNamespace(**dict(vars(ready), **change))), change)
+        self.assertFalse(takes(SimpleNamespace(xpu2_active=True, scene_memory=True)))      # one that has not said it
+        from pathlib import Path
+        source = (Path(__file__).resolve().parents[1] / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
+        self.assertIn('std::cout << "@@MODO_XPU2 TAKES lists" << std::endl;', source)
+        self.assertIn("const size_t bar = change.find('|');", source)
+
     def test_stale_base_with_a_large_scene_makes_the_delta_on_a_thread(self):
         # A fast drag of the camera on a large scene: the writer's delta was made against a scene since replaced, and the
         # text is too large to compare on Modo's thread. It is compared on a thread of its own (_Rediff) and goes as a
@@ -99,7 +134,7 @@ class PreparedSceneTests(unittest.TestCase):
         with patch.dict(Session._dispatch.__globals__, difference=Mock(return_value='again')) as held:
             Session._dispatch(state)
             # Render Booleans' changes let through (scene_delta.LIVE): sent to XPU2's session alone.
-            held['difference'].assert_called_once_with('other', 'full', lists, booleans=True)
+            held['difference'].assert_called_once_with('other', 'full', lists, why=None, booleans=True)
         self.assertEqual(writes[1], ('delta', 'again', None))
         self.assertIn('\ndelta\n', state.command_channel.send.call_args[0][0])
 

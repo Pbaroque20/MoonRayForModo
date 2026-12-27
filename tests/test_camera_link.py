@@ -53,6 +53,23 @@ class CameraLinkTests(unittest.TestCase):
         writes = camera_link.other_side('mr_bokeh_sides', reader({'mr_bokeh_sides': 0, 'irisBlades': 6, 'mr_bokeh': True}))
         self.assertEqual(writes, [('irisBlades', 0), ('mr_bokeh', False)])
 
+    def test_writes_nothing_where_the_sides_agree(self):
+        """The kit runs its command, a step of Modo's undo, only where there is something to write (moonray_entities.link_lenses).
+        Run after every edit it left an empty step, and Undo had to be pressed twice."""
+        both = {'mr_focal': 85.0, 'focalLen': 0.085, 'mr_dof_aperture': 4.0, 'fStop': 4.0, 'mr_bokeh': True, 'mr_bokeh_sides': 6, 'irisBlades': 6}
+        self.assertEqual(camera_link.writes(['focalLen', 'fStop', 'irisBlades', 'mr_bokeh'], reader(both)), [])
+        self.assertEqual(camera_link.writes([], reader({})), [])
+        self.assertEqual(camera_link.writes(['focalLen', 'fStop'], reader(dict(both, fStop=2.8))), [('mr_dof_aperture', 2.8)])
+
+    def test_writes_see_the_ones_before_them(self):
+        """The blades set on MoonRay's side and its switch turned on, in one go: the switch is looked at with Modo's blades already
+        written, as when each was written before the next was looked at."""
+        values = {'mr_bokeh_sides': 7, 'irisBlades': 0, 'mr_bokeh': True}
+        self.assertEqual(camera_link.writes(['mr_bokeh_sides', 'mr_bokeh'], reader(values)), [('irisBlades', 7)])
+        # Turned off after it: the blades go again, and what is written last is what stays.
+        values = {'mr_bokeh_sides': 7, 'irisBlades': 0, 'mr_bokeh': False}
+        self.assertEqual(camera_link.writes(['mr_bokeh_sides'], reader(values)), [('irisBlades', 7), ('mr_bokeh', True)])
+
     def test_watched_names(self):
         names = camera_link.watched()
         for name in ('mr_focal', 'focalLen', 'fStop', 'mr_bokeh', 'irisBlades', 'ioDist', 'mr_stereo_convergence_distance'):

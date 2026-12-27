@@ -89,6 +89,15 @@ def other_side(changed, read):
     return writes
 
 
+def writes(changed, read):
+    """What to write so both sides agree after edits to the channels changed, in the order edited: [(channel, value)], each edit looked
+    at with what the ones before it have written. Nothing where every pair agrees: there is then no step to add to Modo's undo."""
+    made = {}
+    for name in changed:
+        made.update(other_side(name, lambda channel: made[channel] if channel in made else read(channel)))
+    return list(made.items())
+
+
 def agree(a, b):
     if isinstance(b, bool) or isinstance(a, bool):
         return bool(a) == bool(b)

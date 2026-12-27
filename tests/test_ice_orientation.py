@@ -58,7 +58,7 @@ class AsRain(unittest.TestCase):
     def test_packer_writes_form_n(self):
         source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/moonlightipr_materials.py').read_text(encoding='utf-8')
         self.assertIn("record += struct.pack('<3fI', *numbers, len(maps)) + maps", source)
-        self.assertIn("b'MLSo'", (ROOT / 'kit/MoonRayForModo/python/moonray_modo/moonlightipr_scene.py').read_text(encoding='utf-8'))
+        self.assertIn("b'MLSp'", (ROOT / 'kit/MoonRayForModo/python/moonray_modo/moonlightipr_scene.py').read_text(encoding='utf-8'))
         loader = (ROOT / 'moonlightipr/session/scene_loader.cpp').read_text(encoding='utf-8')
         self.assertIn('material.volumeHaloMaps = in.text(in.value<uint32_t>());', loader)
 
