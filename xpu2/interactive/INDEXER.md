@@ -694,6 +694,41 @@ landing read as many requests as the last scene had made from a list that held n
 The count now starts again with the list (`prepareTextures`). The gap is an old one; what showed it was a colour pulled in quick steps,
 whose fifth or so ended the session.
 
+## 22. A mesh given another shape (2026-12-27)
+
+A joint turned, a morph, an animated frame: the points of a mesh change and nothing else. XPU2 did for it all it does for a new
+mesh. A tester's rigged dragon (two subdivision surfaces of 39,500 and 38,100 faces, mesh resolution 8, Subdivision Screen Error 1)
+took 3.0 s from an edit to a scene ready to trace. It takes 1.0 s now, and the picture is the same to the last bit.
+
+**What the net alone decides is kept** (`subd_keep.h`). Two thirds of MoonRay's `tessellate` go into the edge and vertex tables,
+OpenSubdiv's refinement and its patches. Points have no part in them. `xpu2_geom.dll` keeps them for each net it has met (faces,
+indices, creases, corners, holes, the face-varying channels' indices, scheme and boundary rules) and hands them to the next
+tessellation of the same net. The function that uses them is MoonRay's own: `build_geom.py` takes it out of `OpenSubdivMesh.cc` and
+replaces the few statements that make those tables; the build stops, and names the statement, where one is not found exactly once. All
+that reads points is called in the library as before. The edges' adaptive counts, which do read points, are worked out in pieces side
+by side for meshes of 2,048 faces and more.
+
+- *Where*: on the library's one geometry thread alone. With `XPU2_GEOM_THREAD=0` nothing is kept.
+- *How much*: `XPU2_SESSION_SUBD_KEEP_MB`, 1,024 unless set, the net used longest ago let go first; nothing while the machine's
+  memory is four fifths full. The dragon's two nets take about 450 MB.
+- *Off*: `XPU2_SESSION_SUBD_KEEP=0` is MoonRay's function as it stands. `check` runs both and compares what they made.
+  `check_subd_keep.py` does that on nets made to be hard (creases, holes, corners, bilinear, several channels, motion, a fisheye
+  camera): 132 comparisons, none different.
+
+**Is it an open sheet?** (`open_surface.h`). The refraction override asks that of every mesh, and it was answered with two hash maps
+over all its triangles: 0.57 s of the 0.65 s in which the processor took a posed dragon over. First comes what the triangles
+enclose, one pass over them, which settles most open meshes. Only then are the edges looked at, sorted in arrays by their lower
+vertex. 0.02 s, and the same answers.
+
+**The cache on disk keeps a few shapes of a mesh** (`mesh_shapes.h`). Each pose was written to it (71 MB for the dragon), and noted as
+a file to read when the scene is opened again: an afternoon of posing would have pushed every other scene's tessellations out of its
+20 GB. Of the shapes that took under 2 s to make, a mesh keeps this session's last eight, so that an undo still finds the one before
+(ready in 0.4 s). One that another has followed before the disk came to it is not written at all. What took longer is kept as ever. The
+note names each mesh's newest file alone.
+
+What is left of the second: tessellating the points 0.48 s, taking the meshes in 0.16 s, the processor's trees 0.12 s, the card's scene
+0.22 s.
+
 ## Order
 
 As of 2026-10-30, where it could be checked against the code:

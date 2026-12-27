@@ -794,16 +794,13 @@ void noteFiles(const cpu::Plan& plan) {
     }();
     if (to.empty()) return;
     static std::mutex lock;
-    static std::set<fs::path> noted;
+    static std::set<fs::path> pictures, noted;
     std::lock_guard<std::mutex> g(lock);
-    const size_t before = noted.size();
-    {
-        auto& c = cpu::geometryCacheCounts();
-        std::lock_guard<std::mutex> held(c.lock);
-        noted.insert(c.files.begin(), c.files.end());
-    }
-    for (const auto& image : plan.lightImages) noted.insert(fs::u8path(image->key.substr(0, image->key.find('|'))));
-    if (noted.size() == before) return;
+    for (const auto& image : plan.lightImages) pictures.insert(fs::u8path(image->key.substr(0, image->key.find('|'))));
+    std::set<fs::path> now = cpu::meshShapes().files();  // each mesh's as it is now: not every pose it had
+    now.insert(pictures.begin(), pictures.end());
+    if (now == noted) return;
+    noted = std::move(now);
     std::string text;
     const auto line = [&text](const fs::path& file) { text += file.u8string() + "\n"; };
     wchar_t windows[MAX_PATH] = L"";

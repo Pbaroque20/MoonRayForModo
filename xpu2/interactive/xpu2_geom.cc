@@ -38,6 +38,7 @@
 
 #include <tbb/blocked_range.h>
 #include <tbb/parallel_for.h>
+#include <tbb/task_arena.h>
 
 #include <algorithm>
 #include <limits>
@@ -67,11 +68,28 @@
 #include <openvdb/tools/ValueTransformer.h>
 #define NANOVDB_USE_OPENVDB
 #include <nanovdb/tools/CreateNanoGrid.h>
+// What MoonRay's OpenSubdivMesh.cc includes, for its tessellation with a net's tables kept (subd_keep.h).
+#include <moonray/rendering/geom/BakedAttribute.h>
+#include <moonray/rendering/geom/prim/Util.h>
+#include <opensubdiv/far/patchDescriptor.h>
+#include <opensubdiv/far/patchMap.h>
+#include <opensubdiv/far/patchTable.h>
+#include <opensubdiv/far/patchTableFactory.h>
+#include <opensubdiv/far/primvarRefiner.h>
+#include <opensubdiv/far/topologyDescriptor.h>
+#include <opensubdiv/far/topologyRefiner.h>
+#include <opensubdiv/sdc/types.h>
+#include <numeric>
+#include <stdexcept>
+#include <unordered_map>
+#include <unordered_set>
+#include <windows.h>
 
 // The tessellated buffers (mTessellatedVertices, mSurfaceNormal, ...) are private: open them to this file alone, its
 // dependencies above already included as they are.
 #define private public
 #define protected public
+#include <moonray/rendering/geom/prim/MeshTessellationUtil.h>
 #include <moonray/rendering/geom/prim/OpenSubdivMesh.h>
 #include <moonray/rendering/geom/prim/PolyMesh.h>
 #include <moonray/rendering/geom/prim/QuadMesh.h>
@@ -83,6 +101,8 @@
 // (tools/port_displaced_hard_edges.py), from the same rule. XPU2's runtime loads the pinned reference MoonRay's geometry
 // library, which has not the patch: the corners are made here, after its tessellation.
 #include "../../native-port/modo_hard_edges.h"
+// A net's tables kept for its next tessellation.
+#include "subd_keep.h"
 
 namespace {
 using namespace moonray;
@@ -296,13 +316,16 @@ void fail(char* error, unsigned size, const std::string& why) {
 // pass's full plan), and oneTBB lets its workers go with the last thread that used them, so that each later
 // tessellation came with new threads: a scene of four displaced subdivision surfaces ended at its first displacement
 // edit, and at its coarse first pass's full plan (2026-11-26). One thread that stays keeps TBB's workers too.
-template <class Fn>
-int onGeometryThread(Fn&& fn) {
+inline bool geometryThread() {
     static const bool on = [] {
         const char* v = std::getenv("XPU2_GEOM_THREAD");
         return !(v && v[0] == '0');
     }();
-    if (!on) return fn();
+    return on;
+}
+template <class Fn>
+int onGeometryThread(Fn&& fn) {
+    if (!geometryThread()) return fn();
     struct Queue {
         std::mutex lock;
         std::condition_variable wake;
@@ -362,7 +385,13 @@ void prepareMoonRay() {
     });
 }
 
-static int subdTessellateHere(const X2SubdInput* in, X2SubdOutput* out, char* error, unsigned errorSize) {
+// The nets kept (subd_keep.h), the geometry thread's alone. Never destroyed: the process's end takes them.
+static geom::internal::KeptNets& keptNets() {
+    static auto* nets = new geom::internal::KeptNets;
+    return *nets;
+}
+
+static int subdTessellateHere(const X2SubdInput* in, X2SubdOutput* out, char* error, unsigned errorSize, bool keep) {
     const char* stage = "the standard attributes";
     try {
         prepareMoonRay();
@@ -503,7 +532,18 @@ static int subdTessellateHere(const X2SubdInput* in, X2SubdOutput* out, char* er
         stage = "tessellate";
         std::fprintf(stderr, "xpu2_geom: tessellating %u faces, resolution %d\n", in->faceCount, in->meshResolution);
         std::fflush(stderr);
-        impl->tessellate(params, stats);
+        if (keep) {
+            auto& nets = keptNets();
+            const unsigned before = nets.reused;
+            static_cast<geom::internal::KeptMesh*>(impl)->tessellateKept(nets, params, stats);
+            nets.trim();
+            if (nets.reused != before) {
+                size_t held = 0;
+                for (const auto& n : nets.nets) held += n->bytes;
+                std::fprintf(stderr, "xpu2_geom: its net was known; %u nets kept, %u MB\n", unsigned(nets.nets.size()), unsigned(held >> 20));
+                std::fflush(stderr);
+            }
+        } else impl->tessellate(params, stats);
         stage = "the tessellated buffers";
 
         // The tessellated mesh at its shutter's open.
@@ -1371,9 +1411,62 @@ static int polyTessellateHere(const X2PolyInput* pin, X2PolyOutput* out, char* e
     return 0;
 }
 
+extern "C" __declspec(dllexport) void x2SubdFree(X2SubdOutput* out);
+
+// XPU2_SESSION_SUBD_KEEP=check: a tessellation with its net's kept tables against MoonRay's own (a), everything they give.
+// A vertex no quad uses is left as its memory was (evalLimitSurface passes over a sample without a face): not compared.
+static void compareKept(const X2SubdInput* in, const X2SubdOutput& a, const X2SubdOutput& b) {
+    const size_t n = a.vertexCount, later = a.stepCount > 1 ? a.stepCount - 1 : 0;
+    const auto same = [](const void* x, const void* y, size_t bytes) { return !bytes || (x && y && !std::memcmp(x, y, bytes)); };
+    std::vector<char> used(n, 0);
+    for (size_t i = 0; i < size_t(a.quadCount) * 4; ++i)
+        if (a.indices[i] < n) used[a.indices[i]] = 1;
+    // The used vertices' values, so many floats each, one time step after another.
+    const auto sameUsed = [&](const float* x, const float* y, size_t floats, size_t steps) {
+        for (size_t i = 0; i < n * steps; ++i)
+            if (used[i % n] && !same(x + i * floats, y + i * floats, floats * sizeof(float))) return false;
+        return true;
+    };
+    std::string differ;
+    const auto part = [&](const char* name, bool equal) { if (!equal) differ += std::string(differ.empty() ? "" : ", ") + name; };
+    if (a.vertexCount != b.vertexCount || a.quadCount != b.quadCount || a.stepCount != b.stepCount || a.attributeCount != b.attributeCount) differ = "their sizes";
+    else {
+        part("vertices", sameUsed(a.vertices, b.vertices, 3, 1));
+        part("normals", sameUsed(a.normals, b.normals, 3, 1));
+        part("st", sameUsed(a.st, b.st, 2, 1));
+        part("dpds", sameUsed(a.dpds, b.dpds, 3, 1));
+        part("dpdt", sameUsed(a.dpdt, b.dpdt, 3, 1));
+        part("indices", same(a.indices, b.indices, size_t(a.quadCount) * 16));
+        part("faces", same(a.controlFace, b.controlFace, size_t(a.quadCount) * 4));
+        part("steps", sameUsed(a.stepVertices, b.stepVertices, 3, later) && sameUsed(a.stepNormals, b.stepNormals, 3, later) &&
+                          sameUsed(a.stepDpds, b.stepDpds, 3, later) && sameUsed(a.stepDpdt, b.stepDpdt, 3, later));
+        for (unsigned k = 0; k < a.attributeCount; ++k)
+            part("an attribute", a.attributes[k].kind == b.attributes[k].kind && a.attributes[k].count == b.attributes[k].count &&
+                                     same(a.attributes[k].values, b.attributes[k].values,
+                                          a.attributes[k].count * components(in->attributes[k].type) * sizeof(float)));
+    }
+    std::fprintf(stderr, "xpu2_geom: kept against MoonRay's own, %u faces, %u quads, %u vertices (%u in no quad): %s\n", in->faceCount, a.quadCount, a.vertexCount,
+                 unsigned(std::count(used.begin(), used.end(), 0)), differ.empty() ? "the same" : ("DIFFERENT: " + differ).c_str());
+    std::fflush(stderr);
+}
+
 // Both tessellations on the library's own thread (onGeometryThread), the caller waiting.
 extern "C" __declspec(dllexport) int x2SubdTessellate(const X2SubdInput* in, X2SubdOutput* out, char* error, unsigned errorSize) {
-    return onGeometryThread([&] { return subdTessellateHere(in, out, error, errorSize); });
+    static const std::string keep = [] {
+        const char* v = std::getenv("XPU2_SESSION_SUBD_KEEP");
+        return std::string(!geometryThread() ? "0" : v ? v : "1");
+    }();
+    return onGeometryThread([&] {
+        const int made = subdTessellateHere(in, out, error, errorSize, keep != "0");
+        if (made && keep == "check") {
+            X2SubdOutput own{};
+            if (subdTessellateHere(in, &own, error, errorSize, false)) {
+                compareKept(in, own, *out);
+                x2SubdFree(&own);
+            }
+        }
+        return made;
+    });
 }
 
 extern "C" __declspec(dllexport) int x2PolyTessellate(const X2PolyInput* pin, X2PolyOutput* out, char* error, unsigned errorSize) {

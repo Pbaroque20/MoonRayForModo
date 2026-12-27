@@ -16,6 +16,7 @@
 #include "volume_core.h"
 #include "../../booleans/sdf_booleans.h"
 #include "round_xpu2.h"
+#include "open_surface.h"
 #include <atomic>
 #include <chrono>
 #include <thread>
@@ -109,6 +110,8 @@ struct MeshData {std::string name;std::vector<V3> positions;std::vector<Tri> tri
  std::vector<std::vector<float>> curveSteps;std::vector<const float*> curveStepPointers;
  // Made for the coarse first pass (coarse_geometry.h): rendered for pictures only, never taken over by a later plan.
  bool coarse=false;
+ // How long MoonRay's tessellation of it took, in seconds (0: a plain mesh): what the cache keeps of it goes by that (MeshShapes).
+ double madeSeconds=0;
  // Whether the surface is open (an edge with one triangle on it), worked out once (openSurface): -1 not yet.
  mutable signed char openCached=-1;};
 // Whether a mesh is an open surface: an edge that borders one triangle alone, its vertices told apart by place (so a
@@ -118,34 +121,10 @@ struct MeshData {std::string name;std::vector<V3> positions;std::vector<Tri> tri
 // twin, and a mosquito wing was dark on one side.
 inline bool openSurface(const MeshData& m){
  if(m.openCached>=0)return m.openCached!=0;  // made when the scene was (CpuScene, the card's upload): a read at each hit
- bool open=false;
  // MoonRay's Source Override, MOONRAY_MODO_OPEN_MESH_REFRACTION (tools/port_open_mesh_refraction.py): off, as MoonRay.
+ // A sheet with a border (open_surface.h): the quick question first.
  static const bool on=modoSourceOverride("MOONRAY_MODO_OPEN_MESH_REFRACTION");
- if(on&&!m.points&&!m.curveBasis&&!m.triangles.empty()&&!m.positions.empty()){
-  struct Key{uint32_t x,y,z;bool operator==(const Key& o)const{return x==o.x&&y==o.y&&z==o.z;}};
-  struct Hash{size_t operator()(const Key& k)const{return size_t(k.x)*0x9E3779B97F4A7C15ull^size_t(k.y)*0xC2B2AE3D27D4EB4Full^size_t(k.z)*0x165667B19E3779F9ull;}};
-  std::unordered_map<Key,uint32_t,Hash> places;places.reserve(m.positions.size());
-  std::vector<uint32_t> canon(m.positions.size());
-  for(size_t i=0;i<m.positions.size();++i){Key k;std::memcpy(&k.x,&m.positions[i].x,4);std::memcpy(&k.y,&m.positions[i].y,4);std::memcpy(&k.z,&m.positions[i].z,4);
-   canon[i]=places.emplace(k,uint32_t(places.size())).first->second;}
-  std::unordered_map<uint64_t,uint32_t> edges;edges.reserve(m.triangles.size()*2);
-  for(const auto& t:m.triangles){
-   if(t.a>=canon.size()||t.b>=canon.size()||t.c>=canon.size())continue;
-   const uint32_t v[3]={canon[t.a],canon[t.b],canon[t.c]};
-   if(v[0]==v[1]||v[1]==v[2]||v[0]==v[2])continue;  // degenerate: no edge of the surface
-   for(int e=0;e<3;++e){const uint32_t a=v[e],b=v[(e+1)%3];++edges[(uint64_t(std::min(a,b))<<32)|std::max(a,b)];}}
-  for(const auto& e:edges)if(e.second==1){open=true;break;}
-  // A sheet, not a solid with a hole (a glass ball open at its poles, a room missing a wall): what it encloses about its
-  // vertices' middle, against its area^1.5, under 0.04 (a flat sheet 0, a strip curved 30 degrees 0.02, a ball 0.094).
-  if(open){double c[3]={0,0,0};for(const auto& p:m.positions){c[0]+=p.x;c[1]+=p.y;c[2]+=p.z;}
-   for(double& x:c)x/=double(m.positions.size());double volume=0,area=0;
-   for(const auto& t:m.triangles){if(t.a>=m.positions.size()||t.b>=m.positions.size()||t.c>=m.positions.size())continue;
-    const V3&A=m.positions[t.a];const V3&B=m.positions[t.b];const V3&C=m.positions[t.c];
-    const double a[3]={A.x-c[0],A.y-c[1],A.z-c[2]},b[3]={B.x-c[0],B.y-c[1],B.z-c[2]},d[3]={C.x-c[0],C.y-c[1],C.z-c[2]};
-    volume+=(a[0]*(b[1]*d[2]-b[2]*d[1])+a[1]*(b[2]*d[0]-b[0]*d[2])+a[2]*(b[0]*d[1]-b[1]*d[0]))/6.0;
-    const double e[3]={b[0]-a[0],b[1]-a[1],b[2]-a[2]},f[3]={d[0]-a[0],d[1]-a[1],d[2]-a[2]};
-    const double x=e[1]*f[2]-e[2]*f[1],y=e[2]*f[0]-e[0]*f[2],z=e[0]*f[1]-e[1]*f[0];area+=0.5*std::sqrt(x*x+y*y+z*z);}
-   open=area>0&&std::fabs(volume)<0.04*area*std::sqrt(area);}}
+ const bool open=on&&!m.points&&!m.curveBasis&&!m.triangles.empty()&&!m.positions.empty()&&openmesh::sheet(m.positions,m.triangles)&&openmesh::border(m.positions,m.triangles);
  static std::mutex held;std::lock_guard<std::mutex> lock(held);m.openCached=open?1:0;return open;}
 // A vertex at a time in the shutter: between the two time steps about it, as Embree interpolates them.
 inline V3 positionAt(const MeshData& m,unsigned i,float time){
@@ -900,7 +879,8 @@ struct SubdAttribute{unsigned key=0,components=1;int kind=1;std::vector<float> v
 struct SubdSurface{std::vector<V3> positions,normals,dpds,dpdt;std::vector<float> st;std::vector<unsigned> quads;std::vector<int> controlFace;
  std::vector<SubdAttribute> attributes;
  // A deforming mesh's later time steps on the same tessellation (tessellateSubdivision's laterSteps).
- std::vector<std::vector<V3>> steps,stepNormals,stepDpds,stepDpdt;};
+ std::vector<std::vector<V3>> steps,stepNormals,stepDpds,stepDpdt;
+ double seconds=0;};  // how long it took (MeshData::madeSeconds)
 inline void primitiveAttributes(const rdl::SceneObject& o,struct MeshData& m,size_t uniformCount,size_t vertexCount,size_t varyingCount,size_t faceVaryingCount,
                                 std::vector<std::pair<std::string,unsigned>>* named);
 // scene_rdl2 xfmPoint with an Xform3f made of a Mat4d: (x vx + (y vy + z vz)) + p in floats.
@@ -1052,7 +1032,7 @@ inline std::shared_ptr<const SubdSurface> tessellateSubdivision(const rdl::Scene
  subdTimes().meshes++;subdTimes().tessellateNs+=nowNs()-began;
  need(made!=0,o.getName()+": MoonRay's subdivision failed: "+std::string(error));
  PrepPart converting{"tessellation's output read"};
- auto s=std::make_shared<SubdSurface>();
+ auto s=std::make_shared<SubdSurface>();s->seconds=double(nowNs()-began)*1e-9;
  // Back to world space: render to world is the camera's node transform (rigid: its vectors turn alone).
  const rdl::Mat4d r2w=w2r.inverse();
  auto point=[&](const float* p){return V3{float(p[0]*r2w[0][0]+p[1]*r2w[1][0]+p[2]*r2w[2][0]+r2w[3][0]),float(p[0]*r2w[0][1]+p[1]*r2w[1][1]+p[2]*r2w[2][1]+r2w[3][1]),
@@ -1081,7 +1061,7 @@ inline std::shared_ptr<const SubdSurface> tessellateSubdivision(const rdl::Scene
 // one's input face, its vertices at each time step, its shading normals (3: a vertex's, at two time steps when it
 // moves; 4: a face corner's), each face corner's st and its primitive attributes (SubdAttribute's kinds, 2 a face's).
 struct PolySurface{std::vector<V3> positions,normals,normals1;std::vector<std::vector<V3>> steps;int normalKind=0;std::vector<unsigned> faces;
- std::vector<int> controlFace;std::vector<float> st;bool fourCorners=true;std::vector<SubdAttribute> attributes;};
+ std::vector<int> controlFace;std::vector<float> st;bool fourCorners=true;std::vector<SubdAttribute> attributes;double seconds=0;};
 inline std::shared_ptr<const PolySurface> tessellatePolygons(const rdl::SceneObject& o,const rdl::Layer& layer,const Plan& plan,const rdl::Mat4d& objectToWorld,
                                                            const std::vector<std::vector<V3>>* worldSteps,const SubdDisplaceCall& displaceCall,bool reference=false){
  const auto& lib=subdLibrary();need(lib.polyTessellate&&lib.polyRelease,o.getName()+": MoonRay's polygon tessellation (xpu2_geom.dll) did not load");
@@ -1099,7 +1079,7 @@ inline std::shared_ptr<const PolySurface> tessellatePolygons(const rdl::SceneObj
   subdTimes().meshes++;subdTimes().tessellateNs+=nowNs()-began;
   need(made!=0,o.getName()+": MoonRay's polygon tessellation failed: "+std::string(error));
   PrepPart converting{"tessellation's output read"};
-  auto s=std::make_shared<PolySurface>();
+  auto s=std::make_shared<PolySurface>();s->seconds=double(nowNs()-began)*1e-9;
   // Back to world space: render to world is the camera's node transform (rigid: its vectors turn alone).
   const rdl::Mat4d r2w=w2r.inverse();
   auto point=[&](const float* p){return V3{float(p[0]*r2w[0][0]+p[1]*r2w[1][0]+p[2]*r2w[2][0]+r2w[3][0]),float(p[0]*r2w[0][1]+p[1]*r2w[1][1]+p[2]*r2w[2][1]+r2w[3][1]),
@@ -1140,7 +1120,7 @@ inline std::shared_ptr<MeshData> polygonMesh(const PolySurface& s,const std::vec
  auto m=std::make_shared<MeshData>();m->name=name;m->signature=std::move(signature);
  {const auto w=objectToWorld.inverse();const double rows[12]={w[0][0],w[1][0],w[2][0],w[3][0],w[0][1],w[1][1],w[2][1],w[3][1],w[0][2],w[1][2],w[2][2],w[3][2]};
   for(int i=0;i<12;++i)m->worldToObject[i]=float(rows[i]);}
- m->positions=s.positions;m->steps=s.steps;
+ m->positions=s.positions;m->steps=s.steps;m->madeSeconds=s.seconds;
  if(s.normalKind==3){m->normals=s.normals;m->normals1=s.normals1;m->normalRate=shade::RateVertex;}
  static const unsigned corners[2][3]={{0,1,3},{2,3,1}};
  std::vector<std::pair<size_t,unsigned>> made;  // each triangle's face and half
@@ -1183,7 +1163,7 @@ inline std::shared_ptr<MeshData> subdivisionMesh(const SubdSurface& s,const std:
  auto m=std::make_shared<MeshData>();m->name=name;m->signature=std::move(signature);
  {const auto w=objectToWorld.inverse();const double rows[12]={w[0][0],w[1][0],w[2][0],w[3][0],w[0][1],w[1][1],w[2][1],w[3][1],w[0][2],w[1][2],w[2][2],w[3][2]};
   for(int i=0;i<12;++i)m->worldToObject[i]=float(rows[i]);}
- m->positions=s.positions;m->normals=s.normals;m->normalRate=shade::RateVertex;m->uvs=s.st;m->uvRate=shade::RateVertex;m->dpds=s.dpds;m->dpdt=s.dpdt;
+ m->positions=s.positions;m->normals=s.normals;m->normalRate=shade::RateVertex;m->uvs=s.st;m->uvRate=shade::RateVertex;m->dpds=s.dpds;m->dpdt=s.dpdt;m->madeSeconds=s.seconds;
  std::vector<unsigned> triangleQuads,triangleHalves;  // each triangle's quad and which half of it
  for(size_t q=0;q<s.controlFace.size();++q){
   const int f=s.controlFace[q];if(faceMask&&(f<0||size_t(f)>=faceMask->size()||!(*faceMask)[size_t(f)]))continue;
@@ -3457,15 +3437,16 @@ inline std::filesystem::path geometryCacheFolder(){
  return std::filesystem::path(l?l:".")/"MoonRayForModo"/"xpu2-geometry";}
 // What the cache did in this preparation (the session's log).
 struct GeometryCacheCounts{std::atomic<unsigned> reused{0},saved{0};std::atomic<size_t> reusedBytes{0};
- // The files it took or gave (the session notes them for the next start), and those that were cut short, not asked for again.
- std::mutex lock;std::vector<std::filesystem::path> files;std::set<std::filesystem::path> broken;
- void used(const std::filesystem::path& p){std::lock_guard<std::mutex> g(lock);files.push_back(p);}};
+ // The files that were cut short, not asked for again.
+ std::mutex lock;std::set<std::filesystem::path> broken;};
 inline GeometryCacheCounts& geometryCacheCounts(){static GeometryCacheCounts c;return c;}
 constexpr uint32_t GeometryCacheMagic=0x58324743u,GeometryCacheVersion=1u;  // "X2GC"
 template<class T>inline void writeVector(std::ofstream& f,const std::vector<T>& v){const uint64_t n=v.size();f.write(reinterpret_cast<const char*>(&n),8);
  if(n)f.write(reinterpret_cast<const char*>(v.data()),std::streamsize(n*sizeof(T)));}
 template<class T>inline bool readVector(std::ifstream& f,std::vector<T>& v,uint64_t limit){uint64_t n=0;f.read(reinterpret_cast<char*>(&n),8);
  if(!f||n>limit/sizeof(T))return false;v.resize(size_t(n));if(n)f.read(reinterpret_cast<char*>(v.data()),std::streamsize(n*sizeof(T)));return bool(f);}
+#include "mesh_shapes.h"
+inline MeshShapes& meshShapes(){static MeshShapes s;return s;}
 // A kept mesh whose arrays are still to be read, and their reading. False for a file that does not hold them (cut short).
 struct KeptMesh{std::shared_ptr<MeshData> mesh;std::filesystem::path path;uint64_t size=0;};
 constexpr std::streamoff KeptHead=8+12+std::streamoff(sizeof MeshData::worldToObject);
@@ -3502,7 +3483,7 @@ public:
  ~KeptReads(){{std::lock_guard<std::mutex> g(lock);queue.clear();}end();for(auto& t:pool)t.join();}
 };
 // A mesh's prepared data from the cache, its arrays to be read by reads, or null.
-inline std::shared_ptr<MeshData> loadGeometry(const std::string& key,KeptReads& reads){
+inline std::shared_ptr<MeshData> loadGeometry(const std::string& key,const std::string& mesh,KeptReads& reads){
  namespace sf=std::filesystem;const sf::path path=geometryCacheFolder()/(key+".x2g");std::error_code ec;
  if(!sf::exists(path,ec))return nullptr;const uint64_t size=uint64_t(sf::file_size(path,ec));if(ec||size<uint64_t(KeptHead))return nullptr;
  {auto& c=geometryCacheCounts();std::lock_guard<std::mutex> g(c.lock);if(c.broken.count(path))return nullptr;}
@@ -3510,7 +3491,7 @@ inline std::shared_ptr<MeshData> loadGeometry(const std::string& key,KeptReads& 
  if(!f||head[0]!=GeometryCacheMagic||head[1]!=GeometryCacheVersion)return nullptr;
  auto m=std::make_shared<MeshData>();uint32_t rates[3]={0,0,0};f.read(reinterpret_cast<char*>(rates),12);f.read(reinterpret_cast<char*>(m->worldToObject),sizeof m->worldToObject);
  if(!f)return nullptr;m->normalRate=rates[0];m->uvRate=rates[1];m->instanced=rates[2]!=0;  // (its displacement's key is the caller's)
- auto& c=geometryCacheCounts();c.reused++;c.reusedBytes+=size_t(size);c.used(path);reads.add({m,path,size});
+ auto& c=geometryCacheCounts();c.reused++;c.reusedBytes+=size_t(size);meshShapes().now(mesh,path,false);reads.add({m,path,size});
  return m;}
 // The cache's writer: one thread taking the meshes to write in turn (saveGeometry), started with the first and joined
 // before the session ends (finishGeometryCache): a session that exited while it wrote left the file unfinished, and the
@@ -3542,7 +3523,8 @@ inline void finishGeometryCache(){
  std::lock_guard<std::mutex> g(w.lock);w.stopping=false;}
 // A mesh's prepared data into the cache, by the writer (written under another name, then renamed, so that a file the
 // cache holds is whole). A mesh's data is never changed once made (a move places it by an instance's transform), so the
-// writer reads it while the session goes on.
+// writer reads it while the session goes on. One quickly made that another shape of its mesh has followed before the writer
+// came to it is not written (a disk slower than the poses).
 // A job for the writer (a file into the cache), done in turn after those before it.
 inline void cacheWrite(std::function<void()> job){
  CacheWriter& w=cacheWriter();std::lock_guard<std::mutex> g(w.lock);
@@ -3558,8 +3540,11 @@ inline void cacheWrite(std::function<void()> job){
  w.wake.notify_one();}
 inline void saveGeometry(const std::string& key,std::shared_ptr<const MeshData> m){
  if(!m->steps.empty()||m->points||m->curveBasis||m->gate)return;
- geometryCacheCounts().saved++;geometryCacheCounts().used(geometryCacheFolder()/(key+".x2g"));
- cacheWrite([key,m=std::move(m)]{writeGeometryFile(key,*m);});}
+ geometryCacheCounts().saved++;
+ const bool quick=m->madeSeconds<2;const std::filesystem::path path=geometryCacheFolder()/(key+".x2g"),old=meshShapes().now(m->name,path,quick);
+ cacheWrite([key,path,old,quick,m=std::move(m)]{
+  if(!quick||meshShapes().isNewest(m->name,path))writeGeometryFile(key,*m);
+  if(!old.empty()){std::error_code ec;std::filesystem::remove(old,ec);}});}
 // A mesh's key: what shaped its tessellation.
 inline std::string geometryKey(const rdl::SceneObject& o,const std::vector<std::shared_ptr<const ix::Buffer>>& sig,const std::string& displacementKey,
                                const Plan& plan,bool shared,const rdl::SceneVariables& sv){
@@ -3629,7 +3614,7 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
  // The coarse first pass's tessellation for as long as this plan is prepared (coarse_geometry.h).
  struct CoarseFor{explicit CoarseFor(bool on){coarseTessellation()=on;}~CoarseFor(){coarseTessellation()=false;}} coarseFor(limits.coarse);
  need(bool(frame),"Missing canonical snapshot");{auto& l=prepLaps();l.laps.clear();l.parts.clear();l.last=std::chrono::steady_clock::now();}subdTimes().reset();
- {auto& c=geometryCacheCounts();c.reused=0;c.saved=0;c.reusedBytes=0;std::lock_guard<std::mutex> g(c.lock);c.files.clear();}
+ {auto& c=geometryCacheCounts();c.reused=0;c.saved=0;c.reusedBytes=0;}
  const Limits hard{};
  need(limits.vertices>0&&limits.vertices<=HardGeometryCount&&limits.triangles>0&&limits.triangles<=HardGeometryCount&&
       limits.bytes>0&&limits.bytes<=HardGeometryBytes&&limits.objects>0&&limits.objects<=hard.objects&&limits.pixels>0&&limits.pixels<=hard.pixels,"Invalid preparation limits");
@@ -4418,7 +4403,7 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
      // subdivision surface or displaced mesh of such a scene had been kept (9Spheres, 2026-11-21).
      true){
    cacheKey=geometryKey(o,sig,subdivisionOnly?"subdivision|"+piece.suffix+(polysWanted?"|polyvertices":""):displacementKey,*plan,shareInstance,sv);
-   if(auto m=loadGeometry(cacheKey,keptReads)){m->name=meshName;m->signature=sig;m->displacementKey=displacementKey;if(shareInstance)m->instanced=true;
+   if(auto m=loadGeometry(cacheKey,meshName,keptReads)){m->name=meshName;m->signature=sig;m->displacementKey=displacementKey;if(shareInstance)m->instanced=true;
     data=std::move(m);cacheHit=true;++plan->preparedMeshes;
     // A coarse plan's mesh the cache holds at full detail: read as the full plan reads it, sooner than a coarse one is made.
     if(coarseTessellation())fullFromCache.insert(data.get());}
@@ -4432,7 +4417,7 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
           o.getSceneClass().getName()=="RdlMeshGeometry"&&!get<rdl::Bool>(o,"is_subd")&&(!item.instancer||shareInstance)&&!item.moves&&
           !meshHasMotion(o)&&&o!=bakeGeometry&&volumeIndex<0&&!volumeShader){
    cacheKey=geometryKey(o,sig,"plain|"+piece.suffix+(polysWanted?"|polyvertices":""),*plan,shareInstance,sv);
-   if(auto m=loadGeometry(cacheKey,keptReads)){m->name=meshName;m->signature=sig;m->displacementKey.clear();
+   if(auto m=loadGeometry(cacheKey,meshName,keptReads)){m->name=meshName;m->signature=sig;m->displacementKey.clear();
     if(shareInstance)m->instanced=true;
     else{const auto transform=affine(o);m->placeable=true;m->shape=shapeSignature(o,frame);
      for(int i=0;i<4;++i)for(int j=0;j<4;++j)m->placedBy[4*i+j]=transform[i][j];}

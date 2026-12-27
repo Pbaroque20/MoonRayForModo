@@ -19,6 +19,7 @@ import subprocess
 from pathlib import Path
 
 from build_async import HEADERS, LENS_HEADERS, LENS_SOURCES
+from build_geom import SUBDIVISION, build_geom
 from native_build import bc6h_kernels, build, build_units
 from reference_runtime import sha, verify
 from session_film import SOURCES as FILM_SOURCES, film_kernels
@@ -66,6 +67,7 @@ def build_session(source, runtime, async_build, out, cpu_test=False, isa='both')
         raise RuntimeError('The GPU programs are made from sources changed since that build: ' + ', '.join(drift))
     files = list(HERE.glob('*.h')) + [HERE / n for n in ('xpu2_session.cc', 'xpu2_scene.cc', 'xpu2_cpu.cc', 'xpu2_meshopt.cc', 'xpu2_bc6h.cc', 'build_session.py', 'native_build.py',
                                                          'xpu2_geom.cc', 'build_geom.py')]
+    files.append(source / SUBDIVISION)  # MoonRay's tessellate, with a net's tables kept (subd_keep.h)
     files += sorted((HERE.parents[1] / 'native-port').glob('modo_*.h'))
     files += FILM_SOURCES  # a dwVintageFilter's film on the session's pictures (native-port/modo_film_image.h)
     files += sorted((HERE.parents[1] / 'rhea').glob('*.h'))  # XPU2 RT (Rhea): rhea_realtime.h and what it includes
@@ -88,7 +90,6 @@ def build_session(source, runtime, async_build, out, cpu_test=False, isa='both')
         # MoonRay's own subdivision surface tessellation (xpu2_geom.cc), built with MoonRay's flags on its own thread
         # beside the session's units, or taken from the cache when its sources and build script are unchanged.
         import threading
-        from build_geom import build_geom
         # And the displaced hard edges' rule it includes (native-port/modo_hard_edges.h).
         variants = {}
         for target in {'avx': ('avx',), 'both': ('avx', 'avx2')}[isa]:
@@ -96,8 +97,8 @@ def build_session(source, runtime, async_build, out, cpu_test=False, isa='both')
             fast = target == 'avx2'
             work = out / 'avx2' if fast else out
             work.mkdir(exist_ok=True)
-            key = sha_text('|'.join(sha(HERE / n) for n in ('xpu2_geom.cc', 'xpu2_geom.h', 'build_geom.py', '../../native-port/modo_hard_edges.h'))
-                           + '|' + str(source) + '|' + target)
+            key = sha_text('|'.join(sha(HERE / n) for n in ('xpu2_geom.cc', 'xpu2_geom.h', 'subd_keep.h', 'build_geom.py', '../../native-port/modo_hard_edges.h'))
+                           + '|' + sha(source / SUBDIVISION) + '|' + str(source) + '|' + target)
             cached = out.parent / 'geom-cache' / key
             geom_result = {}
 

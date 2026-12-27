@@ -55,6 +55,11 @@ either is unavailable. The `all` suite skips this comparison on an AVX-only host
 | `reference` | XPU2 and MoonRay XPU (`--moonray`), at 1024 samples a pixel | no pixel past 0.08, no 8x8 block mean past 0.015; exact rule: identical at one thread |
 | `flags` | The built code: `objdump -d` of `moonray_xpu2.exe` and `xpu2*.dll`; the GPU programs' PTX | no fused multiply-add and no approximate reciprocal in CPU code every processor runs |
 
+**Kept nets** (`python check_subd_keep.py --exe <moonray_xpu2.exe> --output <new folder>`), a program of its own: subdivision
+surfaces posed several times, each tessellated both by MoonRay's own function and with what was kept of the net
+([INDEXER.md](INDEXER.md), section 22), and what they made compared value for value. It exits 1 where anything differs, or where
+fewer comparisons were made than there should be. Run it when `subd_keep.h`, `build_geom.py` or MoonRay's `OpenSubdivMesh.cc` changes.
+
 Each comparison reports the values that are identical, the pixels that differ, the largest difference, the first
 differing pixels (x, y from the top left) and a heat map (`heat-<a>-<b>.png`: black identical; dark red about 1e-7,
 white 1 or more, on a log scale).

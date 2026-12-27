@@ -547,6 +547,7 @@ struct CpuScene {
     CpuScene(cpu::PlanView p, CpuScene&& previous, const std::vector<unsigned>& replaced) : CpuScene(std::move(p), std::move(previous)) {
         // The plan the taken scenes were made for (the previous scene keeps it; its scenes are this one's now).
         before = previous.plan;
+        makeOwn();  // the meshes given another shape, side by side
         bool volumesChanged = false;
         for (unsigned i : replaced) {
             const auto &x = before->meshes[i], &y = plan->meshes[i];
