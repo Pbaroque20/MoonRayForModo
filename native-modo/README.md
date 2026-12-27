@@ -11,7 +11,8 @@ to reading a polygon at a time where the adapter is missing or older. A mesh of 
 threads (`MR_mesh_read`, `MR_mesh_threads`), each with accessors of its own and made known to Modo by the SDK's thread
 service (`InitThread`, `CleanupThread`), kept through a reading of the whole scene. Those threads are `crew.h`'s;
 `mesh_digest.cpp` reads a scene's meshes with them several at a time (`MR_mesh_digests`), each mesh by one, and so does
-`scene_meshes.cpp` (`MR_scene_meshes`), which cuts them into triangles as Modo's render cache does on one thread
+`scene_meshes.cpp` (`MR_scene_meshes`; a mesh that is most of the scene by all), which cuts them into triangles as Modo's
+render cache does on one thread
 ([How it works](../docs/HOW_IT_WORKS.md), "Plain meshes: read from themselves"). `tools/probe_cl_straight.py` checks its
 surfaces against the render cache's in Modo, triangle by triangle, those of edited meshes too, and
 `tools/probe_cl_edit_places.py` where everything stands after an edit or a move. Build it with

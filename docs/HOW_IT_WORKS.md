@@ -278,9 +278,14 @@ or a mix of morphs, is left to the cache), and asks the cache only for what it a
 - **Threads then read plain polygons,** each mesh by one: its points, Modo's own normal at every corner, every UV map.
   They cut a polygon as Modo does (`Cutter`): along the axis its first corner faces most, one ear after another, always
   from the first corner on. A polygon whose cut hangs on rounding is left to Modo.
-- **Modo's sampler cuts the rest** (`ILxTableauSurface`): subdivision surfaces and those polygons. Modo samples one
-  surface at a time, whichever thread asks. With the Render item's Adaptive Subdivision on (it is off in a new scene) the
-  renderer cuts subdivision surfaces by their size in the view, and meshes with any are left to the render cache.
+- **A mesh that is most of the scene's work is read by all of them,** a thousand polygons at a time, once one thread has
+  asked for each of its normals. Modo works a normal out when it is first asked for, and that has to be one thread's doing:
+  where twelve asked first, 9 corners of 21 million came out wrong, and it took them twice as long.
+- **Modo's sampler cuts the rest** (`ILxTableauSurface`): subdivision surfaces, and those polygons, for which it is let into
+  the boxes alone that hold the first corner of one. Modo samples one surface at a time, whichever thread asks. With the
+  Render item's Adaptive Subdivision on (it is off in a new scene) the renderer cuts subdivision surfaces by their size in
+  the view, and meshes with any are left to the render cache. A spaceship that is one mesh of 3.6 million polygons is read in
+  23 s since these two, where it took 44, and in 3 where it took 19 once it is edited.
 - **The render cache lists the surfaces** (`MR_geometry_snapshot_but`): where they stand, whether they are seen, under
   which Shader Tree layers, with which UV maps. A mesh has a surface for each material, part and selection set a group
   mask names (`scene_meshes.splitting`). One the cache lists otherwise than it was read, by its tags or by its box, or
