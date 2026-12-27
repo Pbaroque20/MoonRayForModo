@@ -2111,14 +2111,16 @@ public:
         copyIn(scene_.counts, scene_.hostCounts->host(), pixels * sizeof(U32));
         driver.drain();  // the staging buffers are the downloads' too
     }
-    void downloadPreview(bool aovs = false) {
-        if (!followers_.empty()) forward([&](GpuLane& f) { f.downloadPreview(aovs); });
-        previewAdded_ = false;
+    // halves: the odd-index samples' sums with it (a checkpoint's Beauty Aux).
+    void downloadPreview(bool aovs = false, bool halves = false) {
+        if (!followers_.empty()) forward([&](GpuLane& f) { f.downloadPreview(aovs, halves); });
+        previewAdded_ = false, previewHalves_ = halves && adaptive_;
         const size_t pixels = size_t(plan_->width) * plan_->height;
         copyOut(scene_.hostSums, scene_.sums, pixels * 4 * sizeof(double));
         copyOut(scene_.hostCounts, scene_.counts, pixels * sizeof(U32));
         copyOut(scene_.hostProvSums, scene_.provSums, pixels * 4 * sizeof(double));
         copyOut(scene_.hostProvCounts, scene_.provCounts, pixels * sizeof(U32));
+        if (previewHalves_) copyOut(scene_.hostOdd, scene_.odd, pixels * 4 * sizeof(double));
         if (aovs) {  // a preview of an AOV: its film too
             if (aovChannels_) copyOut(scene_.hostAovs, scene_.aovs, pixels * aovChannels_ * sizeof(float));
             downloadClosest();
@@ -2130,7 +2132,7 @@ public:
         if (!scene_.previewDone->ready()) return false;
         if (followers_.empty() || previewAdded_) return true;
         if (!followersReady([](GpuLane& f) { return f.previewReady(); })) return false;
-        addFollowers(false);
+        addFollowers(false, previewHalves_);
         previewAdded_ = true;
         return true;
     }
@@ -2144,10 +2146,10 @@ public:
         use();
         return all;
     }
-    // The followers' downloaded films added into this lane's host copy: sums, counts, the odd sums of a whole film
-    // (adaptive) and the render times. Their AOVs are merged by the renderer, which holds the outputs' filters
-    // (async_render.h, addCardAovs).
-    void addFollowers(bool whole) {
+    // The followers' downloaded films added into this lane's host copy: sums, counts, the odd sums where they came with
+    // them (a whole film's, a checkpoint's) and a whole film's render times. Their AOVs are merged by the renderer,
+    // which holds the outputs' filters (async_render.h, addCardAovs).
+    void addFollowers(bool whole, bool halves = false) {
         // The film's band (filmRows): the rows the frame wrote, the others as they were.
         const size_t from = bandStart(), pixels = from + bandPixels();
         double* sums = static_cast<double*>(scene_.hostSums->host());
@@ -2157,7 +2159,7 @@ public:
             const U32* c = f->counts();
             for (size_t i = from * 4; i < pixels * 4; ++i) sums[i] += s[i];
             for (size_t i = from; i < pixels; ++i) counts[i] += c[i];
-            if (whole && adaptive_ && scene_.hostOdd && f->scene_.hostOdd) {
+            if ((whole || halves) && adaptive_ && scene_.hostOdd && f->scene_.hostOdd) {
                 double* odd = static_cast<double*>(scene_.hostOdd->host());
                 const double* o = f->odd();
                 for (size_t i = from * 4; i < pixels * 4; ++i) odd[i] += o[i];
@@ -2208,6 +2210,7 @@ public:
     }
     const double* sums() const { return static_cast<const double*>(scene_.hostSums->host()); }
     const double* odd() const { return static_cast<const double*>(scene_.hostOdd->host()); }
+    bool halves() const { return adaptive_; }  // the card keeps the odd-index samples' sums
     const U32* counts() const { return static_cast<const U32*>(scene_.hostCounts->host()); }
     // The downloaded provisional film (partial shading): its sums and counts a pixel, before the CPU lane's renders
     // in full of its samples are taken out (HostFilm::settle).
@@ -5319,6 +5322,7 @@ private:
     std::vector<float> pooled_;
     gpu::B errorSums_, errorOdd_, errorCounts_;  // the film read back with the errors, to pool them (poolErrors)
     bool countsWithErrors_ = false, filmAdded_ = false, previewAdded_ = false, errorsPooled_ = false;
+    bool previewHalves_ = false;  // the preview asked for last brings the odd-index samples' sums
     U64 published_ = 0, launches_ = 0;
     U64 parkedTail_ = 0, parkedIssued_ = 0;
     Completion completed_;

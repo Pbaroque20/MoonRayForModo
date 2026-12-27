@@ -780,7 +780,7 @@ public:
                 whole_.store(asidePasses, std::memory_order_release);
             }
             if (previewState == PreviewIdle && useGpu) {
-                gpu_->downloadPreview(previewOfAov || checkpointNow);
+                gpu_->downloadPreview(previewOfAov || checkpointNow, checkpointNow);
                 previewState = PreviewCopying;
                 return;
             }
@@ -1435,7 +1435,9 @@ private:
         std::vector<U32> counts;
         std::vector<float> depths;
     };
-    U64 snapshotResult(HostFilm& film, RenderResult& r, bool adaptive, const GpuLane* gpu, bool crypto = false,
+    // whole: a picture to be saved (a checkpoint, a pause), with what a picture shown does without: Cryptomatte's lists
+    // and the card's odd half, which came back with its film.
+    U64 snapshotResult(HostFilm& film, RenderResult& r, bool adaptive, const GpuLane* gpu, bool whole = false,
                        const std::function<bool()>* stop = nullptr, PictureScratch* kept = nullptr, bool cardAlone = false) const {
         PictureScratch own;
         PictureScratch& s = kept ? *kept : own;
@@ -1451,6 +1453,7 @@ private:
         r.odd.resize(pixels * 4);
         const double* cardSums = gpu ? gpu->sums() : nullptr;
         const U32* cardCounts = gpu ? gpu->counts() : nullptr;
+        const double* cardOdd = whole && gpu && gpu->halves() ? gpu->odd() : nullptr;
         std::atomic<U64> all{0};
         cpu::parallelRange(pixels, [&](size_t from, size_t to) {
             U64 mine = 0;
@@ -1460,7 +1463,7 @@ private:
                 mine += count;
                 for (int c = 0; c < 4; ++c) {
                     r.rgba[i * 4 + c] = count ? float(((host ? sums[i * 4 + c] : 0.0) + (gpu ? cardSums[i * 4 + c] : 0.0)) / count) : 0.0f;
-                    r.odd[i * 4 + c] = count && host ? float(odd[i * 4 + c] / count) : 0.0f;
+                    r.odd[i * 4 + c] = count ? float(((host ? odd[i * 4 + c] : 0.0) + (cardOdd ? cardOdd[i * 4 + c] : 0.0)) / count) : 0.0f;
                 }
             }
             all.fetch_add(mine, std::memory_order_relaxed);
@@ -1473,7 +1476,7 @@ private:
             r.heat.resize(pixels);
             for (size_t p = 0; p < pixels; ++p) r.heat[p] = float(heat[p] + (gpu && gpu->heat() ? gpu->heat()[p] : 0.0));
         }
-        if (crypto && !film.crypto().empty()) {
+        if (whole && !film.crypto().empty()) {
             r.crypto = std::make_shared<aov::CryptoBuffer>();
             film.snapshotCrypto(*r.crypto);
             if (gpu) const_cast<GpuLane*>(gpu)->mergeCrypto(*r.crypto);  // the device's lists, read without being changed
