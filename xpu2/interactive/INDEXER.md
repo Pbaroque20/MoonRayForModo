@@ -739,6 +739,31 @@ An edit is also sent before Modo draws. It is written on a thread of its own, an
 drawn its own view anew, 0.2 s after a joint is turned. Where the edit before it took no more than 50 ms to write, the kit waits for it
 on the spot (`render.QUICK`). Both together: a pose of the dragon is ready to trace 1.3 s after the edit, 2.1 s before.
 
+## 23. Moments between the shutter's ends (2026-12-27)
+
+A geometry has two motion samples. From them alone a part turns the shorter way between two places, evenly: wrong for a propeller
+three quarters of a turn on, for a wheel that rolls fast, for what flies along a curve. The kit gives such a part its places at even
+moments of the shutter, as Modo has them (`motion_steps.py`), in a `UserData` named `/modo/xpu2/motion` and the geometry's own name.
+
+**Read once a scene** (`motionSteps`), kept in the plan's `MotionParams::given`, by geometry and, for an instancer, by copy.
+`stepAt` gives a place at any time: a moment as it was given, or between two moments as between two ends (`turnedAt`). A mesh placed
+alone takes one time step a moment (`meshMotionSteps`), a copy the same (`instanceSteps`, in place of its seventeen). Its `UserData` is
+part of the mesh's signature, so other moments make it anew and the same ones keep it.
+
+**A part that turns is shaded as it turns.** Its points went along the arc, but the normals it was given stayed as they were when the
+shutter opened: a flat blade was lit all the way round as it stood then. A box turned 90 degrees was 0.26 away from the mean of 48 still
+pictures of it, in light of 0.6; MoonRay is 0.0016 away. Three things changed:
+
+- *Normals the mesh was given* turn with it: `MeshData::turns` holds nine numbers a time step (`addTurn`: the inverse transpose from the
+  opening's placement to the step's), and both lanes put the ray's own into the hit's `normalToWorld` (`shade::turnNormals`). A mesh with
+  them reads as an instance of itself that is placed where it is.
+- *Normals made of the points* (smooth normals, a displaced mesh's) are made at every step.
+- *Derivatives, polygon corners and motion vectors* are those of the two steps about the ray's time (`stepShading`). The motion vectors
+  had been taken between the first two of the sixteen steps, and came out a fifteenth of their length.
+
+**Checked by** `tools/check_motion_steps.py` ([VALIDATING.md](VALIDATING.md)): twelve parts within 0.006 of the mean of their stills, where
+the shutter's ends alone are 0.07 to 0.33 away.
+
 ## Order
 
 As of 2026-10-30, where it could be checked against the code:

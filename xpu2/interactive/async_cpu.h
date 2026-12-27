@@ -744,6 +744,9 @@ struct CpuBackend {
             }
             a.time = f - float(k);
             a.motionScale = float(n - 1);
+            if (!m.turns.empty()) shade::turnNormals(a, m.turns.data(), k, f - float(k));
+            // Its polygons' corners: the nearer step's.
+            if (a.polyVertices) a.positions = f - float(k) < 0.5f ? a.positions0 : a.positions1;
             return;
         }
         a.positions0 = m.positions.data();

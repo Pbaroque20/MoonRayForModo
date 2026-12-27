@@ -65,6 +65,7 @@ struct MeshAttributes {
     // of three (row vectors, MoonRay's: x' = x r0 + y r1 + z r2 + r3), normalToWorld its inverse's transpose (three rows,
     // n' = n.x r0 + n.y r1 + n.z r2). instance 0: not one; 1: placed; 2: placed and reflected (a negative determinant),
     // whose geometric normal MoonRay keeps as the reference's faces have it, where the placed vertices' order turns it.
+    // A part turning over the shutter is one (1) of its own points where they are (turnNormals).
     U32 instance = 0;
     float objectToWorld[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
     float normalToWorld[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
@@ -95,6 +96,13 @@ X2_HD inline V3 meshNormal(const MeshAttributes& m, const V3* normals, U32 i) {
 }
 X2_HD inline V3 meshVector(const MeshAttributes& m, const V3* vectors, U32 i) {
     return m.instance ? placedVector(m, vectors[i]) : vectors[i];
+}
+// A turning part's shading normals, given where the shutter opens, turned with it (cpu::MeshData::turns, nine numbers a
+// time step, as normalToWorld has them): between time step k's turn and the next one's.
+X2_HD inline void turnNormals(MeshAttributes& m, const float* turns, U32 k, float between) {
+    const float* a = turns + 9 * size_t(k);
+    for (int i = 0; i < 9; ++i) m.normalToWorld[i] = (1.0f - between) * a[i] + between * a[i + 9];
+    m.instance = 1;  // for its normals alone: objectToWorld is the identity
 }
 // Intersection::setModoSmoothOffset's lift: P moved up to a corner's tangent plane, by the corner's weight.
 X2_HD inline void liftToSmooth(V3& offset, V3 P, V3 corner, V3 n, float weight) {
@@ -231,7 +239,7 @@ X2_CALL bool hitState(const MeshAttributes& m, U32 prim, U32 ia, U32 ib, U32 ic,
     if (m.toonOffset && m.normalRate != RateNone && m.normals) {
         const U32 j1 = m.normalRate == RateVertex ? ia : prim * 3, j2 = m.normalRate == RateVertex ? ib : prim * 3 + 1,
                   j3 = m.normalRate == RateVertex ? ic : prim * 3 + 2;
-        V3 c1 = m.normals[j1], c2 = m.normals[j2], c3 = m.normals[j3];
+        V3 c1 = meshNormal(m, m.normals, j1), c2 = meshNormal(m, m.normals, j2), c3 = meshNormal(m, m.normals, j3);
         if (m.normals1) {
             const float nt = m.sampleTime >= 0.0f ? m.sampleTime : m.time, s0 = 1.0f - nt;
             c1 = s0 * c1 + nt * m.normals1[j1];

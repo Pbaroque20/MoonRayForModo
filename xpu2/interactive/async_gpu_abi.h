@@ -106,6 +106,7 @@ struct MeshMotion {
     const surface::V3* const* dpdt = nullptr;
     const surface::V3* normals1 = nullptr;  // a polygon mesh's second normal sample
     const float* pointRadius = nullptr;     // points in place of triangles, moving or still: each one's radius
+    const float* turns = nullptr;           // how a turning part's normals turn with it, nine numbers a step (shade::turnNormals)
     U32 steps = 0, kind = MotionPolygon;
 };
 // A vertex in motion at a time: between the two time steps about it (cpu::positionAt, the same arithmetic).

@@ -61,15 +61,25 @@ def face_values(mesh, key):
     return out
 
 
+def alike(one, other):
+    """Whether two transforms are the same but for their last digits."""
+    return len(one)==len(other) and all(abs(a-b)<=1e-6*max(1.0,abs(b)) for a,b in zip(one,other))
+
+
 def moves(scene):
     """Whether anything in a snapshot captured with motion blur moves during the shutter: the camera, a mesh, its
-    instances or points, a light, a MoonRay item, curves or points."""
+    instances or points, a light, a MoonRay item, curves or points. A part back where it was as the shutter closes (a
+    propeller a whole turn on) moves as well: it stands elsewhere at the frame, or at a moment between (motion_steps)."""
     def differs(node, key, closing):
         return closing in node and node[closing] != node.get(key)
     if differs(scene.get('camera', {}), 'matrix', 'matrix_close') or differs(scene.get('camera', {}), 'focal_mm', 'focal_mm_close'):
         return True
     for node in list(scene.get('meshes', [])) + list(scene.get('lights', [])) + list(scene.get('entities', [])) + list(scene.get('extra_geometry', [])):
         if differs(node, 'matrix', 'matrix_close') or differs(node, 'vertices', 'vertices_close') or differs(node, 'instances', 'instances_close'):
+            return True
+        if node.get('matrix_steps') or node.get('instances_steps') or 'matrix_frame' in node:
+            return True
+        if any(not alike(a, b) for a, b in zip(node.get('instances_frame') or (), node.get('instances') or ())):
             return True
     return False
 
@@ -142,7 +152,7 @@ def apply_motion(scene, start, end, endpoints, preview=False):
                 outputs.append(dict(original));warnings.append('Frame-time topology used without deformation blur: '+str(identity));continue
             node=dict(original)
             node.update(matrix=a.get('matrix',IDENTITY),matrix_close=b.get('matrix',IDENTITY))
-            if category=='meshes' and original.get('matrix') is not None and node['matrix']!=node['matrix_close']:
+            if category=='meshes' and original.get('matrix') is not None and (node['matrix']!=node['matrix_close'] or not alike(original['matrix'],node['matrix'])):
                 # Where it stands at the frame as well (MoonLightIPR): a part turning about another's centre (a car's
                 # wheel's spokes) stands neither on the line between its ends nor turned halfway about its own origin.
                 node['matrix_frame']=list(original['matrix'])

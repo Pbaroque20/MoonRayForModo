@@ -1255,6 +1255,10 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
                              (string('part%d' % part_index), string(face_tag),string(lighting.owner(mesh))))
         else:
             lines.append('  assign(geometry, "", %s, %s)' % (string(tag),string(lighting.owner(mesh))))
+        if mesh.get('matrix_steps') and 'instances' not in mesh:
+            # Where the shutter's ends do not tell its way, its moments between them, for XPU2 (motion_steps).
+            from . import motion_steps
+            lines += motion_steps.lines('/modo/mesh/%s' % index, [], [mesh['matrix_steps']])
         if mesh.get('instance_transform_motion') and mesh.get('instances'):
             from .instance_motion import emit as emit_instance_motion
             emit_instance_motion(mesh,index,tag,scene,crypto,lines)
@@ -1274,6 +1278,9 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
                              '    ["evaluation_frame"] = %s,'%number(mesh['instance_evaluation_frame'])] if 'instance_velocities' in mesh else []),
                           '  }', '  table.insert(geometries, instances)',
                           '  assign(instances, "", %s, %s)' % (string(tag),string(lighting.owner(mesh)))]
+                if mesh.get('instances_steps'):
+                    from . import motion_steps
+                    lines += motion_steps.lines('/modo/instances/%s' % index, *motion_steps.of_copies(mesh['instances_steps']))
         else:
             lines.append('  table.insert(geometries, geometry)')
         lines.append('end')

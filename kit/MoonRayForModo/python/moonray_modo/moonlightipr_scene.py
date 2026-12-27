@@ -1705,8 +1705,9 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     # (camera_clip, dome_eye, frame_noise).
     # Form 'h': a material may have a back material, MoonRay's DwaTwoSidedMaterial (moonlightipr_layered.two_sided).
     # Form 'k': the render booleans' cuts (render_booleans.description), after the light sets.
-    # Form 'o': a dwVintageCamera's lens (vintage_lens), after the bokeh image.
-    parts = [b'MLSo',struct.pack('<9I', width, height, *depths, samples, (SCENE_DENOISE if denoise else 0)
+    # Form 'o': a dwVintageCamera's lens (vintage_lens), after the bokeh image. Form 'p': each placement's moments between
+    # the shutter's ends (moments), after where it stands at the frame.
+    parts = [b'MLSp',struct.pack('<9I', width, height, *depths, samples, (SCENE_DENOISE if denoise else 0)
                                   | (SCENE_WORKING_SPACE if working else 0) | (SCENE_MOTION if motion else 0)
                                   # See-through surfaces cast whole shadows unless the scene asks for lighter ones, as in MoonRay.
                                   | (SCENE_PRESENCE_SHADOWS if settings.get('enable_presence_shadows') else 0)
@@ -1775,6 +1776,11 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
         if frame is not None:
             return struct.pack('<12f', *transform(frame))
         return struct.pack('<12f', *[a + (b - a) * frame_moment for a, b in zip(transform(opening), transform(ending))])
+
+    def moments(held):
+        """A placement's moments from the shutter's opening to its closing (motion_steps), packed: how many, and each; none
+        where its ends and the frame tell its way."""
+        return struct.pack('<I', len(held or ())) + b''.join(struct.pack('<12f', *transform(m)) for m in held or ())
     if motion:
         parts.append(struct.pack('<10f', *placed(camera.get('matrix_close', camera.get('matrix', IDENTITY)),
                                                  camera.get('focal_mm_close', camera['focal_mm']))))
@@ -1999,6 +2005,8 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
         framing = mesh.get('instances_frame') if 'instances' in mesh else ([mesh['matrix_frame']] if mesh.get('matrix_frame') else None)
         if framing is not None and len(framing) != len(opening):
             framing = None
+        # And its moments between the shutter's ends, where those do not tell its way.
+        stepped = (mesh.get('instances_steps') if 'instances' in mesh else [mesh.get('matrix_steps')]) or [None] * len(opening)
         # A fog's box is found by every ray, and so is a mesh light, which is the light itself.
         seen = 255 if light >= 0 or mesh.get('volume') else seen_by(mesh)
         # An instancer's placements (MoonRay's RdlInstancerGeometry, rdla): its object space is the mesh's own node_xform's,
@@ -2015,7 +2023,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
                            face_tags.run(mesh['face_materials'])[0] if mesh.get('face_materials') else [mesh.get('material', '')]))
             instances.append(struct.pack(INSTANCE, order[key], material, light, seen, float(number), *transform(placement))
                              + (struct.pack('<12f', *transform(later)) + at_frame(placement, later, framing[index] if framing else None)
-                                if motion else b''))
+                                + moments(stepped[index]) if motion else b''))
     # A Modo Mesh Light whose Visible to Camera is on is seen where its Prototype's shape stands: the engine shows a mesh
     # light where a camera ray meets its surface, and this light's surface is in no layer (MoonRay keeps a MeshLight's
     # geometry out of it), so it is a surface of its own that camera rays alone find, hiding nothing else (1: the
@@ -2038,7 +2046,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
         placement = transform(shape['matrix'])
         # Held where it is all through the shutter: the same at its close and at the frame.
         instances.append(struct.pack(INSTANCE, order[key], material_index[''], named['local'].index(identity), 1, 0.0,
-                                     *placement) + (struct.pack('<12f', *placement) * 2 if motion else b''))
+                                     *placement) + (struct.pack('<12f', *placement) * 2 + moments(None) if motion else b''))
     # Curves are curves on the GPU too: each strand a run of round segments, in the strands' own material.
     from .moonlightipr_curves import payload as curve_payload
     from .moonlightipr_materials import UV_SLOTS
@@ -2070,7 +2078,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
         close = entry.get('matrix_close') or entry.get('matrix') or IDENTITY
         instances.append(struct.pack(INSTANCE, order[key], material_index.get(entry.get('material', ''), material_index['']), -1, seen_by(entry), 0.0, *placement)
                          + (struct.pack('<12f', *transform(close)) + at_frame(entry.get('matrix') or IDENTITY, close, entry.get('matrix_frame'))
-                            if motion else b''))
+                            + moments(None) if motion else b''))
     if any(entry.get('kind') not in ('curves', 'vdb') for entry in scene.get('extra_geometry', [])):
         warnings.append('MoonLightIPR does not show points.')
     table = light_sets(scene, named, linked, instances, warnings)

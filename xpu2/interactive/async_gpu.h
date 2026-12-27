@@ -3941,6 +3941,11 @@ private:
             keep.push_back(b);
             motion.normals1 = reinterpret_cast<const surface::V3*>(b->pointer);
         }
+        if (!m.turns.empty()) {
+            B b = upload(m.turns.data(), m.turns.size() * sizeof(float));
+            keep.push_back(b);
+            motion.turns = reinterpret_cast<const float*>(b->pointer);
+        }
         return motion;
     }
     size_t meshesReused_ = 0;

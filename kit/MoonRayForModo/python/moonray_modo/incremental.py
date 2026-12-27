@@ -418,6 +418,9 @@ def refresh_transforms(scene,snapshot,identities=None,loose=()):
             if index is None:held[key]=list(placed)
             elif isinstance(held[key],list) and index<len(held[key]):
                 held[key]=list(held[key]);held[key][index]=list(placed)
+        # And no moments of its shutter (motion_steps): it is sharp.
+        if index is None:held.pop('matrix_steps',None)
+        elif held.get('instances_steps'):held['instances_steps']=[None if k==index else steps for k,steps in enumerate(held['instances_steps'])]
     for mesh in snapshot['meshes']:
         if mesh.get('volumetric'):continue
         # A Render Boolean's cut face is no item of Modo's: placed anew with its mesh (render_booleans.again, panel). Asked

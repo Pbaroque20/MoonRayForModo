@@ -344,6 +344,9 @@ struct Instance {
     bool framed = false;
     float frameMoment = 0.5f;
     float frameTransform[12] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0};
+    // Motion sub-samples: where those do not tell its way (a propeller three quarters of a turn on, what flies along a
+    // curve), its transforms at even moments from the opening to the closing, both included, twelve numbers each; else empty.
+    std::vector<float> steps;
 };
 
 // Latitude-longitude map, +Y up, first row at the zenith, with the centre column facing -Z.

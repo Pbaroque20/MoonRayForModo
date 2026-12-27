@@ -60,6 +60,13 @@ surfaces posed several times, each tessellated both by MoonRay's own function an
 ([INDEXER.md](INDEXER.md), section 22), and what they made compared value for value. It exits 1 where anything differs, or where
 fewer comparisons were made than there should be. Run it when `subd_keep.h`, `build_geom.py` or MoonRay's `OpenSubdivMesh.cc` changes.
 
+**Parts that turn, speed up or fly along a curve** (`python tools/check_motion_steps.py <folder with moonray_xpu2.exe> [out] [--card]
+[--moonray <runtime>]`), a program of its own: each part blurred in one picture against the mean of 48 still pictures of it at even
+moments of its way ([INDEXER.md](INDEXER.md), section 23). It exits 1 where a picture is further from the stills than noise, or where
+leaving the moments out made no difference. The processor lane renders unless `--card` is given. MoonLightIPR has the same check,
+`tools/check_moonlightipr_steps.py <folder with moonlightipr_session.exe>`. Run them when the kit's `motion_steps.py`, a mesh's time
+steps or what is read at a hit changes.
+
 Each comparison reports the values that are identical, the pixels that differ, the largest difference, the first
 differing pixels (x, y from the top left) and a heat map (`heat-<a>-<b>.png`: black identical; dark red about 1e-7,
 white 1 or more, on a log scale).

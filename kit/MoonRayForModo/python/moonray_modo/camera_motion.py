@@ -9,7 +9,8 @@ not the straight line between the shutter's ends, which shrank a wheel toward it
 its edge. Rotation Motion Keys: how many transforms along the arc the GPU engines place it at (MoonRay's
 curved_motion_blur_sample_count on the mesh): natively XPU2's steps, and MoonRay XPU's keys only where its Source
 Override "Rotation motion keys" is on (else MoonRay XPU's own 64, XPU_STANDARD_KEYS, shown greyed out beside it while the
-override is on); MoonRay on the CPU turns it exactly and needs none."""
+override is on); MoonRay on the CPU turns it exactly and needs none. XPU2 and MoonLightIPR are given as many of a part's own
+places as Modo has them, where the shutter's two ends do not tell its way (motion_steps)."""
 import json
 
 ROTATION = 'rotation_blur'
