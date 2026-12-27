@@ -165,11 +165,11 @@ def told(points, first, last, probe, middle=None, frame=.5):
 
 def moments(read, count, most):
     """A part's transforms at even moments, read(how many) giving them: count of them, or as many as a part that turns more
-    than APART from one to the next needs, at most most. Read twice at most: a part that turned more than half a turn from one
-    moment to the next was read as turning the other way, and says so the second time."""
+    than APART from one to the next needs where it turns fastest, at most most. Read twice at most: a part that turned more than
+    half a turn from one moment to the next was read as turning the other way, and says so the second time."""
     held = read(count)
-    turned = math.degrees(sum(turn(a, b) for a, b in zip(held, held[1:])))
-    wanted = min(most, int(math.ceil(turned / APART)) + 1)
+    widest = math.degrees(max(turn(a, b) for a, b in zip(held, held[1:])))
+    wanted = min(most, int(math.ceil(widest * (count - 1) / APART - 1e-6)) + 1)
     return read(wanted) if wanted > count else held
 
 

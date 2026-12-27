@@ -118,8 +118,10 @@ class WhichPartsAreGivenMoments(unittest.TestCase):
 
     def test_a_turn_that_speeds_up(self):
         held, _, _ = self.steps(lambda u: placed(160 * u * u))
-        self.assertEqual(len(held), 16)
-        self.assertLess(far(held[8], placed(160 * (8 / 15) ** 2)), 1e-9)
+        # As many as it needs where it turns fastest: sixteen would leave 20.6 degrees between the last two.
+        self.assertEqual(len(held), 27)
+        self.assertLess(max(math.degrees(motion_steps.turn(a, b)) for a, b in zip(held, held[1:])), motion_steps.APART + .2)
+        self.assertLess(far(held[8], placed(160 * (8 / 26) ** 2)), 1e-9)
 
     def test_a_wheel_that_rolls_and_what_flies_along_a_curve(self):
         for way in (lambda u: placed(-120 * u, 2.1 * u), lambda u: placed(0, 5 * math.cos(3 * u), 5 * math.sin(3 * u))):
