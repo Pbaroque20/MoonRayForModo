@@ -1259,8 +1259,12 @@ struct Scene {
         epoch = 0;
         changed = outputsTold = true;
     }
-    void apply(const std::string& delta) {
-        if (readInto(*source, delta)) outputsTold = true;
+    void apply(const std::string& change) {
+        // Its text, and beside it, after a bar, the long lists of it as a binary scene, on objects the scene has (the kit's
+        // scene_delta.change; session() says that these are taken).
+        const size_t bar = change.find('|');
+        if (readInto(*source, change.substr(0, bar))) outputsTold = true;
+        if (bar != std::string::npos) readInto(*source, change.substr(bar + 1));
         // An edit that changed nothing (the kit telling of the camera again where it stands: a drag's release, Modo telling
         // of a viewport's camera only once the mouse is let go): the scene as it was, prepared as it is, nothing forgotten
         // (Rhea's picture and its colours kept, its phase one finished and XPU2's frame fading in after it).
@@ -3135,6 +3139,8 @@ int session(const Args& args, const fs::path& directory) {
     const double previewSeconds = std::getenv("XPU2_SESSION_PREVIEW_MS") ? std::atof(std::getenv("XPU2_SESSION_PREVIEW_MS")) / 1000.0 : 0.1;
     std::cout << "MoonRay XPU2 preview session: " << (mode == 0 ? "CPU only" : mode == 1 ? "GPU only" : "CPU and GPU")
               << ", adaptive passes " << (deviceChain ? "on the GPU" : "on the host") << std::endl;
+    // What a kit may send that an earlier XPU2 could not read: an edit's long lists beside its text (Scene::apply).
+    if (!standalone().on) std::cout << "@@MODO_XPU2 TAKES lists" << std::endl;
 
     Scene scene;
     // A render on its own (moonray_xpu2 render) has no one to show a coarse first pass to.

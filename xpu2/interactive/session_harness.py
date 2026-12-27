@@ -82,7 +82,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--exe', type=Path, required=True)
     p.add_argument('--scene', type=Path, action='append', required=True)
-    p.add_argument('--delta', type=Path, action='append', default=[])
+    p.add_argument('--delta', action='append', default=[], help="an edit, its text; with <lists>.rdlb after a bar, the edit's long "
+                   "lists as a binary scene beside it, as the kit sends them to XPU2 (scene_delta.change)")
     p.add_argument('--reload', action='append', default=[], help="a whole scene sent after the deltas (the kit's 'full' command): "
                    "its files joined by |, as the kit names a text and its binary geometry")
     p.add_argument('--output', type=Path, required=True)
@@ -120,18 +121,23 @@ def main():
                MOONRAY_MODO_SHARED='1', MOONRAY_MODO_BUCKETS='1', MOONRAY_MODO_BUCKET_SIZE=extra.get('MOONRAY_MODO_BUCKET_SIZE', '32'))
     args = [str(a.exe.resolve())]
     held = []
+
+    def named(path):
+        """A scene file as the program is given it: its path, or the shared memory a .rdlb is handed over in (--memory-binary)."""
+        path = Path(path)
+        if not a.memory_binary or path.suffix != '.rdlb':
+            return str(path.resolve())
+        import mmap
+        import uuid
+        data = path.read_bytes()
+        name = 'Local\\MoonRayForModoScene_%d_%s' % (os.getpid(), uuid.uuid4().hex)
+        mapping = mmap.mmap(-1, len(data), tagname=name, access=mmap.ACCESS_WRITE)
+        mapping.write(data)
+        held.append(mapping)
+        return 'modo-memory-rdlb:%d:%s' % (len(data), name)
+
     for s in a.scene:
-        if a.memory_binary and s.suffix == '.rdlb':
-            import mmap
-            import uuid
-            data = s.read_bytes()
-            name = 'Local\\MoonRayForModoScene_%d_%s' % (os.getpid(), uuid.uuid4().hex)
-            mapping = mmap.mmap(-1, len(data), tagname=name, access=mmap.ACCESS_WRITE)
-            mapping.write(data)
-            held.append(mapping)
-            args += ['-in', 'modo-memory-rdlb:%d:%s' % (len(data), name)]
-        else:
-            args += ['-in', str(s.resolve())]
+        args += ['-in', named(s)]
     args += ['-out', str(session / 'main.exr'), '-exec_mode', a.mode, '-info']
     if a.threads:
         args += ['-threads', str(a.threads)]
@@ -216,7 +222,9 @@ def main():
             identity += 1
             with lock:
                 state['done'] = None
-            send(identity, 'delta', str(delta.resolve()).replace('\\', '/'), str(a.scene[0].resolve()).replace('\\', '/'), drag=a.drag)
+            parts = [named(part) for part in delta.split('|')]
+            send(identity, 'delta', '|'.join(part if part.startswith('modo-memory') else part.replace('\\', '/') for part in parts),
+                 str(a.scene[0].resolve()).replace('\\', '/'), drag=a.drag)
             wait(lambda: state['applied'] == identity, a.timeout)
         if a.release:
             # The mouse let go: the release's delta, no fifth line.

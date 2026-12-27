@@ -9,7 +9,7 @@ from pathlib import Path
 from PySide2 import QtCore
 from . import terminal
 from . import native
-from .scene_delta import difference, live
+from .scene_delta import change, difference, live
 from .session_files import swap_in
 
 
@@ -125,7 +125,7 @@ class _Rewrite(QtCore.QThread):
             from . import rdla,rdlb
             with rdlb.collecting() as sink:
                 text=rdla.scene_text(*self.request['again'])
-            self.prepared=dict(base=None,delta=None,delta_bytes=None,text=text,full_bytes=text.encode('utf-8'),heavy=sink.text_of,
+            self.prepared=dict(base=None,delta=None,delta_bytes=None,text=text,full_bytes=text.encode('utf-8'),heavy=sink.text_of,sink=sink,
                                binary=sink.pieces() if sink.objects else None,again=self.request['again'])
         except Exception as exc:
             self.failure=str(exc) or type(exc).__name__
@@ -145,18 +145,28 @@ def _put(payload,out):
     else:out.write(payload)
 
 
+def _change(applied,request,beside,why=None,booleans=True):
+    """scene_delta.change from the scene a session has applied to a request's, whose lists are its sink's, or as text where it
+    has none (prepared's heavy)."""
+    prepared=request.get('prepared') or {}
+    if beside and prepared.get('sink') is not None:
+        return change(applied['text'],request['text'],prepared['sink'],True,why=why,booleans=booleans)
+    return difference(applied['text'],request['text'],prepared.get('heavy'),why=why,booleans=booleans),None
+
+
 class _Rediff(QtCore.QThread):
     """A delta made again off Modo's thread (_dispatch): a request's text against the scene the session has applied,
     where the writer made it against an earlier one and the text is too large to compare on Modo's thread. delta: the
     difference, or None where there is none to make (the structure changed: a reload), and why there is none.
-    report: made only for why (the Render Log's line when the whole scene goes)."""
-    def __init__(self,applied,request,parent=None,report=False,booleans=True):
+    report: made only for why (the Render Log's line when the whole scene goes). beside, lists: the long lists beside the
+    text (scene_delta.change)."""
+    def __init__(self,applied,request,parent=None,report=False,booleans=True,beside=False):
         super().__init__(parent)
         self.applied,self.request,self.delta,self.why,self.report,self.booleans=applied,request,None,[],report,booleans
+        self.beside,self.lists=beside,None
     def run(self):
-        heavy=(self.request.get('prepared') or {}).get('heavy')
-        try:self.delta=difference(self.applied['text'],self.request['text'],heavy,why=self.why,booleans=self.booleans)
-        except Exception as error:self.delta=None;self.why.append(str(error) or type(error).__name__)
+        try:self.delta,self.lists=_change(self.applied,self.request,self.beside,why=self.why,booleans=self.booleans)
+        except Exception as error:self.delta=self.lists=None;self.why.append(str(error) or type(error).__name__)
 
 
 # The most scene text a delta is made from on Modo's own thread (_dispatch), where the one the writer made is against
@@ -214,6 +224,12 @@ def refusal(session,vintage):
     if vintage and not native.xpu2_traces_glass():return VINTAGE_OPTICS
     refused=getattr(session,'xpu2_refused',None)
     return None if refused==VINTAGE_OPTICS else refused
+
+
+def takes_lists(session):
+    """Whether the renderer a session runs takes a change's long lists as a binary scene beside its text (scene_delta.change):
+    XPU2 says so as it starts, one built before it could does not."""
+    return 'lists' in getattr(session,'_takes',()) and bool(getattr(session,'xpu2_active',False) and session.scene_memory)
 
 
 def xpu2_chosen(session):
@@ -508,7 +524,7 @@ class Session(QtCore.QObject):
         _none_written(self.root);self._view_written=None
         say_choices(self.root,request.get('important'))
         self.select_view(self.view)
-        self.partial='';self.applied=None;self.sent=request
+        self.partial='';self.applied=None;self.sent=request;self._takes=frozenset()
         self.steps=[request['id']] if request.get('drag') else []  # (none of the process before it: submit)
         self.signature=(str(request['runtime']),request['threads'],request['mode'],request['bucket_size'],request.get('moonray_mode'))+native.source_switches()+(xpu2_chosen(self),)
         metadata=json.loads((request['runtime']/'modo-session.json').read_text(encoding='utf-8'))
@@ -578,8 +594,9 @@ class Session(QtCore.QObject):
         # An edit that holds whatever it sets whole (render.py: an XPU2 RT drag's camera alone): sent as it is, whatever
         # was applied since it was made, and no whole scene written beside it (the session reads that only to load a scene).
         absolute=bool(prepared and prepared.get('absolute') and self.applied)
+        lists=None
         if absolute:delta=prepared['delta']
-        elif prepared is not None and prepared['base'] is self.applied:delta=prepared['delta']
+        elif prepared is not None and prepared['base'] is self.applied:delta,lists=prepared['delta'],prepared.get('lists')
         else:
             # APPLIED may advance while the writer runs, as it does through a drag of the camera: a delta made against
             # another scene is unsafe. It is made again against the one applied: here where the scene's text is small
@@ -591,12 +608,12 @@ class Session(QtCore.QObject):
                 rediff=getattr(self,'_rediff',None)
                 if rediff is not None and rediff.isRunning():return  # its end dispatches the latest request
                 if rediff is None or rediff.request is not request or rediff.applied is not self.applied:
-                    rediff=self._rediff=_Rediff(self.applied,request,self)
+                    rediff=self._rediff=_Rediff(self.applied,request,self,beside=takes_lists(self))
                     rediff.finished.connect(lambda:None if self.closed else self._dispatch())
                     rediff.start()
                     return
-                delta=rediff.delta
-            else:delta=difference(self.applied['text'],request['text'],(prepared or {}).get('heavy'),booleans=True) if small else None
+                delta,lists=rediff.delta,rediff.lists
+            else:delta,lists=_change(self.applied,request,takes_lists(self)) if small else (None,None)
             delta_bytes=None
         # A delta that changes Render Booleans (a move of one, or of a part it cuts) goes to XPU2's session alone, which
         # reads them again at each edit; MoonRay reads them only as its structures are built, and is sent the whole scene
@@ -624,6 +641,8 @@ class Session(QtCore.QObject):
             binary=self._write_binary(request,prepared['binary'],getattr(self,'xpu2_active',False))
             full='%s|%s'%(full,binary)
         path=self._write_scene(request,'delta',delta,delta_bytes) if delta is not None else full
+        # The change's long lists beside its text, as the numbers they are (takes_lists).
+        if delta is not None and lists:path='%s|%s'%(path,self._write_binary(request,lists,True))
         mode='delta' if delta is not None else 'full'
         staged=self.root/'command.tmp'
         command='%d\n%s\n%s\n%s\n'%(request['id'],mode,str(path).replace('\\','/') if not self.scene_memory else str(path),str(full).replace('\\','/') if not self.scene_memory else str(full))
@@ -655,6 +674,9 @@ class Session(QtCore.QObject):
                     # A frame already taken back (shared_image.Withdrawn) is passed over without a word: newer ones follow.
                     from .shared_image import Withdrawn
                     if not isinstance(exc,Withdrawn):self.status.emit('Progressive image skipped: '+str(exc))
+                continue
+            if line.startswith('@@MODO_XPU2 TAKES '):
+                self._takes=frozenset(line.split()[2:])
                 continue
             if line.startswith('@@MODO_XPU2 NOTICE '):
                 # Something the artist has to know of this picture (Texture overflow mode): among the preview's notices.

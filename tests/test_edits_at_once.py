@@ -320,12 +320,11 @@ class SceneWriterWays(unittest.TestCase):
     """render.SceneWriter's three: the whole scene, a camera's move made from the text applied, and the check after one."""
 
     def write(self, arguments, applied=None, **ways):
-        run = _function('render.py', 'run', rdla=rdla, native=SimpleNamespace(binary_geometry=lambda: True), binary_sessions=lambda runtime: True,
-                        forgotten=lambda function: function)
+        run = _function('render.py', '_write', rdla=rdla, native=SimpleNamespace(binary_geometry=lambda: True), binary_sessions=lambda runtime: True)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         worker = SimpleNamespace(arguments=arguments, path=Path(folder.name) / 'scene.rdla', context=({'runtime': 'r'},), generation=2,
-                                 applied=applied, prepared=None, outcome=None, abandoned=False, moved=False, check=False)
+                                 applied=applied, prepared=None, outcome=None, abandoned=False, moved=False, check=False, beside=False)
         worker.__dict__.update(ways)
         run(worker)
         return worker
@@ -354,6 +353,31 @@ class SceneWriterWays(unittest.TestCase):
         self.assertNotIn('moved', worker.prepared)
         self.assertTrue(worker.prepared['binary'])
         self.assertIn('vertex_list_0', worker.prepared['delta'])
+        self.assertIsNone(worker.prepared['lists'])
+
+    def test_a_changed_mesh_goes_beside_the_text_where_the_session_takes_it(self):
+        """XPU2 reads an edit's points as the numbers they are, and the kit writes no text of them (scene_delta.change)."""
+        first = self.write((snapshot(0.0), 640, 360))
+        applied = {'id': 1, 'text': first.outcome[0], 'again': first.arguments}
+        other = snapshot(0.0)
+        other['meshes'][1]['vertices'][0][2] = 4.0
+        worker = self.write((other, 640, 360), applied, beside=True)
+        self.assertNotIn('vertex_list_0', worker.prepared['delta'])
+        self.assertIn(b'vertex_list_0', bytes(worker.prepared['lists']))
+        self.assertLess(len(worker.prepared['lists']), len(worker.prepared['binary']))      # the changed list alone
+        self.assertTrue(worker.prepared['sink'].objects)
+
+    def test_a_scene_written_in_a_moment_is_waited_for(self):
+        """Else the word that it is written waits until Modo has drawn its own view (0.2 s after a joint is turned). Only where the
+        last one took no longer, and only a moment."""
+        source = (PACKAGE / 'render.py').read_text(encoding='utf-8')
+        begin = source[source.index('    def _begin_pass(self'):]
+        started = begin.index('self.writer.start()')
+        waited = begin.index('if self.session.applied and self.write_took<=QUICK and self.writer.wait(QUICK_WAIT):')
+        self.assertLess(started, waited)
+        self.assertLess(waited, begin.index('self._written()', waited))
+        self.assertIn('self.write_took = worker.took if worker.applied else 0', source)     # the first edit is waited for too
+        self.assertIn('QUICK=.05;QUICK_WAIT=70', source)
 
 
 class SentToTheSession(unittest.TestCase):

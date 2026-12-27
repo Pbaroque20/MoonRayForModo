@@ -729,6 +729,16 @@ note names each mesh's newest file alone.
 What is left of the second: tessellating the points 0.48 s, taking the meshes in 0.16 s, the processor's trees 0.12 s, the card's scene
 0.22 s.
 
+**An edit's points come as the numbers they are.** The kit wrote the dragon's 80,900 points into the change as text, 4 MB of it (0.14 s),
+and `Scene::apply` read them back (0.39 s). XPU2 now says as it starts what it takes, `@@MODO_XPU2 TAKES lists`. The kit then leaves an
+edit's long lists out of the text and hands them over beside it, behind a bar: `modo-memory:…|modo-memory-rdlb:…`, a binary scene that
+holds the changed lists alone, on objects the scene has. 0.02 s, and the pictures are the same to the last bit. A session that has not
+said so gets text (MoonRay's own, an XPU2 of before).
+
+An edit is also sent before Modo draws. It is written on a thread of its own, and the word that the thread is done waits until Modo has
+drawn its own view anew, 0.2 s after a joint is turned. Where the edit before it took no more than 50 ms to write, the kit waits for it
+on the spot (`render.QUICK`). Both together: a pose of the dragon is ready to trace 1.3 s after the edit, 2.1 s before.
+
 ## Order
 
 As of 2026-10-30, where it could be checked against the code:

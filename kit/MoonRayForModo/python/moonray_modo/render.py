@@ -12,7 +12,7 @@ from .threads import forgotten
 from . import native, rdla, options, denoising, outputs
 from .progress import Progress, duration
 from .buffer_cache import BufferCache
-from .persistent import Session, supported as persistent_supported, saves as persistent_saves, refusal as xpu2_refusal, tell_not_kept
+from .persistent import Session, supported as persistent_supported, saves as persistent_saves, refusal as xpu2_refusal, takes_lists, tell_not_kept
 from .moonlightipr_session import Session as MoonLightIPRSession, supported as moonlightipr_supported, directory as moonlightipr_directory, shows_film as moonlightipr_shows_film
 
 MOONLIGHTIPR_STATUS = 'MoonLightIPR (GPU preview, approximate)'
@@ -91,74 +91,86 @@ def deep_beside(path):
 
 # How long after a move of the camera sent alone the whole scene is looked over (Renderer._check_moved), in milliseconds.
 CHECK_MOVED=1500
+# An edit is waited for on Modo's thread, at most so many milliseconds, where the one before it was written in no more than this,
+# in seconds (Renderer._begin_pass).
+QUICK=.05;QUICK_WAIT=70
 
 
 class SceneWriter(QtCore.QThread):
     """A snapshot written as MoonRay's scene text away from Modo's own thread, for a scene that is being followed.
     The snapshot is plain data and writing it asks Modo nothing, so Modo is free to move its view meanwhile."""
 
-    def __init__(self, arguments, path, context, generation, parent=None, applied=None, moved=False, check=False):
+    def __init__(self, arguments, path, context, generation, parent=None, applied=None, moved=False, check=False, beside=False):
         super().__init__(parent)
         self.arguments, self.path, self.context, self.generation = arguments, path, context, generation
         # moved: the camera alone may have moved since the scene applied (camera_text tells). check: the text alone, to compare
         # with the one a move was sent as (Renderer._check_moved).
         self.moved, self.check = moved, check
+        # beside: the session takes a change's long lists beside its text (persistent.takes_lists).
+        self.beside = beside
         self.outcome = None
+        # How long it took to write, in seconds (Renderer._begin_pass).
+        self.took = None
         self.applied, self.prepared = applied, None
         # Set when something newer was asked for before this was written.
         self.abandoned = False
 
     @forgotten
     def run(self):
+        began = time.perf_counter()
         try:
-            from .scene_delta import difference
-            if self.check:
-                from . import rdlb
-                with rdlb.collecting():
-                    self.outcome = (rdla.scene_text(*self.arguments), '')
-                return
-            if self.moved:
-                from . import camera_text
-                text = camera_text.moved(self.applied, self.arguments)
-                delta = camera_text.with_place(difference(self.applied['text'], text), self.arguments) if text is not None else None
-                if delta is not None:
-                    self.prepared = dict(base=self.applied, delta=delta, delta_bytes=delta.encode('utf-8'), full_bytes=text.encode('utf-8'),
-                                         heavy=None, binary=None, again=self.arguments, moved=True)
-                    self.outcome = (text, '')
-                    return
-            if native.binary_geometry() and self.context and binary_sessions(self.context[0].get('runtime')):
-                # The loaded MoonRay takes a scene as its text and a binary file of its geometry's lists (rdlb.py),
-                # when it is started and when it reloads: the text in the binary file's place holds each list's
-                # fingerprint, so a changed list is a change to the text, and the change carries the list as text.
-                from . import rdlb
-                with rdlb.collecting() as sink:
-                    text = rdla.scene_text(*self.arguments)
-                # Render Booleans' changes let through, marked (scene_delta.LIVE): the session decides (persistent._dispatch).
-                delta = difference(self.applied['text'], text, sink.text_of, booleans=True) if self.applied else None
-                binary = sink.pieces() if sink.objects else None
-                # The lists as text (the binary file's), kept with the delta: a delta made again against a newer scene
-                # (persistent._dispatch) carries a changed list as this one does, rather than loading the scene again.
-                heavy = sink.text_of
-            else:
-                text = rdla.scene_text(*self.arguments)
-                delta = difference(self.applied['text'], text, booleans=True) if self.applied else None
-                binary = None
-                heavy = None
-            self.prepared = dict(base=self.applied, delta=delta, full_bytes=text.encode('utf-8'), heavy=heavy,
-                                 delta_bytes=delta.encode('utf-8') if delta is not None else None, binary=binary,
-                                 again=self.arguments)
-            if binary is None and not self.applied and native.binary_geometry():
-                # A MoonRay that reloads from text alone still starts with the geometry as binary; later changes
-                # are found against the full text, as before.
-                from . import rdlb
-                with rdlb.collecting() as sink:
-                    split = rdla.scene_text(*self.arguments)
-                if sink.objects:
-                    self.prepared['split'] = (split.encode('utf-8'), sink.pieces())
-            self.path.write_bytes(self.prepared['full_bytes'])
-            self.outcome = (text, '')
+            self._write()
         except Exception as exc:
             self.outcome = (None, str(exc) or type(exc).__name__)
+        self.took = time.perf_counter() - began
+
+    def _write(self):
+        from .scene_delta import change, difference
+        if self.check:
+            from . import rdlb
+            with rdlb.collecting():
+                self.outcome = (rdla.scene_text(*self.arguments), '')
+            return
+        if self.moved:
+            from . import camera_text
+            text = camera_text.moved(self.applied, self.arguments)
+            delta = camera_text.with_place(difference(self.applied['text'], text), self.arguments) if text is not None else None
+            if delta is not None:
+                self.prepared = dict(base=self.applied, delta=delta, delta_bytes=delta.encode('utf-8'), full_bytes=text.encode('utf-8'),
+                                     heavy=None, binary=None, again=self.arguments, moved=True)
+                self.outcome = (text, '')
+                return
+        if native.binary_geometry() and self.context and binary_sessions(self.context[0].get('runtime')):
+            # The loaded MoonRay takes a scene as its text and a binary file of its geometry's lists (rdlb.py),
+            # when it is started and when it reloads: the text in the binary file's place holds each list's
+            # fingerprint, so a changed list is a change to the text, and the change carries the list as text.
+            from . import rdlb
+            with rdlb.collecting() as sink:
+                text = rdla.scene_text(*self.arguments)
+            # Render Booleans' changes let through, marked (scene_delta.LIVE): the session decides (persistent._dispatch).
+            delta, lists = change(self.applied['text'], text, sink, self.beside, booleans=True) if self.applied else (None, None)
+            binary = sink.pieces() if sink.objects else None
+            # The lists as text (the binary file's), kept with the delta: a delta made again against a newer scene
+            # (persistent._dispatch) carries a changed list as this one does, rather than loading the scene again.
+            heavy = sink.text_of
+        else:
+            text = rdla.scene_text(*self.arguments)
+            delta = difference(self.applied['text'], text, booleans=True) if self.applied else None
+            binary = lists = sink = None
+            heavy = None
+        self.prepared = dict(base=self.applied, delta=delta, full_bytes=text.encode('utf-8'), heavy=heavy,
+                             delta_bytes=delta.encode('utf-8') if delta is not None else None, binary=binary,
+                             lists=lists, sink=sink, again=self.arguments)
+        if binary is None and not self.applied and native.binary_geometry():
+            # A MoonRay that reloads from text alone still starts with the geometry as binary; later changes
+            # are found against the full text, as before.
+            from . import rdlb
+            with rdlb.collecting() as sink:
+                split = rdla.scene_text(*self.arguments)
+            if sink.objects:
+                self.prepared['split'] = (split.encode('utf-8'), sink.pieces())
+        self.path.write_bytes(self.prepared['full_bytes'])
+        self.outcome = (text, '')
 
 
 class Renderer(QtCore.QObject):
@@ -216,6 +228,8 @@ class Renderer(QtCore.QObject):
         self.session.notice.connect(self._session_notice)
         self.session_serial=0;self.gather=None
         self.using_session=False
+        # How long the last edit took to write, in seconds (_begin_pass).
+        self.write_took=0
         # A render to files under way in the session, whose own process is not self.process.
         self.session_output=False
         # Approximate GPU preview; final frames never use it.
@@ -1344,9 +1358,14 @@ class Renderer(QtCore.QObject):
                             base=applied,delta=delta,delta_bytes=delta.encode('utf-8'),full_bytes=text.encode('utf-8'),heavy=None,binary=None,
                             again=arguments,moved=True,absolute=self._after_steps()))
                         return
-                self.writer = SceneWriter(arguments, scene, (request, snapshot, scene, mode), generation, self, applied=self.session.applied, moved=moved)
+                self.writer = SceneWriter(arguments, scene, (request, snapshot, scene, mode), generation, self, applied=self.session.applied, moved=moved,
+                                          beside=takes_lists(self.session))
                 self.writer.finished.connect(self._written)
                 self.writer.start()
+                # An edit written in a moment (as the one before it was) goes on from here: the word that the thread is done waits
+                # until Modo has drawn its own view anew, a fifth of a second after a character's joint is turned (2026-12-27).
+                if self.session.applied and self.write_took<=QUICK and self.writer.wait(QUICK_WAIT):
+                    self._written()
                 return
             if native.binary_geometry():
                 # The geometry's heavy lists go in a binary file beside the text (rdlb.py): MoonRay reads them as
@@ -1426,6 +1445,8 @@ class Renderer(QtCore.QObject):
         if not worker.wait(0):
             QtCore.QTimer.singleShot(5, self._written);return
         self.writer = None
+        # (How long a scene took to write whole says nothing of the edit after it.)
+        self.write_took = worker.took if worker.applied else 0
         text, error = worker.outcome or (None, 'The scene was not written')
         worker.deleteLater()
         if self.closed:
