@@ -82,7 +82,7 @@ The Windows build's changes, in the base patches and those pieces, are portabili
 
 Separately from portability, the plugin fixes things in MoonRay that look wrong in a Modo scene, or adds what Modo has
 and MoonRay lacks: mirrored meshes facing outward, VDB fire from temperature grids, a tilt-shift camera, displaced hard
-edges staying sharp, and more (twenty-eight so far). Each is a patch script (`tools/port_*.py`) behind a switch that
+edges staying sharp, and others (more than fifty so far). Each is a patch script (`tools/port_*.py`) behind a switch that
 MoonRay reads at run time, and each is a checkbox under Preferences > MoonRay Source Overrides, on by default. Turned
 off, MoonRay renders as its own source does, so plain upstream behaviour is always one click away.
 
