@@ -2528,9 +2528,11 @@ class Panel(Tools, QtWidgets.QWidget):
                 from .preferences import FIT
                 self._fit_kept=(width,scene_w,scene_h,self._fit_window()) if self.preferences.get('preview_fraction')==FIT else None
                 if getattr(self,'_fit_again',False):self._fit_again=None      # (taken: _live_tick)
-        # A playblast has a width of its own, whichever engine is chosen.
+        # A playblast has a width of its own, whichever engine is chosen; Render Animation with MoonLightIPR has none, and its
+        # frames are as wide as the camera each is seen through renders. (It had the Render item's: a camera with a wider
+        # resolution of its own gave smaller frames than MoonRay's.)
         blast=None if final else self._playblasting()
-        if blast is not None:width=min(scene_w,blast.width)
+        if blast is not None:width=min(scene_w,blast.width or scene_w)
         return width, max(16, round(width * scene_h / max(1, scene_w)))
 
     def _reading(self):

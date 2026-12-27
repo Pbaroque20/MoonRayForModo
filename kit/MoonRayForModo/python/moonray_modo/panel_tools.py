@@ -420,14 +420,12 @@ class Tools:
             return
         try:
             if dialog.engine.currentData() == 'moonlightipr':
-                # MoonLightIPR as the engine: frames rendered as a playblast's are, at the render's resolution and Render
-                # samples, written as EXRs of its own picture (playblast.MoonLightIPRAnimation).
+                # MoonLightIPR as the engine: frames rendered as a playblast's are, at each frame's camera's resolution and
+                # Render samples, written as EXRs of its own picture (playblast.MoonLightIPRAnimation).
                 from .playblast import MoonLightIPRAnimation
-                import modo
-                widest = int(modo.Scene().renderItem.channel('resX').get())
                 denoise = self._denoiser_on() and self._settings_values().get('denoising', {}).get('final', True)
                 candidate = MoonLightIPRAnimation(self, directory, dialog.first.value(), dialog.last.value(), dialog.fps.value(),
-                                                  step=dialog.step.value(), prefix=dialog.prefix.text(), width=widest,
+                                                  step=dialog.step.value(), prefix=dialog.prefix.text(),
                                                   samples=moonlightipr_render_samples(), motion=None,
                                                   digits=dialog.digits.value(), export_as=dialog.export_as(), missing=dialog.missing.isChecked(),
                                                   denoise=denoise, keep_environment=dialog.environment.isChecked(),
