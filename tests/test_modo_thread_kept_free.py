@@ -329,7 +329,8 @@ class Steps(unittest.TestCase):
 
     def test_only_steps_wait_for_one_another(self):
         session = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
-        at = session.index('if (rheaDragStep && !rheaNow && scene.plan->realtime')
+        self.assertIn('const bool own = !rheaNow && scene.plan->realtime, ownStep = own && rheaDragStep;', session)
+        at = session.index('if (ownStep && command.enabled()')
         rule = session[at:at + 700]
         self.assertIn('if (!waiting()) return false;', rule)
         self.assertIn('!command.step()', rule)

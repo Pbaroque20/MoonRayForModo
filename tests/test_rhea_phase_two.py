@@ -242,7 +242,8 @@ class Wiring(unittest.TestCase):
         # Sized as if each chunk held four samples a pixel, launches went out 2.5 to 4 times too small: the user's Cobra took
         # 13 s for the work of 7, and 17 in five passes.
         render = re.sub(r'\s+', ' ', text(XPU2 / 'async_render.h'))
-        self.assertEqual(render.count(': adaptive ? state.regionalItems(gridOptions.samplesPerChunk) : 0.0;'), 2)     # each card's
+        sized = 'realtimeItems = !adaptive ? 0.0 : state.coarse() ? state.coarseItems() : state.regionalItems(gridOptions.samplesPerChunk);'
+        self.assertEqual(render.count(sized), 2)     # each card's
         self.assertIn('return chunks ? double(TilePixels) * samples / chunks : 0;', render)
 
     def test_a_region_is_one_full_launch(self):
