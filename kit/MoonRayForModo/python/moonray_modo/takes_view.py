@@ -918,15 +918,21 @@ class Board(QtCore.QObject):
             return
         self._take(frame)
 
-    def _collect(self):
-        """MoonLightIPR's last picture, taken once the screen has it."""
+    def settle(self):
+        """The next render is about to begin: one of MoonLightIPR's that ended a moment ago is kept as it stands, before its pictures
+        go."""
+        if self.collecting is not None:
+            self._collect(now=True)
+
+    def _collect(self, now=False):
+        """MoonLightIPR's last picture, taken once the screen has it (now: whether it has or not)."""
         renderer, cache = self.panel.renderer, self.panel.renderer.buffers
         serial, looked = self.collecting
         if serial != renderer.moonlightipr_serial or self.begun is None:
             self.collecting = None
             return
         self.collecting[1] += 1
-        if (cache.busy() or cache.held_memory is not None or renderer.moonlightipr_frame is not None) and looked < 50:
+        if (cache.busy() or cache.held_memory is not None or renderer.moonlightipr_frame is not None) and looked < 50 and not now:
             return
         self.collecting = None
         frame, drawn = self._in_memory()

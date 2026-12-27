@@ -160,6 +160,7 @@ class Window(QtWidgets.QWidget):
 
     # as panel._submit, _finished and the two switches do
     def begin(self, engine='moonray', output=None, resumed=False):
+        self.takes.settle()
         self.preview_engine.setCurrentIndex(self.preview_engine.findData(engine))
         self._rendering = True
         values = scene_settings.complete(self._settings_values_stored())
@@ -461,6 +462,20 @@ window.scene = 8
 board.look_at_scene(8)
 window.settled()
 check('another scene', (len(board.cards.cards), board.sides()), (0, (None, None)))
+
+# ---- a render that the next one follows at once, before the screen had its last picture, is kept as well
+window.begin('moonlightipr')
+window.renderer.moonlightipr_serial = 12
+window.renderer.moonlightipr.samples_now = (12, 256)
+window.renderer.buffers.publish_memory('beauty', WIDTH, HEIGHT, numbers(GREEN), RUNTIME, window.snapshot, 'MoonLightIPR active (test)')
+board.finished()
+check('not yet', len(takes.STORE.of(8)), 0)
+window.begin('moonlightipr')
+window.settled()
+check('followed at once', ([take.lines()[0] for take in takes.STORE.of(8)], board.own, board.names()), (['256 samples'], None, ('take 1', 'rendering')))
+takes.STORE.drop(8)
+window._rendering = False
+window.settled()
 folder = takes.STORE.root()
 takes.STORE.scenes[7] = 1234
 takes.STORE.closed(1234)

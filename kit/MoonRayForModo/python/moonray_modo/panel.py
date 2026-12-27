@@ -2941,6 +2941,8 @@ class Panel(Tools, QtWidgets.QWidget):
             # Whether realtime made it: the reading kept (_geometry_cache) is then in step with what Modo has told since
             # (_kept_in_step). A render's reading may have been read with its shutter's ends, the scene kept as it was.
             self._kept_followed=bool(self._following)
+        # The render before this one is kept as a take first, if it ended only now (takes_view).
+        self.takes.settle()
         # A render to files is shown as it comes, over a picture that was being held as well.
         if output:self._held=False
         if not output:
