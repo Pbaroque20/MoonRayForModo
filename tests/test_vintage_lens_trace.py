@@ -768,7 +768,15 @@ class MoonLightIPR(unittest.TestCase):
 
     def test_a_drags_steps_have_all_colours_in_a_ray(self):
         # One sample a pixel: as in XPU2's steps.
-        self.assertIn('&lens->rays((sceneFlags & SCENE_DRAG) != 0)', read('moonlightipr/session/scene_loader.cpp'))
+        loader, session = read('moonlightipr/session/scene_loader.cpp'), read('moonlightipr/session/moonlightipr_session.cpp')
+        self.assertIn('&lens->rays((sceneFlags & SCENE_DRAG) != 0)', loader)
+        # The release's first picture waits for the three samples in which a pixel has all its colours, a quarter of a second at
+        # most: the drag's last one stands until then. They come unpaced, after any edit.
+        self.assertIn('settings.colours = lens && !drag && lens->lens().bands > 1 ? 3u : 1u;', loader)
+        self.assertLess(session.index('afterDrag = lastSettings.drag && !settings.drag;'), session.index('            lastSettings = settings;'))
+        self.assertIn('const uint32_t awaited = afterDrag ? settings.colours : 1u;', session)
+        self.assertIn('if ((renderer.sampleCount() >= awaited || settled >= std::chrono::milliseconds(250)) && (!published', session)
+        self.assertIn('renderer.sampleCount() - std::min(renderer.sampleCount(), settings.colours)', session)
 
     def test_every_setting_of_the_glass_reaches_it(self):
         # As MoonRay's camera reads them of itself and of each filter (vintage/vintage_ray.inc). The filters by their slots.

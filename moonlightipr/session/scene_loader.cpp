@@ -1512,6 +1512,7 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     // full render is a scene of its own, without the flag, so the settings come back with it.
     const bool drag = (sceneFlags & SCENE_DRAG) != 0;
     settings.drag = drag;
+    settings.colours = lens && !drag && lens->lens().bands > 1 ? 3u : 1u;
     renderer.setDragShading(drag);
     if (drag)
         renderer.setMaxDepth(std::min(maxDepth, 1u), std::min(maxDiffuseDepth, 1u), std::min(maxGlossyDepth, 1u), 0u,
