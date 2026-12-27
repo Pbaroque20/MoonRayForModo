@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
-"""The Takes strip under the preview window's picture, and what two takes differ in beside it.
+"""The History strip under the preview window's picture, and the Diagnostics beside it.
 
-Every finished render is a card in the strip, with its samples, its time and its noise (takes). Two of them are compared: B is
-the one looked at, the window's own picture as it comes on unless another take is put in its place, and A the one it is compared
-with, the take before it unless another is chosen. The picture shows either, both with a line between them, or how they differ
-(compare_view); the panel at its right lists the settings that differ, what came of them, and brings a take's settings back.
+Every finished render is a card at the left of the strip, with its samples, its time and its noise (takes); a click looks at it.
+At the right, in a section of their own, stand the two that are compared: B, the window's own picture as it comes on unless a
+render is set in its place, and A, the render before it unless another is set (a card's right-click menu). The picture shows
+either, both with a line between them, or how they differ (compare_view); the panel at its right lists the settings that differ,
+what came of them, and brings a render's settings back.
 
 Board holds the choice and hears of the window's renders (panel); Pictures makes a take's picture as the window shows its own."""
 import functools
@@ -26,6 +27,8 @@ THUMBNAIL = QtCore.QSize(74, 58)
 HELD_BYTES = 160 * 1024 * 1024
 # A window narrower than this has no room for the settings beside its picture.
 ROOM = 640
+# Between the picture and what stands at its right (panel).
+SPACING = 4
 _SHEET = '''
 QToolButton#compare { color: %(TEXT)s; background-color: %(BUTTON)s; border: 1px solid %(EDGE)s; border-radius: 3px; padding: 2px 9px; }
 QToolButton#compare:hover { background-color: %(HELD)s; }
@@ -41,9 +44,8 @@ QFrame#card:hover { border-color: #69717c; }
 QFrame#card[moonray_state="chosen"] { border-color: %(ACCENT)s; }
 QFrame#card QLabel { color: %(TEXT_PORT)s; }
 QFrame#card QLabel#title { color: %(TEXT)s; font-weight: bold; }
-QToolButton#side { color: %(TEXT_DIM)s; background-color: transparent; border: 1px solid %(EDGE)s; border-radius: 3px; padding: 0px; }
-QToolButton#side:hover { color: %(TEXT)s; background-color: %(HELD)s; }
-QToolButton#side:checked { color: %(ON_LIGHT)s; background-color: %(ACCENT)s; border-color: %(ACCENT)s; font-weight: bold; }
+QFrame#card QLabel#side { color: %(ON_LIGHT)s; background-color: %(ACCENT)s; border-radius: 3px; padding: 0px 5px; font-weight: bold; }
+QFrame#card QLabel#side[moonray_state="empty"] { color: %(TEXT_DIM)s; background-color: %(BUTTON)s; }
 QLabel#hint { color: %(TEXT_DIM)s; }
 QLabel#head { color: %(TEXT)s; font-weight: bold; }
 QLabel#first { color: %(TEXT)s; }
@@ -204,14 +206,19 @@ def thumbnail(image):
     return image.scaled(THUMBNAIL * 2, QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation)
 
 
-class Card(QtWidgets.QFrame):
-    """One take in the strip: a click looks at it, as B; its A and B say which it is and choose it."""
+def quick(image):
+    """The same of a picture that is another in a moment: a realtime one costs Modo's thread a fraction of a millisecond."""
+    return thumbnail(image.scaled(THUMBNAIL * 4, QtCore.Qt.KeepAspectRatio, QtCore.Qt.FastTransformation))
 
-    def __init__(self, board, take):
+
+class Plate(QtWidgets.QFrame):
+    """A small picture with its letter, A or B, and a few words beside it."""
+    WIDTH, HEIGHT = 176, 68
+
+    def __init__(self):
         super().__init__()
-        self.board, self.take = board, take
         self.setObjectName('card')
-        self.setFixedSize(176, 68)
+        self.setFixedHeight(self.HEIGHT)
         row = QtWidgets.QHBoxLayout(self)
         row.setContentsMargins(5, 4, 5, 4)
         row.setSpacing(7)
@@ -219,61 +226,117 @@ class Card(QtWidgets.QFrame):
         self.picture.setFixedSize(THUMBNAIL)
         self.picture.setAlignment(QtCore.Qt.AlignCenter)
         row.addWidget(self.picture)
-        told = QtWidgets.QVBoxLayout()
-        told.setContentsMargins(0, 0, 0, 0)
-        told.setSpacing(0)
-        top = QtWidgets.QHBoxLayout()
-        top.setContentsMargins(0, 0, 0, 1)
-        top.setSpacing(3)
-        title = QtWidgets.QLabel(str(take.number))
-        title.setObjectName('title')
-        top.addWidget(title)
-        top.addStretch(1)
-        self.sides = {}
-        for side in 'ab':
-            button = QtWidgets.QToolButton()
-            button.setObjectName('side')
-            button.setText(side.upper())
-            button.setCheckable(True)
-            button.setFixedSize(18, 16)
-            button.setFocusPolicy(QtCore.Qt.NoFocus)
-            button.setToolTip('Compare with this render: make it A.' if side == 'a' else 'Look at this render: make it B.')
-            button.clicked.connect(functools.partial(self._side, side))
-            self.sides[side] = button
-            top.addWidget(button)
-        told.addLayout(top)
+        self.side = QtWidgets.QLabel(self.picture)
+        self.side.setObjectName('side')
+        self.side.move(1, 1)
+        self.side.hide()
+        self.told = QtWidgets.QWidget()
+        self.told.setAttribute(QtCore.Qt.WA_TranslucentBackground)
+        self.told.setStyleSheet('background: transparent;')
+        words = QtWidgets.QVBoxLayout(self.told)
+        words.setContentsMargins(0, 0, 0, 0)
+        words.setSpacing(0)
+        self.title = QtWidgets.QLabel()
+        self.title.setObjectName('title')
+        words.addWidget(self.title)
         self.lines = [QtWidgets.QLabel() for _ in range(3)]
         for line in self.lines:
-            told.addWidget(line)
-        row.addLayout(told, 1)
+            words.addWidget(line)
+        row.addWidget(self.told, 1)
         self._thumbnail = None
-        self.show_as('')
 
-    def _side(self, side, checked=False):
-        self.board.choose(side, self.take)
+    def tell(self, title, lines, tip):
+        for label, words in zip([self.title] + self.lines, [title] + (list(lines) + ['', '', ''])[:3]):
+            if label.text() != words:
+                label.setText(words)
+        self.setToolTip(tip)
 
-    def show_as(self, sides):
-        """What there is to say of the take now. sides: 'a', 'b' or '' for neither."""
-        for side, button in self.sides.items():
-            button.setChecked(side in sides)
-        style.restate(self, 'chosen' if sides else '')
-        for line, words in zip(self.lines, self.take.lines()):
-            if line.text() != words:
-                line.setText(words)
-        self.setToolTip(self.take.tip())
-        if self.take.thumbnail is not None and self._thumbnail is not self.take.thumbnail:
-            self._thumbnail = self.take.thumbnail
-            seen = QtGui.QPixmap.fromImage(self._thumbnail)
-            seen.setDevicePixelRatio(2.0)
-            self.picture.setPixmap(seen)
+    def letter(self, side, empty=False):
+        """'a', 'b' or '' for neither. empty: there is no picture for it yet."""
+        self.side.setVisible(bool(side))
+        if side:
+            self.side.setText(side.upper())
+            style.restate(self.side, 'empty' if empty else '')
+            self.side.adjustSize()
+
+    def show_picture(self, image):
+        """A thumbnail (thumbnail, quick), or None for none."""
+        if image is self._thumbnail:
+            return
+        self._thumbnail = image
+        if image is None:
+            self.picture.clear()
+            return
+        seen = QtGui.QPixmap.fromImage(image)
+        seen.setDevicePixelRatio(2.0)
+        self.picture.setPixmap(seen)
+
+
+class Card(Plate):
+    """One render in the history: a click looks at it, the right-click menu sets it as A or as B."""
+
+    def __init__(self, board, take):
+        super().__init__()
+        self.board, self.take = board, take
+        self.setFixedWidth(self.WIDTH)
+
+    def show_as(self, side, seen):
+        """What there is to say of the render now. side: 'a', 'b' or '' for neither. seen: whether the picture shows it."""
+        self.letter(side)
+        style.restate(self, 'chosen' if seen else '')
+        self.tell(str(self.take.number), self.take.lines(), self.take.tip() + '\nClick to look at it. Right-click to set it as A or B.')
+        if self.take.thumbnail is not None:
+            self.show_picture(self.take.thumbnail)
 
     def mousePressEvent(self, event):
         if event.button() == QtCore.Qt.LeftButton:
-            self.board.choose('b', self.take)
+            self.board.look(self.take)
             event.accept()
 
     def contextMenuEvent(self, event):
         self.board.card_menu(self.take).exec_(event.globalPos())
+
+
+class Slot(Plate):
+    """A or B, in the section of what is compared: a click looks at it."""
+    TIPS = {'a': 'A, the render compared with: the one before B, unless you set another. Right-click a render in the history to set it.\n'
+                 'Click to look at it, and again for B. Key: A, with the pointer over the picture.',
+            'b': 'B: the newest picture, unless you set another. Right-click a render in the history to set it.\n'
+                 'Click to look at it. Key: B, with the pointer over the picture.'}
+
+    def __init__(self, board, side):
+        super().__init__()
+        self.board, self.which = board, side
+        # In a narrow window its words go before the history does.
+        self.setMinimumWidth(THUMBNAIL.width() + 12)
+        self.setMaximumWidth(self.WIDTH)
+        self.told.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        self.letter(side, True)
+
+    def sizeHint(self):
+        return QtCore.QSize(self.WIDTH, self.HEIGHT)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.told.setVisible(self.width() >= THUMBNAIL.width() + 70)
+
+    def show_as(self, take, name, seen, image=None, lines=()):
+        """take: the render that stands here, or None, with the window's own picture (image) and what there is to say of it."""
+        there = take is not None or image is not None
+        self.letter(self.which, not there)
+        style.restate(self, 'chosen' if seen and there else '')
+        self.tell(name[:1].upper() + name[1:], take.lines() if take is not None else lines, (take.tip() + '\n\n' if take is not None else '') + self.TIPS[self.which])
+        self.show_picture(take.thumbnail if take is not None else image)
+
+    def mousePressEvent(self, event):
+        if event.button() == QtCore.Qt.LeftButton:
+            self.board.slot_clicked(self.which)
+            event.accept()
+
+    def contextMenuEvent(self, event):
+        take = self.board.side(self.which)
+        if take is not None:
+            self.board.card_menu(take).exec_(event.globalPos())
 
 
 class Cards(QtWidgets.QScrollArea):
@@ -283,7 +346,8 @@ class Cards(QtWidgets.QScrollArea):
         super().__init__()
         self.setWidgetResizable(True)
         self.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
-        self.setFixedHeight(68 + 12)
+        self.setFixedHeight(Plate.HEIGHT + 12)
+        self.setMinimumWidth(Plate.WIDTH // 2)
         inside = QtWidgets.QWidget()
         self.row = QtWidgets.QHBoxLayout(inside)
         self.row.setContentsMargins(0, 0, 0, 0)
@@ -291,7 +355,7 @@ class Cards(QtWidgets.QScrollArea):
         self.row.setAlignment(QtCore.Qt.AlignTop)
         self.empty = QtWidgets.QLabel('Each render you finish is kept here, to compare with the next.')
         self.empty.setObjectName('hint')
-        self.empty.setFixedHeight(68)
+        self.empty.setFixedHeight(Plate.HEIGHT)
         self.row.addWidget(self.empty)
         self.row.addStretch(1)
         self.setWidget(inside)
@@ -299,8 +363,8 @@ class Cards(QtWidgets.QScrollArea):
         self.horizontalScrollBar().rangeChanged.connect(self._widened)
         self._follow = False
 
-    def show_takes(self, board, kept, sides):
-        """kept: the takes there are, oldest first. sides: {take: 'a' or 'b'}."""
+    def show_takes(self, board, kept, sides, seen):
+        """kept: the takes there are, oldest first. sides: {'a': take, 'b': take}. seen: those the picture shows."""
         for card in [card for card in self.cards if card.take not in kept]:
             self.cards.remove(card)
             self.row.removeWidget(card)
@@ -315,7 +379,7 @@ class Cards(QtWidgets.QScrollArea):
                 self._follow = True
         self.empty.setVisible(not kept)
         for card in self.cards:
-            card.show_as(''.join(side for side in 'ab' if sides.get(side) is card.take))
+            card.show_as(next((side for side in 'ab' if sides.get(side) is card.take), ''), any(take is card.take for take in seen))
 
     def _widened(self, least, most):
         if self._follow:
@@ -467,7 +531,8 @@ class Board(QtCore.QObject):
         self.scene = None
         self.opened = False
         self.mode = 'b'
-        self.a = self.b = None          # the takes chosen; None: the one before B, and the window's own picture
+        self.a = self.b = None          # the takes set as them; None: the one before B, and the window's own picture
+        self.looked = None              # one of the history looked at by itself, whatever is compared
         self.own = None                 # the take whose picture the window holds
         self.begun = None               # what the render under way was begun with
         self.spent = (0.0, 0.0)         # how long it took until it was stopped by hand, as Renderer.took
@@ -484,6 +549,11 @@ class Board(QtCore.QObject):
         self.later.setSingleShot(True)
         self.later.setInterval(0)
         self.later.timeout.connect(self.refresh)
+        # The window's own picture small, as B, while it is another from one moment to the next.
+        self.fresh = QtCore.QTimer(self)
+        self.fresh.setSingleShot(True)
+        self.fresh.setInterval(400)
+        self.fresh.timeout.connect(self._show_slots)
         self.watch = QtCore.QTimer(self)
         self.watch.setInterval(120)
         self.watch.timeout.connect(self._look)
@@ -504,20 +574,45 @@ class Board(QtCore.QObject):
     def _strip(self):
         strip = QtWidgets.QWidget()
         dress(strip)
-        layout = QtWidgets.QVBoxLayout(strip)
-        layout.setContentsMargins(8, 6, 8, 2)
-        layout.setSpacing(6)
-        row = QtWidgets.QHBoxLayout()
-        row.setContentsMargins(0, 0, 0, 0)
-        row.setSpacing(4)
-        title = QtWidgets.QLabel('History')
-        title.setObjectName('title')
-        row.addWidget(title)
-        row.addSpacing(8)
+        whole = QtWidgets.QHBoxLayout(strip)
+        whole.setContentsMargins(8, 6, 8, 2)
+        whole.setSpacing(10)
+
+        def part(name, stretch):
+            """A part of the strip: its heading's row, and what is under it."""
+            column = QtWidgets.QVBoxLayout()
+            column.setSpacing(6)
+            whole.addLayout(column, stretch)
+            row = QtWidgets.QHBoxLayout()
+            row.setContentsMargins(0, 0, 0, 0)
+            row.setSpacing(4)
+            column.addLayout(row)
+            title = QtWidgets.QLabel(name)
+            title.setObjectName('title')
+            row.addWidget(title)
+            row.addSpacing(8)
+            return column, row
+        # The renders, at the left.
+        column, row = part('History', 1)
+        self.note = QtWidgets.QLabel()
+        self.note.setObjectName('hint')
+        self.note.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        row.addWidget(self.note, 1)
+        self.keep_button = QtWidgets.QPushButton('Keep Picture')
+        self.keep_button.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.keep_button.setToolTip('Finished renders are kept by themselves. This keeps the picture as it is now: of realtime, or of a render that is under way or was stopped.')
+        self.keep_button.clicked.connect(lambda checked=False: self.keep())
+        row.addWidget(self.keep_button)
+        self.cards = Cards()
+        column.addWidget(self.cards)
+        rule = QtWidgets.QFrame()
+        rule.setObjectName('line')
+        rule.setFixedWidth(1)
+        whole.addWidget(rule)
+        # The two compared, at the right, in a section of their own.
+        column, row = part('Compare', 0)
         self.modes = {}
-        for mode, words, tip in (('a', 'A', 'Look at A, the render compared with. Click again for B.\nKey: A, with the pointer over the picture.'),
-                                 ('b', 'B', 'Look at B: the newest picture, or the render you clicked.\nKey: B, with the pointer over the picture.'),
-                                 ('split', 'Split', 'A on the left and B on the right, with a line between them that you drag.'),
+        for mode, words, tip in (('split', 'Split', 'A and B with a line between them. Drag the line to move it, or either of its ends to turn it (with Shift, in steps of 15 degrees).'),
                                  ('difference', 'Difference', 'How far A and B are apart: black where they are the same. The arrow chooses how many times over it is shown.')):
             button = QtWidgets.QToolButton()
             button.setObjectName('compare')
@@ -543,16 +638,7 @@ class Board(QtCore.QObject):
         menu.aboutToShow.connect(lambda: [action.setChecked(action.data() == self.preview.compare.gain) for action in self.gain_actions])
         self.modes['difference'].setPopupMode(QtWidgets.QToolButton.MenuButtonPopup)
         self.modes['difference'].setMenu(menu)
-        row.addSpacing(8)
-        self.note = QtWidgets.QLabel()
-        self.note.setObjectName('hint')
-        self.note.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
-        row.addWidget(self.note, 1)
-        self.keep_button = QtWidgets.QPushButton('Keep Picture')
-        self.keep_button.setFocusPolicy(QtCore.Qt.NoFocus)
-        self.keep_button.setToolTip('Finished renders are kept by themselves. This keeps the picture as it is now: of realtime, or of a render that is under way or was stopped.')
-        self.keep_button.clicked.connect(lambda checked=False: self.keep())
-        row.addWidget(self.keep_button)
+        row.addStretch(1)
         self.settings_button = QtWidgets.QToolButton()
         self.settings_button.setObjectName('compare')
         self.settings_button.setText('Diagnostics')
@@ -562,10 +648,23 @@ class Board(QtCore.QObject):
         self.settings_button.setChecked(bool(self.panel.preferences.get('takes/settings')))
         self.settings_button.toggled.connect(self._settings_toggled)
         row.addWidget(self.settings_button)
-        layout.addLayout(row)
-        self.cards = Cards()
-        layout.addWidget(self.cards)
+        both = QtWidgets.QHBoxLayout()
+        both.setSpacing(6)
+        self.slots = {}
+        for side in 'ab':
+            slot = self.slots[side] = Slot(self, side)
+            both.addWidget(slot, 1)
+        column.addLayout(both)
+        column.addStretch(1)
         return strip
+
+    def room(self):
+        """What the strip and the list beside the picture take of the window, as (across, down). A picture made to fit the window
+        (panel._fit_width) is made as if they were put away: opened or closed, they are no reason to render again, and the
+        renders of a history are all of one size."""
+        across = 0 if self.differences.isHidden() else self.differences.width() + SPACING
+        layout = self.panel.layout()
+        return across, 0 if self.strip.isHidden() else self.strip.height() + (layout.spacing() if layout is not None else 0)
 
     def open(self, on):
         """The strip shown or put away, and with it whatever is compared."""
@@ -574,7 +673,7 @@ class Board(QtCore.QObject):
             self.panel.preferences.set('takes/open', self.opened)
         self.strip.setVisible(self.opened)
         if not self.opened:
-            self.mode, self.b = 'b', None
+            self.mode, self.b, self.looked = 'b', None, None
         self.refresh()
 
     def _settings_toggled(self, on):
@@ -587,10 +686,15 @@ class Board(QtCore.QObject):
         self.set_mode('difference')
 
     def _mode_clicked(self, mode, checked=False):
-        self.set_mode('b' if mode == 'a' and self.mode == 'a' else mode)
+        # Clicked again: B, as it was before.
+        self.set_mode('b' if mode == self.mode and self.looked is None else mode)
+
+    def slot_clicked(self, side):
+        if side == 'b' or self.side('a') is not None:
+            self._mode_clicked(side)
 
     def set_mode(self, mode):
-        self.mode = mode
+        self.mode, self.looked = mode, None
         self.refresh()
 
     def comparing(self):
@@ -622,26 +726,34 @@ class Board(QtCore.QObject):
     def side(self, side):
         return self.sides()['ab'.index(side)]
 
-    def _put(self):
-        """The take put in the place of the window's own picture, or None."""
-        other = self.side('b')
-        return other if other is not None and other is not self.own else None
+    def look(self, take):
+        """A card clicked: its render in the picture, and clicked again what was there before, B. What is compared stays."""
+        self.looked = None if take is self.looked or take is self.side('b') else take
+        self.mode = 'b'
+        self.refresh()
 
     def choose(self, side, take):
-        """A card clicked: this take looked at (b), or compared with (a), which chosen again is no longer. One that is on the other
-        side changes places with what is on this one."""
+        """A render set as A or as B; one that was set there is no longer. One that is on the other side changes places with what
+        is on this one."""
         one, other = self.sides()
         if side == 'a':
-            if take is other:
+            if take is other and take is not self.a:
                 self.b = one if one is not self.own else None
             self.a = None if take is self.a else take
         else:
-            if take is self.a:
+            if take is one:
                 self.a = other
-            self.b = take if take is not self.own else None
-            if self.mode == 'a':
-                self.mode = 'b'
+            self.b = None if take is self.b or take is self.own else take
+        self.looked = None
         self.refresh()
+
+    def seen(self):
+        """The renders the picture shows now."""
+        one, other = self.sides()
+        if self.looked is not None:
+            return [self.looked]
+        mode = self.mode if one is not None else 'b'
+        return [take for take in ((one,) if mode == 'a' else (other,) if mode == 'b' else (one, other)) if take is not None]
 
     def names(self):
         """What the two sides are called."""
@@ -675,12 +787,15 @@ class Board(QtCore.QObject):
             self.differences.hide()
             return
         one, other = self.sides()
-        self._show_picture(one)
         kept = takes.STORE.of(self.scene)
-        self.cards.show_takes(self, kept, {'a': one if one is not None and (self.mode != 'b' or self.settings_shown()) or self.a is one else None, 'b': other})
+        if self.looked not in kept:
+            self.looked = None
+        self._show_picture(one)
+        self.cards.show_takes(self, kept, {'a': one, 'b': other}, self.seen())
+        self._show_slots()
         for mode, button in self.modes.items():
-            button.setEnabled(one is not None or mode == 'b')
-            button.setChecked(mode == (self.mode if one is not None else 'b'))
+            button.setEnabled(one is not None)
+            button.setChecked(one is not None and self.looked is None and mode == self.mode)
             button.setToolTip(button.property('tip') if one is not None else 'There is one picture so far: render again to compare the two.')
         style.restate(self.modes['difference'], 'lit' if self.modes['difference'].isChecked() else '')
         self.keep_button.setEnabled(self.own is None and not self.preview.image.isNull())
@@ -692,15 +807,31 @@ class Board(QtCore.QObject):
     def settings_shown(self):
         return self.opened and self.settings_button.isChecked() and self.panel.width() >= ROOM
 
+    def _show_slots(self):
+        """A and B in their section, small, the window's own picture as it is by now."""
+        if self.panel.disposed or not self.opened:
+            return
+        one, other = self.sides()
+        names, own = self.names(), self.preview.image
+        mode = '' if self.looked is not None else self.mode if one is not None else 'b'
+        self.slots['a'].show_as(one, names[0] or 'none yet', mode not in ('', 'b'))
+        now = self.pending() if other is None else None
+        self.slots['b'].show_as(other, names[1], mode not in ('', 'a'), None if other is not None or own.isNull() else quick(own), now.lines() if now is not None else ())
+
     def _show_picture(self, one):
-        compare, put = self.preview.compare, self._put()
-        mode = self.mode if one is not None else 'b'
-        if mode == 'b' and put is None:
+        compare, other = self.preview.compare, self.side('b')
+        if self.looked is not None:
+            mode, names = 'one', ('', 'render %d' % self.looked.number)
+            needed = {'b': self.looked if self.looked is not self.own else None}
+        else:
+            mode, names = self.mode if one is not None else 'b', self.names()
+            needed = {'a': one if mode != 'b' else None, 'b': other if mode != 'a' and other is not self.own else None}
+        put = needed['b']
+        if mode in ('b', 'one') and put is None:
             compare.set(None)
             self.note.setText('')
             return
         key = self.panel.buffer.currentData()
-        needed = {'a': one if mode != 'b' else None, 'b': put if mode != 'a' else None}
         pictures, notes, waiting = {}, [], False
         for side, take in needed.items():
             if take is None:
@@ -718,13 +849,13 @@ class Board(QtCore.QObject):
         if waiting:
             # What is shown stays until the other is made.
             return
-        if 'b' in needed and needed['b'] is not None and pictures.get('b') is None:
+        if put is not None and pictures.get('b') is None:
             compare.set(None)
             return
-        if mode != 'b' and pictures.get('a') is None:
-            compare.set('b' if put is not None else None, None, pictures.get('b'), self.names())
+        if mode not in ('b', 'one') and pictures.get('a') is None:
+            compare.set('b' if put is not None else None, None, pictures.get('b'), names)
             return
-        compare.set(mode, pictures.get('a'), pictures.get('b'), self.names())
+        compare.set(mode, pictures.get('a'), pictures.get('b'), names)
 
     def _buffer_name(self, key):
         buffers = self.panel.buffer
@@ -739,8 +870,10 @@ class Board(QtCore.QObject):
         """The window's own picture came: its take's thumbnail, where it is the beauty."""
         take = self.own
         if take is None:
-            if self.opened and not self.keep_button.isEnabled():
+            if self.opened:
                 self.keep_button.setEnabled(True)
+                if not self.fresh.isActive():
+                    self.fresh.start()
         elif take.thumbnail is None and take.frame is not None:
             if not take.frame['files']:
                 # (Kept from memory: made from its own numbers.)
@@ -792,16 +925,19 @@ class Board(QtCore.QObject):
         menu.setToolTipsVisible(True)
         self.menu_actions = []
 
-        def entry(words, do, enabled=True, tip=''):
+        def entry(words, do, enabled=True, tip='', on=None):
             action = QtWidgets.QAction(words, menu)
+            if on is not None:
+                action.setCheckable(True)
+                action.setChecked(on)
             action.triggered.connect(lambda checked=False: do())
             action.setEnabled(enabled)
             action.setToolTip(tip)
             menu.addAction(action)
             self.menu_actions.append(action)
         one, other = self.sides()
-        entry('Look at This Render', lambda: self.choose('b', take), take is not other)
-        entry('Compare with This Render', lambda: self.choose('a', take), take is not one or self.a is not take)
+        entry('Set as A', lambda: self.choose('a', take), tip='The render the other is compared with: at the left of the line with Split.', on=take is one)
+        entry('Set as B', lambda: self.choose('b', take), tip='The render that is compared with A: at the right of the line with Split.', on=take is other)
         menu.addSeparator()
         entry('Use Its Render Settings', lambda: self.bring_back(take), bool(self.would_change(take)), 'Put the settings of this render into the scene.')
         menu.addSeparator()
@@ -811,7 +947,7 @@ class Board(QtCore.QObject):
     def remove(self, take):
         if take is self.own:
             self.own = None
-        self.a, self.b = (None if held is take else held for held in (self.a, self.b))
+        self.a, self.b, self.looked = (None if held is take else held for held in (self.a, self.b, self.looked))
         takes.STORE.remove(take)
         self.refresh()
 
@@ -820,7 +956,7 @@ class Board(QtCore.QObject):
     def look_at_scene(self, identity):
         """The scene open in Modo now (scene_watch.identity): the takes shown are its own."""
         if identity != self.scene:
-            self.scene, self.a, self.b, self.mode = identity, None, None, 'b'
+            self.scene, self.a, self.b, self.looked, self.mode = identity, None, None, None, 'b'
             if self.own is not None and self.own.scene != identity:
                 self.own = None
             self._told()
@@ -838,7 +974,7 @@ class Board(QtCore.QObject):
             return
         following = bool(panel._following)
         self.begun = {'scene': scene, 'values': values, 'following': following, 'draft': panel.draft.isChecked(), 'engine': panel.preview_engine.currentData() or 'moonray'}
-        if (following and was is not None and was['following'] and self.own is None and (by_itself or (self.b is None and self.mode != 'a'))
+        if (following and was is not None and was['following'] and self.own is None and (by_itself or (self.b is None and self.looked is None and self.mode != 'a'))
                 and (not self.settings_shown() or (was['values'] == values and was['engine'] == self.begun['engine']))):
             # Realtime goes on, step by step: nothing here is another for it.
             return
@@ -846,7 +982,7 @@ class Board(QtCore.QObject):
         self.look_at_scene(panel._scene_key())
         if not by_itself:
             # What is looked at is the new render, beside whatever it is being compared with.
-            self.b = None
+            self.b = self.looked = None
             if self.mode == 'a':
                 self.mode = 'b'
         takes.STORE.lighten(*_current())
@@ -1059,6 +1195,7 @@ class Board(QtCore.QObject):
         if self._told in takes.STORE.listeners:
             takes.STORE.listeners.remove(self._told)
         self.later.stop()
+        self.fresh.stop()
         self.watch.stop()
         self.pictures.close()
         for take, thread, processes in self.measured:

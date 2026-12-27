@@ -1,17 +1,24 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
-"""Two pictures in the preview window: either of them alone, both with a line between them that is dragged, or how they differ.
+"""Two pictures in the preview window: either of them alone, both with a line between them that is dragged and turned, or how
+they differ.
 
 A is the one kept to compare with, B the one looked at: the window's own picture as it comes on, or a take put in its place
 (takes_view chooses both). Both are drawn where the window's picture is, at its zoom, with its viewing gamma and channel, so
 that a point of the scene stays where it is from one to the other."""
+import math
 from PySide2 import QtCore, QtGui
 
-MODES = ('a', 'b', 'split', 'difference')
+# 'one': a picture put in the place of the window's own (as b) to be looked at by itself, whatever is compared.
+MODES = ('a', 'b', 'split', 'difference', 'one')
 # How many times over a difference may be shown.
 GAINS = (1, 2, 4, 8, 16)
-# How near the line a press takes hold of it, in pixels.
-NEAR = 7
+# How near the line a press takes hold of it, in pixels, and how near one of its ends, which turns it; where an end's knob stands
+# from the picture's edge, and how far from the line's middle an end has to be to be one.
+NEAR, END = 7, 14
+KNOB, APART = 10, 34
+# Turned to within so many degrees of upright, level or halfway between, the line settles there; with Shift held it goes in steps.
+SETTLES, STEP = 2.5, 15
 ACCENT, ON_ACCENT = '#f5a623', '#15171a'
 PLATE = (20, 22, 26, 205)
 
@@ -36,15 +43,49 @@ def single(image, channel):
     return data, QtGui.QImage(data, image.width(), image.height(), image.width(), QtGui.QImage.Format_Grayscale8)
 
 
+_turning = []
+
+
+def turning():
+    """The pointer over an end of the line, which Qt has none for: an arc with an arrow at either end."""
+    if not _turning:
+        drawn = QtGui.QPixmap(48, 48)
+        drawn.fill(QtCore.Qt.transparent)
+        painter = QtGui.QPainter(drawn)
+        painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        arc, reach, heads = QtCore.QRectF(8, 12, 32, 32), 16, QtGui.QPainterPath()
+        for degrees, way in ((25, 1), (155, -1)):
+            turn = math.radians(degrees)
+            at = QtCore.QPointF(arc.center().x() + reach * math.cos(turn), arc.center().y() - reach * math.sin(turn))
+            ahead = QtCore.QPointF(way * math.sin(turn), way * math.cos(turn))
+            beside = QtCore.QPointF(-ahead.y(), ahead.x())
+            heads.addPolygon(QtGui.QPolygonF([at + ahead * 11, at + beside * 7 - ahead * 2, at - beside * 7 - ahead * 2, at + ahead * 11]))
+        for colour, width in (('#101010', 9), ('#ffffff', 4)):
+            pen = QtGui.QPen(QtGui.QColor(colour), width)
+            painter.setPen(pen)
+            painter.setBrush(QtCore.Qt.NoBrush)
+            painter.drawArc(arc, 25 * 16, 130 * 16)
+            painter.setPen(QtGui.QPen(QtGui.QColor(colour), 5) if colour == '#101010' else QtCore.Qt.NoPen)
+            painter.setBrush(QtGui.QColor(colour))
+            painter.drawPath(heads)
+        painter.end()
+        drawn.setDevicePixelRatio(2.0)
+        _turning.append(QtGui.QCursor(drawn, 12, 9))
+    return _turning[0]
+
+
 class Compare:
     def __init__(self, view):
         self.view = view
         self.mode = None            # one of MODES; None: the window's picture alone, as ever
         self.a = self.b = None      # b None: the window's own picture
         self.names = ('', '')
-        self.place = 0.5            # the line, as a share of the part of the picture in view
+        # The line: the point it goes through and turns about, as shares of the part of the picture in view, and how far it is
+        # turned, in degrees clockwise from upright. A is on its left while it stands upright, above it once it is turned level.
+        self.place, self.angle = (0.5, 0.5), 0.0
         self.gain = 4
-        self.dragging = False
+        self.dragging = ''          # what of the line is held: 'line', 'upper' or 'lower' (an end)
+        self._held = None           # where it was taken hold of, and what stood where then
         self.under = 'b'            # which of the two the pointer was last over
         self._hinting = False
         self._looks = {}            # a picture with the gamma and channel on it, by which picture
@@ -62,8 +103,8 @@ class Compare:
         if self.mode != 'difference':
             self._difference = None
         if self.mode != 'split':
-            self.dragging = False
-            self._hint(False)
+            self.dragging = ''
+            self._hint('')
         self.under = 'a' if self.mode == 'a' else 'b'
         self.view.update()
 
@@ -146,20 +187,52 @@ class Compare:
         return self.view.image_rect().intersected(QtCore.QRectF(self.view.rect()))
 
     def line(self):
-        """Where the line stands across the view, or None where there is none."""
-        if self.mode != 'split':
-            return None
+        """The point of the view the line goes through and turns about, or None where there is no line."""
         seen = self.seen()
-        return None if seen.isEmpty() else seen.left() + self.place * seen.width()
+        if self.mode != 'split' or seen.isEmpty():
+            return None
+        return QtCore.QPointF(round(seen.left() + self.place[0] * seen.width()), round(seen.top() + self.place[1] * seen.height()))
 
-    def part(self, side):
-        """The part of the view that shows a side."""
-        whole = QtCore.QRectF(self.view.rect())
+    def ways(self):
+        """Along the line, up while it stands upright, and across it, to B's side: each one long."""
+        turn = math.radians(self.angle)
+        return QtCore.QPointF(math.sin(turn), -math.cos(turn)), QtCore.QPointF(math.cos(turn), math.sin(turn))
+
+    def side_of(self, point):
+        """The side of the line a point of the view is on."""
+        at, across = self.line(), self.ways()[1]
+        return 'b' if at is None or QtCore.QPointF.dotProduct(QtCore.QPointF(point) - at, across) >= 0 else 'a'
+
+    def ends(self, inset=0):
+        """How far the line reaches from its point to its two ends in the picture in view: (upper, lower), the upper one above it
+        while it stands upright. inset: so many pixels short of them."""
+        at, along, seen = self.line(), self.ways()[0], self.seen()
+        least, most = -1e9, 1e9
+        for place, way, first, last in ((at.x(), along.x(), seen.left(), seen.right()), (at.y(), along.y(), seen.top(), seen.bottom())):
+            if abs(way) > 1e-9:
+                one, two = sorted(((first - place) / way, (last - place) / way))
+                least, most = max(least, one), min(most, two)
+        return max(0.0, most - inset), max(0.0, -least - inset)
+
+    @staticmethod
+    def half(at, ways, side, reach):
+        """What lies on one side of a line, as far as reach from its point."""
+        along, across = ways
+        out = across * (reach if side == 'b' else -reach)
+        path = QtGui.QPainterPath()
+        path.addPolygon(QtGui.QPolygonF([at + along * reach, at - along * reach, at - along * reach + out, at + along * reach + out, at + along * reach]))
+        return path
+
+    def clip(self, painter, side):
+        """Nothing drawn from now on but on one side of the line."""
         at = self.line()
         if at is None:
-            return whole
-        at = round(at)
-        return QtCore.QRectF(0, 0, at, whole.height()) if side == 'a' else QtCore.QRectF(at, 0, whole.width() - at, whole.height())
+            return
+        view = QtCore.QRectF(self.view.rect())
+        if self.angle == 0:
+            painter.setClipRect(QtCore.QRectF(0, 0, at.x(), view.height()) if side == 'a' else QtCore.QRectF(at.x(), 0, view.width() - at.x(), view.height()))
+        else:
+            painter.setClipPath(self.half(at, self.ways(), side, 2 * (view.width() + view.height())))
 
     def paint(self, painter):
         """The pictures, in place of the window's own."""
@@ -175,7 +248,7 @@ class Compare:
                 continue
             painter.save()
             if self.mode == 'split':
-                painter.setClipRect(self.part(side))
+                self.clip(painter, side)
             painter.drawImage(area, self.look(image))
             painter.restore()
 
@@ -189,23 +262,44 @@ class Compare:
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
         if at is not None:
             accent = QtGui.QColor(ACCENT)
-            painter.fillRect(QtCore.QRectF(round(at) - 1, seen.top(), 2, seen.height()), accent)
-            middle = QtCore.QPointF(round(at), round(seen.center().y()))
+            upper, lower = self.ends()
+            painter.save()
+            painter.translate(at)
+            painter.rotate(self.angle)
+            painter.fillRect(QtCore.QRectF(-1, -upper, 2, upper + lower), accent)
             painter.setPen(QtCore.Qt.NoPen)
             painter.setBrush(accent)
-            painter.drawEllipse(middle, 9, 9)
+            painter.drawEllipse(QtCore.QPointF(), 9, 9)
             for side in (-3, 1):
-                painter.fillRect(QtCore.QRectF(middle.x() + side, middle.y() - 4, 2, 8), QtGui.QColor(ON_ACCENT))
+                painter.fillRect(QtCore.QRectF(side, -4, 2, 8), QtGui.QColor(ON_ACCENT))
+            # Its ends, by which it is turned.
+            painter.setPen(QtGui.QPen(QtGui.QColor(ON_ACCENT), 1.5))
+            for way, reach in zip((-1, 1), self.ends(KNOB)):
+                if reach >= APART:
+                    painter.drawEllipse(QtCore.QPointF(0, way * reach), 5, 5)
+            painter.restore()
         left = self.names[0] if self.mode in ('a', 'split', 'difference') else ''
-        right = self.names[1] if self.mode in ('b', 'split', 'difference') else ''
+        right = self.names[1] if self.mode != 'a' else ''
         width = self._tag(painter, seen, 'A', left, False)
-        width += self._tag(painter, seen, 'B', right, True)
+        width += self._tag(painter, seen, '' if self.mode == 'one' else 'B', right, True)
         if self.mode == 'difference' and width < seen.width() - 130:
             self._tag(painter, seen, '', 'Difference x%d' % self.gain, None)
         painter.restore()
 
+    def _corner(self, plate, seen, right):
+        """A side's plate in the first of the picture's corners where all of it is on its own side of the line: a top one, A's at
+        the left and B's at the right, unless the line is turned."""
+        first, second = (seen.right() - plate.width() - 8, seen.left() + 8) if right else (seen.left() + 8, seen.right() - plate.width() - 8)
+        above, below = seen.top() + 8, seen.bottom() - plate.height() - 8
+        corners = [plate.translated(QtCore.QPointF(round(x), round(y)) - plate.topLeft()) for x, y in ((first, above), (first, below), (second, above), (second, below))]
+        if self.line() is None:
+            return corners[0]
+        own = 'b' if right else 'a'
+        return next((corner for corner in corners if all(self.side_of(point) == own for point in (corner.topLeft(), corner.topRight(), corner.bottomLeft(), corner.bottomRight()))),
+                    corners[0])
+
     def _tag(self, painter, seen, letter, name, right):
-        """A side's letter and what it is, on a dark plate in a corner of the picture (right: which; None: in the middle). Returns
+        """A side's letter and what it is, on a dark plate in a corner of the picture (right: B's; None: in the middle). Returns
         its width."""
         if not name:
             return 0
@@ -215,8 +309,10 @@ class Compare:
         gap = 8 if letter else 0
         head = first.horizontalAdvance(letter) if letter else 0
         plate = QtCore.QRectF(0, 0, head + gap + second.horizontalAdvance(name) + 16, second.height() + 8)
-        left = seen.right() - plate.width() - 8 if right else seen.left() + 8 if right is not None else seen.center().x() - plate.width() / 2
-        plate.moveTopLeft(QtCore.QPointF(round(left), round(seen.top() + 8)))
+        if right is None:
+            plate.moveTopLeft(QtCore.QPointF(round(seen.center().x() - plate.width() / 2), round(seen.top() + 8)))
+        else:
+            plate = self._corner(plate, seen, right)
         painter.setPen(QtCore.Qt.NoPen)
         painter.setBrush(QtGui.QColor(*PLATE))
         painter.drawRoundedRect(plate, 3, 3)
@@ -237,12 +333,17 @@ class Compare:
         if image is None or a is None:
             return self.frame()
         area, at = self.view.image_rect(), self.line()
-        cut = image.width() if at is None else int(round(min(1.0, max(0.0, (at - area.left()) / area.width())) * image.width()))
         made = image.convertToFormat(QtGui.QImage.Format_RGB32)
         painter = QtGui.QPainter(made)
         try:
             painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
-            painter.setClipRect(QtCore.QRect(0, 0, cut, made.height()))
+            if at is not None:
+                scale = image.width() / area.width()
+                at = (at - area.topLeft()) * scale
+                if self.angle == 0:
+                    painter.setClipRect(QtCore.QRect(0, 0, int(round(min(made.width(), max(0.0, at.x())))), made.height()))
+                else:
+                    painter.setClipPath(self.half(at, self.ways(), 'a', 2 * (made.width() + made.height())))
             painter.drawImage(QtCore.QRect(QtCore.QPoint(), made.size()), a)
         finally:
             painter.end()
@@ -250,44 +351,77 @@ class Compare:
 
     # ---- the line under the mouse
 
-    def near(self, point):
+    def grip(self, point):
+        """What of the line is under a point of the view: 'upper' or 'lower', the end that turns it, 'line', which moves it, or ''."""
         at = self.line()
-        return at is not None and abs(point.x() - at) <= NEAR and self.seen().adjusted(-NEAR, 0, NEAR, 0).contains(QtCore.QPointF(point))
+        if at is None:
+            return ''
+        along, across = self.ways()
+        off = QtCore.QPointF(point) - at
+        up, beside = QtCore.QPointF.dotProduct(off, along), abs(QtCore.QPointF.dotProduct(off, across))
+        upper, lower = self.ends()
+        for end, reach, way in (('upper', upper, up), ('lower', lower, -up)):
+            if reach - KNOB >= APART and beside <= END and reach - KNOB - END <= way <= reach + NEAR:
+                return end
+        return 'line' if beside <= NEAR and -lower - NEAR <= up <= upper + NEAR else ''
 
-    def _hint(self, on):
-        """The pointer that says the line can be dragged, where no tool has one of its own."""
-        if on and not self._hinting and self.view.cursor().shape() == QtCore.Qt.ArrowCursor:
+    def _pointer(self, grip):
+        """The pointer that says what a drag from here does."""
+        if grip != 'line':
+            return turning()
+        # Across the line, whichever way it is turned.
+        return (QtCore.Qt.SplitHCursor, QtCore.Qt.SizeFDiagCursor, QtCore.Qt.SplitVCursor, QtCore.Qt.SizeBDiagCursor)[int(round((self.angle % 180) / 45.0)) % 4]
+
+    def _hint(self, grip):
+        """That pointer while the line is under the mouse, where no tool has one of its own."""
+        if grip and (self._hinting or self.view.cursor().shape() == QtCore.Qt.ArrowCursor):
             self._hinting = True
-            self.view.setCursor(QtCore.Qt.SplitHCursor)
-        elif not on and self._hinting:
+            self.view.setCursor(self._pointer(grip))
+        elif not grip and self._hinting:
             self._hinting = False
             self.view.unsetCursor()
 
+    def _angle_to(self, point):
+        """How far a line from its point through this one is turned, taken hold of by the end that is held."""
+        off = QtCore.QPointF(point) - self.line()
+        if self.dragging == 'lower':
+            off = -off
+        return math.degrees(math.atan2(off.x(), -off.y()))
+
     def press(self, event):
         """Whether a press took hold of the line."""
-        if event.button() != QtCore.Qt.LeftButton or not self.near(event.pos()):
+        grip = self.grip(event.pos()) if event.button() == QtCore.Qt.LeftButton else ''
+        if not grip:
             return False
-        self.dragging = True
-        self._hint(True)
+        self.dragging = grip
+        # From where it is held, so that nothing jumps as it is taken hold of.
+        self._held = QtCore.QPointF(event.pos()) - self.line() if grip == 'line' else self.angle - self._angle_to(event.pos())
+        self._hint(grip)
         return True
 
     def move(self, event):
         """The pointer moved: the line with it, where it is held. Returns whether it was."""
-        at = self.line()
-        if self.mode in ('split',) and at is not None:
-            self.under = 'a' if event.pos().x() < at else 'b'
+        if self.mode == 'split' and self.line() is not None:
+            self.under = self.side_of(event.pos())
         if not self.dragging:
             if self.mode == 'split':
-                self._hint(not event.buttons() and self.near(event.pos()))
+                self._hint('' if event.buttons() else self.grip(event.pos()))
             return False
         seen = self.seen()
-        if seen.width() > 0:
-            self.place = min(1.0, max(0.0, (event.pos().x() - seen.left()) / seen.width()))
+        if not seen.isEmpty():
+            if self.dragging == 'line':
+                at = QtCore.QPointF(event.pos()) - self._held
+                self.place = tuple(min(1.0, max(0.0, share)) for share in ((at.x() - seen.left()) / seen.width(), (at.y() - seen.top()) / seen.height()))
+            elif QtCore.QLineF(self.line(), QtCore.QPointF(event.pos())).length() >= NEAR:
+                angle = self._angle_to(event.pos()) + self._held
+                step = STEP if event.modifiers() & QtCore.Qt.ShiftModifier else 45
+                near = step * round(angle / step)
+                self.angle = float(near if step == STEP or abs(angle - near) <= SETTLES else angle) % 360
             self.view.update()
         return True
 
     def release(self, event):
-        held, self.dragging = self.dragging, False
+        held, self.dragging = self.dragging, ''
         if held:
-            self._hint(self.near(event.pos()))
-        return held
+            self._hint(self.grip(event.pos()))
+        return bool(held)

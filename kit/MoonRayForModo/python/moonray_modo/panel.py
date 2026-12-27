@@ -291,9 +291,9 @@ class Panel(Tools, QtWidgets.QWidget):
         self.preview.set_show_buckets(self.preferences.get('show_buckets'))
         self.preview.set_show_handoff(self.preferences.get('handoff_tiles'))
         # The renders kept, and two of them compared: what they differ in at the right of the picture, the strip under it.
-        from .takes_view import Board
+        from .takes_view import Board,SPACING
         self.takes=Board(self)
-        middle=QtWidgets.QHBoxLayout();middle.setContentsMargins(0,0,0,0);middle.setSpacing(4)
+        middle=QtWidgets.QHBoxLayout();middle.setContentsMargins(0,0,0,0);middle.setSpacing(SPACING)
         middle.addWidget(self.preview,1);middle.addWidget(self.takes.differences)
         layout.addLayout(middle,1)
         self.render_progress=QtWidgets.QProgressBar()

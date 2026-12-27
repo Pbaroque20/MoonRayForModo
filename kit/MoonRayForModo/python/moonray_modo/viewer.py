@@ -519,7 +519,7 @@ class _PreviewBody:
             if self.compare.own():
                 painter.save()
                 # (Beside another picture, over the window's own alone.)
-                if comparing:painter.setClipRect(self.compare.part('b'))
+                if comparing:self.compare.clip(painter,'b')
                 # XPU2's tiles where the GPU has handed samples on, half seen through, under the outlines.
                 for colour,box in self.handoff_rects():painter.fillRect(box,colour)
                 if self.show_buckets and (self._xpu_tiles is not None or self._fading):

@@ -2,8 +2,9 @@
 # Copyright 2026 Raphael Tobar
 """The History strip, offscreen: the real strip, cards, settings list, picture and buffers over a stand-in preview window, with
 renders made here (flat pictures with a known noise) and real mouse and key events. A finished render becomes a take, with its
-samples and its noise read from what the renderer hands over; two are looked at in turn, split by a line that is dragged, and
-subtracted; the settings of one are brought back in one step; a render under way, realtime and MoonLightIPR's pictures in memory
+samples and its noise read from what the renderer hands over; two are looked at in turn, split by a line that is dragged and
+turned, and subtracted; any of them is looked at, and set as A or as B from its menu; the settings of one are brought back in one
+step; a render under way, realtime and MoonLightIPR's pictures in memory
 are compared and kept; the eleventh render lets go of the first, a window made anew has the takes of the one before it, and a
 closed scene takes its own with it. Writes test-results/takes/strip.png, a picture of the whole.
 
@@ -195,22 +196,28 @@ def kept():
     return takes.STORE.of(7)
 
 
-def seen(window, share):
+def seen(window, share, down=.7):
     """The colour of the picture at a share of its width, a little below its middle, as it is drawn."""
     window.preview.repaint()
     area = window.preview.image_rect()
     drawn = window.preview.grab().toImage()
     scale = drawn.width() / window.preview.width()
-    return QtGui.QColor(drawn.pixel(int((area.left() + share * area.width()) * scale), int((area.top() + .7 * area.height()) * scale))).getRgb()[:3]
+    return QtGui.QColor(drawn.pixel(int((area.left() + share * area.width()) * scale), int((area.top() + down * area.height()) * scale))).getRgb()[:3]
 
 
 def near(colour, expected):
     return all(abs(a - b) <= 3 for a, b in zip(colour, expected))
 
 
-def mouse(widget, kind, point, button=QtCore.Qt.LeftButton, held=QtCore.Qt.LeftButton):
-    event = QtGui.QMouseEvent(kind, QtCore.QPointF(point), button, held, QtCore.Qt.NoModifier)
+def mouse(widget, kind, point, button=QtCore.Qt.LeftButton, held=QtCore.Qt.LeftButton, keys=QtCore.Qt.NoModifier):
+    event = QtGui.QMouseEvent(kind, QtCore.QPointF(point), button, held, keys)
     app.sendEvent(widget, event)
+
+
+def drag(widget, start, end, keys=QtCore.Qt.NoModifier):
+    mouse(widget, QtCore.QEvent.MouseButtonPress, start)
+    mouse(widget, QtCore.QEvent.MouseMove, end, QtCore.Qt.NoButton, keys=keys)
+    mouse(widget, QtCore.QEvent.MouseButtonRelease, end, held=QtCore.Qt.NoButton)
 
 
 def click(widget, point=None):
@@ -223,6 +230,23 @@ def card(window, number):
     return next(card for card in window.takes.cards.cards if card.take.number == number)
 
 
+def menu(window, number, words):
+    """An entry of a card's right-click menu, chosen."""
+    window.takes.card_menu(card(window, number).take)
+    next(action for action in window.takes.menu_actions if action.text() == words).trigger()
+
+
+def lettered(window):
+    """The letters on the cards, {number: letter}."""
+    return {held.take.number: held.side.text() for held in window.takes.cards.cards if not held.side.isHidden()}
+
+
+def outlined(window):
+    """The renders whose cards say that the picture shows them, and the sides that do."""
+    chosen = [held.take.number for held in window.takes.cards.cards if held.property('moonray_state') == 'chosen']
+    return chosen, ''.join(side for side in 'ab' if window.takes.slots[side].property('moonray_state') == 'chosen')
+
+
 RED, GREEN, BLUE = (.8, .1, .1), (.1, .7, .2), (.1, .2, .9)
 
 
@@ -233,7 +257,9 @@ def shown(colour):
 window = Window(Preferences({'takes/settings': True, 'takes/gain': 4, 'takes/open': False}))
 board = window.takes
 check('open is remembered', window.preferences['takes/open'], True)
-check('nothing to compare yet', [name for name, button in board.modes.items() if button.isEnabled()], ['b'])
+check('nothing to compare yet', [name for name, button in board.modes.items() if button.isEnabled()], [])
+check('its two places say so', [(slot.title.text(), slot.side.text(), slot.side.property('moonray_state')) for slot in board.slots.values()],
+      [('None yet', 'A', 'empty'), ('This picture', 'B', 'empty')])
 
 # ---- the first render: a take, its noise read
 window.begin()
@@ -251,6 +277,7 @@ check('its noise', (round(first.noise / expected, 2), round(first.worst / expect
 check('its thumbnail', first.thumbnail is not None, True)
 check('the readings are gone', (first.frame['folder'] / 'readings.exr').exists() or 'readings' in first.frame, False)
 check('still nothing to compare', board.modes['split'].isEnabled(), False)
+check('it is B, and in the picture', (lettered(window), outlined(window), board.slots['b'].title.text()), ({1: 'B'}, ([1], 'b'), 'Render 1'))
 
 # ---- a setting changed, the second render
 values = scene_settings.complete({})
@@ -268,12 +295,16 @@ check('what differs', [(name, one, two) for name, one, two, _, _ in settings], [
 check('which is better', [(name, better) for name, _, _, better, _ in results],
       [('Render time', 0), ('Samples, average', None), ('Noise, worst spot', 1), ('Noise, average', 1)])
 check('the window shows its own', (window.preview.compare.mode, near(seen(window, .5), shown(GREEN))), (None, True))
+check('both in their section', ([slot.title.text() for slot in board.slots.values()], lettered(window), outlined(window)),
+      (['Render 1', 'Render 2'], {1: 'A', 2: 'B'}, ([2], 'b')))
+check('small as they are', [near(QtGui.QColor(slot.picture.pixmap().toImage().pixel(70, 80)).getRgb()[:3], shown(colour)) for slot, colour in zip(board.slots.values(), (RED, GREEN))],
+      [True, True])
 
-# ---- in turn, by buttons and keys
-click(board.modes['a'])
+# ---- in turn, by their section and by keys
+click(board.slots['a'])
 window.settled()
-check('A alone', near(seen(window, .5), shown(RED)), True)
-click(board.modes['a'])
+check('A alone', (near(seen(window, .5), shown(RED)), outlined(window)), (True, ([1], 'a')))
+click(board.slots['a'])
 check('A again: B', (board.mode, near(seen(window, .5), shown(GREEN))), ('b', True))
 for key, colour in ((QtCore.Qt.Key_A, RED), (QtCore.Qt.Key_B, GREEN)):
     app.sendEvent(window.preview, QtGui.QKeyEvent(QtCore.QEvent.KeyPress, key, QtCore.Qt.NoModifier))
@@ -284,12 +315,20 @@ for key, colour in ((QtCore.Qt.Key_A, RED), (QtCore.Qt.Key_B, GREEN)):
 click(board.modes['split'])
 window.settled()
 check('split in the middle', (near(seen(window, .25), shown(RED)), near(seen(window, .75), shown(GREEN))), (True, True))
-area = window.preview.image_rect()
-at = QtCore.QPoint(int(window.preview.compare.line()), int(area.center().y()))
-to = QtCore.QPoint(int(area.left() + .8 * area.width()), at.y())
-mouse(window.preview, QtCore.QEvent.MouseButtonPress, at)
-mouse(window.preview, QtCore.QEvent.MouseMove, to, QtCore.Qt.NoButton)
-mouse(window.preview, QtCore.QEvent.MouseButtonRelease, to, held=QtCore.Qt.NoButton)
+check('both in the picture', outlined(window), ([1, 2], 'ab'))
+area, compare = window.preview.image_rect(), window.preview.compare
+
+
+def point(across, down):
+    return QtCore.QPoint(int(round(area.left() + across * area.width())), int(round(area.top() + down * area.height())))
+
+
+def colours(*places):
+    """What of these places of the picture ((across, down), as shares) shows A."""
+    return [near(seen(window, *place), shown(RED)) for place in places]
+
+
+drag(window.preview, compare.line().toPoint(), point(.8, .5))
 check('the line dragged', (near(seen(window, .7), shown(RED)), near(seen(window, .9), shown(GREEN))), (True, True))
 flat = board.flat()
 check('as one picture', (flat.width(), near(QtGui.QColor(flat.pixel(100, 40)).getRgb()[:3], shown(RED)), near(QtGui.QColor(flat.pixel(150, 40)).getRgb()[:3], shown(GREEN))),
@@ -297,6 +336,34 @@ check('as one picture', (flat.width(), near(QtGui.QColor(flat.pixel(100, 40)).ge
 folder = ROOT / 'test-results/takes'
 folder.mkdir(parents=True, exist_ok=True)
 window.grab().save(str(folder / 'strip.png'))
+
+# ---- turned by its ends: about its middle, settling where it is nearly level or upright
+drag(window.preview, compare.line().toPoint() + QtCore.QPoint(0, 60), point(.5, .5) + QtCore.QPoint(0, 60))
+check('moved back by another part of it', (compare.line().toPoint(), compare.angle), (point(.5, .5), 0.0))
+upper, middle = point(.5, 0) + QtCore.QPoint(0, 10), point(.5, .5)
+check('an end, the line and neither', [compare.grip(place) for place in (upper, point(.5, 1) - QtCore.QPoint(0, 10), point(.5, .3), point(.6, .5))], ['upper', 'lower', 'line', ''])
+drag(window.preview, upper, middle + QtCore.QPoint(200, 5))
+check('level: A above, B below', (compare.angle, colours((.1, .3), (.9, .3), (.1, .8), (.9, .8))), (90.0, [True, True, False, False]))
+flat = board.flat()
+check('and as one picture', [near(QtGui.QColor(flat.pixel(*place)).getRgb()[:3], shown(colour)) for place, colour in (((10, 10), RED), ((150, 10), RED), ((10, 80), GREEN), ((150, 80), GREEN))],
+      [True] * 4)
+check('its right end is the one taken now', compare.grip(point(1, .5) - QtCore.QPoint(10, 0)), 'upper')
+drag(window.preview, point(1, .5) - QtCore.QPoint(10, 0), middle + QtCore.QPoint(150, -150))
+check('halfway', (compare.angle, colours((.15, .2), (.85, .8))), (45.0, [True, False]))
+drag(window.preview, middle + QtCore.QPoint(-20, 20), middle + QtCore.QPoint(60, 20))
+check('moved while it is turned', (compare.angle, compare.line().toPoint() - middle), (45.0, QtCore.QPoint(80, 0)))
+drag(window.preview, compare.line().toPoint() - QtCore.QPoint(80, 0) + QtCore.QPoint(0, 0), compare.line().toPoint() - QtCore.QPoint(80, 0))
+drag(window.preview, compare.line().toPoint(), middle)
+end = compare.line() + compare.ways()[0] * compare.ends(10)[0]
+drag(window.preview, end.toPoint(), middle + QtCore.QPoint(100, -180), QtCore.Qt.ShiftModifier)
+check('in steps, with Shift', compare.angle, 30.0)
+window.grab().save(str(folder / 'turned.png'))
+end = compare.line() + compare.ways()[0] * compare.ends(10)[0]
+drag(window.preview, end.toPoint(), middle + QtCore.QPoint(60, -200))
+check('and freely without', 15 < compare.angle < 20, True)
+end = compare.line() - compare.ways()[0] * compare.ends(10)[1]
+drag(window.preview, end.toPoint(), middle + QtCore.QPoint(3, 200))
+check('upright again, by the other end', compare.angle, 0.0)
 
 # ---- how far apart
 board.gain_actions[0].trigger()
@@ -327,21 +394,48 @@ click(board.differences.back['a'])
 check('stored once, that alone', window.stores, [{'samples': 4}])
 check('and no more', board.differences.back['a'].isEnabled(), False)
 
-# ---- a third, and the cards clicked
+# ---- a third; one of the history looked at, and what is compared stays
 window.begin()
 window.end('three', BLUE)
 window.settled()
 click(card(window, 1).picture)
 window.settled()
-check('the first as B, with the one after it', ([take.number for take in board.sides()], near(seen(window, .5), shown(RED))), ([2, 1], True))
-click(card(window, 1).sides['a'])
+check('the first looked at', (near(seen(window, .5), shown(RED)), window.preview.compare.mode, [take.number for take in board.sides()], outlined(window)),
+      (True, 'one', [2, 3], ([1], '')))
+click(card(window, 1).picture)
 window.settled()
-check('the first as A changes places', [take.number for take in board.sides()], [1, 2])
+check('and again: B', (near(seen(window, .5), shown(BLUE)), window.preview.compare.mode, outlined(window)), (True, None, ([3], 'b')))
+click(card(window, 1).picture)
+click(board.modes['split'])
+window.settled()
+check('compared, whatever was looked at', (near(seen(window, .1), shown(GREEN)), near(seen(window, .9), shown(BLUE)), outlined(window)), (True, True, ([2, 3], 'ab')))
+click(board.modes['split'])
+check('and again: B alone', (board.mode, window.preview.compare.mode), ('b', None))
+
+# ---- any two set as A and B, from a card's menu
+board.card_menu(card(window, 2).take)
+check('the menu', [(action.text(), action.isChecked()) for action in board.menu_actions],
+      [('Set as A', True), ('Set as B', False), ('Use Its Render Settings', False), ('Remove from History', False)])
+menu(window, 1, 'Set as A')
+check('A set', ([take.number for take in board.sides()], lettered(window), board.slots['a'].title.text()), ([1, 3], {1: 'A', 3: 'B'}, 'Render 1'))
+menu(window, 2, 'Set as B')
+window.settled()
+check('and B, which is in the picture', ([take.number for take in board.sides()], near(seen(window, .5), shown(GREEN)), window.preview.compare.mode), ([1, 2], True, 'b'))
 click(card(window, 3).picture)
 window.settled()
-check('A stays as it was chosen', ([take.number for take in board.sides()], window.preview.compare.mode), ([1, 3], None))
-click(card(window, 1).sides['a'])
-check('chosen again, it is the one before', [take.number for take in board.sides()], [2, 3])
+check('the newest looked at beside them', (near(seen(window, .5), shown(BLUE)), [take.number for take in board.sides()]), (True, [1, 2]))
+menu(window, 1, 'Set as B')
+check('they change places', [take.number for take in board.sides()], [2, 1])
+menu(window, 1, 'Set as B')
+check('set no longer: the newest', [take.number for take in board.sides()], [2, 3])
+menu(window, 2, 'Set as A')
+menu(window, 3, 'Set as A')
+check('B as A: they change places as well', [take.number for take in board.sides()], [3, 2])
+window.settled()
+menu(window, 3, 'Set as A')
+menu(window, 2, 'Set as B')
+check('as they come', ([take.number for take in board.sides()], board.a, board.b), ([2, 3], None, None))
+window.settled()
 
 # ---- stopped by hand: no take, but kept when asked
 window.begin()
@@ -395,6 +489,7 @@ check('MoonLightIPR', (sixth.name, sixth.samples, sixth.noise, sixth.lines()), (
 click(card(window, 5).picture)
 window.settled()
 check('from its numbers', near(seen(window, .5), shown(BLUE)), True)
+click(card(window, 5).picture)
 
 # its denoised picture comes under the beauty's name
 window.renderer.moonlightipr_denoises = window.renderer.moonlightipr_beauty_denoised = True
@@ -423,6 +518,9 @@ for number, words, colour in ((7, 'Render 7 has no Beauty: its Denoised Beauty i
     click(card(window, number).picture)
     window.settled()
     check(words, (board.note.text(), near(seen(window, .5), shown(colour))), (words, True))
+check('a render under way: its picture small, as B', (board.slots['b'].title.text(), board.slots['b'].picture.pixmap() is None or board.slots['b'].picture.pixmap().isNull()), ('Rendering', True))
+window.renderer.buffers.publish_memory('beauty', WIDTH, HEIGHT, numbers(GREEN), RUNTIME, window.snapshot, 'MoonLightIPR active (test)')
+check('as it comes on', wait(lambda: board.slots['b'].picture.pixmap() is not None and near(QtGui.QColor(board.slots['b'].picture.pixmap().toImage().pixel(70, 80)).getRgb()[:3], shown(GREEN))), True)
 window._rendering = False
 
 # ---- a scene XPU2 was asked for and MoonRay rendered: its samples, and no noise
@@ -436,7 +534,7 @@ check('no noise that is not known', (kept()[-1].number, kept()[-1].samples, kept
 check('one stopped and continued took both its parts', (kept()[-1].seconds, kept()[-1].whole), (18.0, 24.0))
 
 # ---- ten are kept; the one chosen as A outlives the others
-click(card(window, 2).sides['a'])
+menu(window, 2, 'Set as A')
 folders = [take.frame['folder'] for take in kept()[:3]]
 for number in range(10, 15):
     window.begin()

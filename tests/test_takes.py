@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -161,6 +162,37 @@ class Pictures(Kept):
         finally:
             going.communicate()
         self.assertEqual(there, names)
+
+
+class Ended(unittest.TestCase):
+    """What of the preview's pictures goes into the History by itself (takes_view.Board.finished)."""
+
+    def kept(self, stopped=False, following=False, draft=False, engine='moonray', ipr=False, **frame):
+        import ast
+        source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/takes_view.py').read_text(encoding='utf-8')
+        node = next(n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.FunctionDef) and n.name == 'finished')
+        names = {'takes': SimpleNamespace(STORE=SimpleNamespace(holds=lambda frame: False))}
+        exec(compile(ast.Module(body=[node], type_ignores=[]), 'takes_view.py', 'exec'), names)
+        taken, frame = [], dict(frame, files={'beauty': 'a file'})
+        renderer = SimpleNamespace(using_moonlightipr=ipr, moonlightipr_serial=3, took=(0.0, 0.0), buffers=SimpleNamespace(frame=frame))
+        panel = SimpleNamespace(renderer=renderer, _following=following, _playblasting=lambda: None, sequence=None)
+        board = SimpleNamespace(panel=panel, begun={'following': following, 'draft': draft, 'engine': engine}, spent=(0.0, 0.0), collecting=None,
+                                watch=SimpleNamespace(start=lambda: None), _told=lambda: None, _take=taken.append)
+        names['finished'](board, stopped)
+        return bool(taken) or board.collecting is not None
+
+    def test_a_render_that_ended(self):
+        self.assertTrue(self.kept())
+        self.assertTrue(self.kept(engine='moonlightipr', ipr=True))
+        self.assertFalse(self.kept(stopped=True))
+        self.assertFalse(self.kept(partial=True))
+
+    def test_nothing_of_realtime(self):
+        # The user, 2026-12-27: "rhea or RT renders do not accumulate in history unless the user wants to keep render" (Keep
+        # Picture).
+        for engine, ipr in (('moonray', False), ('moonlightipr', True), ('moonray_ls', False)):
+            self.assertFalse(self.kept(following=True, engine=engine, ipr=ipr), engine)
+        self.assertFalse(self.kept(draft=True, engine='moonlightipr', ipr=True))
 
 
 class Compared(unittest.TestCase):
