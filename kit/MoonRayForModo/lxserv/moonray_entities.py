@@ -1152,20 +1152,31 @@ def register():
             return modo.Item(found) if found else None
         except Exception:return None
 
-    def apply_scale(item):
-        """Put the item's scale into its size: True where it changed anything."""
+    def scale_change(item):
+        """What putting an item's scale into its size takes: (its scale channels, its size channels, the new sizes, its class,
+        its scale, its sizes), or None where there is nothing to put. An animated scale (or size) is left as it is: the
+        renderers follow it, and one value written over its keys held it still in the animation (up to 2026-12-27)."""
         name=sized_types.get(item.type)
         transform=scale_item(item)
-        if name is None or transform is None:return False
-        scale=tuple(float(transform.channel('scl.'+axis).get()) for axis in 'XYZ')
-        if all(abs(v-1.0)<1e-6 for v in scale):return False
-        keys=list(entities.SCALED_SIZES[name])
-        values={key:float(item.channel(entities.CHANNEL_PREFIX+key).get()) for key in keys}
-        if applied.get(item.id)==(scale,values):return False     # an undo brought this back: leave it
+        if name is None or transform is None:return None
+        scales=[transform.channel('scl.'+axis) for axis in 'XYZ']
+        scale=tuple(float(channel.get()) for channel in scales)
+        if all(abs(v-1.0)<1e-6 for v in scale):return None
+        sizes={key:item.channel(entities.CHANNEL_PREFIX+key) for key in entities.SCALED_SIZES[name]}
+        values={key:float(channel.get()) for key,channel in sizes.items()}
+        if applied.get(item.id)==(scale,values):return None     # an undo brought this back: leave it
         made=entities.scaled_size(name,values,scale)
-        if made is None:return False
-        for key,value in made.items():item.channel(entities.CHANNEL_PREFIX+key).set(value)
-        for axis in 'XYZ':transform.channel('scl.'+axis).set(1.0)
+        from moonray_modo.camera_navigation import keyed
+        if made is None or any(keyed(channel) for channel in scales+list(sizes.values())):return None
+        return scales,sizes,made,name,scale,values
+
+    def apply_scale(item):
+        """Put the item's scale into its size: True where it changed anything."""
+        change=scale_change(item)
+        if change is None:return False
+        scales,sizes,made,name,scale,values=change
+        for key,value in made.items():sizes[key].set(value)
+        for channel in scales:channel.set(1.0)
         applied[item.id]=(scale,values)
         if entities.uneven_across(name,scale):entities.SCALED_UNEVENLY[item.id]=True
         return True
@@ -1182,13 +1193,14 @@ def register():
     lx.bless(ApplyScale,'moonray.entity.applyScale')
 
     def settled():
-        """Once the scale has stopped changing and the mouse is let go of: put it into the size."""
+        """Once the scale has stopped changing and the mouse is let go of: put it into the size. Where there is something to
+        put: the command is a step of Modo's undo, and an empty one after an undo took away what could be redone."""
         try:
             import modo
             from PySide2 import QtCore,QtWidgets
             if QtWidgets.QApplication.mouseButtons()!=QtCore.Qt.NoButton:
                 register.scaling.start();return
-            if any(item.type in sized_types for item in modo.Scene().selected):lx.eval('moonray.entity.applyScale')
+            if any(scale_change(item) is not None for item in modo.Scene().selected):lx.eval('moonray.entity.applyScale')
         except Exception:pass
 
     class ScaleWatcher(lxifc.SceneItemListener):
@@ -1219,24 +1231,36 @@ def register():
     # (following them would make a new edit at each undo, and undo would never get past it).
     from moonray_modo import camera_link
     register.lens_pending={};register.linking=False
+    def lens_writes():
+        """What the edits seen since the last run ask to be written: [(camera, [(channel, value)])], the linked cameras whose
+        two sides do not agree."""
+        import modo
+        scene=modo.Scene();found=[]
+        for ident,changed in list(register.lens_pending.items()):
+            try:
+                item=scene.item(ident)
+                kind=camera_kind(item)
+                if kind not in camera_link.LINKED_CAMERAS or not entities.uses_modo_lens(item,kind):continue
+                asked=camera_link.writes(changed,lambda channel:item.channel(channel).get())
+                if asked:found.append((item,asked))
+            except Exception:pass
+        return found
+
     class LensLink(lxu.command.BasicCommand):
         """Each camera edited since the last run: the other side of each linked channel written to agree."""
         def cmd_Flags(self):return lx.symbol.fCMD_MODEL|lx.symbol.fCMD_UNDO
         def basic_Execute(self,msg,flags):
-            import modo
-            pending,register.lens_pending=register.lens_pending,{}
-            scene=modo.Scene()
+            from moonray_modo.camera_navigation import keys_everything,write
+            found=lens_writes();register.lens_pending={}
             register.linking=True
             try:
-                for ident,changed in pending.items():
-                    try:
-                        item=scene.item(ident)
-                        kind=camera_kind(item)
-                        if kind not in camera_link.LINKED_CAMERAS or not entities.uses_modo_lens(item,kind):continue
-                        for name in changed:
-                            for target,value in camera_link.other_side(name,lambda channel:item.channel(channel).get()):
-                                item.channel(target).set(value)
-                    except Exception:pass
+                for item,asked in found:
+                    for name,value in asked:
+                        try:
+                            # A number as Modo's own fields give it: a key where the channel has keys (a zoom), not one value over them.
+                            if isinstance(value,float):write([item.channel(name)],[value],keys_everything())
+                            else:item.channel(name).set(value)
+                        except Exception:pass
             finally:
                 register.linking=False
     lx.bless(LensLink,'moonray.entity.lensLink')
@@ -1248,7 +1272,10 @@ def register():
             from moonray_modo.host import command_running
             if command_running():
                 register.lens_timer.setInterval(50);register.lens_timer.start();return
-            lx.eval('moonray.entity.lensLink')
+            # Only where a side is to be written: the command is a step of Modo's undo. Run after every edit of any camera's
+            # lens, and after a camera was deleted, it left an empty one, and Undo had to be pressed twice (0.6 to 2026-12-27).
+            if lens_writes():lx.eval('moonray.entity.lensLink')
+            else:register.lens_pending={}
         except Exception:pass
 
     class LensWatcher(lxifc.SceneItemListener):
