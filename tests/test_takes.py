@@ -235,7 +235,7 @@ class Compared(unittest.TestCase):
         self.assertEqual(self.take(sampling=('Adaptive', '16 to 64', '10'), measuring=True).lines(), ['16 to 64 samples', '', 'noise ...'])
         self.assertEqual(self.take(sampling=('Realtime', '-', '-')).lines(), ['', '', ''])
         said = self.take(seconds=4.0, whole=9.0, samples=16.0, worst=20.0, noise=5.0, name='XPU2').tip()
-        self.assertIn('Take 1: XPU2, 640 x 480', said)
+        self.assertIn('Render 1: XPU2, 640 x 480', said)
         self.assertIn('Rendered in 4.0 s (9.0 s with the scene made ready)', said)
         self.assertEqual([takes.time_words(value) for value in (None, 0.04, 9.94, 9.96, 59.6, 3599, 3725)], ['-', '0.0 s', '9.9 s', '10 s', '1 m 00 s', '59 m 59 s', '1 h 02 m'])
         self.assertEqual([takes.number_words(value) for value in (None, 3.0, 3.26, 9.96, 128.4)], ['-', '3', '3.3', '10', '128'])

@@ -237,7 +237,7 @@ class Card(QtWidgets.QFrame):
             button.setCheckable(True)
             button.setFixedSize(18, 16)
             button.setFocusPolicy(QtCore.Qt.NoFocus)
-            button.setToolTip('Compare with this take: make it A.' if side == 'a' else 'Look at this take: make it B.')
+            button.setToolTip('Compare with this render: make it A.' if side == 'a' else 'Look at this render: make it B.')
             button.clicked.connect(functools.partial(self._side, side))
             self.sides[side] = button
             top.addWidget(button)
@@ -442,10 +442,10 @@ class Differences(QtWidgets.QWidget):
                     said[14:] = ['and %d more' % (len(said) - 14)]
                 engine = 'moonray' if take.engine == 'xpu2' else take.engine
                 if engine != chosen:
-                    said.append('The renderer stays as it is chosen above: this take was rendered by %s.' % take.name)
-                button.setToolTip('Put the render settings of this take into the scene:\n' + '\n'.join(said))
+                    said.append('The renderer stays as it is chosen above: this one was rendered by %s.' % take.name)
+                button.setToolTip('Put the settings of this render into the scene:\n' + '\n'.join(said))
             else:
-                button.setToolTip('The scene has these settings already.' if take is not None and take.settings else 'There is no take here yet.')
+                button.setToolTip('The scene has these settings already.' if take is not None and take.settings else 'There is no render here yet.')
 
     def enterEvent(self, event):
         # The scene's settings may have been changed since.
@@ -510,13 +510,13 @@ class Board(QtCore.QObject):
         row = QtWidgets.QHBoxLayout()
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(4)
-        title = QtWidgets.QLabel('Takes')
+        title = QtWidgets.QLabel('History')
         title.setObjectName('title')
         row.addWidget(title)
         row.addSpacing(8)
         self.modes = {}
-        for mode, words, tip in (('a', 'A', 'Look at A, the take compared with. Click again for B.\nKey: A, with the pointer over the picture.'),
-                                 ('b', 'B', 'Look at B: the newest picture, or the take you clicked.\nKey: B, with the pointer over the picture.'),
+        for mode, words, tip in (('a', 'A', 'Look at A, the render compared with. Click again for B.\nKey: A, with the pointer over the picture.'),
+                                 ('b', 'B', 'Look at B: the newest picture, or the render you clicked.\nKey: B, with the pointer over the picture.'),
                                  ('split', 'Split', 'A on the left and B on the right, with a line between them that you drag.'),
                                  ('difference', 'Difference', 'How far A and B are apart: black where they are the same. The arrow chooses how many times over it is shown.')):
             button = QtWidgets.QToolButton()
@@ -648,7 +648,7 @@ class Board(QtCore.QObject):
         one, other = self.sides()
         begun, going = self.begun, self.panel._rendering
         now = 'this picture' if begun is None else 'realtime' if begun['following'] else 'draft' if begun['draft'] else 'rendering' if going else 'stopped'
-        return ('take %d' % one.number if one is not None else '', 'take %d' % other.number if other is not None else now)
+        return ('render %d' % one.number if one is not None else '', 'render %d' % other.number if other is not None else now)
 
     # ---- shown
 
@@ -710,9 +710,9 @@ class Board(QtCore.QObject):
                 if self.pictures.want(take, key):
                     waiting = True
                 else:
-                    notes.append('Take %d cannot be shown: %s' % (take.number, self.pictures.trouble(take, key)))
+                    notes.append('Render %d cannot be shown: %s' % (take.number, self.pictures.trouble(take, key)))
             elif self.pictures.buffer_of(take, key) != key:
-                notes.append('Take %d has no %s: its %s is shown.' % (take.number, self.panel.buffer.currentText(), self._buffer_name(self.pictures.buffer_of(take, key))))
+                notes.append('Render %d has no %s: its %s is shown.' % (take.number, self.panel.buffer.currentText(), self._buffer_name(self.pictures.buffer_of(take, key))))
         self.note.setText('  '.join(notes))
         self.note.setToolTip('\n'.join(notes))
         if waiting:
@@ -782,7 +782,7 @@ class Board(QtCore.QObject):
             self.panel.status.setText('The scene has these settings already.')
             return
         if self.panel._store(**changes):
-            named = 'Take %d\'s render settings' % take.number if take.number else 'These render settings'
+            named = 'Render %d\'s settings' % take.number if take.number else 'These render settings'
             self.panel.status.setText('%s are in the scene (%d changed). Undo takes them out again.' % (named, len(changed)))
         self.refresh()
 
@@ -800,12 +800,12 @@ class Board(QtCore.QObject):
             menu.addAction(action)
             self.menu_actions.append(action)
         one, other = self.sides()
-        entry('Look at This Take', lambda: self.choose('b', take), take is not other)
-        entry('Compare with This Take', lambda: self.choose('a', take), take is not one or self.a is not take)
+        entry('Look at This Render', lambda: self.choose('b', take), take is not other)
+        entry('Compare with This Render', lambda: self.choose('a', take), take is not one or self.a is not take)
         menu.addSeparator()
-        entry('Use Its Render Settings', lambda: self.bring_back(take), bool(self.would_change(take)), 'Put the render settings of this take into the scene.')
+        entry('Use Its Render Settings', lambda: self.bring_back(take), bool(self.would_change(take)), 'Put the settings of this render into the scene.')
         menu.addSeparator()
-        entry('Remove Take', lambda: self.remove(take), tip='Let go of this take and its pictures.')
+        entry('Remove from History', lambda: self.remove(take), tip='Let go of this render and its pictures.')
         return menu
 
     def remove(self, take):
@@ -968,10 +968,10 @@ class Board(QtCore.QObject):
             panel.status.setText('Render a preview first.')
             return
         if self.own is not None and not panel._rendering:
-            panel.status.setText('This picture is take %d already.' % self.own.number)
+            panel.status.setText('This picture is in the History already, as render %d.' % self.own.number)
             return
         if self.begun is None or self.begun['draft']:
-            panel.status.setText('A draft or an output render is not kept as a take.')
+            panel.status.setText('A draft or an output render is not kept in the History.')
             return
         shown, frame, drawn, samples = cache.displayed or {}, cache.frame, None, None
         if not cache.progressive_frames and not cache.ready_shown and frame is not None and shown.get('folder') == frame.get('folder'):
@@ -989,7 +989,7 @@ class Board(QtCore.QObject):
             samples = float(said[1]) if said and said[0] == renderer.moonlightipr_serial else None
         take = self._take(frame, drawn=drawn, samples=samples, by_hand=True)
         if not self.opened:
-            panel.status.setText('Kept as take %d: Takes shows it.' % take.number)
+            panel.status.setText('Kept as render %d: History shows it.' % take.number)
 
     def _size(self, frame):
         """The size of a render's pictures, or None: as they are in memory, else as they were asked for."""

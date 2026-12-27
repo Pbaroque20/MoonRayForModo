@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
-"""The Takes strip, offscreen: the real strip, cards, settings list, picture and buffers over a stand-in preview window, with
+"""The History strip, offscreen: the real strip, cards, settings list, picture and buffers over a stand-in preview window, with
 renders made here (flat pictures with a known noise) and real mouse and key events. A finished render becomes a take, with its
 samples and its noise read from what the renderer hands over; two are looked at in turn, split by a line that is dragged, and
 subtracted; the settings of one are brought back in one step; a render under way, realtime and MoonLightIPR's pictures in memory
@@ -258,7 +258,7 @@ window._store(samples=8)
 window.stores.clear()
 window.renderer.took = (9.0, 12.0)
 window.begin()
-check('compared with the last while it renders', board.names(), ('take 1', 'rendering'))
+check('compared with the last while it renders', board.names(), ('render 1', 'rendering'))
 window.end('two', GREEN, apart=.05, samples=64.0)
 check('the second settles', window.settled(), True)
 second = kept()[1]
@@ -315,7 +315,7 @@ window.renderer.buffers.select('beauty', {'view': 'raw'})
 window.buffer.setCurrentIndex(2)
 board.refresh()
 window.settled()
-check('said so', board.note.text(), 'Take 1 has no Depth: its Beauty is shown.')
+check('said so', board.note.text(), 'Render 1 has no Depth: its Beauty is shown.')
 window.buffer.setCurrentIndex(0)
 board.set_mode('b')
 window.settled()
@@ -347,7 +347,7 @@ check('chosen again, it is the one before', [take.number for take in board.sides
 window.begin()
 window.end('four', RED, stopped=True)
 window.settled()
-check('not a take', ([take.number for take in kept()], board.names()), ([1, 2, 3], ('take 3', 'stopped')))
+check('not a take', ([take.number for take in kept()], board.names()), ([1, 2, 3], ('render 3', 'stopped')))
 check('it can be kept', board.keep_button.isEnabled(), True)
 click(board.keep_button)
 window.settled()
@@ -362,7 +362,7 @@ board.set_mode('split')
 for colour in (GREEN, BLUE):
     window.renderer.buffers.publish_memory('beauty', WIDTH, HEIGHT, numbers(colour), RUNTIME, window.snapshot, 'XPU2 Rhea active (test)')
     window.settled()
-    check('realtime at the right', (board.names(), near(seen(window, .1), shown(RED)), near(seen(window, .9), shown(colour))), (('take 4', 'realtime'), True, True))
+    check('realtime at the right', (board.names(), near(seen(window, .1), shown(RED)), near(seen(window, .9), shown(colour))), (('render 4', 'realtime'), True, True))
 check('and what it is made with', [row[:3] for row in board.differences.listed[1]],
       [('Rendered by', 'MoonRay XPU', 'Rhea'), ('Sampling', 'Uniform', 'Realtime'), ('Samples a pixel', '16', '-')])
 native.xpu2_rt_engine, held = (lambda: 'xpu2'), native.xpu2_rt_engine
@@ -376,7 +376,7 @@ window.settled()
 fifth = kept()[-1]
 check('realtime kept', (fifth.number, fifth.engine, fifth.name, fifth.by_hand, fifth.lines(), fifth.thumbnail is not None), (5, 'xpu2', 'Rhea', True, ['', 'kept by hand', ''], True))
 check('its numbers in a file, not in memory', (list(fifth.frame['linear']), list(fifth.frame['stored'])), ([], ['beauty']))
-check('and realtime goes on beside it', board.names(), ('take 5', 'realtime'))
+check('and realtime goes on beside it', board.names(), ('render 5', 'realtime'))
 window._following = False
 board.set_mode('b')
 
@@ -419,7 +419,7 @@ check('a take all the same', (kept()[-1].drawn[0], kept()[-1].thumbnail is not N
 window.buffer.setCurrentIndex(0)
 window.renderer.buffers.select('beauty', {'view': 'raw'})
 window.begin('moonlightipr')
-for number, words, colour in ((7, 'Take 7 has no Beauty: its Denoised Beauty is shown.', RED), (8, 'Take 8 has no Beauty: its Film is shown.', BLUE)):
+for number, words, colour in ((7, 'Render 7 has no Beauty: its Denoised Beauty is shown.', RED), (8, 'Render 8 has no Beauty: its Film is shown.', BLUE)):
     click(card(window, number).picture)
     window.settled()
     check(words, (board.note.text(), near(seen(window, .5), shown(colour))), (words, True))
@@ -472,7 +472,7 @@ board.finished()
 check('not yet', len(takes.STORE.of(8)), 0)
 window.begin('moonlightipr')
 window.settled()
-check('followed at once', ([take.lines()[0] for take in takes.STORE.of(8)], board.own, board.names()), (['256 samples'], None, ('take 1', 'rendering')))
+check('followed at once', ([take.lines()[0] for take in takes.STORE.of(8)], board.own, board.names()), (['256 samples'], None, ('render 1', 'rendering')))
 takes.STORE.drop(8)
 window._rendering = False
 window.settled()

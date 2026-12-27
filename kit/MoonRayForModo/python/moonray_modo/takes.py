@@ -228,7 +228,7 @@ class Take:
 
     def tip(self):
         """All that is known of it, for its card."""
-        said = ['Take %d: %s%s' % (self.number, self.name, ', %d x %d' % tuple(self.size) if self.size else '')]
+        said = ['Render %d: %s%s' % (self.number, self.name, ', %d x %d' % tuple(self.size) if self.size else '')]
         if self.sampling[0] != UNKNOWN:
             said.append('%s sampling, %s samples a pixel%s' % (self.sampling[0], self.sampling[1], ', target %s' % self.sampling[2] if self.sampling[2] != UNKNOWN else ''))
         if self.seconds is not None:

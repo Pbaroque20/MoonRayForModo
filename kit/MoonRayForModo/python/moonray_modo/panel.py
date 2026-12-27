@@ -502,7 +502,7 @@ class Panel(Tools, QtWidgets.QWidget):
         gear=self.options_button=QtWidgets.QToolButton();gear.setText('Options');gear.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         gear.setMenu(self._options_menu())
         # The finished renders, kept to be compared (takes_view): its strip under the picture, shown or not.
-        self.takes_button=QtWidgets.QToolButton();self.takes_button.setText('Takes');self.takes_button.setCheckable(True)
+        self.takes_button=QtWidgets.QToolButton();self.takes_button.setText('History');self.takes_button.setCheckable(True)
         self.takes_button.setStyleSheet('QToolButton:checked { background-color: #8fb8de; color: #101010; border: 1px solid #8fb8de; border-radius: 3px; }')
         self.takes_button.setToolTip('Show the renders you have finished, each kept with its settings, time and noise: look at two in turn, '
                                      'drag a line between them or see how they differ, and bring the settings of one back.')
