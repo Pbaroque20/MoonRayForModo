@@ -260,7 +260,7 @@ class Renderer(QtCore.QObject):
         self.process.readyReadStandardOutput.connect(self._read)
         self.process.finished.connect(self._exited)
         self.process.errorOccurred.connect(self._error)
-        self.directory = tempfile.TemporaryDirectory(prefix='MoonRayForModo-')
+        self.directory = tempfile.TemporaryDirectory(prefix=rdla.RENDERS)
         self.pending = None
         self.active = None
         self.canceled = False
@@ -1299,7 +1299,7 @@ class Renderer(QtCore.QObject):
                 data=self.current_base.with_suffix('.resume-data.exr')
                 snapshot['_safe']={'data':str(data)}
                 self.safe_written=set();self.safe_whole=False;self.safe_tail='';self.saved_at=None;self.kept_behind=None
-                self.safe_files=([Path(self.image_path)] if request['output'] else [Path(path) for path in self.preview_files.values()])+[Path(path) for path in self.denoise_guides.values()]+[data]
+                self.safe_files=([Path(self.image_path)] if request['output'] else [Path(path) for path in self.preview_files.values()])+[Path(path) for path in self.denoise_guides.values()]+[data]+self._saved_inputs(request,snapshot)
                 snapshot['_safe']['minutes']=self.safe_minutes=denoising.safe_minutes(len(self.safe_files),request['width'],request['height'])
                 if request.get('resume') and getattr(self,'resumable',None):
                     # Each file is taken up from what was saved of it, known by the end of its name.
@@ -2018,6 +2018,16 @@ class Renderer(QtCore.QObject):
             first=next((path for key,path in getattr(self,'preview_files',{}).items() if key.startswith(FILTER_PREFIX)),None)
             return rdla.filter_inputs_file(first) if first else None
         except Exception:return None
+
+    def _saved_inputs(self,request,snapshot):
+        """The file with what this render's display filters take in, as a list, to be saved and taken up with the render's other files:
+        empty where no filter is rendered, or none takes anything in."""
+        try:
+            from .entities import filter_inputs
+            if not filter_inputs(snapshot):return []
+            path=rdla.filter_inputs_file(self.image_path) if request['output'] else self._filter_inputs()
+            return [Path(path)] if path else []
+        except Exception:return []
 
     def _post_fallen_back(self):
         """A step after the denoiser that may fail without the denoised picture failing (the display filters made again

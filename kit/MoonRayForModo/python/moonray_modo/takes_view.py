@@ -1121,8 +1121,9 @@ def _start():
     if _started:
         return
     _started.append(True)
-    from . import disk_work, scene_watch
+    from . import disk_work, rdla, scene_watch
     disk_work.later(takes.clear_left)
+    disk_work.later(rdla.clear_filter_inputs)
 
     def closed(key):
         # (Told while Modo destroys the scene: nothing of the window is touched until that is over.)

@@ -498,25 +498,55 @@ def dicing_lines(scene, entity_camera, lines):
     return 'dicing'
 
 
-def filter_inputs_file(target):
-    """Where the outputs display filters take in are written: MoonRay writes every output it renders, and these are
-    no part of what was asked for. A file of the temporary folder, one for each picture rendered."""
-    import hashlib
+# What the temporary folder of a window's renders begins with (render.Renderer.directory).
+RENDERS = 'MoonRayForModo-'
+
+
+def _filter_inputs_folder():
     import tempfile
     from pathlib import Path
-    folder = Path(tempfile.gettempdir()) / 'MoonRayForModo' / 'display-filter-inputs'
+    return Path(tempfile.gettempdir()) / 'MoonRayForModo' / 'display-filter-inputs'
+
+
+def filter_inputs_file(target):
+    """Where the outputs display filters take in are written: MoonRay writes every output it renders, and these are
+    no part of what was asked for. Beside a picture that is written to a window's own folder, under the name of its render, so
+    that it goes when the render's files do; for any other, a file of the temporary folder."""
+    import hashlib
+    from pathlib import Path
+    target = Path(target)
+    if target.parent.name.startswith(RENDERS):
+        return target.with_name(target.name.split('.')[0] + '.filter-inputs.exr')
+    folder = _filter_inputs_folder()
     folder.mkdir(parents=True, exist_ok=True)
     return folder / (hashlib.sha1(str(target).encode('utf-8')).hexdigest()[:16] + '.exr')
 
 
-def display_filter_lines(scene, lines, target):
-    """The scene's display filters, and the outputs they take in, for a picture written to target."""
+def clear_filter_inputs(days=1.0):
+    """What renders left in the temporary folder, deleted once it is a day old: until 0.6.4.2 every render with a display filter
+    left a file there that nothing took away."""
+    import time
+    try:
+        left = list(_filter_inputs_folder().iterdir())
+    except OSError:
+        return
+    for path in left:
+        try:
+            if path.is_file() and time.time() - path.stat().st_mtime > days * 86400:
+                path.unlink()
+        except OSError:
+            pass
+
+
+def display_filter_lines(scene, lines, target, kept=None):
+    """The scene's display filters, and the outputs they take in, for a picture written to target. kept: gives the lines that
+    say what a file is saved as while the render goes on, and what it is taken up from."""
     from . import entities
     entities.emit_display_filters(scene, lines)
     inputs = filter_inputs_file(target)
     for index, name in enumerate(entities.filter_inputs(scene)):
         attributes = entities.input_attributes(name, scene.get('custom_aovs', []))
-        lines += ['RenderOutput(%s) {' % string(entities.INPUT_PREFIX + name), '  ["file_name"] = %s,' % string(str(inputs)),
+        lines += ['RenderOutput(%s) {' % string(entities.INPUT_PREFIX + name), '  ["file_name"] = %s,' % string(str(inputs)), *(kept(inputs) if kept else []),
                   '  ["channel_name"] = %s,' % string('input%d' % index), '  ["channel_format"] = 0,', '  ["compression"] = 1,']
         lines += ['  [%s] = %s,' % (string(attr), string(value) if isinstance(value, str) else ('true' if value else 'false') if isinstance(value, bool) else number(value))
                   for attr, value in attributes.items()]
@@ -1336,6 +1366,15 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
             return []
         before = (safe.get('resume') or {}).get(str(path))
         return ['  ["checkpoint_file_name"] = %s,' % string(safe_name(path))] + (['  ["resume_file_name"] = %s,' % string(str(before))] if before else [])
+    def kept_inputs(path):
+        """What the display filters take in is saved with the rest, under a name of its own. Without one it went to MoonRay's
+        default, checkpoint.exr in the folder the renderer runs in, and with it, under XPU2, where the render stood: a render
+        that was stopped was begun anew (to 0.6.4.2)."""
+        if not recovery:
+            return kept(path)
+        from pathlib import Path
+        saved = Path(recovery['file']).with_name('filter-inputs.exr')
+        return ['  ["checkpoint_file_name"] = %s,' % string(str(saved))] + (['  ["resume_file_name"] = %s,' % string(str(saved))] if recovery['resume'] and saved.is_file() else [])
     region = scene.get('region')
     if region is not None:
         if len(region) != 4 or any(not math.isfinite(float(v)) for v in region):
@@ -1394,7 +1433,7 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         # Each display filter's picture is a channel of the EXR, named after its item; what the filters take in goes
         # to a file of its own, out of the way.
         if entities.display_filters(scene):
-            display_filter_lines(scene, lines, output_file)
+            display_filter_lines(scene, lines, output_file, kept_inputs)
             render_outputs += [(entities.filter_key(e), entities.filter_output(e), e['name']) for e in entities.display_filters(scene)]
         if (scene.get('exr') or {}).get('multipart'):
             render_outputs=outputs.in_parts(render_outputs)
@@ -1453,7 +1492,7 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
     if not output_file:
         # A display filter is shown: the filters are written, with what they take in.
         if any(key.startswith(entities.FILTER_PREFIX) for key in preview_files):
-            display_filter_lines(scene, lines, next(path for key, path in preview_files.items() if key.startswith(entities.FILTER_PREFIX)))
+            display_filter_lines(scene, lines, next(path for key, path in preview_files.items() if key.startswith(entities.FILTER_PREFIX)), kept_inputs)
         else:
             entities.emit_front_filters(scene, lines)
         for key,path in preview_files.items():

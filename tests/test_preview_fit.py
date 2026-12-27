@@ -88,6 +88,19 @@ class Fit(unittest.TestCase):
         idle._fit_resized()
         self.assertEqual(idle.changed, [])
 
+    def test_the_window_counts_for_a_picture_made_to_fit_it_and_for_no_other(self):
+        # A render by MoonRay or XPU2 is made at the camera's own size: a window since made two pixels lower had it begun anew
+        # where Continue was asked for.
+        for realtime in (True, False):
+            window = Window(1600, 900)
+            shown = panel(preferences.FIT, window)
+            shown._live, shown.ipr_mode = (lambda: False), types.SimpleNamespace(isChecked=lambda: realtime)
+            self.assertEqual(shown._shared(), realtime)
+            self.assertEqual(shown._dimensions({'width': 5120, 'height': 2880}), (1600, 900) if realtime else (5120, 2880))
+        shown._low = lambda: True
+        self.assertTrue(shown._shared(), 'MoonRay LS')
+        self.assertIn("round(float(self._preview_share(scene)), 4) if self._shared() else 1.0", source)
+
     def test_wired_to_the_window(self):
         self.assertIn("self.fit_timer.timeout.connect(self._out_of_commands(self._fit_resized))", source)
         self.assertIn("event.type()==QtCore.QEvent.Resize and hasattr(self,'fit_timer'):self.fit_timer.start()", source)

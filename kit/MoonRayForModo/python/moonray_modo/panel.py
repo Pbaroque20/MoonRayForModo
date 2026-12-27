@@ -2452,6 +2452,11 @@ class Panel(Tools, QtWidgets.QWidget):
         if fit is None or abs(fit-made[0])<=max(2,0.02*made[0]):return
         self._preview_changed(0)
 
+    def _shared(self):
+        """Whether the preview, as it now renders, is made at a share of the render's resolution (_dimensions): not where MoonRay or
+        XPU2, chosen as the engine, renders the picture itself."""
+        return bool(self._live() or self._low() or (self.ipr_mode.isChecked() and self._rt_capable()))
+
     def _dimensions(self, scene, final=False):
         """The size a render is made at. MoonRay, chosen as the engine, renders the picture itself: at the camera's
         resolution, or the scene's where the camera does not override it. MoonRay LS, MoonLightIPR and RT are previews, at
@@ -2462,7 +2467,7 @@ class Panel(Tools, QtWidgets.QWidget):
         # A MoonLightIPR Render (realtime off) at the active camera's resolution, where Preview Preferences asks for it;
         # realtime keeps its share, as XPU2's does.
         if self._engine()=='moonlightipr' and self.preferences.get('moonlightipr/camera_resolution') and not getattr(self,'_following',False):share=1
-        width = scene_w if final or not (self._live() or self._low() or (self.ipr_mode.isChecked() and self._rt_capable())) else max(16,round(scene_w/share))
+        width = scene_w if final or not self._shared() else max(16,round(scene_w/share))
         # Fit to window: the size made at kept while the window shows the picture within what _fit_resized lets pass (2
         # pixels, or 2%), the render's resolution the same. The preview window a pixel narrower after a camera drag made
         # the picture 431 wide where it had been 432, and XPU2 read the Christmas Tree whole again for it (7 s, "image_width
@@ -3198,8 +3203,10 @@ class Panel(Tools, QtWidgets.QWidget):
         dropped=('preview_buffer','display','aovs','moonlightipr_aovs','recovery','_geometry_revision','denoising','compositor')+(('time','frame') if timeless else ())
         render_scene={key:value for key,value in scene.items() if key not in dropped}
         stored=self._settings_values();get=self.preferences.get
-        # The preview's share as it now is: with Fit to window, the window's size counts (a resize is a new picture).
-        values = [render_scene, self._clay(), self.runtime_path(), round(float(self._preview_share(scene)), 4), stored['samples'], stored['environment'], stored['threads'], get('persistent_preview'), self._following, get('ipr/samples'), get('ipr/error'), get('moonlightipr/samples'), self._engine()]
+        # The preview's share as it now is: with Fit to window, the window's size counts (a resize is a new picture). Not of a
+        # picture made at the render's own size: a window two pixels lower than it was had a stopped render begun anew where
+        # Continue was asked for (the status line grows by as much with the first render).
+        values = [render_scene, self._clay(), self.runtime_path(), round(float(self._preview_share(scene)), 4) if self._shared() else 1.0, stored['samples'], stored['environment'], stored['threads'], get('persistent_preview'), self._following, get('ipr/samples'), get('ipr/error'), get('moonlightipr/samples'), self._engine()]
         # Keep Metallic Flakes asks the render for the flakes' light (a buffer of its own): switched with glitter in the
         # scene, the preview is rendered again for it.
         from . import denoising
