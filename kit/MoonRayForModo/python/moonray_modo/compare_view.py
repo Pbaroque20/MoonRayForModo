@@ -7,7 +7,7 @@ A is the one kept to compare with, B the one looked at: the window's own picture
 (takes_view chooses both). Both are drawn where the window's picture is, at its zoom, with its viewing gamma and channel, so
 that a point of the scene stays where it is from one to the other."""
 import math
-from PySide2 import QtCore, QtGui
+from PySide2 import QtCore, QtGui, QtWidgets
 
 # 'one': a picture put in the place of the window's own (as b) to be looked at by itself, whatever is compared.
 MODES = ('a', 'b', 'split', 'difference', 'one')
@@ -291,12 +291,22 @@ class Compare:
         the left and B's at the right, unless the line is turned."""
         first, second = (seen.right() - plate.width() - 8, seen.left() + 8) if right else (seen.left() + 8, seen.right() - plate.width() - 8)
         above, below = seen.top() + 8, seen.bottom() - plate.height() - 8
-        corners = [plate.translated(QtCore.QPointF(round(x), round(y)) - plate.topLeft()) for x, y in ((first, above), (first, below), (second, above), (second, below))]
+        corners = [self._free(plate.translated(QtCore.QPointF(round(x), round(y)) - plate.topLeft()), y == below)
+                   for x, y in ((first, above), (first, below), (second, above), (second, below))]
         if self.line() is None:
             return corners[0]
         own = 'b' if right else 'a'
         return next((corner for corner in corners if all(self.side_of(point) == own for point in (corner.topLeft(), corner.topRight(), corner.bottomLeft(), corner.bottomRight()))),
                     corners[0])
+
+    def _free(self, plate, below):
+        """A plate in a corner, out of the way of what the window shows there already (the memory readout): over it at the foot of
+        the picture (below), else under it."""
+        for held in self.view.children():
+            if isinstance(held, QtWidgets.QWidget) and held.isVisible() and plate.intersects(QtCore.QRectF(held.geometry())):
+                place = held.geometry()
+                plate = plate.translated(0, place.top() - 4 - plate.bottom() if below else place.top() + place.height() + 4 - plate.top())
+        return plate
 
     def _tag(self, painter, seen, letter, name, right):
         """A side's letter and what it is, on a dark plate in a corner of the picture (right: B's; None: in the middle). Returns

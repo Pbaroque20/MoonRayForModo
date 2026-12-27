@@ -230,12 +230,16 @@ class Compared(unittest.TestCase):
             generations = settings(xpu2_generations={'samples': 100, 'noise': 10, 'realtime': 30})
             self.assertEqual(takes.sampling('xpu2', generations), ('Generations', '100 on average', '10'))
             self.assertEqual(takes.sampling('xpu2', generations, realtime=True), ('Generations', '30 on average', '10'), 'realtime has a share of them')
+            # What they stop at is called as Render Settings call it, where MoonRay's Target Error is not beside it.
+            one, other = (self.take('xpu2', settings(xpu2_generations={'samples': 100, 'noise': noise})) for noise in (10, 20))
+            self.assertIn(('Halt at noise', '10', '20'), self.names(one, other))
+            self.assertIn(('Target error', '10', '4'), self.names(one, self.take('moonray', values)))
 
     def test_what_came_of_it_and_which_is_better(self):
         one = self.take(seconds=12.0, samples=16.0, worst=40.0, noise=9.0)
         other = self.take(seconds=75.2, samples=64.0, worst=20.0, noise=None)
         self.assertEqual([row[:4] for row in takes.rows(one, other)[1]],
-                         [('Render time', '12 s', '1 m 15 s', 0), ('Samples, average', '16', '64', None), ('Noise, worst spot', '40', '20', 1), ('Noise, average', '9', '-', None)])
+                         [('Render time', '12 s', '1 m 15 s', 0), ('Samples, average', '16', '64', None), ('Noise, average', '9', '-', None), ('Noise, worst spot', '40', '20', 1)])
 
     def test_what_else_changed_in_the_scene(self):
         scene = {'camera': {'matrix': [1, 0], 'focal_mm': 35}, 'lights': [{'name': 'key', 'intensity': 2.0}], 'materials': [{'name': 'paint'}], 'meshes': [{'points': list(range(300))}],
@@ -264,7 +268,7 @@ class Compared(unittest.TestCase):
         self.assertEqual([takes.listed(names) for names in ([], ['a'], ['a', 'b'], ['a', 'b', 'c'])], ['', 'a', 'a and b', 'a, b and c'])
 
     def test_what_a_card_says(self):
-        self.assertEqual(self.take(seconds=4.21, samples=16.04, worst=9.94, noise=3.0).lines(), ['16 samples', '4.2 s', 'noise 9.9'])
+        self.assertEqual(self.take(seconds=4.21, samples=16.04, worst=19.94, noise=9.94).lines(), ['16 samples', '4.2 s', 'noise 9.9'])
         self.assertEqual(self.take(samples=1.0, sampling=('Uniform', '1', '-')).lines(), ['1 sample', '', ''])
         self.assertEqual(self.take(sampling=('Generations', '16 on average', '10'), by_hand=True).lines(), ['16 on average', 'kept by hand', ''])
         self.assertEqual(self.take(samples=3.0, seconds=7.0, by_hand=True).lines(), ['3 samples', '7.0 s, stopped', ''])

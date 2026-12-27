@@ -86,6 +86,15 @@ class Figures(unittest.TestCase):
         self.assertEqual(render_noise.figures([0, 0, 0], [0, 0, 0]), {'noise': None, 'worst': None, 'samples': None})
         self.assertEqual(render_noise.figures([64 * 90.0, 64, 0], [64 * 19, 64, 0]), {'noise': None, 'worst': None, 'samples': 19.0}, 'XPU2, stopped')
 
+    def test_each_spot_for_itself(self):
+        # Two across and two up, the bottom row first; the second had one sample a pixel, the last none at all.
+        found = render_noise.by_spot(2, 2, [64 * 3.0, 64, 9.0, 0, 0, 0, 32 * 4.0, 32, 0, 0, 0, 0], [64 * 16, 64, 0, 64, 64, 0, 32 * 8, 32, 0, 0, 0, 0])
+        self.assertEqual((found.across, found.up), (2, 2))
+        self.assertEqual([found.noise[0], found.noise[2]], [3.0, 4.0])
+        self.assertTrue(math.isnan(found.noise[1]) and math.isnan(found.noise[3]))
+        self.assertEqual(list(found.samples), [16.0, 1.0, 8.0, 0.0])
+        self.assertIsNone(render_noise.by_spot(1, 1, [64 * 90.0, 64, 0], [64 * 19, 64, 0]), 'nothing in the half kept apart')
+
     def test_the_small_picture_is_read_as_it_is_written(self):
         numbers = array.array('f', range(12))
         with tempfile.TemporaryDirectory() as folder:
@@ -154,6 +163,11 @@ class Measured(unittest.TestCase):
             self.assertEqual(len(heard), 1, 'the process, told so that it can be ended')
         for name in wanted:
             self.assertAlmostEqual(found[name] / wanted[name], 1.0, delta=2e-3, msg=name)
+        # Spot by spot: three across and two up, and the figures are made of them.
+        spots, told = found['spots'], [value for value in found['spots'].noise if value == value]
+        self.assertEqual((spots.across, spots.up, len(spots.noise), len(spots.samples)), (3, 2, 6, 6))
+        self.assertAlmostEqual(math.sqrt(sum(value * value for value in told) / len(told)) / wanted['noise'], 1.0, delta=2e-3)
+        self.assertAlmostEqual(max(told) / wanted['worst'], 1.0, delta=2e-3)
 
     def test_as_reckoned_a_pixel_at_a_time(self):
         self.compared(2, 37)

@@ -104,6 +104,24 @@ def read_spots(path):
     return width, height, numbers
 
 
+class Spots:
+    """A render spot by spot, the bottom row first: across and up of them, the noise of each (not a number where it has none to
+    tell) and its samples a pixel, of those that had any."""
+    __slots__ = ('across', 'up', 'noise', 'samples')
+
+    def __init__(self, across, up, noise, samples):
+        self.across, self.up, self.noise, self.samples = across, up, noise, samples
+
+
+def by_spot(across, up, spots, taken):
+    """The Spots of a render, from the numbers of the two small pictures; None where it has no noise to tell (figures)."""
+    if not any(light > 0 for light in spots[2::3]):
+        return None
+    nothing = float('nan')
+    return Spots(across, up, array.array('f', (error / compared if compared > 0 else nothing for error, compared in zip(spots[0::3], spots[1::3]))),
+                 array.array('f', (samples / pixels if pixels > 0 else 0.0 for samples, pixels in zip(taken[0::3], taken[1::3]))))
+
+
 def figures(spots, taken):
     """The noise over all the spots, the noise at the worst one and the samples a pixel, of those that had any: each None where it
     is not known. A pixel of one sample has no noise to tell, and neither has a picture with nothing in the half kept apart: XPU2
@@ -122,8 +140,8 @@ def figures(spots, taken):
 
 
 def measure(runtime, beauty, readings, width, height, folder, environment=None, started=None):
-    """The figures of a render, from its beauty and the file with its readings. folder: an empty one of the caller's, for what the
-    tool writes. started: told the process, so that it can be ended (a window closed meanwhile)."""
+    """The figures of a render, from its beauty and the file with its readings, with 'spots', its Spots. folder: an empty one of the
+    caller's, for what the tool writes. started: told the process, so that it can be ended (a window closed meanwhile)."""
     arguments, made = steps(beauty, readings, width, height, folder)
     # Behind whatever the machine is doing: nobody waits for it.
     process = subprocess.Popen([str(Path(runtime) / 'oiiotool.exe')] + arguments, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -133,4 +151,5 @@ def measure(runtime, beauty, readings, width, height, folder, environment=None, 
     said = process.communicate()[0]
     if process.returncode or not all(Path(path).is_file() for path in made):
         raise ValueError('The noise could not be worked out: ' + said.decode('utf-8', errors='replace').strip()[-400:])
-    return figures(*(read_spots(path)[2] for path in made))
+    (across, up, spots), (_, _, taken) = (read_spots(path) for path in made)
+    return dict(figures(spots, taken), spots=by_spot(across, up, spots, taken))

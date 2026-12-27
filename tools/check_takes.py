@@ -4,9 +4,10 @@
 renders made here (flat pictures with a known noise) and real mouse and key events. A finished render becomes a take, with its
 samples and its noise read from what the renderer hands over; two are looked at in turn, split by a line that is dragged and
 turned, and subtracted; any of them is looked at, and set as A or as B from its menu; the settings of one are brought back in one
-step; a render under way, realtime and MoonLightIPR's pictures in memory
-are compared and kept; the eleventh render lets go of the first, a window made anew has the takes of the one before it, and a
-closed scene takes its own with it. Writes test-results/takes/strip.png, a picture of the whole.
+step; what is recommended for one is tried, and what came of it said; a render under way, realtime and MoonLightIPR's pictures in
+memory are compared and kept; the eleventh render lets go of the first, a window made anew has the takes of the one before it, and
+a closed scene takes its own with it. Writes test-results/takes/strip.png, a picture of the whole, and advice.png, tried.png of
+what is recommended.
 
 Run with Modo's Python (PySide2):
   "C:\\Program Files\\Modo16.1v9\\modo\\resrc\\python3kit\\extra64\\python.exe" -S tools/check_takes.py [runtime folder]
@@ -113,8 +114,9 @@ class Window(QtWidgets.QWidget):
         self.scene = 7
         self.renderer = Renderer(self)
         self.preview = Preview()
-        self.status, self.draft = QtWidgets.QLabel(), QtWidgets.QToolButton()
-        self.draft.setCheckable(True)
+        self.status, self.draft, self.ipr_mode = QtWidgets.QLabel(), QtWidgets.QToolButton(), QtWidgets.QToolButton()
+        for switch in (self.draft, self.ipr_mode):
+            switch.setCheckable(True)
         self.buffer, self.preview_engine = QtWidgets.QComboBox(), QtWidgets.QComboBox()
         for label, key in (('Beauty', 'beauty'), ('Denoised Beauty', 'denoised_beauty'), ('Depth', 'depth')):
             self.buffer.addItem(label, key)
@@ -147,6 +149,12 @@ class Window(QtWidgets.QWidget):
 
     def _playblasting(self):
         return None
+
+    def _output_busy(self):
+        return False
+
+    def start_render(self):
+        self.begin()
 
     def _xpu2_previews(self):
         return self.renderer.session.xpu2_active
@@ -293,7 +301,7 @@ check('A is the one before', board.sides(), (first, second))
 settings, results = takes.rows(first, second)
 check('what differs', [(name, one, two) for name, one, two, _, _ in settings], [('Samples a pixel', '16', '64')])
 check('which is better', [(name, better) for name, _, _, better, _ in results],
-      [('Render time', 0), ('Samples, average', None), ('Noise, worst spot', 1), ('Noise, average', 1)])
+      [('Render time', 0), ('Samples, average', None), ('Noise, average', 1), ('Noise, worst spot', 1)])
 check('the window shows its own', (window.preview.compare.mode, near(seen(window, .5), shown(GREEN))), (None, True))
 check('both in their section', ([slot.title.text() for slot in board.slots.values()], lettered(window), outlined(window)),
       (['Render 1', 'Render 2'], {1: 'A', 2: 'B'}, ([2], 'b')))
@@ -352,6 +360,19 @@ drag(window.preview, point(1, .5) - QtCore.QPoint(10, 0), middle + QtCore.QPoint
 check('halfway', (compare.angle, colours((.15, .2), (.85, .8))), (45.0, [True, False]))
 drag(window.preview, middle + QtCore.QPoint(-20, 20), middle + QtCore.QPoint(60, 20))
 check('moved while it is turned', (compare.angle, compare.line().toPoint() - middle), (45.0, QtCore.QPoint(80, 0)))
+# With the line level B's name is at the foot of the picture, where the memory readout stands: over it, not across it.
+turned_so, compare.angle = compare.angle, 90.0
+seen_now, name_plate = compare.seen(), QtCore.QRectF(0, 0, 90, 20)
+plain_place = compare._corner(name_plate, seen_now, True)
+meter = QtWidgets.QLabel('RAM', window.preview)
+meter.setGeometry(int(seen_now.right()) - 120, int(seen_now.bottom()) - 30, 110, 20)
+meter.show()
+over_it = compare._corner(name_plate, seen_now, True)
+check('its name over the memory readout', (plain_place.intersects(QtCore.QRectF(meter.geometry())), over_it.bottom(), over_it.left()), (True, meter.y() - 4.0, plain_place.left()))
+meter.hide()
+check('and in the corner without it', compare._corner(name_plate, seen_now, True), plain_place)
+meter.setParent(None)
+compare.angle = turned_so
 drag(window.preview, compare.line().toPoint() - QtCore.QPoint(80, 0) + QtCore.QPoint(0, 0), compare.line().toPoint() - QtCore.QPoint(80, 0))
 drag(window.preview, compare.line().toPoint(), middle)
 end = compare.line() + compare.ways()[0] * compare.ends(10)[0]
@@ -393,6 +414,56 @@ check('B has them', (board.differences.back['a'].isEnabled(), board.differences.
 click(board.differences.back['a'])
 check('stored once, that alone', window.stores, [{'samples': 4}])
 check('and no more', board.differences.back['a'].isEnabled(), False)
+
+# ---- what is recommended for a render: without a denoiser it goes on for longer, with one it is as clean as it needs to be
+
+
+def words_in(widget):
+    return [label.text() for label in widget.findChildren(QtWidgets.QLabel) if label.text()]
+
+
+def buttons_in(widget):
+    return [button for button in widget.findChildren(QtWidgets.QPushButton) if button.text() == 'Try It']
+
+
+board.look(first)
+window.settled()
+subject, denoised, found, note, refused, tried = board.advised()
+check('for the one looked at', (subject, denoised, refused, tried), (first, False, '', ''))
+check('goes on to the noise of a clean picture', [key for key, _ in found[0].changes], ['sampling_mode'])
+said = words_in(board.differences.advised)
+check('said so', (said[0], 'Uniform' in said or 'Adaptive' in said, any(words.startswith('Expected: ') for words in said), len(buttons_in(board.differences.advised))),
+      ('Recommended for render 1', True, True, 1))
+check('and where the noise is', [held.side for held in board.differences.maps.maps], ['A', 'B'])
+click(board.differences.advised.aims[1])
+subject, denoised, found, note, refused, tried = board.advised()
+check('with a denoiser', (denoised, [key for key, _ in found[0].changes][:1]), (True, ['denoiser']))
+check('the choice is marked', [aim.isChecked() for aim in board.differences.advised.aims], [False, True])
+click(board.differences.advised.aims[0])
+window.grab().save(str(folder / 'advice.png'))
+window.stores.clear()
+click(buttons_in(board.differences.advised)[0])
+check('its settings and what is advised, stored at once', (len(window.stores), scene_settings.complete(window.stored)['render']['sampling_mode'], window.stored['samples']), (1, 2, 4))
+check('and rendered, beside it', (window._rendering, [take.number if take else None for take in board.sides()], board.advised()[4]), (True, [1, None], 'This can be tried once nothing is rendering.'))
+window.renderer.took = (21.0, 23.0)
+window.end('tried', RED, apart=.02, samples=100.0, how='adaptive')
+window.settled()
+third = kept()[-1]
+check('what came of it', (board.sides(), board.advised()[0], board.advised()[5].split(';')[0]), ((first, third), third, 'It took 21 s instead of 4.0 s'))
+check('said at the top', any(words.startswith('<b>Tried.</b> It took 21 s') for words in words_in(board.differences.advised)), True)
+window.grab().save(str(folder / 'tried.png'))
+window.ipr_mode.setChecked(True)
+board.look(first)
+check('not while RT is on', (board.advised()[4], [button.isEnabled() for button in buttons_in(board.differences.advised)]), ('Turn RT off to try this: finished renders are compared here.', [False]))
+window.ipr_mode.setChecked(False)
+board.look(first)
+check('it was set as A, being older than the last', board.a, first)
+menu(window, 1, 'Set as A')
+board.remove(third)
+takes.STORE.numbers[7] = 2
+click(board.differences.back['b'])
+window._store(render=dict(window.stored.get('render') or {}, sampling_mode=0), samples=4)
+window.renderer.took = (9.0, 12.0)
 
 # ---- a third; one of the history looked at, and what is compared stays
 window.begin()
@@ -460,7 +531,7 @@ for colour in (GREEN, BLUE):
 check('and what it is made with', [row[:3] for row in board.differences.listed[1]],
       [('Rendered by', 'MoonRay XPU', 'Rhea'), ('Sampling', 'Uniform', 'Realtime'), ('Samples a pixel', '16', '-')])
 native.xpu2_rt_engine, held = (lambda: 'xpu2'), native.xpu2_rt_engine
-board.differences.show_two(board.side('a'), board.pending(), board.names())
+board.differences.show_two(board.side('a'), board.pending(), board.names(), board.advised())
 sampled = dict((row[0], row[1:3]) for row in board.differences.listed[1])
 native.xpu2_rt_engine = held
 check('XPU2 has a share of its samples', (sampled['Rendered by'][1], sampled['Samples a pixel'][1]), ('XPU2', '5 on average'))

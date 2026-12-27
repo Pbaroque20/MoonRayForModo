@@ -155,6 +155,13 @@ def scene_parts(scene):
     return {name: held.hexdigest() for name, held in made.items()}
 
 
+def lights(scene):
+    """How many lights a scene has."""
+    from . import entities
+    catalog = entities.catalog()
+    return len(scene.get('lights') or []) + sum(catalog.get(entity.get('class'), {}).get('category') == 'light' for entity in scene.get('entities') or [])
+
+
 def changed_parts(one, other):
     """In words, what of the scene changed between two takes: ['the camera', 'the lights']."""
     if not one.parts or not other.parts:
@@ -205,6 +212,11 @@ class Take:
         # The noise is still being worked out.
         self.measuring = False
         self.parts = {}
+        # Spot by spot, its noise and its samples (render_noise.Spots), how many lights its scene has, and what is recommended for it
+        # without a denoiser and with one ({denoised: advice.recommend}), once all that is known.
+        self.spots, self.lights, self.advised = None, 0, None
+        # What it was a trial of: (the take that was advised, the advice).
+        self.tried = None
         self.name = held.get('name') or ENGINES.get(engine, engine)
         # A picture kept with Keep Picture, of realtime or of a render that was stopped.
         self.by_hand = bool(held.get('by_hand'))
@@ -224,7 +236,7 @@ class Take:
         samples = number_words(self.samples) if self.samples is not None else self.sampling[1]
         return ['' if samples == UNKNOWN else samples if samples.endswith('average') else '%s sample%s' % (samples, '' if samples == '1' else 's'),
                 time_words(self.seconds) + (', stopped' if self.by_hand else '') if self.seconds is not None else 'kept by hand' if self.by_hand else '',
-                'noise ' + number_words(self.worst) if self.worst is not None else 'noise ...' if self.measuring else '']
+                'noise ' + number_words(self.noise) if self.noise is not None else 'noise ...' if self.measuring else '']
 
     def tip(self):
         """All that is known of it, for its card."""
@@ -237,7 +249,7 @@ class Take:
         if self.samples is not None:
             said.append('%s samples a pixel on average' % number_words(self.samples))
         if self.worst is not None:
-            said.append('Noise %s at the worst spot, %s on average (in the unit of Target Error; lower is cleaner)' % (number_words(self.worst), number_words(self.noise)))
+            said.append('Noise %s on average, %s at the worst spot (in the unit of Target Error; lower is cleaner)' % (number_words(self.noise), number_words(self.worst)))
         return '\n'.join(said)
 
     def has(self, key):
@@ -256,7 +268,8 @@ def rows(one, other):
     add('Rendered by', one.name, other.name)
     if one.size and other.size:
         add('Picture size', *('%d x %d' % tuple(take.size) for take in (one, other)))
-    for place, name in enumerate(('Sampling', 'Samples a pixel', 'Target error')):
+    # (What XPU2's generations stop at has a name of its own in Render Settings.)
+    for place, name in enumerate(('Sampling', 'Samples a pixel', 'Halt at noise' if one.engine == other.engine == 'xpu2' else 'Target error')):
         add(name, one.sampling[place], other.sampling[place])
     if one.settings and other.settings:
         for group, entry in fields((one.engine, other.engine)):
@@ -271,8 +284,8 @@ def rows(one, other):
         results.append((name, texts[0], texts[1], better, tip))
     result('Render time', 'seconds', time_words, 'From the moment the rendering got under way: the scene being made ready before it is left out.')
     result('Samples, average', 'samples', number_words, 'Samples a pixel, over the whole picture.', lower=False)
-    result('Noise, worst spot', 'worst', number_words, 'The noisiest 8 by 8 pixels of the picture, in the unit of Target Error. Lower is cleaner.')
     result('Noise, average', 'noise', number_words, 'Over the whole picture, in the unit of Target Error. Lower is cleaner.')
+    result('Noise, worst spot', 'worst', number_words, 'The noisiest 8 by 8 pixels of the picture, in the unit of Target Error. Lower is cleaner.')
     return settings, results
 
 

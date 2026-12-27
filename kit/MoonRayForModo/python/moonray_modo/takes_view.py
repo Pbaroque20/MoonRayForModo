@@ -5,8 +5,8 @@
 Every finished render is a card at the left of the strip, with its samples, its time and its noise (takes); a click looks at it.
 At the right, in a section of their own, stand the two that are compared: B, the window's own picture as it comes on unless a
 render is set in its place, and A, the render before it unless another is set (a card's right-click menu). The picture shows
-either, both with a line between them, or how they differ (compare_view); the panel at its right lists the settings that differ,
-what came of them, and brings a render's settings back.
+either, both with a line between them, or how they differ (compare_view); the panel at its right says what to set for a clean
+picture (advice), lists the settings that differ and what came of them, and brings a render's settings back.
 
 Board holds the choice and hears of the window's renders (panel); Pictures makes a take's picture as the window shows its own."""
 import functools
@@ -17,7 +17,7 @@ import uuid
 from collections import OrderedDict
 from pathlib import Path
 from PySide2 import QtCore, QtGui, QtWidgets
-from . import editor_style as style, takes
+from . import advice, advice_view, editor_style as style, takes
 from .compare_view import GAINS
 from .memory_display import Worker
 from .threads import forgotten, outlive
@@ -59,7 +59,7 @@ def dress(widget):
     """The editors' look on a part of the preview window, and what its cards and buttons have of their own."""
     named = {name: value for name, value in vars(style).items() if isinstance(value, str) and value.startswith('#')}
     widget.setAttribute(QtCore.Qt.WA_StyledBackground)
-    widget.setStyleSheet(style.sheet() + _SHEET % dict(named, IMAGES=style.IMAGES.as_posix()))
+    widget.setStyleSheet(style.sheet() + (_SHEET + advice_view.SHEET) % dict(named, IMAGES=style.IMAGES.as_posix()))
 
 
 class _Kept(Worker):
@@ -394,7 +394,7 @@ class Cards(QtWidgets.QScrollArea):
 
 
 class Differences(QtWidgets.QWidget):
-    """What A and B differ in, at the right of the picture."""
+    """What is recommended for a render, and what A and B differ in, at the right of the picture."""
     WIDTH = 306
 
     def __init__(self, board):
@@ -435,17 +435,30 @@ class Differences(QtWidgets.QWidget):
         label.setAlignment(QtCore.Qt.AlignTop | (QtCore.Qt.AlignRight if right else QtCore.Qt.AlignLeft))
         return label
 
-    def show_two(self, one, other, names):
-        """one, other: the takes on the two sides, or None. names: what each is called."""
+    def show_two(self, one, other, names, advised):
+        """one, other: the takes on the two sides, or None. names: what each is called. advised: what is recommended
+        (Board.advised)."""
         self.offer(one, other)
         two = one is not None and other is not None
         settings, results = takes.rows(one, other) if two else ((), ())
         changed = takes.changed_parts(one, other) if two else ()
         trouble = [take.trouble for take in (one, other) if take.trouble][:1] if two else ()
-        listed = (two, settings, results, changed, trouble, names)
+        # Where they are noisy, one scale for both.
+        spotted = [(side, take) for side, take in (('A', one), ('B', other)) if take is not None and take.spots is not None]
+        subject, denoised = advised[:2]
+        if subject is not None and subject.spots is not None and all(take is not subject for _, take in spotted):
+            spotted = [('', subject)]
+        noise = advice.aim(subject, denoised) if spotted and subject is not None and subject.engine in ('xpu2', 'moonray') else advice.DENOISED if denoised else advice.CLEAN
+        listed = (two, settings, results, changed, trouble, names, advised, spotted, noise)
         if listed == self.listed:
             return
         self.listed = listed
+        whole = QtWidgets.QWidget()
+        parts = QtWidgets.QVBoxLayout(whole)
+        parts.setContentsMargins(0, 0, 0, 0)
+        parts.setSpacing(9)
+        self.advised = advice_view.recommended(self.board, advised)
+        parts.addWidget(self.advised)
         inside = QtWidgets.QWidget()
         grid = QtWidgets.QGridLayout(inside)
         grid.setContentsMargins(0, 0, 6, 0)
@@ -461,6 +474,14 @@ class Differences(QtWidgets.QWidget):
             rule.setObjectName('line')
             rule.setFixedHeight(1)
             return rule
+        parts.addWidget(line())
+        parts.addWidget(inside)
+        self.maps = None
+        if spotted:
+            parts.addWidget(line())
+            self.maps = advice_view.maps(spotted, noise)
+            parts.addWidget(self.maps)
+        parts.addStretch(1)
         if not two:
             grid.addWidget(self._label('Two pictures are compared here: finish a render, change something and render again.', 'hint'), 0, 0, 1, 3)
             place = 1
@@ -488,9 +509,8 @@ class Differences(QtWidgets.QWidget):
             if trouble:
                 grid.addWidget(self._label(trouble[0], 'hint'), place, 0, 1, 3)
                 place += 1
-        grid.setRowStretch(place, 1)
         held = self.area.verticalScrollBar().value()
-        self.area.setWidget(inside)
+        self.area.setWidget(whole)
         self.area.verticalScrollBar().setValue(held)
 
     def offer(self, one, other):
@@ -512,8 +532,8 @@ class Differences(QtWidgets.QWidget):
                 button.setToolTip('The scene has these settings already.' if take is not None and take.settings else 'There is no render here yet.')
 
     def enterEvent(self, event):
-        # The scene's settings may have been changed since.
-        self.offer(self.board.side('a'), self.board.side('b'))
+        # The scene's settings, or the renderer, may have been changed since.
+        self.board.refresh()
 
 
 # Those of the preview windows that are open.
@@ -534,6 +554,8 @@ class Board(QtCore.QObject):
         self.a = self.b = None          # the takes set as them; None: the one before B, and the window's own picture
         self.looked = None              # one of the history looked at by itself, whatever is compared
         self.own = None                 # the take whose picture the window holds
+        self.aim = None                 # whether settings are recommended for a denoised picture; None: as the render is
+        self.trial = None               # what is being tried: (the take it was recommended for, the advice)
         self.begun = None               # what the render under way was begun with
         self.spent = (0.0, 0.0)         # how long it took until it was stopped by hand, as Renderer.took
         self.collecting = None
@@ -812,7 +834,7 @@ class Board(QtCore.QObject):
         shown = self.settings_shown()
         self.differences.setVisible(shown)
         if shown:
-            self.differences.show_two(one, other if other is not None else self.pending(), self.names())
+            self.differences.show_two(one, other if other is not None else self.pending(), self.names(), self.advised())
 
     def settings_shown(self):
         return self.opened and self.settings_button.isChecked() and self.panel.width() >= ROOM
@@ -928,6 +950,52 @@ class Board(QtCore.QObject):
             named = 'Render %d\'s settings' % take.number if take.number else 'These render settings'
             self.panel.status.setText('%s are in the scene (%d changed). Undo takes them out again.' % (named, len(changed)))
         self.refresh()
+
+    # ---- what is recommended
+
+    def subject(self):
+        """The render that settings are recommended for: the one in the picture, or A while another is on its way."""
+        one, other = self.sides()
+        return self.looked or (one if self.mode == 'a' or other is None else other)
+
+    def aim_at(self, denoised, checked=False):
+        self.aim = denoised
+        self.refresh()
+
+    def advised(self):
+        """What is recommended: (the render it is for, whether with a denoiser, [Advice], a sentence where there is none, why
+        none can be tried now or '', what came of one that was tried or '')."""
+        take = self.subject()
+        if take is None:
+            return None, False, [], 'What to set for a clean picture is said here once a render is finished.', '', ''
+        denoised = self.aim if self.aim is not None else advice.denoises(take)
+        found, note = take.advised[denoised] if take.advised else ([], 'The noise of this render is being worked out.')
+        return take, denoised, found, note, self.refused(take) if found else '', advice.outcome(take.tried[0], take, take.tried[1]) if take.tried else ''
+
+    def refused(self, take):
+        """Why what is recommended for a render cannot be tried now, '' where it can."""
+        panel = self.panel
+        if panel.ipr_mode.isChecked() or panel._following:
+            return 'Turn RT off to try this: finished renders are compared here.'
+        if panel._rendering or getattr(panel, '_stopping', False) or panel._output_busy():
+            return 'This can be tried once nothing is rendering.'
+        chosen, name = self.rendered_by({'engine': panel.preview_engine.currentData() or 'moonray', 'following': False, 'values': take.settings}, False)
+        return '' if chosen == take.engine else 'This was rendered by %s: choose it above to try this. %s is chosen now.' % (take.name, name)
+
+    def try_it(self, take, found):
+        """What is recommended for a render put into the scene with that render's settings, as one step to undo, and rendered."""
+        panel, refused, kept = self.panel, self.refused(take), takes.STORE.of(self.scene)
+        if refused or take not in kept:
+            panel.status.setText(refused or 'This render is no longer in the History.')
+            return
+        stored = panel._settings_values_stored()
+        held = advice.apply(dict(stored, **takes.put_back(stored, take)[0]), found)
+        changes = {name: value for name, value in held.items() if name not in stored or stored[name] != value}
+        if changes and not panel._store(**changes):
+            return
+        # A is what it is compared with: by itself, where that is the last one.
+        self.trial, self.a = (take, found), None if take is kept[-1] else take
+        panel.start_render()
 
     def card_menu(self, take):
         """A card's right-click menu."""
@@ -1159,6 +1227,9 @@ class Board(QtCore.QObject):
             key = None
         take = takes.STORE.add(self.scene, frame, engine, begun['values'], key=key, size=self._size(frame), seconds=seconds, whole=whole, samples=samples,
                                drawn=drawn, by_hand=by_hand, **facts)
+        trial, self.trial = self.trial, None
+        if trial is not None and not begun['following'] and trial[0] in takes.STORE.of(self.scene) and advice.made_with(take, trial[1]):
+            take.tried = trial
         if not frame['files'] and (panel.buffer.currentData() == 'beauty' or not frame['linear']) and not self.preview.image.isNull():
             # (Kept from memory: what the window shows is it.)
             take.thumbnail = thumbnail(self.preview.image)
@@ -1226,9 +1297,10 @@ def _current():
 
 
 def _work_out(take, frame, kept, current, processes):
-    """A take's noise and samples, what tells its scene from another's, and what it takes on the disk. Its frame is a copy: the
-    window may let go of parts of the one kept."""
-    from . import disk_room, native, render_noise
+    """A take's noise and samples, what is recommended for it, what tells its scene from another's, and what it takes on the disk.
+    Its frame is a copy: the window may let go of parts of the one kept."""
+    from . import disk_room, hardware, native, render_noise
+    import os
     import shutil
     readings = frame.get('readings')
     folder = Path(frame['folder'])
@@ -1241,7 +1313,7 @@ def _work_out(take, frame, kept, current, processes):
                                          environment=native.environment(frame['runtime']), started=processes.append)
             take.samples = found['samples']
             if render_noise.tells_noise(readings['how'], frame['snapshot'], take.engine == 'xpu2'):
-                take.noise, take.worst = found['noise'], found['worst']
+                take.noise, take.worst, take.spots = found['noise'], found['worst'], found['spots']
         except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
             take.trouble = str(exc)
         finally:
@@ -1252,6 +1324,11 @@ def _work_out(take, frame, kept, current, processes):
                 pass
             kept.pop('readings', None)
             take.measuring = False
+    try:
+        take.lights = takes.lights(frame['snapshot'])
+        take.advised = {aim: advice.recommend(take, aim, hardware.denoiser(), os.cpu_count() or 0) for aim in (False, True)}
+    except Exception as exc:
+        take.advised = dict.fromkeys((False, True), ([], 'Nothing can be recommended for this render: %s' % exc))
     try:
         take.parts = takes.scene_parts(frame['snapshot'])
     except Exception:
