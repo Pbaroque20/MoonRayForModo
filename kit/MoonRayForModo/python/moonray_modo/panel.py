@@ -823,8 +823,8 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _navigation_event(self,event):
         """An Alt drag in the picture as a move of the render camera (camera_navigation): its start, its steps (at most one
-        every NAVIGATION_STEP_MS, each the command moonray.preview.placeCamera, which RT follows as a viewport's drag) and
-        its end. True where the event was taken."""
+        every NAVIGATION_STEP_MS, which RT follows as a viewport's drag) and its end, one undo in all (camera_navigation.Drag).
+        True where the event was taken."""
         import time
         kind=event.type()
         nav=getattr(self,'_nav',None)
@@ -852,7 +852,7 @@ class Panel(Tools, QtWidgets.QWidget):
             try:pivot=camera_navigation.selection_centre(scene)
             except Exception:pivot=None
             self._nav={'kind':move,'start':event.pos(),'last':event.pos(),'matrix':world_matrix(camera),'distance':distance,'fov':fov,'camera':camera.id,'pivot':pivot,
-                       'sent':0.0,'pending':False,'moved':False}
+                       'sent':0.0,'pending':False,'moved':False,'drag':None}
             return True
         if nav is None:return False
         if kind==QtCore.QEvent.MouseMove:
@@ -868,6 +868,9 @@ class Panel(Tools, QtWidgets.QWidget):
         if kind==QtCore.QEvent.MouseButtonRelease:
             if nav['pending']:self._navigation_send()
             self._nav=None
+            if nav['drag'] is not None:
+                try:nav['drag'].end()
+                except Exception as exc:self.status.setText('Camera navigation stopped: %s'%exc)
             # An Alt click that moved nothing: MoonLightIPR's held picture refined, as before navigation.
             if not nav['moved'] and getattr(self,'renderer',None) is not None and self.renderer.moonlightipr_first_held():
                 self.renderer.moonlightipr_refine()
@@ -904,7 +907,14 @@ class Panel(Tools, QtWidgets.QWidget):
         nav=getattr(self,'_nav',None)
         if not nav:return
         nav['pending']=False;nav['sent']=time.monotonic()
-        try:lx.eval('moonray.preview.placeCamera {%s} {%s}'%(' '.join('%.9g'%v for v in nav['matrix']),nav.get('camera','')))
+        try:
+            if nav['drag'] is None:
+                import modo
+                from . import camera_navigation
+                from .host import world_matrix
+                camera=modo.Scene().item(nav['camera'])
+                nav['drag']=camera_navigation.Drag(lx.eval,nav['camera'],world_matrix(camera),camera_navigation.makes_new(camera))
+            nav['drag'].to(nav['matrix'])
         except Exception as exc:
             self._nav=None
             self.status.setText('Camera navigation stopped: %s'%exc)

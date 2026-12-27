@@ -933,6 +933,16 @@ class PlaceCamera(lxu.command.BasicCommand):
 lx.bless(PlaceCamera, 'moonray.preview.placeCamera')
 
 
+class MoveCamera(PlaceCamera):
+    """The same without an undo: a step of a drag in the preview window, whose end is one placeCamera from where it began
+    (camera_navigation.Drag)."""
+    def cmd_Flags(self):
+        return lx.symbol.fCMD_INTERNAL
+
+
+lx.bless(MoveCamera, 'moonray.preview.moveCamera')
+
+
 def cache_command(programs):
     """MoonRay > Clear Caches (Keep Shaders)... (programs False) and Clear All Caches... (True): what the kit keeps in
     its cache folder removed (cache_folder.clear), asked first and said after. All Caches takes the compiled GPU programs
