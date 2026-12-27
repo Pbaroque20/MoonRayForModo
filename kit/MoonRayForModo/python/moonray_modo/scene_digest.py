@@ -57,6 +57,20 @@ def known(value):
     return entry[1] if entry is not None and entry[0] is value else _hashed(value)
 
 
+def brief(value, long=64):
+    """A value made ready for json.dumps, each large list and each run of numbers in it (rows.Rows, which json cannot write) in
+    the place of its digest (known): for what looks at a whole scene once, to tell it from another (takes, recovery). Equal
+    scenes come out equal in another session of Modo too."""
+    if isinstance(value, dict):
+        return {str(key): brief(held, long) for key, held in value.items()}
+    if isinstance(value, Rows) or (isinstance(value, list) and len(value) > long):
+        try:
+            return known(value)
+        except (TypeError, ValueError):
+            pass
+    return [brief(held, long) for held in value] if isinstance(value, (list, tuple, Rows)) else value
+
+
 def content(value):
     """A stable hash of one large list; equal values hash equally within a session."""
     entry = _remembered.get(id(value))

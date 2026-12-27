@@ -123,26 +123,15 @@ _LONG = 64
 
 def scene_parts(scene):
     """What tells a scene's camera, lights, materials, objects and display filters from another scene's: a digest of each. Its
-    large lists are known by their own (scene_digest.known), one object at a time: on a thread beside Modo's, it holds Python for
+    large lists are known by their own (scene_digest.brief), one object at a time: on a thread beside Modo's, it holds Python for
     no longer than one takes."""
     import hashlib
     import json
     from . import entities, scene_digest
-    from .rows import Rows
     made = {name: hashlib.blake2b(digest_size=16) for name, _ in PARTS}
 
-    def light(value):
-        if isinstance(value, dict):
-            return {str(key): light(held) for key, held in value.items()}
-        if isinstance(value, Rows) or (isinstance(value, list) and len(value) > _LONG):
-            try:
-                return scene_digest.known(value)
-            except (TypeError, ValueError):
-                pass
-        return [light(held) for held in value] if isinstance(value, (list, tuple)) else value
-
     def add(name, value):
-        made[name].update(json.dumps(light(value), sort_keys=True, default=str).encode('utf-8'))
+        made[name].update(json.dumps(scene_digest.brief(value, _LONG), sort_keys=True, default=str).encode('utf-8'))
     for key, name in _OF_SCENE.items():
         held = scene.get(key)
         if name is None or held in (None, [], {}):

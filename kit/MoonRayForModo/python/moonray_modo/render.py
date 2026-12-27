@@ -1198,6 +1198,7 @@ class Renderer(QtCore.QObject):
         self.progress_state.reset_pass()
         self._progress_tick()
         self.original_published=False
+        self.recovery=None
         self.post_jobs=[]
         self.denoise_result=None
         self.backend_log = ''
@@ -1302,7 +1303,7 @@ class Renderer(QtCore.QObject):
                     self.deep_path=self.current_base.with_suffix('.deep.exr');snapshot['_deep_file']=self.deep_path.as_posix()
             if request['output']:
                 from .recovery import prepare as prepare_recovery
-                snapshot['_recovery']=prepare_recovery(snapshot,request['output'],request['width'],request['height'],self.sample_grid,request['environment'],request['runtime'])
+                self.recovery=snapshot['_recovery']=prepare_recovery(snapshot,request['output'],request['width'],request['height'],self.sample_grid,request['environment'],request['runtime'])
             # Safe denoising: MoonRay saves each file it is writing every few seconds, to be finished with on Stop.
             self.safe_files=[];snapshot.pop('_safe',None)
             # XPU2's too: it saves between its sampling generations and where a stop leaves it, which Continue takes up.
@@ -1979,6 +1980,7 @@ class Renderer(QtCore.QObject):
                     if denoised.is_file() and keep_environment(runtime,denoised):self.log+='The environment kept in the denoised beauty\n'
                 except Exception as exc:
                     self.status.emit('The OpenEXR was left with its alpha: '+str(exc))
+                self._recovery_done(destination)
                 self.finished.emit(str(destination))
                 return
             try:
@@ -1991,10 +1993,18 @@ class Renderer(QtCore.QObject):
                     if sky and take_out_environment(runtime,denoised,sky,premultiplied=chosen):self.log+='The environment taken out of the denoised beauty\n'
             except Exception as exc:
                 self.status.emit('The OpenEXR was left with the environment in its colour: '+str(exc))
+            self._recovery_done(destination)
             self.finished.emit(str(destination))
             return
         self.image_ready.emit(str(self.image_path))
         self._preview_pass_finished()
+
+    def _recovery_done(self,destination):
+        """What this render's checkpoints saved is let go of, once its picture is written whole (recovery.done)."""
+        held=getattr(self,'recovery',None)
+        if held:
+            from .recovery import done
+            done(held,destination)
 
     def _show_output(self,destination):
         """A render to files is done. The session showed it as it came: its files are let go of, frame after frame adding
