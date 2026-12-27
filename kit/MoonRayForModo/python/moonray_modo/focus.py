@@ -236,6 +236,36 @@ def depth(scene, u, v):
     return found[0] + scene['camera'].get('film_behind', 0.0) if found else None
 
 
+def material_item(material):
+    """The item of a material, as the scene read holds it, that Modo can select: its own, else its uppermost layer's; None for
+    one that has none."""
+    material = material or {}
+    owner = material.get('item') or next((layer.get('item') for layer in reversed(material.get('material_stack') or []) if layer.get('item')), None)
+    return str(owner).split('|')[0] if owner else None
+
+
+def worn(scene, mesh, face=None):
+    """The material a face of a mesh wears, (its tag, the item Modo can select or None); of the whole mesh where no face is named,
+    the items of all it wears."""
+    tags, held = mesh.get('face_materials') or [], scene.get('materials') or {}
+    if face is None:
+        items = {material_item(held.get(tag) or held.get('')) for tag in (set(tags) or {mesh.get('material', '')})}
+        return items - {None}
+    tag = tags[face] if face < len(tags) else mesh.get('material', '')
+    return tag, material_item(held.get(tag) or held.get(''))
+
+
+def items_of(mesh, number=None):
+    """The items a mesh as read may be, the likeliest first: its placement's (number: its instance's identifier comes first in
+    the instance's own), else the last its identity names first (an instance read apart has its own identifier after its
+    mesh's). Every one of them with no placement named."""
+    instances = mesh.get('instance_ids') or []
+    if number is not None and number < len(instances):
+        return [str(instances[number]).split('|')[0]]
+    names = list(reversed(str(mesh.get('identity') or '').split('|')))
+    return names + ([str(one).split('|')[0] for one in instances] if number is None else [])
+
+
 def hit(scene, u, v, placed=False):
     """The nearest surface under (u, v): (its depth, the mesh, the index of its face in the mesh's faces), or None
     where there is none. The face says what material is there (its tag in the mesh's face_materials). placed: the index

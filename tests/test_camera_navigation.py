@@ -100,7 +100,7 @@ class Wiring(unittest.TestCase):
         source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/preferences.py').read_text(encoding='utf-8')
         self.assertIn("'rt_camera_navigation': (False, bool)", source)
         panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
-        self.assertIn("checkable(menu,'Camera Navigation in RT')", panel)
+        self.assertIn("checkable(menu,'Camera Navigation in RT and Draft')", panel)
         self.assertIn("moonray.preview.placeCamera", panel)
         commands = (ROOT / 'kit/MoonRayForModo/lxserv/moonray_commands.py').read_text(encoding='utf-8')
         self.assertIn("lx.bless(PlaceCamera, 'moonray.preview.placeCamera')", commands)

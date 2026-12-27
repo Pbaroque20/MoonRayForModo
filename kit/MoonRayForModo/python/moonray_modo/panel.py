@@ -415,9 +415,9 @@ class Panel(Tools, QtWidgets.QWidget):
         # which take the box's own text colour: the box's yellow (_camera_colour) turned every camera of the list yellow
         # (the user, 2026-12-18: "it should only be the one that's actually active").
         self.camera.setItemDelegate(CameraEntries(self.camera))
-        self.camera.setToolTip("The camera this preview looks through: the render camera, or any of the scene's cameras. It is the preview's own: the scene's render camera, Render to a File and Render Animation are not changed. Camera Navigation in RT moves it. MoonRay camera items are added from MoonRay > Add MoonRay Item.")
+        self.camera.setToolTip("The camera this preview looks through: the render camera, or any of the scene's cameras. It is the preview's own: the scene's render camera, Render to a File and Render Animation are not changed. Camera Navigation moves it. MoonRay camera items are added from MoonRay > Add MoonRay Item.")
         # A long camera name is cut short in a narrow window: the whole of it is in the tip.
-        self.camera.currentTextChanged.connect(lambda text:self.camera.setToolTip((text+'\n' if text else '')+"The camera this preview looks through: the render camera, or any of the scene's cameras. It is the preview's own: the scene's render camera, Render to a File and Render Animation are not changed. Camera Navigation in RT moves it. MoonRay camera items are added from MoonRay > Add MoonRay Item."))
+        self.camera.currentTextChanged.connect(lambda text:self.camera.setToolTip((text+'\n' if text else '')+"The camera this preview looks through: the render camera, or any of the scene's cameras. It is the preview's own: the scene's render camera, Render to a File and Render Animation are not changed. Camera Navigation moves it. MoonRay camera items are added from MoonRay > Add MoonRay Item."))
         self.camera.activated.connect(self._camera_chosen)
         self.camera.currentIndexChanged.connect(lambda *args:self._camera_colour())
         row.addWidget(self.camera)
@@ -587,13 +587,14 @@ class Panel(Tools, QtWidgets.QWidget):
                                   'Render to a File and Render Animation always blur as the scene asks.')
         self.rt_motion.setChecked(bool(self.preferences.get('rt_motion_blur')))
         self.rt_motion.toggled.connect(self._rt_motion_changed)
-        # Navigating the render camera from the picture (the user, 2026-12-17; camera_navigation): with RT on, Alt drags
-        # as in Modo's viewports. Off by default.
-        self.rt_navigation=checkable(menu,'Camera Navigation in RT')
-        self.rt_navigation.setToolTip('On: with RT on, drag in the picture with Alt held to move the render camera as in a Modo '
+        # Navigating the render camera from the picture (the user, 2026-12-17; camera_navigation): with RT on, or in Draft (the
+        # user, 2026-12-27), Alt drags as in Modo's viewports. Off by default.
+        self.rt_navigation=checkable(menu,'Camera Navigation in RT and Draft')
+        self.rt_navigation.setToolTip('On: with RT or Draft on, drag in the picture with Alt held to move the render camera as in a Modo '
                                       'viewport: Alt to tumble, Alt+Shift to pan, Alt+Ctrl to dolly (or the middle and right '
                                       'buttons with Alt). Each move is a step you can undo. A click in the picture selects the mesh '
-                                      'under it, as in a Modo viewport: Shift-click adds it to the selection, Ctrl-click takes it out. '
+                                      'under it, as in a Modo viewport, and highlights its material in the item list and the Shader Tree: '
+                                      'Shift-click adds them to the selection, Ctrl-click takes them out. '
                                       'Without Alt, a drag pans and zooms the picture as before.')
         self.rt_navigation.setChecked(bool(self.preferences.get('rt_camera_navigation')))
         self.rt_navigation.toggled.connect(lambda on:self.preferences.set('rt_camera_navigation',bool(on)))
@@ -815,8 +816,10 @@ class Panel(Tools, QtWidgets.QWidget):
         self.status.setText(text)
 
     def _navigating(self):
-        """Whether an Alt drag in the picture moves the render camera: Camera Navigation in RT on, and RT following the scene."""
-        return bool(self.preferences.get('rt_camera_navigation')) and self.ipr_mode.isChecked() and bool(getattr(self,'_following',False))
+        """Whether an Alt drag in the picture moves the render camera: Camera Navigation on, and the picture following the scene, as
+        RT's does and a draft's."""
+        if not self.preferences.get('rt_camera_navigation'):return False
+        return bool(self.draft.isChecked() or (self.ipr_mode.isChecked() and getattr(self,'_following',False)))
 
     def _navigation_event(self,event):
         """An Alt drag in the picture as a move of the render camera (camera_navigation): its start, its steps (at most one
@@ -1041,18 +1044,14 @@ class Panel(Tools, QtWidgets.QWidget):
             scene=self._picked_scene()
             if not scene or not scene.get('camera'):
                 self.status.setText('Render once, then pick the material.');return
-            from .focus import hit
+            from .focus import hit,worn
             found=hit(scene,(point.x()-rect.left())/rect.width(),(point.y()-rect.top())/rect.height())
             if found is None:
                 self.status.setText('No surface there.');return
             _,mesh,face=found
-            tags=mesh.get('face_materials') or []
-            tag=tags[face] if face<len(tags) else mesh.get('material','')
-            material=(scene.get('materials') or {}).get(tag) or (scene.get('materials') or {}).get('') or {}
-            owner=material.get('item') or next((layer.get('item') for layer in reversed(material.get('material_stack') or []) if layer.get('item')),None)
-            if not owner:
+            tag,identity=worn(scene,mesh,face)
+            if not identity:
                 self.status.setText('The material there (%s) is not an item Modo can select.'%(tag or 'the base material'));return
-            identity=str(owner).split('|')[0]
             lx.eval('select.drop item')
             lx.eval('select.item {%s} add'%identity)
             import modo
@@ -1063,8 +1062,9 @@ class Panel(Tools, QtWidgets.QWidget):
     def mesh_at(self,point,mode='set',clicked=False):
         """Select in Modo the mesh under a point of the image, found as Select Material Here finds its surface (focus.hit):
         the mesh item, or the instance of it the ray met where it is placed more than once. mode: 'set' (it alone), 'add'
-        (to the selection) or 'remove' (from it). clicked: a left click with Camera Navigation in RT on (_click_select),
-        which says nothing where it is outside the picture."""
+        (to the selection) or 'remove' (from it). clicked: a left click with Camera Navigation on (_click_select), which says
+        nothing where it is outside the picture, and highlights the material clicked on as well, in Modo's item list and Shader
+        Tree (the user, 2026-12-27)."""
         try:
             rect=self.preview.image_rect()
             if rect.isEmpty() or not rect.contains(QtCore.QPointF(point)):
@@ -1073,21 +1073,19 @@ class Panel(Tools, QtWidgets.QWidget):
             scene=self._picked_scene()
             if not scene or not scene.get('camera'):
                 self.status.setText('Render once, then pick the mesh.');return
-            from .focus import hit
+            from .focus import hit,items_of,worn
             found=hit(scene,(point.x()-rect.left())/rect.width(),(point.y()-rect.top())/rect.height(),placed=True)
             if found is None:
                 self.status.setText('No mesh there.');return
-            _,mesh,_,number=found
+            _,mesh,face,number=found
+            material=worn(scene,mesh,face)[1] if clicked else None
             # A Render Boolean's cut face: the mesh it is the cut face of (render_booleans, boolean_owner).
             if mesh.get('boolean_owner') is not None:
                 mesh=next((m for m in scene.get('meshes') or [] if m.get('identity')==mesh['boolean_owner']),mesh);number=0
-            # The item: the instance met (its identifier first in the instance's own), else the last item the mesh's
-            # identity names (an instance read apart has its own identifier after its mesh's).
+            # The item: the instance met, else the mesh's own.
             import modo
-            instances=mesh.get('instance_ids') or []
-            names=[str(instances[number]).split('|')[0]] if number<len(instances) else list(reversed(str(mesh.get('identity') or '').split('|')))
             item=None
-            for identity in names:
+            for identity in items_of(mesh,number):
                 try:item=modo.Scene().item(identity);break
                 except LookupError:continue
             if item is None:
@@ -1095,12 +1093,23 @@ class Panel(Tools, QtWidgets.QWidget):
             identity=item.id
             if mode=='remove':
                 lx.eval('select.item {%s} remove'%identity)
+                # Its material with it, but where a mesh still selected wears it.
+                kept={one.id for one in modo.Scene().selected}
+                if material in kept and not any(material in worn(scene,one) for one in scene.get('meshes') or [] if kept.intersection(items_of(one))):
+                    lx.eval('select.item {%s} remove'%material)
                 self.status.setText('Deselected %s.'%item.name)
                 return
             if mode!='add':lx.eval('select.drop item')
+            # (The material first: Modo shows the properties of what was selected last, the mesh.)
+            wearing=''
+            if material:
+                try:
+                    lx.eval('select.item {%s} add'%material)
+                    wearing=' and its material '+modo.Scene().item(material).name
+                except (RuntimeError,LookupError):pass
             lx.eval('select.item {%s} add'%identity)
-            self.status.setText('Selected %s.'%item.name)
-            # A click with Camera Navigation in RT: the mesh outlined in orange for a moment (_outline_selected), drawn once
+            self.status.setText('Selected %s%s.'%(item.name,wearing))
+            # A click with Camera Navigation on: the mesh outlined in orange for a moment (_outline_selected), drawn once
             # Modo has shown the selection.
             if clicked:QtCore.QTimer.singleShot(0,lambda:self._outline_selected(scene,mesh,number))
         except Exception as exc:
@@ -3337,8 +3346,8 @@ class Panel(Tools, QtWidgets.QWidget):
         found=[]
         for owner in owners:
             if category=='material':
-                material=(frame.get('snapshot') or {}).get('materials',{}).get(owner,{})
-                owner=material.get('item') or next((layer.get('item') for layer in reversed(material.get('material_stack') or []) if layer.get('item')),None)
+                from .focus import material_item
+                owner=material_item((frame.get('snapshot') or {}).get('materials',{}).get(owner))
             if owner and str(owner).split('|')[0] not in found:found.append(str(owner).split('|')[0])
         # Modo's own selection commands, as a click in the Item List selects.
         try:
@@ -4669,7 +4678,7 @@ class Panel(Tools, QtWidgets.QWidget):
             if not (self._continuable and getattr(self,'_pausing',False)):
                 self.status.setText(note+' The picture is kept with all its buffers.' if note else 'Stopped. The picture is kept with all its buffers.')
         if not output:self.takes.finished(stopped)
-        if not output and self._engine()!='moonlightipr' and self._playblasting() is None:
+        if not output and self._engine()!='moonlightipr' and self._playblasting() is None and not self.draft.isChecked():
             engine=self._preview_denoiser()
             self.renderer.buffers.denoiser.request(engine)
             # The finished picture shown is the beauty: the denoised one is made and is there in the list to choose.
