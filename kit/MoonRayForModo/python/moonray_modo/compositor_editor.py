@@ -10,21 +10,29 @@ import copy
 import uuid
 from pathlib import Path
 from PySide2 import QtCore, QtGui, QtWidgets
-from . import compositor
-from .node_widgets import SliderRow, GraphView, QuickAdd, curve, MENU_STYLE, NODE_BODY, NODE_EDGE, ACCENT, TEXT, TEXT_PORT, TEXT_DIM, GRID
+from . import compositor, editor_style
+from .node_widgets import SliderRow, GraphView, QuickAdd, curve, NODE_BODY, NODE_EDGE, ACCENT, TEXT, TEXT_PORT, TEXT_DIM, GRID
 from .parameter_state import kept_colour, shown_colour
 from .scrub_field import Brightening, ScrubSpinBox, scrub_in_progress
 
 WIDTH, HEADER, ROW = 170, 24, 20
-# A node's header and the wire out of it, by what the node is.
-HEADERS = {'input': '#35627f', 'merge': '#3d7449', 'sum': '#3d7449', 'ink_lines': '#3d7449', 'grade': '#86682f', 'blur': '#65548a', 'glow': '#65548a', 'output': '#7a3f3f'}
-WIRES = {'input': '#77bce8', 'merge': '#89ce94', 'sum': '#89ce94', 'ink_lines': '#89ce94', 'grade': '#e4b367', 'blur': '#c6a0e9', 'glow': '#c6a0e9', 'output': '#e89a9a'}
-# The other nodes are coloured by what they are for: colour as Grade is, filters as Blur is, and so on.
-FAMILIES = {'colour': ('#86682f', '#e4b367'), 'filter': ('#65548a', '#c6a0e9'), 'matte': ('#59636e', '#c8d2dc'), 'make': ('#35627f', '#77bce8'),
-            'note': ('#8a7d3a', '#d8c86a')}
+# A node's header and the wire out of it, by what the node is, in the colours the MoonShine graph gives its own kinds
+# (editor_style): pictures as its maps, what merges them as its materials, colour, filters, mattes and notes.
+KINDS = {'input': 'map', 'merge': 'material', 'sum': 'material', 'ink_lines': 'material', 'grade': 'displacement', 'blur': 'normal', 'glow': 'normal', 'output': 'output'}
+FAMILIES = {'colour': 'displacement', 'filter': 'normal', 'matte': 'matte', 'make': 'map', 'note': 'note'}
 for _kind, _node in compositor.NODES.items():
-    if _kind not in HEADERS:
-        HEADERS[_kind], WIRES[_kind] = FAMILIES[_node.get('family', 'filter')]
+    KINDS.setdefault(_kind, FAMILIES[_node.get('family', 'filter')])
+HEADERS = {_kind: editor_style.HEADERS[_shown] for _kind, _shown in KINDS.items()}
+WIRES = {_kind: editor_style.COLORS[_shown] for _kind, _shown in KINDS.items()}
+
+
+def _family(name):
+    return [kind for kind, node in compositor.NODES.items() if node.get('family') == name]
+
+
+# The nodes that work on pictures or make them, as the list of nodes and the Add menu set them out: [(heading, kinds)].
+GROUPS = [('Merge', ['merge', 'sum', 'ink_lines']), ('Colour', ['grade'] + _family('colour')), ('Filters', ['blur', 'glow'] + _family('filter')),
+          ('Mattes', _family('matte')), ('Make', _family('make'))]
 _open = {}
 
 
@@ -176,8 +184,7 @@ class ColourRow(QtWidgets.QWidget):
         self.paint()
 
     def paint(self):
-        self.swatch.setStyleSheet('background-color: %s; border: 1px solid #15171a; border-radius: 3px;'
-                                  % QtGui.QColor.fromRgbF(*[shown(v) for v in self.colour]).name())
+        self.swatch.setStyleSheet(editor_style.swatch(QtGui.QColor.fromRgbF(*[shown(v) for v in self.colour]).name()))
 
     def eventFilter(self, watched, event):
         kind = event.type()
@@ -344,7 +351,7 @@ class View(GraphView):
         socket = self.socket_at(event.pos()); item = self.itemAt(event.pos())
         owner = self.node_at(event.pos())
         identity = getattr(owner, 'identity', None)
-        menu = QtWidgets.QMenu(self); menu.setStyleSheet(MENU_STYLE); connection = None
+        menu = QtWidgets.QMenu(self); connection = None
 
         def entry(words, what, enabled=True):
             action = QtWidgets.QAction(words, menu); action.setData(what); action.setEnabled(enabled); menu.addAction(action)
@@ -396,21 +403,29 @@ class Editor(QtWidgets.QDialog):
         self.undo_states = []; self.redo_states = []; self.fields = []; self.colour_rows = {}
         # The drag the last step to undo is of (remember), and how often the write has waited for one to end (write_when_let_go).
         self.undo_drag = None; self.write_waits = 0
-        layout = QtWidgets.QVBoxLayout(self); layout.setContentsMargins(6, 6, 6, 6); layout.setSpacing(4)
-        toolbar = QtWidgets.QHBoxLayout(); toolbar.setSpacing(4); layout.addLayout(toolbar)
+        editor_style.dress(self)
+        layout = QtWidgets.QVBoxLayout(self); layout.setContentsMargins(0, 0, 0, 0); layout.setSpacing(0)
+        bar, toolbar = editor_style.part('bar'); layout.addWidget(bar)
         self.menus = []
 
         def menu_button(title, actions):
-            button = QtWidgets.QToolButton(); button.setText(title); button.setPopupMode(QtWidgets.QToolButton.InstantPopup)
-            button.setMinimumWidth(button.fontMetrics().horizontalAdvance(title) + 36)
-            menu = QtWidgets.QMenu(button); menu.setStyleSheet(MENU_STYLE); self.menus.append(menu)
+            button = QtWidgets.QToolButton(); button.setObjectName('menu'); button.setText(title); button.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+            menu = QtWidgets.QMenu(button); self.menus.append(menu)
             for words, callback in actions:
                 if words is None: menu.addSeparator()
                 else: menu.addAction(words, callback)
             button.setMenu(menu); toolbar.addWidget(button)
-        menu_button('Add', [(compositor.NODES[kind]['label'], lambda kind=kind: self.add(kind)) for kind in compositor.NODES if kind != 'output'])
+        offered = []
+        for kinds in [['input']] + [kinds for _, kinds in GROUPS] + [['note']]:
+            offered += ([(None, None)] if offered else []) + [(compositor.NODES[kind]['label'], lambda kind=kind: self.add(kind)) for kind in kinds]
+        menu_button('Add', offered)
         menu_button('Node', [('Duplicate\tCtrl+D', self.duplicate), ('Delete\tDel', self.remove)])
         menu_button('Build', [('From Light Passes', lambda: self.build('passes')), ('From Light Groups', lambda: self.build('groups'))])
+        menu_button('View', [('Frame Selected\tF', self.frame), ('Frame All\tA', lambda: self.frame(everything=True))])
+        toolbar.addWidget(editor_style.rule())
+        for words, tip, callback in [('Undo', 'Ctrl+Z', self.undo), ('Redo', 'Ctrl+Y', self.redo)]:
+            button = QtWidgets.QToolButton(); button.setText(words); button.setToolTip(tip); button.setAutoRaise(True); button.clicked.connect(callback); toolbar.addWidget(button)
+        toolbar.addWidget(editor_style.rule())
         # Probe mode: each node's value at the pixel under the pointer in the preview, and notes of those values.
         self.probe_button = QtWidgets.QToolButton(); self.probe_button.setText('Probe'); self.probe_button.setCheckable(True); self.probe_button.setAutoRaise(True)
         self.probe_button.setToolTip('Over the preview picture, a tooltip at the pointer gives what each node makes at that pixel. '
@@ -425,9 +440,6 @@ class Editor(QtWidgets.QDialog):
         self.probing = False; self.probe_point = None; self.probed = {}
         self.probe_timer = QtCore.QTimer(self); self.probe_timer.setSingleShot(True); self.probe_timer.setInterval(120)
         self.probe_timer.timeout.connect(self.update_probe)
-        menu_button('View', [('Frame Selected\tF', self.frame), ('Frame All\tA', lambda: self.frame(everything=True))])
-        for words, tip, callback in [('Undo', 'Ctrl+Z', self.undo), ('Redo', 'Ctrl+Y', self.redo)]:
-            button = QtWidgets.QToolButton(); button.setText(words); button.setToolTip(tip); button.setAutoRaise(True); button.clicked.connect(callback); toolbar.addWidget(button)
         toolbar.addStretch(1)
         self.preview_button = QtWidgets.QToolButton(); self.preview_button.setText('Preview Composite'); self.preview_button.setCheckable(True); self.preview_button.setAutoRaise(True)
         self.preview_button.setToolTip('Show the Composite in a viewer here, under the settings, as the preview window would show it; it follows each new Composite')
@@ -436,18 +448,18 @@ class Editor(QtWidgets.QDialog):
         show.setToolTip('Choose the Composite buffer in the preview window'); show.clicked.connect(self.show_composite); toolbar.addWidget(show)
         clear = QtWidgets.QToolButton(); clear.setText('Clear Graph'); clear.setAutoRaise(True)
         clear.setToolTip('Back to the beauty wired straight to the output, which makes no Composite buffer'); clear.clicked.connect(self.clear); toolbar.addWidget(clear)
-        splitter = QtWidgets.QSplitter(); layout.addWidget(splitter, 1)
+        splitter = QtWidgets.QSplitter(); splitter.setHandleWidth(1); layout.addWidget(splitter, 1)
         self.build_library(splitter)
         self.canvas = QtWidgets.QGraphicsScene(self); self.view = View(self, self.canvas); splitter.addWidget(self.view)
-        pane = QtWidgets.QWidget(); right = QtWidgets.QVBoxLayout(pane); right.setContentsMargins(6, 0, 0, 0); right.setSpacing(6); splitter.addWidget(pane)
-        splitter.setSizes([200, 620, 280]); splitter.setStretchFactor(1, 1)
-        self.property_title = QtWidgets.QLabel('Properties'); font = self.property_title.font(); font.setBold(True); self.property_title.setFont(font); right.addWidget(self.property_title)
+        pane = QtWidgets.QWidget(); right = QtWidgets.QVBoxLayout(pane); right.setContentsMargins(10, 8, 10, 8); right.setSpacing(8); splitter.addWidget(pane)
+        splitter.setSizes([210, 590, 300]); splitter.setStretchFactor(1, 1)
+        self.property_title = QtWidgets.QLabel('Properties'); self.property_title.setObjectName('title'); right.addWidget(self.property_title)
         self.property_help = QtWidgets.QLabel(''); self.property_help.setWordWrap(True); self.property_help.setEnabled(False); right.addWidget(self.property_help)
-        self.form_host = QtWidgets.QWidget(); self.form = QtWidgets.QFormLayout(self.form_host); self.form.setContentsMargins(0, 0, 0, 0); right.addWidget(self.form_host)
+        self.form_host = QtWidgets.QWidget(); self.form = QtWidgets.QFormLayout(self.form_host); self.form.setContentsMargins(0, 4, 0, 0); self.form.setHorizontalSpacing(12); self.form.setVerticalSpacing(6); right.addWidget(self.form_host)
         right.addStretch(1)
         # The Composite, looked at here: Preview Composite shows it under the settings.
         self.mini = QtWidgets.QWidget(); shown = QtWidgets.QVBoxLayout(self.mini); shown.setContentsMargins(0, 6, 0, 0); shown.setSpacing(4)
-        heading = QtWidgets.QLabel('Composite'); bold = heading.font(); bold.setBold(True); heading.setFont(bold); shown.addWidget(heading)
+        heading = QtWidgets.QLabel('Composite'); heading.setObjectName('title'); shown.addWidget(heading)
         from .viewer import SoftwarePreview
         self.mini_view = SoftwarePreview(); self.mini_view.setMinimumHeight(200); shown.addWidget(self.mini_view, 1)
         self.mini_note = QtWidgets.QLabel(''); self.mini_note.setWordWrap(True); self.mini_note.setEnabled(False); shown.addWidget(self.mini_note)
@@ -455,7 +467,7 @@ class Editor(QtWidgets.QDialog):
         # (Its own display process, where the preview window shows something else: _mini_convert.)
         self.mini_seen = self.mini_stream = self.mini_asked = None
         self.mini_timer = QtCore.QTimer(self); self.mini_timer.setInterval(500); self.mini_timer.timeout.connect(self.refresh_mini)
-        footer = QtWidgets.QHBoxLayout(); layout.addLayout(footer)
+        foot, footer = editor_style.part('foot', (10, 5, 8, 5)); layout.addWidget(foot)
         self.info = QtWidgets.QLabel('Tab or double-click adds a node. Drag between sockets to connect. The Composite buffer is made when a MoonRay render has finished.')
         self.info.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
         self.info.setToolTip('Wheel zooms. Middle drag, or Alt and drag, pans. F frames the selection, A everything. Ctrl+D duplicates, Delete removes, Ctrl+Z undoes. Drag a wire off its input to disconnect it or move it to another input; right-click a socket or wire to disconnect. '
@@ -484,9 +496,9 @@ class Editor(QtWidgets.QDialog):
 
     # ---- the nodes there are to add, down the left as in the material graph editor ----
     def build_library(self, splitter):
-        pane = self.library = QtWidgets.QWidget(); layout = QtWidgets.QVBoxLayout(pane); layout.setContentsMargins(0, 0, 0, 0); layout.setSpacing(4)
+        pane = self.library = QtWidgets.QWidget(); layout = QtWidgets.QVBoxLayout(pane); layout.setContentsMargins(8, 8, 8, 0); layout.setSpacing(6)
         self.node_search = QtWidgets.QLineEdit(); self.node_search.setClearButtonEnabled(True); self.node_search.setPlaceholderText('Search nodes'); layout.addWidget(self.node_search)
-        self.node_tree = QtWidgets.QTreeWidget(); self.node_tree.setHeaderHidden(True); self.node_tree.setIndentation(12); layout.addWidget(self.node_tree, 1)
+        self.node_tree = QtWidgets.QTreeWidget(); editor_style.node_list(self.node_tree); layout.addWidget(self.node_tree, 1)
         self.node_tree.setToolTip('Click a node to add it. With a node selected, the new one goes after it.')
         self.node_tree.itemClicked.connect(self.add_from_library)
         self.node_search.textChanged.connect(self.filter_library)
@@ -498,32 +510,23 @@ class Editor(QtWidgets.QDialog):
         self.node_tree.clear()
 
         def group(words, open_=True):
-            item = QtWidgets.QTreeWidgetItem(self.node_tree, [words]); item.setExpanded(open_); return item
+            item = editor_style.entry(self.node_tree, words); item.setExpanded(open_); return item
 
         def row(parent, words, kind, values, tip):
-            item = QtWidgets.QTreeWidgetItem(parent, [words]); item.setData(0, QtCore.Qt.UserRole, [kind, values]); item.setToolTip(0, tip)
+            item = editor_style.entry(parent, words, WIRES[kind]); item.setData(0, QtCore.Qt.UserRole, [kind, values]); item.setToolTip(0, tip)
         buffers = group('Buffers of the render')
         for words, key in self.buffer_choices():
             row(buffers, words, 'input', {'buffer': key}, 'The render\'s %s buffer.' % words)
-        merges = group('Merge')
-        for mode in compositor.MODES:
-            row(merges, 'Merge: ' + mode, 'merge', {'mode': mode}, compositor.NODES['merge']['tip'])
-        row(merges, 'Sum', 'sum', {}, compositor.NODES['sum']['tip'])
-        row(merges, 'Ink Lines', 'ink_lines', {}, compositor.NODES['ink_lines']['tip'])
-        def family(name):
-            return [kind for kind, node in compositor.NODES.items() if node.get('family') == name]
-        colour = group('Colour')
-        for kind in ['grade'] + family('colour'):
-            row(colour, compositor.NODES[kind]['label'], kind, {}, compositor.NODES[kind]['tip'])
-        filters = group('Filters')
-        for kind in ['blur', 'glow'] + family('filter'):
-            row(filters, compositor.NODES[kind]['label'], kind, {}, compositor.NODES[kind]['tip'])
-        mattes = group('Mattes')
-        for kind in family('matte'):
-            row(mattes, compositor.NODES[kind]['label'], kind, {}, compositor.NODES[kind]['tip'])
-        makes = group('Make')
-        for kind in family('make'):
-            row(makes, compositor.NODES[kind]['label'], kind, {}, compositor.NODES[kind]['tip'])
+        for words, kinds in GROUPS:
+            made = group(words)
+            for kind in kinds:
+                node = compositor.NODES[kind]
+                if kind == 'merge':
+                    # (One for each way of merging.)
+                    for mode in compositor.MODES:
+                        row(made, 'Merge: ' + mode, kind, {'mode': mode}, node['tip'])
+                else:
+                    row(made, node['label'], kind, {}, node['tip'])
         self.library_listed = self.buffer_choices()
         self.filter_library(self.node_search.text())
 
@@ -807,7 +810,6 @@ class Editor(QtWidgets.QDialog):
         """Fill the Add Input AOV menu: the render's buffers, then the light passes and light groups the scene does not
         have yet, and a light path expression of one's own. A buffer the graph has a Buffer node for already is not
         offered again. Each action's data says what it adds."""
-        menu.setStyleSheet(MENU_STYLE)
         values = self.panel._settings_values()
         present = {compositor.parameters(node).get('buffer') for node in self.graph['nodes'].values() if node.get('type') == 'input'}
         listed = [(words, key) for words, key in self.buffer_choices() if key not in present]
@@ -826,7 +828,6 @@ class Editor(QtWidgets.QDialog):
             sub = QtWidgets.QMenu(title, menu)
             menu.addMenu(sub)
             menu.held.append(sub)
-            sub.setStyleSheet(MENU_STYLE)
             sub.setToolTipsVisible(True)
             for words, name, expression in offered:
                 action = sub.addAction(words)
@@ -999,10 +1000,7 @@ class Editor(QtWidgets.QDialog):
         bounds = QtCore.QRectF()
         for item in chosen or self.items.values():
             bounds = bounds.united(item.sceneBoundingRect())
-        self.view.fitInView(bounds.adjusted(-60, -60, 60, 60), QtCore.Qt.KeepAspectRatio)
-        scale = self.view.transform().m11()
-        if scale > 1.0:
-            self.view.scale(1.0 / scale, 1.0 / scale)
+        self.view.fit(bounds.adjusted(-60, -60, 60, 60))
 
     def snap_selected(self):
         for item in self.canvas.selectedItems():
@@ -1061,7 +1059,7 @@ class Editor(QtWidgets.QDialog):
         def chosen(words):
             self.add(names[words], scene_point, connect)
         tips = {words: compositor.NODES[kind].get('tip', '') for words, kind in names.items()}
-        self.popup = QuickAdd(self, list(names), chosen, tips); self.popup.open_at(global_point)
+        self.popup = QuickAdd(self, list(names), chosen, tips, {words: WIRES[kind] for words, kind in names.items()}); self.popup.open_at(global_point)
 
     def consumers(self, identity):
         """The inputs that take a node's picture: [(node, input)]."""
@@ -1343,13 +1341,13 @@ class Editor(QtWidgets.QDialog):
                     # The Composite keeps up with a drag, the slider's as the number's.
                     field = SliderRow(field, span)
             elif spec[0] == 'choice':
-                field = QtWidgets.QComboBox(); field.addItems(list(spec[2])); field.setCurrentText(held[key])
+                field = editor_style.roomy(QtWidgets.QComboBox()); field.addItems(list(spec[2])); field.setCurrentText(held[key])
                 field.currentTextChanged.connect(lambda value, key=key: self.set_value(identity, key, value, redraw=True))
                 if node['type'] == 'cryptomatte' and key == 'category':
                     # Another kind of matte: the names and IDs offered are that kind's.
                     field.currentTextChanged.connect(lambda value: QtCore.QTimer.singleShot(0, self.inspect))
             elif spec[0] == 'matte':
-                field = QtWidgets.QComboBox()
+                field = editor_style.roomy(QtWidgets.QComboBox())
                 field.setToolTip('The names and IDs given in the Cryptomatte tabs of the scene\'s %ss.' % held['category'])
                 offered = self.matte_choices(held['category'])
                 for words, value in offered:
@@ -1366,7 +1364,7 @@ class Editor(QtWidgets.QDialog):
                 field = QtWidgets.QPlainTextEdit(held[key]); field.setMinimumHeight(140)
                 field.textChanged.connect(lambda key=key, field=field: self.set_value(identity, key, field.toPlainText(), redraw=True))
             elif spec[0] == 'buffer':
-                field = QtWidgets.QComboBox()
+                field = editor_style.roomy(QtWidgets.QComboBox())
                 for words, name in self.buffer_choices():
                     field.addItem(words, name)
                 if field.findData(held[key]) < 0:
@@ -1377,7 +1375,10 @@ class Editor(QtWidgets.QDialog):
                 field = ColourRow(held[key], lambda colour, key=key: self.set_colour(identity, key, colour),
                                   lambda swatch, key=key: self.choose_colour(identity, key, swatch))
                 self.colour_rows[identity, key] = field
-            self.form.addRow(key, field); self.fields.append(field)
+            if isinstance(field, QtWidgets.QComboBox):
+                # A long name among the choices does not push the panel wider over the canvas.
+                field.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToMinimumContentsLengthWithIcon); field.setMinimumContentsLength(8)
+            self.form.addRow(key.replace('_', ' '), field); self.fields.append(field)
             # Tab and Shift+Tab go from field to field.
             if getattr(self, 'tab_between', None) is None:
                 from .node_widgets import TabBetween

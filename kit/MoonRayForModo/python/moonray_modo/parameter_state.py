@@ -2,12 +2,11 @@
 # Copyright 2026 Raphael Tobar
 """Value-state comparison for graph properties, independent of Qt."""
 import math
+from . import editor_style
 from .node_defaults import value as declared_default
 
-DEFAULT_COLOR='#000000'
-EDITED_COLOR='#00ffff'
-# An input with a connection: its number is kept but not used (the connection gives the value), so it is greyed out.
-CONNECTED_COLOR='#5f6368'
+# A value's text by its state (state): as it starts, edited, and greyed out where a connection gives the value.
+DEFAULT_COLOR,EDITED_COLOR,CONNECTED_COLOR=editor_style.TEXT,editor_style.EDITED,editor_style.CONNECTED
 
 # The values that go round a circle, and the range a slider gives each where the node declares none: hues in degrees, angles
 # in degrees. A range the node declares comes first (some hues run from 0 to 1). A number can still be typed past the ends.
@@ -35,9 +34,15 @@ def equal(a,b):
         return a.keys()==b.keys() and all(equal(a[k],b[k]) for k in a)
     return type(a) is type(b) and a==b
 
+def state(value,spec,kind=None,key=None,connected=False):
+    """'connected' for an input with a connection (its number is kept but not used: the connection gives the value), 'edited'
+    for a value that is not the one it starts as, '' for one that is."""
+    if connected:return 'connected'
+    return 'edited' if not equal(value,default(spec,kind,key)) else ''
+
+
 def color(value,spec,kind=None,key=None,connected=False):
-    if connected:return CONNECTED_COLOR
-    return EDITED_COLOR if not equal(value,default(spec,kind,key)) else DEFAULT_COLOR
+    return {'connected':CONNECTED_COLOR,'edited':EDITED_COLOR,'':DEFAULT_COLOR}[state(value,spec,kind,key,connected)]
 
 
 def shown_colour(value):

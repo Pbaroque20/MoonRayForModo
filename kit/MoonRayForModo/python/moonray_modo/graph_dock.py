@@ -45,6 +45,8 @@ class GraphDock(QtWidgets.QWidget):
     materials with a graph under that line, to open one from (GraphWindow: MoonRay > Open MoonShine Graph Editor)."""
     def __init__(self, parent=None, picker=False):
         super().__init__(parent)
+        from . import editor_style
+        editor_style.dress(self)
         self.editor = None
         self.layout_ = QtWidgets.QVBoxLayout(self)
         self.layout_.setContentsMargins(0, 0, 0, 0)
@@ -61,7 +63,7 @@ class GraphDock(QtWidgets.QWidget):
             box.addWidget(self.placeholder)
             row = QtWidgets.QHBoxLayout()
             row.addStretch(1)
-            self.picker = QtWidgets.QComboBox()
+            self.picker = editor_style.roomy(QtWidgets.QComboBox())
             self.picker.setMinimumWidth(320)
             self.picker.setToolTip('A material of this scene with a MoonShine graph, to edit here')
             self.picker.activated.connect(self.picked)
@@ -196,7 +198,7 @@ class GraphWindow(QtWidgets.QWidget):
         self.setAttribute(QtCore.Qt.WA_DeleteOnClose)
         self.setWindowTitle('MoonShine Graph Editor')
         layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(2, 2, 2, 2)
+        layout.setContentsMargins(0, 0, 0, 0)
         self.dock = GraphDock(self, picker=True)
         layout.addWidget(self.dock)
         self.resize(1200, 760)

@@ -13,11 +13,11 @@ import math
 import os
 import uuid
 from PySide2 import QtCore,QtGui,QtWidgets
-from . import nodes,materialx,properties,shader_library,node_defaults,node_presets,graph_images
+from . import editor_style,nodes,materialx,properties,shader_library,node_defaults,node_presets,graph_images
 from .file_inputs import dropped,image_filter,left_out
 from .ramps import parts as ramps_parts
 from .node_widgets import (GraphView,ParameterDelegate,NumericField,RadialField,ChoiceField,ToggleField,toggled,IntegerField,VectorField,TextField,NameField,RampField,MatrixField,ramp_groups,QuickAdd,key_of,describe,hint,COLORS,HEADERS,NODE_BODY,NODE_EDGE,ACCENT,
-                           TEXT,TEXT_PORT,TEXT_DIM,GRID,MENU_STYLE,curve,file_parameter,tint_value)
+                           TEXT,TEXT_PORT,TEXT_DIM,GRID,curve,file_parameter,tint_value)
 import lx
 
 
@@ -571,14 +571,14 @@ class Editor(QtWidgets.QDialog):
         self.refresh_title();self.resize(1280,800)
         # Renamed in the Shader Tree while the editor is open: the title follows within a second.
         self.title_timer=QtCore.QTimer(self);self.title_timer.setInterval(1000);self.title_timer.timeout.connect(self.refresh_title);self.title_timer.start()
-        layout=QtWidgets.QVBoxLayout(self);layout.setContentsMargins(6,6,6,6);layout.setSpacing(4)
-        toolbar=QtWidgets.QHBoxLayout();toolbar.setSpacing(4);layout.addLayout(toolbar)
+        editor_style.dress(self)
+        layout=QtWidgets.QVBoxLayout(self);layout.setContentsMargins(0,0,0,0);layout.setSpacing(0)
+        bar,toolbar=editor_style.part('bar');layout.addWidget(bar)
         self.kinds=QtWidgets.QComboBox(self);self.kinds.addItems(nodes.kinds());self.kinds.hide()
         self.menus=[]
         def menu_button(title,actions):
-            button=QtWidgets.QToolButton();button.setText(title);button.setPopupMode(QtWidgets.QToolButton.InstantPopup)
-            button.setMinimumWidth(button.fontMetrics().horizontalAdvance(title)+36)
-            menu=QtWidgets.QMenu(button);menu.setStyleSheet(MENU_STYLE);self.menus.append(menu)
+            button=QtWidgets.QToolButton();button.setObjectName('menu');button.setText(title);button.setPopupMode(QtWidgets.QToolButton.InstantPopup)
+            menu=QtWidgets.QMenu(button);self.menus.append(menu)
             for label,callback in actions:
                 if label is None:menu.addSeparator()
                 else:menu.addAction(label,callback)
@@ -628,34 +628,37 @@ class Editor(QtWidgets.QDialog):
         self.finished.connect(lambda *_:self.previews.close())
         # Every material with a graph, named with the object it belongs to; choosing one moves
         # the editor to it.
-        self.material_picker=QtWidgets.QComboBox();self.material_picker.setMinimumWidth(260)
+        self.material_picker=editor_style.roomy(QtWidgets.QComboBox());self.material_picker.setMinimumWidth(260)
         self.material_picker.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToContents)
         self.material_picker.setToolTip('The material being edited. Choose another to switch to it.')
         self.material_picker.activated.connect(self.switch_material)
-        toolbar.addWidget(self.material_picker);self.material_picker.setVisible(not materialx_override)
+        line=editor_style.rule();line.setVisible(not materialx_override)
+        toolbar.addWidget(line);toolbar.addWidget(self.material_picker);self.material_picker.setVisible(not materialx_override)
         self.fill_materials()
+        toolbar.addWidget(editor_style.rule())
         for label,tip,callback in [('Undo','Ctrl+Z',self.undo),('Redo','Ctrl+Y',self.redo)]:
             button=QtWidgets.QToolButton();button.setText(label);button.setToolTip(tip);button.setAutoRaise(True);button.clicked.connect(callback);toolbar.addWidget(button)
         toolbar.addStretch(1)
         self.output_label=QtWidgets.QLabel();self.output_label.setEnabled(False);self.output_label.setToolTip('The material that is rendered.');toolbar.addWidget(self.output_label)
-        splitter=QtWidgets.QSplitter();layout.addWidget(splitter,1)
+        splitter=QtWidgets.QSplitter();splitter.setHandleWidth(1);layout.addWidget(splitter,1)
         self.build_node_browser(splitter)
         self.show_library.toggled.connect(self.library.setVisible)
         self.canvas=QtWidgets.QGraphicsScene(self);self.view=GraphView(self,self.canvas);splitter.addWidget(self.view)
-        inspector=QtWidgets.QSplitter(QtCore.Qt.Vertical);splitter.addWidget(inspector)
-        pane=QtWidgets.QWidget();right=QtWidgets.QVBoxLayout(pane);right.setContentsMargins(0,0,0,0);right.setSpacing(4);inspector.addWidget(pane)
-        splitter.setSizes([200,760,320]);splitter.setStretchFactor(1,1)
-        self.property_title=QtWidgets.QLabel('Properties');font=self.property_title.font();font.setBold(True);self.property_title.setFont(font);right.addWidget(self.property_title)
+        inspector=QtWidgets.QSplitter(QtCore.Qt.Vertical);inspector.setHandleWidth(1);splitter.addWidget(inspector)
+        pane=QtWidgets.QWidget();right=QtWidgets.QVBoxLayout(pane);right.setContentsMargins(10,8,10,8);right.setSpacing(6);inspector.addWidget(pane)
+        splitter.setSizes([210,710,360]);splitter.setStretchFactor(1,1)
+        self.property_title=QtWidgets.QLabel('Properties');self.property_title.setObjectName('title');right.addWidget(self.property_title)
         self.property_search=QtWidgets.QLineEdit();self.property_search.setClearButtonEnabled(True);self.property_search.setPlaceholderText('Filter properties');right.addWidget(self.property_search);self.property_search.textChanged.connect(self.filter_properties)
-        self.layers=QtWidgets.QComboBox();self.layers.setToolTip('The override layer that edits go to');right.addWidget(self.layers)
-        self.table=QtWidgets.QTableWidget(0,2);self.table.horizontalHeader().hide();self.table.horizontalHeader().setStretchLastSection(True);self.table.verticalHeader().hide();self.table.setShowGrid(False);self.table.setAlternatingRowColors(True);right.addWidget(self.table,1)
+        self.layers=editor_style.roomy(QtWidgets.QComboBox());self.layers.setToolTip('The override layer that edits go to');right.addWidget(self.layers)
+        self.table=QtWidgets.QTableWidget(0,2);self.table.horizontalHeader().hide();self.table.horizontalHeader().setStretchLastSection(True);self.table.verticalHeader().hide();self.table.setShowGrid(False);right.addWidget(self.table,1)
+        self.table.setColumnWidth(0,132 if self.host is None else 112);self.table.horizontalHeader().setMinimumSectionSize(40);self.table.verticalHeader().setDefaultSectionSize(30)
         # With nothing selected there is only the title, not an empty table.
         self.property_hint=QtWidgets.QLabel('Select a node to edit its inputs.');self.property_hint.setEnabled(False);self.property_hint.setAlignment(QtCore.Qt.AlignTop);right.addWidget(self.property_hint,1)
         self.table.setItemDelegateForColumn(1,ParameterDelegate(self))
         self.table.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
         self.table.customContextMenuRequested.connect(self.property_menu)
-        self.property_help=QtWidgets.QLabel('');self.property_help.setWordWrap(True);self.property_help.setEnabled(False)
-        self.property_help.setAlignment(QtCore.Qt.AlignTop);self.property_help.setMinimumHeight(self.fontMetrics().lineSpacing()*3);right.addWidget(self.property_help)
+        self.property_help=QtWidgets.QLabel('');self.property_help.setObjectName('help');self.property_help.setWordWrap(True);self.property_help.setEnabled(False)
+        self.property_help.setAlignment(QtCore.Qt.AlignTop);self.property_help.setMinimumHeight(self.fontMetrics().lineSpacing()*3+7);right.addWidget(self.property_help)
         self.table.setMouseTracking(True);self.table.cellEntered.connect(self.describe_row);self.table.currentCellChanged.connect(lambda row,*_:self.describe_row(row))
         self.table.cellClicked.connect(self.fold_group)
         if self.host is not None:
@@ -682,10 +685,10 @@ class Editor(QtWidgets.QDialog):
                     if control.isChecked()!=on:
                         blocker=QtCore.QSignalBlocker(control);control.setChecked(on);del blocker
                 inspector.setVisible(on)
-                splitter.setSizes([splitter.sizes()[0],1000,240 if on else 0])
+                splitter.setSizes([splitter.sizes()[0],1000,304 if on else 0])
                 QtCore.QSettings('MoonRayForModo','GraphEditor').setValue('dock_node_inputs',bool(on))
             button.toggled.connect(inputs_shown);self.show_inputs.toggled.connect(inputs_shown)
-            inspector.setVisible(shown);splitter.setSizes([180 if library_on else 0,1000,240 if shown else 0])
+            inspector.setVisible(shown);splitter.setSizes([180 if library_on else 0,1000,304 if shown else 0])
 
             def library_shown(on,splitter=splitter):
                 # Shown at a width to read, not left at none for the user to drag out.
@@ -714,7 +717,7 @@ class Editor(QtWidgets.QDialog):
         self.item_ident=self.item.id
         scene_watch.watch_items(self.item_removed)
         self.finished.connect(lambda *_:scene_watch.unwatch_items(self.item_removed))
-        footer=QtWidgets.QHBoxLayout();layout.addLayout(footer)
+        foot,footer=editor_style.part('foot',(10,5,8,5));layout.addWidget(foot)
         self.info=QtWidgets.QLabel('Tab or double-click adds a node. Drag between sockets to connect.')
         # A long message is cut short rather than widening the window.
         self.info.setSizePolicy(QtWidgets.QSizePolicy.Ignored,QtWidgets.QSizePolicy.Preferred)
@@ -724,7 +727,7 @@ class Editor(QtWidgets.QDialog):
         buttons.button(QtWidgets.QDialogButtonBox.Close).setToolTip('Edits are written to the material as they are made; Ctrl+Z here or in Modo undoes them')
         buttons.rejected.connect(self.reject)
         if self.host is not None:
-            self.info.hide();buttons.hide();layout.setContentsMargins(2,2,2,2)
+            foot.hide()
         self.inspect_waiting=False;self.fill_job=None
         self.canvas.selectionChanged.connect(self.selection_changed);self.table.itemChanged.connect(self.edited);self.layers.currentIndexChanged.connect(self.inspect)
         for button in self.findChildren(QtWidgets.QPushButton):
@@ -784,9 +787,9 @@ class Editor(QtWidgets.QDialog):
             event.accept();return
         super().keyPressEvent(event)
     def build_node_browser(self,splitter):
-        pane=self.library=QtWidgets.QWidget();layout=QtWidgets.QVBoxLayout(pane);layout.setContentsMargins(0,0,0,0);layout.setSpacing(4)
+        pane=self.library=QtWidgets.QWidget();layout=QtWidgets.QVBoxLayout(pane);layout.setContentsMargins(8,8,8,0);layout.setSpacing(6)
         self.node_search=QtWidgets.QLineEdit();self.node_search.setClearButtonEnabled(True);self.node_search.setPlaceholderText('Search nodes');layout.addWidget(self.node_search)
-        self.node_tree=QtWidgets.QTreeWidget();self.node_tree.setHeaderHidden(True);self.node_tree.setIndentation(12);layout.addWidget(self.node_tree,1)
+        self.node_tree=QtWidgets.QTreeWidget();editor_style.node_list(self.node_tree);layout.addWidget(self.node_tree,1)
         self.node_tree.setToolTip('Click a node to add it')
         groups={}
         for kind in nodes.kinds():
@@ -796,8 +799,8 @@ class Editor(QtWidgets.QDialog):
                 # Modo's procedural textures, by Modo's families (procedural_nodes), under Modo's own names.
                 group='Modo procedurals: '+procedural_nodes.family(kind)
                 if group not in groups:
-                    groups[group]=QtWidgets.QTreeWidgetItem(self.node_tree,[group])
-                row=QtWidgets.QTreeWidgetItem(groups[group],[procedural_nodes.label(kind)]);row.setData(0,QtCore.Qt.UserRole,kind)
+                    groups[group]=editor_style.entry(self.node_tree,group)
+                row=editor_style.entry(groups[group],procedural_nodes.label(kind),COLORS[category]);row.setData(0,QtCore.Qt.UserRole,kind)
                 row.setToolTip(0,"Modo's %s procedural, as the Shader Tree draws it: in MoonRay, XPU2 and MoonLightIPR."%procedural_nodes.label(kind))
                 continue
             if kind in nodes.MODO_NODES:group='Modo Shader Tree'
@@ -811,9 +814,9 @@ class Editor(QtWidgets.QDialog):
             elif kind in nodes.MAPS or any(v in name for v in ('opmap','blend','mix','layer','switch','clamp','remap','constant')):group='Math and blending'
             else:group='Data and utilities'
             if group not in groups:
-                groups[group]=QtWidgets.QTreeWidgetItem(self.node_tree,[group])
+                groups[group]=editor_style.entry(self.node_tree,group)
                 groups[group].setExpanded(group=='Materials')
-            row=QtWidgets.QTreeWidgetItem(groups[group],[kind]);row.setData(0,QtCore.Qt.UserRole,kind)
+            row=editor_style.entry(groups[group],kind,COLORS[category]);row.setData(0,QtCore.Qt.UserRole,kind)
             from .node_descriptions import tooltip
             row.setToolTip(0,tooltip(kind))
         self.node_tree.sortItems(0,QtCore.Qt.AscendingOrder)
@@ -869,7 +872,7 @@ class Editor(QtWidgets.QDialog):
         clips=modo_images() if not multiple and node['type']!='OpenVdbMap' else []
         if clips:
             # The images of the scene, as Modo's Clip Browser lists them, are a click away; a file elsewhere still is.
-            menu=QtWidgets.QMenu(self);menu.setStyleSheet(MENU_STYLE)
+            menu=QtWidgets.QMenu(self)
             heading=menu.addAction('Images in the scene');heading.setEnabled(False)
             for name,filename in clips:
                 action=menu.addAction(name);action.setData(filename);action.setToolTip(filename)
@@ -1311,10 +1314,7 @@ class Editor(QtWidgets.QDialog):
         chosen=[] if everything else [self.items[identity] for identity in self.selected_nodes() if identity in self.items]
         bounds=QtCore.QRectF()
         for item in chosen or self.items.values():bounds=bounds.united(item.sceneBoundingRect())
-        self.view.fitInView(bounds.adjusted(-60,-60,60,60),QtCore.Qt.KeepAspectRatio)
-        # A small graph is not blown up to fill the window.
-        scale=self.view.transform().m11()
-        if scale>1.0:self.view.scale(1.0/scale,1.0/scale)
+        self.view.fit(bounds.adjusted(-60,-60,60,60))
     def frame_output(self):
         """Show the graph from its output node, at a size its text can be read at. A small graph is shown whole; a large
         one, such as an imported MaterialX material, is too small to read when all of it is fitted in, so the view opens
@@ -1356,7 +1356,7 @@ class Editor(QtWidgets.QDialog):
             self.add_at=scene_point
             if connect:self.selected_input=connect
             self.kinds.setCurrentText(kind);self.add(connect=bool(connect))
-        self.popup=QuickAdd(self,nodes.kinds(),chosen);self.popup.open_at(global_point)
+        self.popup=QuickAdd(self,nodes.kinds(),chosen,colours={kind:COLORS[nodes.category(kind)] for kind in nodes.kinds()});self.popup.open_at(global_point)
     def duplicate(self):
         chosen=self.selected_nodes()
         if not chosen:return
@@ -1541,7 +1541,7 @@ class Editor(QtWidgets.QDialog):
         self.table.setCurrentCell(row,1)
         key=key_of(self.table,row);spec=nodes.specs(self.graph['nodes'][identity]['type'])[key]
         if spec['type']=='SceneObject*':return
-        menu=QtWidgets.QMenu(self);menu.setStyleSheet(MENU_STYLE)
+        menu=QtWidgets.QMenu(self)
         for label,what in ([('Browse Files...','browse')] if file_parameter(spec) else [])+[('Reset to Default','reset')]:
             action=QtWidgets.QAction(label,menu);action.setData(what);menu.addAction(action)
         action=menu.exec_(self.table.viewport().mapToGlobal(point))
@@ -1597,7 +1597,8 @@ class Editor(QtWidgets.QDialog):
         present={groups[row] for row in range(self.table.rowCount()) if row in groups and row not in headers and row not in hidden}
         for row,group in headers.items():
             self.table.setRowHidden(row,group not in present or (bool(query) and group not in matched))
-            self.table.item(row,0).setText(('\u25b8 ' if group in folded and not query else '\u25be ')+group)
+            opened=group not in folded or bool(query)
+            self.table.item(row,0).setText(('\u25be ' if opened else '\u25b8 ')+group);editor_style.unfold(self.table.cellWidget(row,0),opened)
     def folded_groups(self):
         """The groups of the selected node's kind that are folded away, as last left: kept for each kind of node."""
         identity=self.selected()
@@ -1635,12 +1636,11 @@ class Editor(QtWidgets.QDialog):
     def group_header(self,group):
         """A row naming a group of properties, across the table, that folds the group away when clicked."""
         row=self.table.rowCount();self.table.insertRow(row)
-        item=QtWidgets.QTableWidgetItem('\u25be '+group);item.setData(QtCore.Qt.UserRole,'')
-        item.setFlags(QtCore.Qt.ItemIsEnabled);font=item.font();font.setBold(True);item.setFont(font)
-        # Black, the group's name in light text: the grey of before read poorly against the rows (a tester).
-        item.setBackground(QtGui.QColor('#000000'));item.setForeground(QtGui.QBrush(QtGui.QColor('#e6e6e6')))
+        item=QtWidgets.QTableWidgetItem('\u25be '+group);item.setData(QtCore.Qt.UserRole,'');item.setFlags(QtCore.Qt.ItemIsEnabled)
         item.setToolTip('Click to fold or unfold the %s properties'%group)
         self.table.setItem(row,0,item);self.table.setSpan(row,0,1,2);self.group_rows[row]=group
+        # Over it a band of its own ground, the group's name in the lightest text: a grey read poorly against the rows (a tester).
+        self.table.setCellWidget(row,0,editor_style.heading(group))
     def edit_ramp(self,identity,key):
         """Open the ramp editor on a ramp's three lists, and write them back together."""
         from .ramp_editor import RampDialog
@@ -1879,7 +1879,7 @@ class Editor(QtWidgets.QDialog):
         self.property_title.setText(self.graph['nodes'][identity].get('label',nodes.title(self.graph['nodes'][identity]['type'])) if identity else 'Material Controls' if controls else 'Properties')
         listed=bool(identity or controls)
         for widget,shown in ((self.table,listed),(self.property_search,listed),(self.property_help,listed),(self.property_hint,not listed)):widget.setVisible(shown)
-        self.property_help.setText('')
+        self.property_help.setText('Point at a property to read what it does.')
         self.hidden_rows=set();self.group_rows={};self.row_groups={}
         # The rows of a group folded away are made without their fields, which are most of what filling the list takes
         # (a DwaBaseMaterial's hundred and more, a second or so): a label and the value as text, put away. Opened, or
@@ -1919,8 +1919,8 @@ class Editor(QtWidgets.QDialog):
                         import modo
                         row=self.table.rowCount();self.table.insertRow(row)
                         label=QtWidgets.QTableWidgetItem(nodes.setting_label(node['type'],key));label.setData(QtCore.Qt.UserRole,key);label.setFlags(label.flags() & ~QtCore.Qt.ItemIsEditable)
-                        label.setForeground(QtGui.QBrush(QtGui.QColor('#000000')));self.table.setItem(row,0,label)
-                        pick=QtWidgets.QComboBox();pick.addItem('None',None)
+                        self.table.setItem(row,0,label)
+                        pick=editor_style.roomy(QtWidgets.QComboBox());pick.addItem('None',None)
                         for item in sorted(modo.Scene().items('camera' if spec.get('interface')=='INTERFACE_CAMERA' else 'locator'),key=lambda i:i.name.casefold()):pick.addItem(item.name,item.id)
                         chosen=node.get('parameters',{}).get(key) or {};pick.setCurrentIndex(max(0,pick.findData(chosen.get('item'))));self.table.setCellWidget(row,1,pick)
                         tint_value(pick,chosen or None,spec,node['type'],key)
@@ -1928,12 +1928,11 @@ class Editor(QtWidgets.QDialog):
                     continue
                 row=self.table.rowCount();self.table.insertRow(row)
                 label=QtWidgets.QTableWidgetItem(nodes.setting_label(node['type'],key));label.setData(QtCore.Qt.UserRole,key);label.setFlags(label.flags() & ~QtCore.Qt.ItemIsEditable)
-                label.setForeground(QtGui.QBrush(QtGui.QColor('#000000')))
                 if title:label.setText(title)
                 inherited=key not in node.get('parameters',{})
                 value=node.get('parameters',{}).get(key,node_defaults.start(node['type'],key,spec))
                 cell=QtWidgets.QTableWidgetItem('' if value is None else json.dumps(value))
-                if key in node.get('inputs',{}):cell.setBackground(QtGui.QColor('#294757'));label.setToolTip('Connected from '+node['inputs'][key]+': the connection gives the value, so the number is greyed out; it is used again once disconnected')
+                if key in node.get('inputs',{}):label.setForeground(QtGui.QBrush(QtGui.QColor(editor_style.WIRED)));label.setToolTip('Connected from '+node['inputs'][key]+': the connection gives the value, so the number is greyed out; it is used again once disconnected')
                 if inherited:
                     font=cell.font();font.setItalic(True);cell.setFont(font)
                 cell.setToolTip(str(spec.get('comment',''))+' Default: '+str(spec.get('default',spec.get('default_value',''))))

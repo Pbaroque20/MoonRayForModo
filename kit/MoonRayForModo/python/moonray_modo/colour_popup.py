@@ -12,6 +12,7 @@ Colours here are as they are shown (0 to 1 each, as the swatches and the graph's
 into what it keeps."""
 import colorsys
 from PySide2 import QtCore, QtGui, QtWidgets
+from . import editor_style
 from .scrub_field import ScrubSpinBox, _drag
 
 SQUARE = 168
@@ -160,7 +161,7 @@ class _Swatch(QtWidgets.QWidget):
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
         painter.fillRect(self.rect(), self.colour)
-        painter.setPen(QtGui.QColor('#15171a'))
+        painter.setPen(QtGui.QColor(editor_style.LINE))
         painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
 
     def mousePressEvent(self, event):
@@ -175,7 +176,7 @@ class ColourPopup(QtWidgets.QDialog):
     def __init__(self, rgb, parent=None, title=''):
         super().__init__(parent, QtCore.Qt.Popup | QtCore.Qt.FramelessWindowHint)
         self.setObjectName('MoonRayColourPopup')
-        self.setStyleSheet('#MoonRayColourPopup { border: 1px solid #15171a; }')
+        editor_style.dress(self)
         self.original = tuple(_clamp(v) for v in rgb[:3])
         self.rgb = self.original
         self.escaped = False
@@ -190,7 +191,7 @@ class ColourPopup(QtWidgets.QDialog):
         layout.setSpacing(6)
         if title:
             label = QtWidgets.QLabel(title)
-            label.setStyleSheet('font-weight: bold;')
+            label.setObjectName('title')
             layout.addWidget(label)
         top = QtWidgets.QHBoxLayout()
         top.setSpacing(6)

@@ -10,7 +10,7 @@ stops as numbers. Where the editor is given a way to show the ramp as it stands,
 keeps the changes and Cancel drops them."""
 from PySide2 import QtCore, QtGui, QtWidgets
 
-from . import entities
+from . import editor_style, entities
 
 # The room left around the ramp for its handles, and how near a click must be to a handle to mean it.
 EDGE, HANDLE, NEAR = 10, 7, 9
@@ -81,7 +81,7 @@ class Preview(QtWidgets.QWidget):
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
-        painter.fillRect(self.rect(), QtGui.QColor(40, 40, 40))
+        painter.fillRect(self.rect(), QtGui.QColor(editor_style.PANEL))
         positions, values, modes = self.dialog.lists()
         if not positions:
             return
@@ -101,13 +101,13 @@ class Preview(QtWidgets.QWidget):
                 if last is not None:
                     painter.drawLine(QtCore.QPointF(bar.left() + x - 1, last), QtCore.QPointF(bar.left() + x, y))
                 last = y
-        painter.setPen(QtGui.QColor(90, 90, 90))
+        painter.setPen(QtGui.QColor(editor_style.EDGE))
         painter.setBrush(QtCore.Qt.NoBrush)
         painter.drawRect(bar.adjusted(0, 0, -1, -1))
         chosen = self.dialog.current_row()
         for row in range(len(positions)):
             at = self.handle(row)
-            painter.setPen(QtGui.QPen(QtGui.QColor(255, 190, 60) if row == chosen else QtGui.QColor(20, 20, 20), 2 if row == chosen else 1))
+            painter.setPen(QtGui.QPen(QtGui.QColor(editor_style.ACCENT if row == chosen else editor_style.NODE_EDGE), 2 if row == chosen else 1))
             if self.dialog.colour:
                 painter.setBrush(QtGui.QColor.fromRgbF(*[min(1.0, max(0.0, v)) ** (1 / 2.2) for v in values[row]]))
                 painter.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(at.x(), at.y() - HANDLE - 2), QtCore.QPointF(at.x() - HANDLE, at.y() + HANDLE - 2),
@@ -169,6 +169,8 @@ class RampDialog(QtWidgets.QDialog):
 
     def __init__(self, title, positions, values, interpolations, colour, parent=None, live=None):
         super().__init__(parent)
+        # (It is opened from Modo's forms too, where nothing round it has the look.)
+        editor_style.dress(self)
         self.setWindowTitle(title)
         self.resize(480, 470)
         self.colour = colour
@@ -184,6 +186,8 @@ class RampDialog(QtWidgets.QDialog):
         layout.addWidget(self.preview)
         self.table.setHorizontalHeaderLabels(['Position', 'Colour' if colour else 'Value', 'Blend to next'])
         self.table.horizontalHeader().setStretchLastSection(True)
+        self.table.setColumnWidth(0, 100)
+        self.table.setColumnWidth(1, 150)
         self.table.verticalHeader().setVisible(False)
         self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         self.table.itemSelectionChanged.connect(self.preview.update)
@@ -249,7 +253,7 @@ class RampDialog(QtWidgets.QDialog):
             amount.setValue(float(value))
             amount.valueChanged.connect(self.touched)
             self.table.setCellWidget(row, 1, amount)
-        blend = QtWidgets.QComboBox()
+        blend = editor_style.roomy(QtWidgets.QComboBox())
         blend.addItems(list(entities.INTERPOLATIONS))
         blend.setCurrentIndex(min(max(int(mode), 0), len(entities.INTERPOLATIONS) - 1))
         blend.currentIndexChanged.connect(self.touched)
@@ -259,7 +263,8 @@ class RampDialog(QtWidgets.QDialog):
 
     def paint(self, swatch):
         shown = [int(255 * min(1.0, max(0.0, v)) ** (1 / 2.2)) for v in swatch.rgb]
-        swatch.setStyleSheet('background-color: rgb(%d, %d, %d);' % tuple(shown))
+        ground = '#%02x%02x%02x' % tuple(shown)
+        swatch.setStyleSheet('background-color: %s; color: %s;' % (ground, editor_style.over(ground)))
         swatch.setText('%.3g  %.3g  %.3g' % tuple(swatch.rgb))
 
     def pick(self, swatch):
