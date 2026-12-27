@@ -27,12 +27,14 @@ qtcore.QObject = qtcore.QRunnable = _QObject
 qtcore.Signal = lambda *a, **k: None
 qtcore.Slot = lambda *a, **k: (lambda f: f)
 qt.QtCore, qt.QtGui = qtcore, qtgui
-for _name, _module in (('PySide2', qt), ('PySide2.QtCore', qtcore), ('PySide2.QtGui', qtgui)):
-    sys.modules.setdefault(_name, _module)
 _shiboken = types.ModuleType('shiboken2')
 _shiboken.isValid = lambda o: True
-sys.modules.setdefault('shiboken2', _shiboken)
+_standins = [_name for _name, _module in (('PySide2', qt), ('PySide2.QtCore', qtcore), ('PySide2.QtGui', qtgui), ('shiboken2', _shiboken))
+             if sys.modules.setdefault(_name, _module) is _module]
 from moonray_modo import node_defaults, node_previews, nodes  # noqa: E402
+# Taken away again: the tests loaded after this one that ask whether there is a Qt found this one, and could not be loaded.
+for _name in _standins:
+    del sys.modules[_name]
 
 
 def graph_of(kind, **values):
