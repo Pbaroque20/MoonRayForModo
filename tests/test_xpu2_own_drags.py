@@ -69,6 +69,10 @@ class Session(unittest.TestCase):
     def setUpClass(cls):
         cls.session, cls.render = flat(XPU2 / 'xpu2_session.cc'), flat(XPU2 / 'async_render.h')
 
+    def test_every_realtime_frame_of_its_own_begins_coarse(self):
+        """At rest and after an edit too, unless XPU2_SESSION_STEP_COARSE says otherwise (the user, 2026-12-27)."""
+        self.assertIn('std::getenv("XPU2_SESSION_STEP_COARSE"); return v ? std::atoi(v) : 2; }();', self.session)
+
     def test_a_step_begins_coarse_and_so_does_its_release(self):
         self.assertIn('options.coarseFirst = coarseStart = own && (coarseSteps > 1 || (coarseSteps && (ownStep || stepOfOwn)));', self.session)
         self.assertLess(self.session.index('options.coarseFirst = coarseStart'), self.session.index('stepOfOwn = ownStep;'))

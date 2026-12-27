@@ -303,16 +303,19 @@ generations' UserData carries realtime (its ninth value, cpu_scene.h):
   makes the camera and render space again and the GPU gets its configuration (GpuLane::updateCamera): 0.1 ms, where
   preparing took 0.21 s. A scene with adaptive tessellation, light filters, a pixel sample map or a bake camera, or
   whose shutter changed, prepares as before; a mapped volume's settings are worked out again at the new place.
-- A realtime frame is the GPU's alone; its first pass covers every pixel (sparse first passes, a quarter of the pixels
-  then the rest, flashed as scanlines before they settled and are off since 2026-10-30; XPU2_SESSION_RT_SPARSE=1), with launches sized to about 15 ms of the GPU's rate across frames (rateHint), and
+- A realtime frame is the GPU's alone, with launches sized to about 15 ms of the GPU's rate across frames (rateHint), and
   its pictures every 33 ms.
-- A drag's steps that XPU2 draws itself (motion blur, a dwVintageCamera, or XPU2 as XPU2 RT's engine; Rhea draws the others)
-  start coarse, and so does the frame of the release after them (2026-12-27): the first generation goes over the view in
+- Every realtime frame XPU2 draws itself starts coarse, at rest, after an edit and in a drag (motion blur, a dwVintageCamera, or
+  XPU2 as XPU2 RT's engine; Rhea draws the others) (2026-12-27): the first generation goes over the view in
   three passes, one pixel in each 4 x 4, then the others of one in each 2 x 2, then the rest (`firstLevel`,
   `RenderOptions::coarseFirst`). The first picture waits for the first of them, half a second at most; a pixel without a
   sample shows the one of its block that was sampled first (`sampled`, xpu2_session.cc); a step is stopped once a picture of it
   is out and a newer one waits. Before, a step's first picture had samples in 2 to 8% of the view, or none, and it was the
-  only one. XPU2_SESSION_STEP_COARSE: 1 is this, 0 neither, 2 every frame of XPU2's own, at rest too.
+  only one; a frame at rest had them in 14% after 0.9 s, where it now shows the view whole after 0.14 s and every pixel of it
+  after 0.34 s (a field of boxes, 1920 x 1080). Where the whole first sample is a matter of an instant (640 x 360 of it) the first
+  picture has it all already, and nothing coarse is seen. XPU2_SESSION_STEP_COARSE: 2 is this, 1 a drag's steps and their release
+  alone, 0 none. (An earlier start, a quarter of the pixels then the rest, flashed as scanlines before it settled and is off since
+  2026-10-30: XPU2_SESSION_RT_SPARSE=1.)
 - Through a dwVintageCamera whose lens parts the colours (lens_dispersion) a ray has one of the three, at three times its
   light: a coarse picture was made of red, green and blue blocks. A drag's steps trace every ray through the glass as the middle
   colour sees it and give it all three (`lenstrace::Table::rays`, `cpu::lensRays`, `Plan::plainLens`; MoonLightIPR's steps too,

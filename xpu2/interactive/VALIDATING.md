@@ -71,7 +71,8 @@ steps or what is read at a hit changes.
 steps, a release after them, and each picture XPU2 hands over on the way, for the drags Rhea does not draw. It exits 1 where a
 picture has samples in too little of the view (`--whole`), is not like the last one (`--like`: striped, stretched, or of another
 part of the view), or where fewer than a third of the steps were shown. `--view` and `--scene guides` try another buffer or the
-denoised picture, `--film` a film as the kit looks through one, `--rhea` Rhea's. The harness has what it needs: `--channel` sends the
+denoised picture, `--film` a film as the kit looks through one, `--rhea` Rhea's. `--rest` looks at a frame at rest and at an edit
+instead of a drag: the first four pictures of each are the whole view too. The harness has what it needs: `--channel` sends the
 commands through shared memory as the kit does (a step not taken yet is written over by the next), and `--keep-pictures` writes the
 pictures out. Run it when `async_render.h`'s passes or pictures, or the session's, change. It knows a tile with samples by its
 green alone: through a lens that parts the colours, where a pixel takes the ones it lacks from around it, ask for `--whole 0.1`.

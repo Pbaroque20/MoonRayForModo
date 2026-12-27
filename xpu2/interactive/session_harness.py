@@ -100,6 +100,8 @@ def main():
     p.add_argument('--drain-after', type=float, default=0, help='ask the last frame to finish with what it has after this many seconds')
     p.add_argument('--keep-pictures', type=int, nargs='?', const=1, default=0, metavar='FRAME',
                    help='save every progressive picture, as frame-<id>-<seconds>.pfm (from this frame on); written beside, so that the disk holds nothing up')
+    p.add_argument('--keep-most', type=int, default=0, metavar='N', help="with --keep-pictures: of each frame its first N alone (a frame at rest makes "
+                   "200, 25 MB each at 1920 x 1080); its last is always saved, as frame-<id>.pfm")
     p.add_argument('--memory-binary', action='store_true', help="hand a .rdlb scene over in shared memory, as the kit does for XPU2 "
                    "(modo-memory-rdlb:<length>:<name>)")
     p.add_argument('--drag', action='store_true', help="send the deltas as the steps of a drag the kit follows (XPU2 RT): the "
@@ -192,7 +194,7 @@ def main():
                         f['keys'][key] += 1
                         f['last_picture'] = t
                         state['last'][g] = (w, h, pixels)
-                        if a.keep_pictures and g >= a.keep_pictures:
+                        if a.keep_pictures and g >= a.keep_pictures and (not a.keep_most or f['pictures'] <= a.keep_most):
                             pictures.put((out / ('frame-%d-%07.3f.pfm' % (g, t)), w, h, pixels))
                     except (OSError, ValueError) as e:
                         lines.append('         picture skipped: %s' % e)

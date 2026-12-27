@@ -5213,11 +5213,12 @@ int session(const Args& args, const fs::path& directory) {
                 // through a dwVintageCamera, 2026-12-26: 46 steps and no picture). The release, an edit, any other command
                 // stops it at once, as before; two seconds is the longest it keeps a step waiting. XPU2_SESSION_STEP_SHOWN=0:
                 // each step stops the one before it.
-                // The view whole in it, coarse first (RenderOptions::coarseFirst), and so the release's first pictures, which go on
-                // from the last step's: its first launches' squares stood in its place. XPU2_SESSION_STEP_COARSE=0: neither.
-                // (=2: every realtime frame's of XPU2's own, after an edit and at rest too.)
+                // The view whole in it, coarse first (RenderOptions::coarseFirst), and so in the first pictures of every other realtime
+                // frame of XPU2's own, the release's, an edit's and at rest (the user, 2026-12-27: "yes do the coarse start for XPU2
+                // RT"): its first launches' squares stood in its place. XPU2_SESSION_STEP_COARSE=1: the steps' and their release's
+                // alone; =0: none.
                 const bool own = !rheaNow && scene.plan->realtime, ownStep = own && rheaDragStep;
-                static const int coarseSteps = [] { const char* v = std::getenv("XPU2_SESSION_STEP_COARSE"); return v ? std::atoi(v) : 1; }();
+                static const int coarseSteps = [] { const char* v = std::getenv("XPU2_SESSION_STEP_COARSE"); return v ? std::atoi(v) : 2; }();
                 options.coarseFirst = coarseStart = own && (coarseSteps > 1 || (coarseSteps && (ownStep || stepOfOwn)));
                 stepOfOwn = ownStep;
                 if (own) options.room = &pictureRoom;

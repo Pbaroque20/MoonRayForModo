@@ -29,15 +29,14 @@ it today, as the kit does not offer the view there.
   scenes first.
 - **Option B:** leave RT with the beauty and the films.
 
-### 12. XPU2 RT at rest: begin with the whole view, coarse, or with squares as now? (2026-12-27)
+### 12. XPU2 RT at rest: begin with the whole view, coarse, or with squares as now? (2026-12-27): decided, Option A ("yes do the coarse start for XPU2 RT"; the default since)
 Where XPU2 draws RT itself, a drag now begins with the whole view, one pixel in sixteen, and refines it. A frame at rest (RT
 switched on, or an edit) still fills in from a few small squares, each stretched over what is missing: in my test scene at
 1920 x 1080, 13% of the view after a quarter of a second and a third of it after 0.6. On 30 October you had an earlier coarse
 start taken out, because it flashed as scanlines before it settled. This one starts from a grid of 4 x 4 pixels, not lines, and
 looks like a rough picture that sharpens.
-- **Option A (recommended):** begin at rest as in a drag. It is written and can be tried today: set the environment variable
-  `XPU2_SESSION_STEP_COARSE` to 2 and start Modo.
-- **Option B:** leave it as it is.
+- **Option A (recommended):** begin at rest as in a drag.
+- **Option B:** leave it as it is. (To see it so: set the environment variable `XPU2_SESSION_STEP_COARSE` to 1 and start Modo.)
 
 ### 11. Motion sub-samples: the camera's one control, or one of their own? (2026-12-27)
 XPU2 and MoonLightIPR now blur a part along the way it really takes while the shutter is open. Each part that needs it is
@@ -130,6 +129,7 @@ inherits them.
   `[Environment]::SetEnvironmentVariable('XPU2_SESSION_RHEA_PROGRESSIVE', $null, 'User')`
 - Keep or remove `XPU2_SESSION_RHEA_SPARSE` as you intended it.
 - Until then my Rhea measurements force the default path themselves.
+- Both are gone from your account (looked up 2026-12-27): nothing left to do.
 
 ### 4. MoonRay's Wireframe output adds up through dissolved surfaces (2026-12-01): decided, Option A (Source Override "Wireframe through Dissolve", XPU2 matching; the vector path weights it by presence as scalar mode does)
 On a surface with Dissolve (presence below 1), MoonRay's Wireframe output adds the edges of what is seen through it to

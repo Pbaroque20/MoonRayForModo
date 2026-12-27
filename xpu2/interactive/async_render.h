@@ -29,8 +29,8 @@ namespace xpu2::interactive::async {
 
 // Realtime's first sample in two passes, a pixel in each 2x2 of every tile and then the other three, so that a quarter of
 // the samples showed the whole picture (filled between, then denoised at half size and enlarged by OptiX). Off since
-// 2026-10-30 (asked): the filled picture flashed as scanlines before it settled, for little gain; each picture is the
-// whole first pass. XPU2_SESSION_RT_SPARSE=1 brings it back.
+// 2026-10-30 (asked): the filled picture flashed as scanlines before it settled, for little gain. A realtime frame starts coarse
+// as RenderOptions::coarseFirst has it since. XPU2_SESSION_RT_SPARSE=1 brings this one back (with XPU2_SESSION_STEP_COARSE=0).
 inline bool sparseStart(const cpu::Plan& p) {
     static const bool on = [] { const char* v = std::getenv("XPU2_SESSION_RT_SPARSE"); return v && v[0] == '1'; }();
     return on && p.realtime;
@@ -99,9 +99,9 @@ struct RenderOptions {
     // told which passes each holds (Renderer::picturedPasses). No pictures between them.
     bool passPictures = false;
     // An adaptive frame's first sample in three passes over the whole view (firstLevel), its first picture that of the first of
-    // them: the view whole, a pixel in sixteen of it, filled between. For the steps of a drag that XPU2 draws itself, which
-    // the next step soon stops: their pictures were those of the first launches, a few tiles of the view stretched over the
-    // rest of it in squares of up to 128 pixels, or black where none was in yet (2026-12-27).
+    // them: the view whole, a pixel in sixteen of it, filled between. For the realtime frames XPU2 draws itself, first of all the
+    // steps of a drag, which the next step soon stops: their pictures were those of the first launches, a few tiles of the view
+    // stretched over the rest of it in squares of up to 128 pixels, or black where none was in yet (2026-12-27).
     bool coarseFirst = false;
     // The pictures' memory, kept by the caller (null: the frame's own). One frame's at a time.
     PictureRoom* room = nullptr;
