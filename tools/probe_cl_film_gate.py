@@ -3,9 +3,9 @@
 # Copyright 2026 Raphael Tobar
 """Command-line test of dwVintageCamera's Lock film gate (entities.gated, lxserv/moonray_entities.py lens_modifiers): the
 camera's resolution channels as Modo evaluates them and the size the kit reads (host.picture_size, the scene as captured, its
-MoonRay text), with the lock off and on, for other films, another render width, a resolution of the camera's own, a lens
-preset, and the scene saved and opened again; and the size of a picture Modo's own renderer makes. Writes
-test-results/film-gate/report.json: 'wrong' is empty where all is as it should be."""
+MoonRay text, and the scene as the Rhizome window hands it to other machines), with the lock off and on, for other films, another
+render width, a resolution of the camera's own, a lens preset, and the scene saved and opened again; and the size of a picture
+Modo's own renderer makes. Writes test-results/film-gate/report.json: 'wrong' is empty where all is as it should be."""
 import json
 import pathlib
 import re
@@ -15,8 +15,9 @@ import modo
 
 out = pathlib.Path(r'C:\Users\Raphael Tobar\MoonRayForModo\test-results\film-gate')
 out.mkdir(parents=True, exist_ok=True)
-for old in out.glob('*'):
-    old.unlink()
+for old in list(out.glob('*')) + list(out.glob('rhizome/job/*')):
+    if old.is_file():
+        old.unlink()
 report = {'steps': {}, 'wrong': []}
 NAMES = ('resOverride', 'resX', 'resY', 'focalLen', 'apertureX', 'apertureY', 'filmFit')
 
@@ -87,6 +88,15 @@ try:
     report['steps']['scene text'] = dict(held, size=[taken['width'], taken['height']], modo_=len(re.findall(r'"modo_(?:lock_gate|film_height)"', text)))
     if (held['image_width'], held['image_height']) != ('480', '320') or float(held['film_width_aperture']) != 36.0:
         report['wrong'].append(['scene text', held])
+    save()
+    # A render on several machines: the scene each of them is given.
+    from moonray_modo import rhizome_window
+    paths, _ = rhizome_window.export_job(out / 'rhizome', 'shot', [None])
+    text = pathlib.Path(paths[0]).read_text(encoding='utf-8')
+    held = [int(value) for key in ('image_width', 'image_height') for value in re.findall(r'\["%s"\] = (\d+)' % key, text)]
+    report['steps']['rhizome'] = {'size': held, 'files': [pathlib.Path(path).name for path in paths]}
+    if held != [480, 320]:
+        report['wrong'].append(['rhizome', held])
     save()
     # Modo's own renderer, through the same camera.
     lx.eval('render.camera {%s}' % camera.id)
