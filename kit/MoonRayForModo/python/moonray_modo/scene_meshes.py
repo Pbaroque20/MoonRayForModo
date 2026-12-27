@@ -213,8 +213,8 @@ def _taken(one):
 
 
 def read(identities, time, displacing=()):
-    """Those of the mesh items that can be read straight from their meshes, so read: {identity: Mesh}. Not for meshes a
-    deformer bends (incremental.deformed_meshes), whose render cache surfaces are not their mesh's. displacing
+    """Those of the mesh items that can be read straight from their meshes, so read: {identity: Mesh}. Not for those left to
+    Modo's render cache (geometry_cache._left_to_the_cache). displacing
     (geometry_cache.displacing): layers Modo displaces by; the meshes one reaches are left to it."""
     from . import geometry_cache
     from time import perf_counter as clock

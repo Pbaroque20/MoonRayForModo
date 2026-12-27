@@ -1563,7 +1563,9 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
         instances = {}
         from . import primitive_attributes
         instance_attributes = {}
-        for instance in ([] if evaluated_geometry or reuse_geometry is not None else scene.items('meshInst', superType=False)):
+        # (Asked only where meshes are read: all of them, or those an edit changed, whose instances are read with them.)
+        reads_meshes = not evaluated_geometry and (reuse_geometry is None or bool(dirty_meshes))
+        for instance in (scene.items('meshInst', superType=False) if reads_meshes else []):
             if not render_visible(instance):
                 continue
             source, visited = instance, set()
@@ -1583,8 +1585,6 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                 instance_attributes[instance.id]=primitive_attributes.read(instance)
             except (ValueError, LookupError) as exc:
                 warnings.append('Instance %s: %s.' % (instance.name, exc))
-        # (Asked only where meshes are read.)
-        reads_meshes = not evaluated_geometry and (reuse_geometry is None or bool(dirty_meshes))
         asking = result['materials'] if reads_meshes else {}
         # Rest positions, where a material reads its surface in reference space (glitter): reference_points.
         from . import reference_points

@@ -6,10 +6,12 @@ same surfaces listed in the same places, and each one's triangles with their cor
 Modos: with PROBE_PLAIN=1 the render cache's readings are made and kept, without it the kit's are made and compared with them.
 (In one Modo the second reading would have the normals the first one had it work out, and wrong ones would not show.)
 
-PROBE_SCENES (|): scene files. Without it, those of probe_cl_made_meshes.py, and the edits: meshes changed after a first reading
+PROBE_SCENES (|): scene files; with PROBE_POSE (<a joint>|<degrees>) read once more with that joint turned, the meshes it bends
+(shapes) read again alone. Without it, those of probe_cl_made_meshes.py, and the edits: meshes changed after a first reading
 and read again alone, as a live edit reads them, against the render cache in a Modo that had the change alone. What Modo
 displaces is read displaced, as MoonRay and XPU2 read it, where the file is made-displaced.lxo, or PROBE_DISPLACED=1 is set. A
-surface of more than PROBE_MOST triangles (300,000) is compared by their number alone. Triangles Modo lists with one point at all three corners (what is left of a polygon with
+surface of more than PROBE_MOST triangles (300,000) is compared by their number and by the corners of some of them. Triangles
+Modo lists with one point at all three corners (what is left of a polygon with
 corners in one place) are not counted: the kit leaves them out. Writes test-results/straight-meshes/straight.json, and a line for each scene and edit to straight.txt:
 'same', or what differs."""
 import collections
@@ -91,6 +93,19 @@ EDITS = {
                        ('made subdivided', 'plain', on_all('poly.convert face subpatch true')), ('a polygon taken out', 'plain', fewer)]}
 
 
+def posed(name):
+    """PROBE_POSE's joint turned, about its own Z."""
+    joint = modo.Scene().item(name)
+    x, y, z = joint.rotation.get(degrees=True)
+    joint.rotation.set((x, y, z + float(os.environ['PROBE_POSE'].split('|')[1])), degrees=True)
+
+
+def bends(name):
+    """The meshes read again where that joint is turned."""
+    from moonray_modo import shapes
+    return shapes.reshaped(modo.Scene(), shapes.note(modo.Scene()), [modo.Scene().item(name).rotation.id])
+
+
 # ---- The comparison ----
 
 def counted(data):
@@ -128,8 +143,34 @@ def drawn(segment):
     return count
 
 
+def sampled(one, two, looked=20000):
+    """What differs between two heavy surfaces by the corners of so many triangles of the first, '' for nothing: each against
+    those the second has at that place, to a thousandth of a unit, by its normal and UVs. One with nothing like it there is
+    looked for in the places around it too: the two may round apart."""
+    mine, corners_mine, theirs, corners_theirs = one['vertices'].data, one['faces'].data, two['vertices'].data, two['faces'].data
+    grid = lambda points, n: tuple(round(v * 1000) for v in points[3 * n:3 * n + 3])
+    held = lambda segment, corner: list(segment['normals'].data[3 * corner:3 * corner + 3]) + [v for uv in segment['uv_sets'] for v in uv.data[2 * corner:2 * corner + 2]]
+
+    def without(corners, reach):
+        steps = range(-reach, reach + 1)
+        around = {corner: [(x + i, y + j, z + k) for i in steps for j in steps for k in steps]
+                  for corner in corners for x, y, z in (grid(mine, corners_mine[corner]),)}
+        there = {place: [] for places in around.values() for place in places}
+        where = {n: place for n, place in ((n, grid(theirs, n)) for n in range(len(theirs) // 3)) if place in there}
+        for corner, n in enumerate(corners_theirs):
+            if n in where:
+                there[where[n]].append(corner)
+        like = lambda corner, values: any(max(abs(x - y) for x, y in zip(values, held(two, k))) < 2e-3 for place in around[corner] for k in there[place])
+        return [corner for corner in corners if not like(corner, held(one, corner))]
+    step = 3 * max(1, len(corners_mine) // (3 * looked))
+    corners = [t + c for t in range(0, len(corners_mine) - 2, step) for c in range(3)]
+    left = without(corners, 0)
+    left = left and without(left, 1)
+    return '%d corners of %d looked at elsewhere, or with other normals or UVs' % (len(left), len(corners)) if left else ''
+
+
 def differs(a, b):
-    """What differs between two surfaces, '' where nothing does; '?' where only their number of triangles was looked at."""
+    """What differs between two surfaces, '' where nothing does; '?' where only some of its triangles were looked at."""
     names = lambda p: [f['name'] for f in p['features']]
     if names(a) != names(b):
         return 'features %s, %s' % (names(a), names(b))
@@ -144,8 +185,9 @@ def differs(a, b):
                 return '%d strands, %d' % (len(one['faces']), len(two['faces']))
             continue
         if max(len(one['faces']), len(two['faces'])) > most:
-            if drawn(one) != drawn(two):
-                return '%d triangles, %d' % (drawn(one), drawn(two))
+            said = '%d triangles, %d' % (drawn(one), drawn(two)) if drawn(one) != drawn(two) else sampled(one, two)
+            if said:
+                return said
             doubt = '?'
             continue
         mine, theirs = triangles(one), triangles(two)
@@ -179,7 +221,7 @@ def judged(then, whole):
         if why:
             found[str(key)] = why
     wrong = {key: why for key, why in found.items() if why != '?'}
-    return ('OTHER: %s' % list(wrong.items())[:3] if wrong else 'same%s' % (', %d of them too heavy to compare' % len(found) if found else '')), found
+    return ('OTHER: %s' % list(wrong.items())[:3] if wrong else 'same%s' % (', %d of them by some of their triangles' % len(found) if found else '')), found
 
 
 def looked_at(label, path, change=None, name=None):
@@ -204,8 +246,9 @@ def looked_at(label, path, change=None, name=None):
             change(name)
             geometry_cache.LAST.clear()
             began = time.perf_counter()
-            then = evaluated.capture(moment(), displaced=displaced, only={mesh(name).id}, before=then, stands=True)
-            said['road'] = 'its mesh alone' if geometry_cache.LAST.get('read_directly') and 'not_as_read' not in geometry_cache.LAST else 'with the render cache'
+            only = bends(name) if change is posed else {mesh(name).id}
+            then = evaluated.capture(moment(), displaced=displaced, only=only, before=then, stands=True)
+            said['road'] = ('its mesh alone' if len(only) == 1 else '%d meshes alone' % len(only)) if geometry_cache.LAST.get('read_directly') and 'not_as_read' not in geometry_cache.LAST else 'with the render cache'
         else:
             said['road'] = '%d of %d meshes straight' % (len(then[geometry_cache.DIRECT]), len({p['item'] for p in then['prototypes'].values()}))
         said['seconds'] = round(time.perf_counter() - began, 3)
@@ -228,7 +271,8 @@ given = [path for path in os.environ.get('PROBE_SCENES', '').split('|') if path]
 for path in given or [str(path) for path in sorted(out.glob('made-*.lxo'))]:
     stem = pathlib.Path(path).stem
     looked_at(stem, path)
-    for label, name, change in () if given else EDITS.get(stem, ()):
+    pose = os.environ.get('PROBE_POSE', '').split('|')[0]
+    for label, name, change in ([('turned', pose, posed)] if pose else []) if given else EDITS.get(stem, ()):
         looked_at('%s, %s: %s' % (stem, name, label), path, change, name)
     (out / 'straight.txt').write_text('\n'.join(lines), encoding='utf-8')
 (out / 'straight.json').write_text(json.dumps(report, indent=1, default=str), encoding='utf-8')

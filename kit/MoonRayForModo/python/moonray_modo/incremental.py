@@ -1,34 +1,20 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
 """Conservative edit classification; unknown dependencies force a full capture."""
+from . import shapes
 LIGHTS={'camera','sunLight','pointLight','areaLight','spotLight','lightMaterial','environment','envMaterial'}
 from . import face_tags
 MATERIALS={'advancedMaterial','material.moonrayMoonShine','material.moonrayMaterialX','imageMap','constant','checker','noise','grid','dots','cellular','wood','weave','ripples','gradient','videoStill','imageFolder'}
 
 def deformers(scene):
     """Whether the scene has anything that deforms a mesh. Where Modo cannot be asked, it is taken to have."""
-    for kind in ('deform',):
-        try:
-            if scene.items(kind,superType=True):return True
-        except (RuntimeError,LookupError,AttributeError):return True
-    return False
+    bent=deformed_meshes(scene)
+    return bent is None or bool(bent)
 
 
 def deformed_meshes(scene):
-    """The meshes something in the scene bends: those its deformers' graph leads to, through falloffs and the
-    deformers they feed. None where Modo cannot be asked (then every mesh may be)."""
-    try:
-        bent,seen=set(),set()
-        stack=list(scene.items('deform',superType=True))
-        while stack:
-            item=stack.pop()
-            if item.id in seen:continue
-            seen.add(item.id)
-            for target in item.itemGraph('deformers').forward():
-                if target.type=='mesh':bent.add(target.id)
-                else:stack.append(target)
-        return bent
-    except (RuntimeError,LookupError,AttributeError):return None
+    """The meshes something in the scene bends (shapes.bent). None where Modo cannot be asked (then every mesh may be)."""
+    return shapes.bent(scene)
 
 
 def projected_items(cache):
@@ -96,7 +82,11 @@ def _judged_as(kind):
     return kind
 
 
-def classify(scene, identities, cache):
+def classify(scene, identities, cache, known=None):
+    """What of the scene is to be read again for an edit of these items: True, nothing of the meshes; 'materials';
+    'transforms', where the meshes stand; {'dirty_meshes': ...}, those meshes; False, all of it. cache: the reading kept.
+    known: in a drag, what its steps so far were found to give another shape, by what they moved (shapes.reshaped): the steps
+    after them, that move the same, take it from there."""
     if touches_particles(scene, identities, cache):
         return False
     types={_judged_as(scene.item(identity).type) for identity in identities}
@@ -111,9 +101,15 @@ def classify(scene, identities, cache):
         if any(scene.item(identity).type=='mesh' and _renders_curves(scene.item(identity)) for identity in identities):return False
         if not cache.get('extra_geometry') and (own_geometry(scene) if evaluated else True):
             try:
-                if evaluated or (not deformers(scene) and not scene.items('meshInst',superType=False) and not scene.items('replicator',superType=False)):
+                if evaluated or (not scene.items('meshInst',superType=False) and not scene.items('replicator',superType=False)):
+                    edited={identity for identity in identities if scene.item(identity).type=='mesh'}
+                    if not evaluated:
+                        noted=_noted(scene,cache)
+                        if noted is None:return False
+                        # And those that take their shape from one of them: a Wrap's from its cage, a mesh operation's.
+                        edited|=shapes.taking(noted,edited)
                     # Meshes and lights alone: the Shader Tree is as it was, and its stacks' materials are kept.
-                    return {'dirty_meshes':{identity for identity in identities if scene.item(identity).type=='mesh'},'shading_kept':True}
+                    return {'dirty_meshes':edited,'shading_kept':True}
             except (RuntimeError,LookupError,AttributeError):pass
         return False
     if types<=LIGHTS:return True
@@ -131,27 +127,35 @@ def classify(scene, identities, cache):
     if types<=LIGHTS|{'translation','rotation','scale'}:
         owners=[]
         try:
+            moves=[]
             for identity in identities:
                 item=scene.item(identity)
-                if item.type not in LIGHTS:owners.extend(item.itemGraph('xfrmCore').forward())
-            if owners and all(item.type in LIGHTS for item in owners):return True
+                if item.type not in LIGHTS:moves.append(identity);owners.extend(item.itemGraph('xfrmCore').forward())
+            noted=_noted(scene,cache)
+            # (A light or the camera may carry a falloff, or a joint, that shapes a mesh.)
+            if owners and all(item.type in LIGHTS for item in owners) and (
+                    noted is None or not noted['meshes'] or not shapes.reshaped(scene,dict(noted,driven=False),moves)):return True
             # Meshes read as Modo evaluates them stand where their items do, when that was found to be so at the
             # time they were read: moving one is then a matter of asking its item where it now is.
             plain=cache.get('_evaluated_data') is None
             # Any item moved (a mesh, a group, a locator, the root a whole car hangs from): what hangs from it moves
             # with it, and channel modifiers may move others, so every mesh that stands with its item is asked where
             # it now is (refresh_transforms). Read again from Modo, and only they: copies that stand with no item of
-            # their own (a replicator's, _loose_items), meshes a deformer bends, and meshes textured from where they
-            # stand (a projection). Moving a part of a car with instances read the whole car again, 28 s.
+            # their own (a replicator's, _loose_items), meshes the move gives another shape (a joint of a rig, a falloff:
+            # shapes.reshaped), and meshes textured from where they stand (a projection). Moving a part of a car with
+            # instances read the whole car again, 28 s.
             if (plain or cache.get('_item_transforms')) and owners:
                 again=set() if plain else set(cache.get('_loose_items') or ())
                 projected=projected_items(cache)
                 if projected is None:return False
                 again|=projected
-                if deformers(scene):
-                    bent=None if plain else deformed_meshes(scene)
-                    if bent is None:return False
-                    again|=bent
+                if noted is None:return False
+                held=frozenset(moves)
+                changed=(known or {}).get(held)
+                if changed is None:
+                    changed=shapes.reshaped(scene,noted,moves)
+                    if known is not None:known[held]=changed
+                again|=changed
                 if again:
                     # A scene read as written (not evaluated) reads its meshes again by item, the moved ones' places
                     # asked as well; an evaluated one has every surface's place from Modo with them.
@@ -161,6 +165,12 @@ def classify(scene, identities, cache):
     # Texture locators can change baked coordinate data; mesh/deformer changes can
     # affect other items. They use the full path until dependency evidence exists.
     return False
+
+
+def _noted(scene,cache):
+    """What the reading kept (cache) noted of what shapes its meshes (shapes.note), or, where it noted nothing, what shapes
+    them now, unmarked. None where Modo cannot say: any mesh may be shaped by anything."""
+    return cache['_shapes'] if '_shapes' in cache else shapes.note(scene,marked=False)
 
 
 def moves_sky(scene,identities,cache):
@@ -199,7 +209,7 @@ def transform_targets(scene,identities):
     if not identities:return None
     try:
         if scene.items('meshInst',superType=False) or scene.items('replicator',superType=False):return None
-        if scene.items('chanModify',superType=True):return None
+        if shapes.driven(scene):return None
         # A Scene Proxy's surfaces are the render cache's, placed by it: read again whole.
         if scene.items('proxy',superType=False):return None
         result=set()
@@ -211,7 +221,7 @@ def transform_targets(scene,identities):
             if not owners:return None
             for owner in owners:
                 result.add(owner.id)
-                result.update(child.id for child in owner.children(recursive=True))
+                result|=shapes.below(owner)
         return result
     except (RuntimeError,LookupError,AttributeError):return None
 
@@ -626,10 +636,7 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
         # What the moved transforms carry: their items and all that hangs from them. Where Modo may move more than that
         # (instances, replicators, channel modifiers: transform_targets cannot tell), every mesh is asked where it now
         # stands, as a move read the usual way does; what else they carry must still be only meshes and the camera.
-        carried=set()
-        for held in identities:
-            for owner in scene.item(held).itemGraph('xfrmCore').forward():
-                carried.add(owner.id);carried.update(child.id for child in owner.children(recursive=True))
+        carried=shapes.carried(scene,identities)
         if identities and not carried:return _refused('what moves cannot be told')
         # A texture locator moved or turned (an environment picture's rotation, a projected texture's place): what it
         # places is read anew, not where it stands. The scene records an environment's rotation as numbers, not by the

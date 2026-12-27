@@ -220,6 +220,8 @@ class Panel(Tools, QtWidgets.QWidget):
         self._rendering=False
         # IPR is a choice of how Render behaves; following is Render having been pressed with it on.
         self._following=False
+        # The meshes a drag was found to give another shape, by what it moves (_draft_tick, _live_tick).
+        self._drag_reshaped={}
         self._scene_id=None
         self._shown=None
         self._asset_check_time=0
@@ -1352,7 +1354,7 @@ class Panel(Tools, QtWidgets.QWidget):
             # drawn once the button came up.
             held=dragging()
             if not held:
-                self._draft_drag_read=False
+                self._draft_drag_read=False;self._drag_reshaped={}
                 # The camera looked through, kept watched while the mouse is up, for a drag's steps to be set against:
                 # Modo tells of a camera navigated in a viewport only once the mouse is let go (_camera_watch).
                 self._camera_watch()
@@ -1390,7 +1392,7 @@ class Panel(Tools, QtWidgets.QWidget):
             reuse=not full and not moved and bool(items) and self._geometry_cache is not None and self._scene_mark()==self._scene_id
             if reuse:
                 from .incremental import classify
-                reuse=classify(modo.Scene(),items,self._geometry_cache)
+                reuse=classify(modo.Scene(),items,self._geometry_cache,self._drag_reshaped if held else None)
             if held and reuse is False:
                 if getattr(self,'_draft_drag_read',False):
                     # A drag is followed as it goes, picture after picture: where things now stand, how they are shaded,
@@ -2519,11 +2521,17 @@ class Panel(Tools, QtWidgets.QWidget):
         if not reuse or reuse in ('materials','transforms') or isinstance(reuse,dict):
             # What was found of the meshes when they were last read whole holds while they are only moved or shaded anew.
             held=self._geometry_cache if self._geometry_cache is not None and reuse in ('materials','transforms') else {}
+            noted=(self._geometry_cache or {}).get('_shapes')
             # Its notices a list of its own: what the render settings add to the scene's (scene_setup) is theirs, said again
             # with every scene, and went on being said once they were changed.
             self._geometry_cache=dict(scene,warnings=list(scene.get('warnings') or []),meshes=[dict(m) for m in scene['meshes']],materials=copied(scene['materials']),native_materials=copied(scene.get('native_materials',{})))
-            for key in ('_item_transforms','_loose_items'):
+            for key in ('_item_transforms','_loose_items','_shapes'):
                 if key in held:self._geometry_cache[key]=held[key]
+            if full_capture or isinstance(reuse,dict):
+                # What shapes each mesh beside itself (a rig's joints, a falloff, an operation's source), for the moves after
+                # this reading (incremental.classify). What ties them holds till the scene is read whole.
+                from . import shapes
+                self._geometry_cache['_shapes']=shapes.note(modo.Scene(),None if full_capture else noted)
         if full_capture or isinstance(reuse,dict):self._last_full_capture=time.monotonic()
         if (full_capture or isinstance(reuse,dict)) and self._geometry_cache is not None and scene.get('_evaluated_data') is not None:
             # Whether each evaluated mesh stands where its item does, which lets a later move of an item be followed
@@ -3962,7 +3970,9 @@ class Panel(Tools, QtWidgets.QWidget):
             self._drag_count('rested');return
         # Keep host reads from competing with the Python writer during a drag. Notices stay queued.
         if held and self.preview_engine.currentData()=='moonray_ls' and getattr(self.renderer,'writer',None) is not None:return
-        if not held:self._live_drag_read=self._pull_waits=False
+        # (_drag_reshaped: what a drag was found to give another shape, by what it moves. Each of its steps moves the same, and
+        # the shapes looked at again at every one would hold it; its release looks at them anew.)
+        if not held:self._live_drag_read=self._pull_waits=False;self._drag_reshaped={}
         try:
             import modo
             full,items=self.changes.consume();time=lx.service.Selection().GetTime()
@@ -4030,7 +4040,7 @@ class Panel(Tools, QtWidgets.QWidget):
             reuse=not full and not changed and bool(items or settling or released) and self._geometry_cache is not None
             if reuse:
                 from .incremental import classify
-                reuse=classify(modo.Scene(),items,self._geometry_cache) if items else True
+                reuse=classify(modo.Scene(),items,self._geometry_cache,self._drag_reshaped if held else None) if items else True
             if reuse is True and items and not settling and not released and self._films_alone(items):
                 self._drag_count('a film alone');return
             sky=False
