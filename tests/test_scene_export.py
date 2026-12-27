@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
-"""Export as MoonRay Scene: textures collected beside the scene, and the split RDLA's Windows paths made readable."""
+"""Export as MoonRay Scene: textures collected beside the scene, and the strings of the RDLA MoonRay's converter writes."""
 import sys
 import tempfile
 import types
@@ -59,22 +59,61 @@ class Collect(unittest.TestCase):
 
 @unittest.skipIf(scene_export is None, 'needs Qt')
 class Escaped(unittest.TestCase):
-    def test_strings_from_the_converter_are_escaped_again(self):
-        with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / 'split.rdla'
-            path.write_text(r'''ImageMap("/a") {
-    ["texture"] = "C:\Users\me\a.tx",
+    """MoonRay's converter reads a string's escapes and writes the string as it then is, in quotes: backslashes, quotes and line
+    breaks inside one broke the RDLA it wrote (a Windows path, Cryptomatte's manifest, the render booleans' description)."""
+    SCENE = r'''ImageMap("/a") {
+    ["texture"] = "C:\\Users\\me\\010.tx",
     ["plain"] = "keep",
 }
-Metadata("/m") {
-    {"cryptomatte/x/manifest", "string", "{"Mesh (2)":"39766e7d"}"},
+RdlMeshGeometry("/m") {
+    ["part_list"] = { "a \"quoted\" part", "two\010lines"},
 }
-''', encoding='utf-8')
+Metadata("/m") {
+    {"cryptomatte/x/manifest", "string", "{\"Mesh (2)\":\"39766e7d\"}"},
+}
+'''
+
+    @staticmethod
+    def raw(text):
+        """The text as the converter leaves it."""
+        import re
+        return re.sub(r'\\(010|.)', lambda match: '\n' if match.group(1) == '010' else match.group(1), text)
+
+    def test_strings_come_back_from_the_converter_as_they_went(self):
+        self.assertIn('"two\nlines"', self.raw(self.SCENE))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'scene.rdla'
+            path.write_text(self.raw(scene_export.marked(self.SCENE)), encoding='utf-8')
             scene_export.escaped(path)
-            text = path.read_text(encoding='utf-8')
-            self.assertIn(r'["texture"] = "C:\\Users\\me\\a.tx",', text)
-            self.assertIn(r'["plain"] = "keep",', text)
-            self.assertIn(r'"{\"Mesh (2)\":\"39766e7d\"}"},', text)
+            self.assertEqual(path.read_text(encoding='utf-8'), self.SCENE)
+
+    def test_a_split_scene_has_its_strings_whole_in_both_files(self):
+        """And one of a frame range its number (scene.0007), which with_suffix would take for a suffix."""
+        from unittest import mock
+        given = []
+
+        def convert(command, **_):
+            source, output = Path(command[command.index('-i') + 1]), Path(command[command.index('-o') + 1])
+            given.append(output.name)
+            text = self.raw(source.read_text(encoding='utf-8'))
+            output.with_suffix('.rdla').write_text(text, encoding='utf-8')
+            output.with_suffix('.rdlb').write_text(text, encoding='utf-8')
+            return mock.Mock(returncode=0)
+        for scene, runs in ((self.SCENE, 2), ('SceneVariables {}', 1)):
+            del given[:]
+            with tempfile.TemporaryDirectory() as folder:
+                folder = Path(folder)
+                with mock.patch.object(scene_export, 'converter', return_value=Path('rdl2_convert.exe')), \
+                        mock.patch.object(scene_export.subprocess, 'run', convert), \
+                        mock.patch('moonray_modo.native.environment', return_value={}):
+                    written = scene_export.write(scene, folder / 'scene.0007.rdla', 'split', folder)
+                self.assertEqual(written, [folder / 'scene.0007.rdla', folder / 'scene.0007.rdlb'])
+                self.assertEqual(sorted(p.name for p in folder.iterdir()), ['scene.0007.rdla', 'scene.0007.rdlb'])
+                self.assertEqual(written[0].read_text(encoding='utf-8'), scene)
+                # The binary file's own are no text to be read again: as they are.
+                self.assertEqual(written[1].read_text(encoding='utf-8'), self.raw(scene))
+            self.assertEqual(len(given), runs)
+            self.assertFalse(any('.' in name for name in given), given)
 
 
 @unittest.skipIf(scene_export is None, 'needs Qt')

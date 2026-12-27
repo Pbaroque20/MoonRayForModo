@@ -78,21 +78,34 @@ def collect_textures(text, scene_path):
     return STRING.sub(replace, text), len(copied)
 
 
-# A line of MoonRay's converter holding one string: an attribute (["name"] = "value",) or a metadata entry
-# ({"name", "type", "value"},), the value written as it is, from its first quote to its last.
-RAW_STRING = re.compile(r'^(\s*(?:\["[^"\\]*"\] = |\{"[^"\\]*", "[^"\\]*", ))"(.*)"(\}?,?)$')
+# What rdla.string escapes inside a string, and what stands for it while MoonRay's converter has the scene: characters of no other
+# use. The converter writes the strings of an RDLA as they are, unescaped: a Windows path's backslashes, the quotes inside
+# Cryptomatte's manifest or a part's name, a line break of the render booleans' description then broke MoonRay's reading of it.
+MARKS = {'\\\\': '\ue05c', '\\"': '\ue022', '\\010': '\ue00a'}
+
+
+def marked(text):
+    """The scene text with what is escaped inside its strings marked (MARKS), for the converter; escaped puts it back."""
+    return re.sub(r'\\(?:010|["\\])', lambda match: MARKS[match.group(0)], text)
 
 
 def escaped(path):
-    """MoonRay's converter writes the strings of a split scene's RDLA as they are, unescaped: a Windows path's
-    backslashes and the quotes inside Cryptomatte's manifest then break MoonRay's reading of it. They are escaped
-    again, as the plugin's own RDLA has them."""
-    lines = path.read_text(encoding='utf-8').split('\n')
-    for index, line in enumerate(lines):
-        match = RAW_STRING.match(line)
-        if match and ('"' in match.group(2) or '\\' in match.group(2)):
-            lines[index] = '%s"%s"%s' % (match.group(1), match.group(2).replace('\\', '\\\\').replace('"', '\\"'), match.group(3))
-    path.write_text('\n'.join(lines), encoding='utf-8')
+    """The RDLA MoonRay's converter wrote of a marked scene, its strings escaped again as the plugin's own RDLA has them."""
+    text = path.read_text(encoding='utf-8')
+    for written, mark in MARKS.items():
+        text = text.replace(mark, written)
+    path.write_text(text, encoding='utf-8')
+
+
+def convert(runtime, sources, output):
+    """The scene of these files written by MoonRay's converter: as RDLA or RDLB, by the name, or as both where it has no suffix."""
+    from . import native
+    given = [word for source in sources for word in ('-i', str(source))]
+    done = subprocess.run([str(converter(runtime)), '-d', str(runtime)] + given + ['-o', str(output)],
+                          env=native.environment(Path(runtime)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    if done.returncode:
+        raise ValueError('MoonRay could not convert the scene: ' + done.stdout.decode(errors='replace')[-600:])
 
 
 def write(text, target, kind, runtime):
@@ -108,17 +121,23 @@ def write(text, target, kind, runtime):
     source = folder / (target.stem + '.rdla')
     source.write_text(text, encoding='utf-8')
     try:
-        from . import native
-        output = target.with_suffix('.rdlb') if kind == 'rdlb' else target.with_suffix('')
-        done = subprocess.run([str(converter(runtime)), '-d', str(runtime), '-i', str(source), '-o', str(output)],
-                              env=native.environment(Path(runtime)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        if done.returncode:
-            raise ValueError('MoonRay could not convert the scene: ' + done.stdout.decode(errors='replace')[-600:])
         if kind == 'rdlb':
+            output = target.with_suffix('.rdlb')
+            convert(runtime, [source], output)
             return [output]
-        escaped(output.with_suffix(".rdla"))
-        return [output.with_suffix('.rdla'), output.with_suffix('.rdlb')]
+        # Split in the folder, by a name without a dot: a frame's number (scene.0001) would be taken for a suffix.
+        convert(runtime, [source], folder / 'whole')
+        settings = folder / 'whole.rdla'
+        if '\\' in text:
+            # Its settings anew from the scene marked; the binary file has every string as it is.
+            source.write_text(marked(text), encoding='utf-8')
+            convert(runtime, [source], folder / 'marked')
+            settings = folder / 'marked.rdla'
+            escaped(settings)
+        held = target.with_suffix('.rdla'), target.with_suffix('.rdlb')
+        for made, place in zip((settings, folder / 'whole.rdlb'), held):
+            shutil.copyfile(str(made), str(place))
+        return list(held)
     finally:
         shutil.rmtree(str(folder), ignore_errors=True)
 
@@ -138,17 +157,11 @@ def write_binary(text, payload, target, kind, runtime):
     folder = Path(tempfile.mkdtemp(prefix='moonray-export-'))
     try:
         light, heavy = folder / (target.stem + '.rdla'), folder / (target.stem + '.rdlb')
-        light.write_text(text, encoding='utf-8')
+        light.write_text(marked(text) if kind == 'rdla' else text, encoding='utf-8')
         heavy.write_bytes(payload)
-        from . import native
         output = target.with_suffix('.rdlb' if kind == 'rdlb' else '.rdla')
-        done = subprocess.run([str(converter(runtime)), '-d', str(runtime), '-i', str(light), '-i', str(heavy), '-o', str(output)],
-                              env=native.environment(Path(runtime)), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        if done.returncode:
-            raise ValueError('MoonRay could not convert the scene: ' + done.stdout.decode(errors='replace')[-600:])
+        convert(runtime, [light, heavy], output)
         if kind == 'rdla':
-            # The converter writes strings as they are (escaped).
             escaped(output)
         return [output]
     finally:
