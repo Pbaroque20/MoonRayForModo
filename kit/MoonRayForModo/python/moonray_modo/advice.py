@@ -240,7 +240,9 @@ def recommend(take, denoised, denoiser='optix', cores=0):
     if take.settings is None:
         return [], ''
     if take.engine not in ('xpu2', 'moonray'):
-        return [], '%s keeps no reading of its noise. Render with MoonRay XPU2 or MoonRay for settings to be recommended.' % take.name
+        # (MoonRay LS says how noisy it is, but takes few samples of its own, whatever Render Settings have.)
+        why = 'is a quick look with samples of its own' if take.engine == 'moonray_ls' else 'keeps no reading of its noise'
+        return [], '%s %s. Render with MoonRay XPU2 or MoonRay for settings to be recommended.' % (take.name, why)
     if take.measuring:
         return [], 'The noise of this render is being worked out.'
     if take.spots is None or not take.samples:

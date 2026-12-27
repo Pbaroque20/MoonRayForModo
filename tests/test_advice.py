@@ -205,6 +205,10 @@ class Else(unittest.TestCase):
 
     def test_what_nothing_can_be_said_of(self):
         self.assertIn('MoonLightIPR keeps no reading of its noise.', advice.recommend(take('moonlightipr', [(1, 9.0, 1.0)]), False)[1])
+        # (MoonRay LS has a reading, shown on its card: that it has none must not be said of it.)
+        found, said = advice.recommend(take('moonray_ls', [(1, 9.0, 1.0)]), False)
+        self.assertEqual(found, [])
+        self.assertIn('MoonRay LS is a quick look with samples of its own.', said)
         made = take('xpu2', [(1, 9.0, 1.0)])
         made.spots, made.measuring = None, True
         self.assertEqual(advice.recommend(made, False), ([], 'The noise of this render is being worked out.'))
