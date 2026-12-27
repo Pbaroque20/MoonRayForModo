@@ -100,3 +100,11 @@ A screenshot from Modo by the plugin's author: JangaFX's EmberGen explosion in t
 ## The Rhizome window (`rhizome-window.png`)
 
 A screenshot of the Rhizome window in Modo, taken by the GUI test `tools/probe_rhizome_window.py`: a two-frame job of a test scene rendered by a master and two nodes on one machine.
+
+## The History, motion blur and XPU2 RT's start (`history-split.jpg`, `history-diagnostics.jpg`, `motion-blur-paths.jpg`, `xpu2-rt-start.jpg`)
+
+The preview window in Modo 16.1v9 with Bedroom (SlykDrako, CC0), imported from the example scenes above. Two XPU2 renders at 1280 x 720, the second with NVIDIA's denoiser; and XPU2 RT's pictures after an edit of a material, once begun the old way (`XPU2_SESSION_STEP_COARSE=1`) and once as it is now. The propeller, the wheel and the ball are shapes made for the picture and rendered by XPU2, first from the shutter's two ends alone and then with the moments between them.
+
+## The editors' look (`moonshine-look.png`, `compositor-look.png`)
+
+The MoonShine graph editor and the Compositor with a small graph each, before and after 0.6.4.2's look was changed.
