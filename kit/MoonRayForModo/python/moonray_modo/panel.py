@@ -1543,7 +1543,7 @@ class Panel(Tools, QtWidgets.QWidget):
     def _camera_chosen(self,index):
         # The preview's own camera: nothing in the scene changes (host.through).
         self.preferences.set('preview_camera',str(self.camera.itemData(index) or ''))
-        self._sync_cameras()
+        self._sync_cameras();self._fit_kept=None
         if self._following:self.preview_timer.start()
         else:self.status.setText('Applies to the next render in this window.')
 
@@ -2386,7 +2386,7 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _follow(self,following):
         """Start or stop following the scene's edits."""
-        self._following=bool(following)
+        self._following=bool(following);self._fit_kept=None;self._fit_again=self._fit_dragged=False
         self.refine_timer.stop();self.preview_timer.stop();self.timer.stop()
         self._pending_preview=False;self.release_timer.stop()
         self.preview.set_show_buckets(self.show_buckets.isChecked() and not self._following)
@@ -2431,13 +2431,38 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _fit_width(self, scene_w, scene_h):
         """The width a picture of the render's shape takes drawn as large as the preview window shows it, in the screen's
-        own pixels, never wider than the render (Fit to window); None where the window is not shown."""
+        own pixels, never wider than the render (Fit to window); None where the window is not shown.
+
+        With RT on, the size the picture is made at stands while the window itself keeps its size, whatever comes up in it (the
+        History, a line of the status), and the picture is drawn a little smaller for it: until the camera or an item is moved,
+        which takes the size there then is (_fit_moved). The user, 2026-12-27: "fit to window shouldn't be disturbed in RT when
+        the history panel or status indicator comes up but only until there is a new camera or transform input from the user".
+        Of a Render, the History and its Diagnostics count as put away, open or not: the pictures compared there are of one size."""
         try:
             ratio=float(self.preview.devicePixelRatioF())
             across,down=self.preview.width()*ratio,self.preview.height()*ratio
+            if across<64 or down<64:return None
+            kept=getattr(self,'_fit_kept',None) if self._following else None
+            if kept is not None and kept[1:3]!=(scene_w,scene_h):kept=None
+            if kept is not None and kept[3]==self._fit_window() and getattr(self,'_fit_again',False) is not True:return kept[0]
+            if not self._following:
+                beside,under=self.takes.room()
+                across+=beside*ratio;down+=under*ratio
         except Exception:return None
-        if across<64 or down<64:return None
-        return max(16,min(int(scene_w),int(across),int(down*scene_w/max(1,scene_h))))
+        width=max(16,min(int(scene_w),int(across),int(down*scene_w/max(1,scene_h))))
+        # (Within what _fit_resized lets pass, the size it was made at: _dimensions.)
+        return kept[0] if kept is not None and abs(width-kept[0])<=max(2,0.02*kept[0]) else width
+
+    def _fit_window(self):
+        """The preview window's own size, which what comes up in it leaves as it is."""
+        return self.width(),self.height(),float(self.preview.devicePixelRatioF())
+
+    def _fit_moved(self,held,moving):
+        """An edit realtime follows, looked at: where it moves something or is of a camera (moving: incremental.moved_or_camera), a
+        fitted preview takes the size the window now shows it at (_fit_width). A drag does with the first of its steps that is
+        sent, and keeps that to its end."""
+        self._fit_again=bool(moving and not getattr(self,'_fit_dragged',False))
+        if not held:self._fit_dragged=False
 
     def _preview_share(self, scene):
         """The realtime previews' share of the render's resolution (Realtime preview resolution): a whole share, or with
@@ -2485,8 +2510,14 @@ class Panel(Tools, QtWidgets.QWidget):
         if not final and made is not None and made[1:]==(scene_w,scene_h) and width!=made[0] and abs(width-made[0])<=max(2,0.02*made[0]):
             from .preferences import FIT
             if self.preferences.get('preview_fraction')==FIT:width=made[0]
-        # The size a fitted preview was made at, for a later resize to be measured against (_fit_resized).
-        if not final:self._fit_made=(width,scene_w,scene_h)
+        # The size a fitted preview was made at, for a later resize to be measured against (_fit_resized), and with RT on for
+        # the next pictures to keep (_fit_width).
+        if not final:
+            self._fit_made=(width,scene_w,scene_h)
+            if self._following:
+                from .preferences import FIT
+                self._fit_kept=(width,scene_w,scene_h,self._fit_window()) if self.preferences.get('preview_fraction')==FIT else None
+                if getattr(self,'_fit_again',False):self._fit_again=None      # (taken: _live_tick)
         # A playblast has a width of its own, whichever engine is chosen.
         blast=None if final else self._playblasting()
         if blast is not None:width=min(scene_w,blast.width)
@@ -4066,8 +4097,11 @@ class Panel(Tools, QtWidgets.QWidget):
             # A drag held at its first samples, let go with nothing more told: its scene is sampled to the end all the same.
             released=not held and getattr(self,'_drag_held',False)
             if not (full or items or changed or settling or released):
+                if not held:self._fit_dragged=False
                 self._drag_count('nothing told');return
             self._drag_told(items)
+            from .incremental import moved_or_camera
+            self._fit_moved(held,moved_or_camera(modo.Scene(),items))
             if held and self._touches_booleans(items) and self._engine()!='moonlightipr':
                 # A Render Boolean, or what it cuts, dragged: rendered once the mouse is let go (_touches_booleans), but in
                 # MoonLightIPR, which follows it again (the user, 2026-12-14: "moonlight IPR should follow drags live
@@ -4381,6 +4415,9 @@ class Panel(Tools, QtWidgets.QWidget):
         except Exception as exc:
             self.changes.invalidate();self._failed(str(exc))
         finally:
+            # A fitted preview's size, taken anew with this edit or not (_fit_moved): a drag's first step sent has it for the drag.
+            if held and getattr(self,'_fit_again',False) is None:self._fit_dragged=True
+            self._fit_again=False
             # Looked at: nothing of the edit is on its way, or its sending ends the hold (_edit_heard).
             hold=getattr(self.renderer,'hold_work',None)
             if hold is not None:hold(False)

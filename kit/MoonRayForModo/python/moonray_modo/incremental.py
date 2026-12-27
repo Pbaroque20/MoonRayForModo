@@ -82,6 +82,18 @@ def _judged_as(kind):
     return kind
 
 
+def moved_or_camera(scene, identities):
+    """Whether an edit of these items moves something or is of a camera, Modo's or a MoonRay one: where a preview that fits its
+    window takes the window's size anew (panel._fit_width)."""
+    from .entities import TYPE_PREFIX,catalog
+    for identity in identities:
+        try:kind=scene.item(identity).type
+        except LookupError:continue
+        if kind in ('camera','translation','rotation','scale'):return True
+        if kind.startswith(TYPE_PREFIX) and (catalog().get(kind[len(TYPE_PREFIX):]) or {}).get('category')=='camera':return True
+    return False
+
+
 def classify(scene, identities, cache, known=None):
     """What of the scene is to be read again for an edit of these items: True, nothing of the meshes; 'materials';
     'transforms', where the meshes stand; {'dirty_meshes': ...}, those meshes; False, all of it. cache: the reading kept.

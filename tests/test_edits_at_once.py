@@ -228,7 +228,7 @@ class CameraAlone(unittest.TestCase):
             for scene in scenes[1:]:
                 text, delta = camera_text.step(held, (scene, 640, 360))
                 self.assertEqual(text, self.written(scene))
-                self.assertEqual(delta, camera_text.with_place(difference(held['text'], text), scene))
+                self.assertEqual(delta, camera_text.with_place(difference(held['text'], text), (scene, 640, 360)))
                 held = {'id': 2, 'text': text, 'again': (scene, 640, 360)}
         self.assertIsNone(camera_text.step(self.applied(snapshot(0.0)), (snapshot(1.0, preview_buffer='normal'), 640, 360)))
 
@@ -239,7 +239,17 @@ class CameraAlone(unittest.TestCase):
         self.assertEqual(delta.count('["node_xform"]'), 1)
         self.assertIn(rdla.camera_delta(snapshot(1.0)), delta)
         self.assertEqual(camera_text.step(self.applied(snapshot(0.0)), (snapshot(1.0, 'bbbb2222'), 640, 360))[1].count('["node_xform"]'), 1)
-        self.assertIsNone(camera_text.with_place(None, snapshot(1.0)))
+        self.assertIsNone(camera_text.with_place(None, (snapshot(1.0), 640, 360)))
+
+    def test_and_the_size_of_the_picture(self):
+        # The first step of a drag may have given the session's picture another size than its text says (panel._fit_width).
+        text, delta = camera_text.step(self.applied(snapshot(1.0)), (snapshot(2.0, 'bbbb2222'), 640, 360))
+        self.assertEqual(delta.count(rdla.size_delta(640, 360)), 1)
+        self.assertNotIn('pixel_samples', delta)
+        # A size of its own is not told twice, and is left to the scene written whole, which tells of it as an edit.
+        self.assertEqual(camera_text.with_place(rdla.size_delta(500, 280) + rdla.camera_delta(snapshot(1.0)), (snapshot(1.0), 500, 280)),
+                         rdla.size_delta(500, 280) + rdla.camera_delta(snapshot(1.0)))
+        self.assertIsNone(camera_text.moved(self.applied(snapshot(1.0)), (snapshot(2.0, 'bbbb2222'), 500, 280)))
 
     def test_let_go_after_a_drag(self):
         # A drag's steps keep the text there was before the drag, and what it was written from (written): the release is made
@@ -327,7 +337,7 @@ class SceneWriterWays(unittest.TestCase):
         moved = self.write((snapshot(2.0, 'bbbb2222', _moved_alone=True), 640, 360), applied, moved=True)
         whole = self.write((snapshot(2.0, 'bbbb2222'), 640, 360), applied)
         self.assertEqual(moved.outcome, whole.outcome)
-        self.assertEqual(moved.prepared['delta'], whole.prepared['delta'])
+        self.assertEqual(moved.prepared['delta'], whole.prepared['delta'] + rdla.size_delta(640, 360))
         self.assertIsNone(moved.prepared['binary'])
         self.assertTrue(moved.prepared['moved'])
         self.assertIs(moved.prepared['base'], applied)
@@ -714,7 +724,7 @@ class StepsHandedOn(unittest.TestCase):
                             _held_notes=lambda: 'notes')
         r._started = lambda: r.begun.append(True)
         r.__dict__.update(more)
-        step = _function('render.py', 'step', QtCore=SimpleNamespace(QProcess=SimpleNamespace(NotRunning=0)))
+        step = _function('render.py', 'step', QtCore=SimpleNamespace(QProcess=SimpleNamespace(NotRunning=0)), rdla=rdla)
         return r, before, handed, lambda scene: step(r, scene, before)
 
     def test_the_camera_where_it_now_is(self):
@@ -722,7 +732,9 @@ class StepsHandedOn(unittest.TestCase):
         scene = dict(before, camera={'at': 2}, _camera_delta='two')
         self.assertTrue(step(scene))
         serial, prepared = handed[0]
-        self.assertEqual((serial, prepared['delta'], prepared['absolute'], prepared['written']), (8, 'two', True, ('before the drag',)))
+        # (The picture's size with it, which the drag's first step may have changed: that one may still wait to be sent.)
+        self.assertEqual((serial, prepared['delta'], prepared['absolute'], prepared['written']),
+                         (8, 'two' + rdla.size_delta(640, 360), True, ('before the drag',)))
         # What a whole writing of it would take: the step's own scene, the pass's files and all else as they were.
         written = prepared['again'][0]
         self.assertEqual((written['camera'], written['preview_buffer_files'], prepared['again'][1:]), ({'at': 2}, {'beauty': 'C:/Temp/Kit-1/aaaa.exr'}, (640, 360, 'rest')))

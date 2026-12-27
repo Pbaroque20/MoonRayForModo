@@ -201,6 +201,13 @@ def camera_delta(scene):
     return '%s("/modo/camera") {\n  ["node_xform"] = %s,\n}\n'%('OrthographicCamera' if orthographic else 'PerspectiveCamera',node_matrix(camera))
 
 
+def size_delta(width,height):
+    """The picture's size alone as a scene edit, as scene_text writes it. A step of a drag carries it beside the camera's place:
+    its first is where a preview that fits its window takes the window's size anew (panel._fit_width), and a newer step takes
+    the place of one still waiting to be sent."""
+    return 'SceneVariables {\n  ["image_width"] = %d,\n  ["image_height"] = %d,\n}\n'%(int(width),int(height))
+
+
 def array(values):
     return '{' + ', '.join(values) + '}'
 

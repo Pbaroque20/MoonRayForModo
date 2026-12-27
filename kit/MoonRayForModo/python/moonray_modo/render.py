@@ -120,7 +120,7 @@ class SceneWriter(QtCore.QThread):
             if self.moved:
                 from . import camera_text
                 text = camera_text.moved(self.applied, self.arguments)
-                delta = camera_text.with_place(difference(self.applied['text'], text), self.arguments[0]) if text is not None else None
+                delta = camera_text.with_place(difference(self.applied['text'], text), self.arguments) if text is not None else None
                 if delta is not None:
                     self.prepared = dict(base=self.applied, delta=delta, delta_bytes=delta.encode('utf-8'), full_bytes=text.encode('utf-8'),
                                          heavy=None, binary=None, again=self.arguments, moved=True)
@@ -428,7 +428,8 @@ class Renderer(QtCore.QObject):
         # What the two scenes differ in (each made from the one before it, all else the same objects): the camera.
         moved={key:value for key,value in snapshot.items() if before.get(key) is not value}
         scene=dict(last,**moved)
-        prepared=dict(base=applied,delta=snapshot['_camera_delta'],delta_bytes=None,full_bytes=None,heavy=None,binary=None,
+        # (The size too, the step before's: a step that takes the place of one still waiting must hold all that one did.)
+        prepared=dict(base=applied,delta=snapshot['_camera_delta']+rdla.size_delta(*again[1:3]),delta_bytes=None,full_bytes=None,heavy=None,binary=None,
                       again=(scene,)+tuple(again[1:]),absolute=True,written=applied.get('written') or applied.get('again'))
         if not session.step(self.session_serial+1,prepared):return False
         self.session_serial+=1;self.generation+=1
@@ -1319,7 +1320,9 @@ class Renderer(QtCore.QObject):
                 # place, handed over as it is (persistent: absolute), the scene neither written again nor compared with the
                 # last (the user, 2026-11-22: "it's not drag fast in modo"). The scene text kept as the one applied: the
                 # release, written whole, brings it up to date (and anything that follows the camera, a dicing camera).
-                prepared=dict(base=applied,delta=snapshot['_camera_delta'],delta_bytes=None,full_bytes=None,heavy=None,binary=None,
+                # The picture's size goes with it: a drag's first step may take another (panel._fit_width).
+                prepared=dict(base=applied,delta=snapshot['_camera_delta']+rdla.size_delta(request['width'],request['height']),delta_bytes=None,
+                              full_bytes=None,heavy=None,binary=None,
                               again=arguments,absolute=True,written=applied.get('written') or applied.get('again'))
                 self._pass_ready(request,snapshot,scene,mode,applied['text'],prepared=prepared)
                 return
