@@ -1,0 +1,1137 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
+"""The Takes strip under the preview window's picture, and what two takes differ in beside it.
+
+Every finished render is a card in the strip, with its samples, its time and its noise (takes). Two of them are compared: B is
+the one looked at, the window's own picture as it comes on unless another take is put in its place, and A the one it is compared
+with, the take before it unless another is chosen. The picture shows either, both with a line between them, or how they differ
+(compare_view); the panel at its right lists the settings that differ, what came of them, and brings a take's settings back.
+
+Board holds the choice and hears of the window's renders (panel); Pictures makes a take's picture as the window shows its own."""
+import functools
+import json
+import subprocess
+import threading
+import uuid
+from collections import OrderedDict
+from pathlib import Path
+from PySide2 import QtCore, QtGui, QtWidgets
+from . import editor_style as style, takes
+from .compare_view import GAINS
+from .memory_display import Worker
+from .threads import forgotten, outlive
+
+THUMBNAIL = QtCore.QSize(74, 58)
+# What the pictures of takes may hold in memory, but for the two compared.
+HELD_BYTES = 160 * 1024 * 1024
+# A window narrower than this has no room for the settings beside its picture.
+ROOM = 640
+_SHEET = '''
+QToolButton#compare { color: %(TEXT)s; background-color: %(BUTTON)s; border: 1px solid %(EDGE)s; border-radius: 3px; padding: 2px 9px; }
+QToolButton#compare:hover { background-color: %(HELD)s; }
+QToolButton#compare:checked { color: %(ON_LIGHT)s; background-color: %(ACCENT)s; border-color: %(ACCENT)s; }
+QToolButton#compare:disabled { color: %(TEXT_OFF)s; background-color: %(PANEL)s; }
+QToolButton#compare[popupMode="1"] { padding-right: 22px; }
+QToolButton#compare::menu-button { border: none; border-left: 1px solid %(EDGE)s; width: 15px; }
+QToolButton#compare[moonray_state="lit"]::menu-button { border-left: 1px solid #c98412; }
+QToolButton#compare::menu-arrow { image: url("%(IMAGES)s/chevron-down.svg"); width: 9px; height: 9px; }
+QToolButton#compare[moonray_state="lit"]::menu-arrow { image: url("%(IMAGES)s/chevron-down-dark.svg"); }
+QFrame#card { background-color: %(CANVAS)s; border: 1px solid %(EDGE)s; border-radius: 4px; }
+QFrame#card:hover { border-color: #69717c; }
+QFrame#card[moonray_state="chosen"] { border-color: %(ACCENT)s; }
+QFrame#card QLabel { color: %(TEXT_PORT)s; }
+QFrame#card QLabel#title { color: %(TEXT)s; font-weight: bold; }
+QToolButton#side { color: %(TEXT_DIM)s; background-color: transparent; border: 1px solid %(EDGE)s; border-radius: 3px; padding: 0px; }
+QToolButton#side:hover { color: %(TEXT)s; background-color: %(HELD)s; }
+QToolButton#side:checked { color: %(ON_LIGHT)s; background-color: %(ACCENT)s; border-color: %(ACCENT)s; font-weight: bold; }
+QLabel#hint { color: %(TEXT_DIM)s; }
+QLabel#head { color: %(TEXT)s; font-weight: bold; }
+QLabel#first { color: %(TEXT)s; }
+QLabel#other { color: %(EDITED)s; }
+QLabel#better { color: #89ce94; font-weight: bold; }
+QFrame#line { background-color: %(EDGE)s; }
+'''
+
+
+def dress(widget):
+    """The editors' look on a part of the preview window, and what its cards and buttons have of their own."""
+    named = {name: value for name, value in vars(style).items() if isinstance(value, str) and value.startswith('#')}
+    widget.setAttribute(QtCore.Qt.WA_StyledBackground)
+    widget.setStyleSheet(style.sheet() + _SHEET % dict(named, IMAGES=style.IMAGES.as_posix()))
+
+
+class _Kept(Worker):
+    """A take's picture converted for the screen: from its file, or from its numbers in a file of theirs."""
+    numbers = None
+
+    @forgotten
+    def run(self):
+        if self.numbers is not None:
+            try:
+                self.pixels = Path(self.numbers).read_bytes()
+            except OSError as exc:
+                self.outcome = (None, 0, 0, str(exc))
+                return
+        Worker.run.__wrapped__(self)
+
+
+class Pictures(QtCore.QObject):
+    """The pictures of takes as the window shows its own: its buffer, through its view and exposure. Made one after another on a
+    thread, and the last few kept."""
+    ready = QtCore.Signal()
+
+    def __init__(self, cache):
+        super().__init__(cache)
+        self.cache = cache
+        self.held = OrderedDict()       # what of which take, shown how -> its picture
+        self.failed = {}
+        self.wanted = []
+        self.worker = self.job = None
+        self.closed = False
+        self.poll = QtCore.QTimer(self)
+        self.poll.setSingleShot(True)
+        self.poll.setInterval(10)
+        self.poll.timeout.connect(self._ended)
+
+    @staticmethod
+    def buffer_of(take, key):
+        """The buffer of a take that stands for the one looked at: itself, else the picture it is made over, else the beauty, or what
+        it has alone: the denoised one, or a film that came drawn."""
+        from .entities import filter_buffer
+        for other in (key, filter_buffer(key), 'beauty', 'denoised_beauty', take.drawn[0] if take.drawn else None):
+            if other and take.has(other):
+                return other
+        return None
+
+    def signature(self, take, key):
+        frame = take.frame
+        made = frame.get('denoise_engine') if key == 'denoised_beauty' else frame.get('composite_signature') if key == 'composite' else frame.get('denoised_filters')
+        return json.dumps([take.scene, take.number, key, self.cache._display_of(frame['snapshot'], key), made], sort_keys=True, default=str)
+
+    def get(self, take, key):
+        """A take's picture of a buffer, or None where it has to be made first (want) or cannot be."""
+        key = self.buffer_of(take, key)
+        if key is None:
+            return None
+        if take.drawn and take.drawn[0] == key:
+            return take.drawn[1]
+        name = self.signature(take, key)
+        if name in self.held:
+            self.held.move_to_end(name)
+        return self.held.get(name)
+
+    def trouble(self, take, key):
+        """Why a take's picture cannot be shown, or ''."""
+        key = self.buffer_of(take, key)
+        return 'It has no picture any more' if key is None else self.failed.get(self.signature(take, key), '')
+
+    def want(self, take, key, first=True):
+        """Has a take's picture made, before the others that are waiting or after them. Returns whether it is on its way."""
+        key = self.buffer_of(take, key)
+        if key is None or self.closed:
+            return False
+        name = self.signature(take, key)
+        if name in self.failed:
+            return False
+        if self.job is not None and self.job[0] == name:
+            return True
+        # (Asked for with another exposure meanwhile: as it is asked for now.)
+        self.wanted = [held for held in self.wanted if held[1] is not take or held[2] != key]
+        self.wanted.insert(0 if first else len(self.wanted), (name, take, key))
+        self._next()
+        return True
+
+    def _next(self):
+        from . import outputs
+        while self.wanted and self.worker is None and not self.closed:
+            name, take, key = self.wanted.pop(0)
+            frame = take.frame
+            if frame is None or name in self.held:
+                continue
+            try:
+                width, height, pixels = (frame.get('linear') or {}).get(key) or (0, 0, None)
+                stored = (frame.get('stored') or {}).get(key) if pixels is None and key not in frame['files'] else None
+                if stored:
+                    width, height = stored[:2]
+                snapshot = frame['snapshot']
+                worker = _Kept(pixels, width, height, outputs.display_kind(snapshot, key), self.cache._display_of(snapshot, key), frame['runtime'], self,
+                               source=frame['files'].get(key) if pixels is None and not stored else None)
+                worker.numbers = stored[2] if stored else None
+            except Exception as exc:
+                self.failed[name] = str(exc)
+                continue
+            self.worker, self.job = worker, (name, take, key)
+            worker.finished.connect(self._ended)
+            worker.start()
+
+    @QtCore.Slot()
+    def _ended(self):
+        worker = self.worker
+        if worker is None:
+            return
+        if not worker.wait(0):
+            self.poll.start()
+            return
+        self.worker, job, self.job = None, self.job, None
+        data, width, height, error = getattr(worker, 'outcome', (None, 0, 0, 'It could not be read'))
+        worker.deleteLater()
+        if self.closed:
+            return
+        name, take, key = job
+        if data is None:
+            self.failed[name] = error
+        else:
+            image = QtGui.QImage(data, width, height, width * 4, QtGui.QImage.Format_RGBA8888).convertToFormat(QtGui.QImage.Format_RGB32)
+            self.held[name] = image
+            if take.thumbnail is None and key == self.buffer_of(take, 'beauty'):
+                take.thumbnail = thumbnail(image)
+            while len(self.held) > 2 and sum(held.sizeInBytes() for held in self.held.values()) > HELD_BYTES:
+                self.held.popitem(last=False)
+        self._next()
+        self.ready.emit()
+
+    def close(self):
+        self.closed = True
+        self.wanted = []
+        self.poll.stop()
+        if self.worker is not None:
+            outlive(self.worker, 2000)
+            self.worker = None
+
+
+def thumbnail(image):
+    """A picture as a card shows it, at twice the size for a finer screen."""
+    return image.scaled(THUMBNAIL * 2, QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation)
+
+
+class Card(QtWidgets.QFrame):
+    """One take in the strip: a click looks at it, as B; its A and B say which it is and choose it."""
+
+    def __init__(self, board, take):
+        super().__init__()
+        self.board, self.take = board, take
+        self.setObjectName('card')
+        self.setFixedSize(176, 68)
+        row = QtWidgets.QHBoxLayout(self)
+        row.setContentsMargins(5, 4, 5, 4)
+        row.setSpacing(7)
+        self.picture = QtWidgets.QLabel()
+        self.picture.setFixedSize(THUMBNAIL)
+        self.picture.setAlignment(QtCore.Qt.AlignCenter)
+        row.addWidget(self.picture)
+        told = QtWidgets.QVBoxLayout()
+        told.setContentsMargins(0, 0, 0, 0)
+        told.setSpacing(0)
+        top = QtWidgets.QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 1)
+        top.setSpacing(3)
+        title = QtWidgets.QLabel(str(take.number))
+        title.setObjectName('title')
+        top.addWidget(title)
+        top.addStretch(1)
+        self.sides = {}
+        for side in 'ab':
+            button = QtWidgets.QToolButton()
+            button.setObjectName('side')
+            button.setText(side.upper())
+            button.setCheckable(True)
+            button.setFixedSize(18, 16)
+            button.setFocusPolicy(QtCore.Qt.NoFocus)
+            button.setToolTip('Compare with this take: make it A.' if side == 'a' else 'Look at this take: make it B.')
+            button.clicked.connect(functools.partial(self._side, side))
+            self.sides[side] = button
+            top.addWidget(button)
+        told.addLayout(top)
+        self.lines = [QtWidgets.QLabel() for _ in range(3)]
+        for line in self.lines:
+            told.addWidget(line)
+        row.addLayout(told, 1)
+        self._thumbnail = None
+        self.show_as('')
+
+    def _side(self, side, checked=False):
+        self.board.choose(side, self.take)
+
+    def show_as(self, sides):
+        """What there is to say of the take now. sides: 'a', 'b' or '' for neither."""
+        for side, button in self.sides.items():
+            button.setChecked(side in sides)
+        style.restate(self, 'chosen' if sides else '')
+        for line, words in zip(self.lines, self.take.lines()):
+            if line.text() != words:
+                line.setText(words)
+        self.setToolTip(self.take.tip())
+        if self.take.thumbnail is not None and self._thumbnail is not self.take.thumbnail:
+            self._thumbnail = self.take.thumbnail
+            seen = QtGui.QPixmap.fromImage(self._thumbnail)
+            seen.setDevicePixelRatio(2.0)
+            self.picture.setPixmap(seen)
+
+    def mousePressEvent(self, event):
+        if event.button() == QtCore.Qt.LeftButton:
+            self.board.choose('b', self.take)
+            event.accept()
+
+    def contextMenuEvent(self, event):
+        self.board.card_menu(self.take).exec_(event.globalPos())
+
+
+class Cards(QtWidgets.QScrollArea):
+    """The cards, oldest first, moved along with the wheel."""
+
+    def __init__(self):
+        super().__init__()
+        self.setWidgetResizable(True)
+        self.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        self.setFixedHeight(68 + 12)
+        inside = QtWidgets.QWidget()
+        self.row = QtWidgets.QHBoxLayout(inside)
+        self.row.setContentsMargins(0, 0, 0, 0)
+        self.row.setSpacing(6)
+        self.row.setAlignment(QtCore.Qt.AlignTop)
+        self.empty = QtWidgets.QLabel('Each render you finish is kept here, to compare with the next.')
+        self.empty.setObjectName('hint')
+        self.empty.setFixedHeight(68)
+        self.row.addWidget(self.empty)
+        self.row.addStretch(1)
+        self.setWidget(inside)
+        self.cards = []
+        self.horizontalScrollBar().rangeChanged.connect(self._widened)
+        self._follow = False
+
+    def show_takes(self, board, kept, sides):
+        """kept: the takes there are, oldest first. sides: {take: 'a' or 'b'}."""
+        for card in [card for card in self.cards if card.take not in kept]:
+            self.cards.remove(card)
+            self.row.removeWidget(card)
+            card.hide()
+            card.deleteLater()
+        known = [card.take for card in self.cards]
+        for take in kept:
+            if take not in known:
+                card = Card(board, take)
+                self.cards.append(card)
+                self.row.insertWidget(self.row.count() - 1, card)
+                self._follow = True
+        self.empty.setVisible(not kept)
+        for card in self.cards:
+            card.show_as(''.join(side for side in 'ab' if sides.get(side) is card.take))
+
+    def _widened(self, least, most):
+        if self._follow:
+            # The newest in view, once there is room for it.
+            self._follow = False
+            self.horizontalScrollBar().setValue(most)
+
+    def wheelEvent(self, event):
+        bar = self.horizontalScrollBar()
+        bar.setValue(bar.value() - (event.angleDelta().y() or event.angleDelta().x()))
+        event.accept()
+
+
+class Differences(QtWidgets.QWidget):
+    """What A and B differ in, at the right of the picture."""
+    WIDTH = 306
+
+    def __init__(self, board):
+        super().__init__()
+        self.board = board
+        self.listed = None
+        self.setFixedWidth(self.WIDTH)
+        dress(self)
+        layout = QtWidgets.QVBoxLayout(self)
+        layout.setContentsMargins(10, 8, 6, 8)
+        layout.setSpacing(6)
+        title = QtWidgets.QLabel('Diagnostics')
+        title.setObjectName('title')
+        layout.addWidget(title)
+        self.area = QtWidgets.QScrollArea()
+        self.area.setWidgetResizable(True)
+        self.area.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        layout.addWidget(self.area, 1)
+        foot = QtWidgets.QHBoxLayout()
+        foot.setSpacing(6)
+        self.back = {}
+        for side in 'ab':
+            button = QtWidgets.QPushButton('Use %s\'s Settings' % side.upper())
+            button.setFocusPolicy(QtCore.Qt.NoFocus)
+            button.clicked.connect(functools.partial(self._bring, side))
+            self.back[side] = button
+            foot.addWidget(button)
+        layout.addLayout(foot)
+
+    def _bring(self, side, checked=False):
+        self.board.bring_back(self.board.side(side))
+
+    def _label(self, words, name='', tip='', right=False):
+        label = QtWidgets.QLabel(words)
+        label.setObjectName(name)
+        label.setWordWrap(True)
+        label.setToolTip(tip)
+        label.setAlignment(QtCore.Qt.AlignTop | (QtCore.Qt.AlignRight if right else QtCore.Qt.AlignLeft))
+        return label
+
+    def show_two(self, one, other, names):
+        """one, other: the takes on the two sides, or None. names: what each is called."""
+        self.offer(one, other)
+        two = one is not None and other is not None
+        settings, results = takes.rows(one, other) if two else ((), ())
+        changed = takes.changed_parts(one, other) if two else ()
+        trouble = [take.trouble for take in (one, other) if take.trouble][:1] if two else ()
+        listed = (two, settings, results, changed, trouble, names)
+        if listed == self.listed:
+            return
+        self.listed = listed
+        inside = QtWidgets.QWidget()
+        grid = QtWidgets.QGridLayout(inside)
+        grid.setContentsMargins(0, 0, 6, 0)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(5)
+        grid.setColumnStretch(0, 1)
+        for column, least in enumerate((104, 74, 74)):
+            grid.setColumnMinimumWidth(column, least)
+        place = 0
+
+        def line():
+            rule = QtWidgets.QFrame()
+            rule.setObjectName('line')
+            rule.setFixedHeight(1)
+            return rule
+        if not two:
+            grid.addWidget(self._label('Two pictures are compared here: finish a render, change something and render again.', 'hint'), 0, 0, 1, 3)
+            place = 1
+        else:
+            for column, (side, name) in enumerate(zip('AB', names)):
+                grid.addWidget(self._label('<b>%s</b>&nbsp; %s' % (side, name), 'head'), 0, column + 1)
+            grid.addWidget(line(), 1, 0, 1, 3)
+            place = 2
+            for part in (settings, results):
+                for name, first, second, better, tip in part:
+                    grid.addWidget(self._label(name, '', tip), place, 0)
+                    for column, words in enumerate((first, second)):
+                        named = 'better' if better == column else 'other' if part is settings and column else 'first'
+                        grid.addWidget(self._label(words, named, tip), place, column + 1)
+                    place += 1
+                if part is settings:
+                    if not settings:
+                        grid.addWidget(self._label('The same render settings.', 'hint'), place, 0, 1, 3)
+                        place += 1
+                    grid.addWidget(line(), place, 0, 1, 3)
+                    place += 1
+            if changed:
+                grid.addWidget(self._label('Changed in the scene as well: %s.' % takes.listed(changed), 'hint'), place, 0, 1, 3)
+                place += 1
+            if trouble:
+                grid.addWidget(self._label(trouble[0], 'hint'), place, 0, 1, 3)
+                place += 1
+        grid.setRowStretch(place, 1)
+        held = self.area.verticalScrollBar().value()
+        self.area.setWidget(inside)
+        self.area.verticalScrollBar().setValue(held)
+
+    def offer(self, one, other):
+        """The two buttons, each where its take's settings are not the scene's already."""
+        stored = self.board.panel._settings_values_stored()
+        chosen = self.board.panel.preview_engine.currentData()
+        for side, take in (('a', one), ('b', other)):
+            button, changed = self.back[side], self.board.would_change(take, stored)
+            button.setEnabled(bool(changed))
+            if changed:
+                said = ['%s: %s, now %s' % (name, then, now) for name, now, then in changed]
+                if len(said) > 14:
+                    said[14:] = ['and %d more' % (len(said) - 14)]
+                engine = 'moonray' if take.engine == 'xpu2' else take.engine
+                if engine != chosen:
+                    said.append('The renderer stays as it is chosen above: this take was rendered by %s.' % take.name)
+                button.setToolTip('Put the render settings of this take into the scene:\n' + '\n'.join(said))
+            else:
+                button.setToolTip('The scene has these settings already.' if take is not None and take.settings else 'There is no take here yet.')
+
+    def enterEvent(self, event):
+        # The scene's settings may have been changed since.
+        self.offer(self.board.side('a'), self.board.side('b'))
+
+
+# Those of the preview windows that are open.
+BOARDS = []
+
+
+class Board(QtCore.QObject):
+    """The takes of one preview window: what is compared, how, and what its renders add."""
+
+    def __init__(self, panel):
+        super().__init__(panel)
+        BOARDS.append(self)
+        self.panel = panel
+        self.preview = panel.preview
+        self.scene = None
+        self.opened = False
+        self.mode = 'b'
+        self.a = self.b = None          # the takes chosen; None: the one before B, and the window's own picture
+        self.own = None                 # the take whose picture the window holds
+        self.begun = None               # what the render under way was begun with
+        self.spent = (0.0, 0.0)         # how long it took until it was stopped by hand, as Renderer.took
+        self.collecting = None
+        self.folders = set()            # where the takes' pictures were, when last looked
+        self.measured = []              # (take, thread, processes) of the noise being worked out
+        self.pictures = Pictures(panel.renderer.buffers)
+        self.pictures.ready.connect(self.refresh)
+        self.strip = self._strip()
+        self.differences = Differences(self)
+        self.strip.hide()
+        self.differences.hide()
+        self.later = QtCore.QTimer(self)
+        self.later.setSingleShot(True)
+        self.later.setInterval(0)
+        self.later.timeout.connect(self.refresh)
+        self.watch = QtCore.QTimer(self)
+        self.watch.setInterval(120)
+        self.watch.timeout.connect(self._look)
+        takes.STORE.listeners.append(self._told)
+        buffers = panel.renderer.buffers
+        buffers.selected.connect(self._told)
+        buffers.image_object.connect(self._own_seen)
+        buffers.image_ready.connect(self._own_seen)
+        panel.installEventFilter(self)
+        try:
+            self.preview.compare.set_gain(int(panel.preferences.get('takes/gain')))
+        except (TypeError, ValueError):
+            pass
+        _start()
+
+    # ---- the strip
+
+    def _strip(self):
+        strip = QtWidgets.QWidget()
+        dress(strip)
+        layout = QtWidgets.QVBoxLayout(strip)
+        layout.setContentsMargins(8, 6, 8, 2)
+        layout.setSpacing(6)
+        row = QtWidgets.QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(4)
+        title = QtWidgets.QLabel('Takes')
+        title.setObjectName('title')
+        row.addWidget(title)
+        row.addSpacing(8)
+        self.modes = {}
+        for mode, words, tip in (('a', 'A', 'Look at A, the take compared with. Click again for B.\nKey: A, with the pointer over the picture.'),
+                                 ('b', 'B', 'Look at B: the newest picture, or the take you clicked.\nKey: B, with the pointer over the picture.'),
+                                 ('split', 'Split', 'A on the left and B on the right, with a line between them that you drag.'),
+                                 ('difference', 'Difference', 'How far A and B are apart: black where they are the same. The arrow chooses how many times over it is shown.')):
+            button = QtWidgets.QToolButton()
+            button.setObjectName('compare')
+            button.setText(words)
+            button.setCheckable(True)
+            button.setFocusPolicy(QtCore.Qt.NoFocus)
+            button.setToolTip(tip)
+            button.setProperty('tip', tip)
+            button.clicked.connect(functools.partial(self._mode_clicked, mode))
+            self.modes[mode] = button
+            row.addWidget(button)
+        menu = self.gains = QtWidgets.QMenu(strip)
+        group = self.gain_group = QtWidgets.QActionGroup(self)
+        self.gain_actions = []
+        for gain in GAINS:
+            action = QtWidgets.QAction('x%d' % gain if gain > 1 else 'x1, as it is', self)
+            action.setCheckable(True)
+            action.setData(gain)
+            group.addAction(action)
+            menu.addAction(action)
+            self.gain_actions.append(action)
+        group.triggered.connect(self._gain_chosen)
+        menu.aboutToShow.connect(lambda: [action.setChecked(action.data() == self.preview.compare.gain) for action in self.gain_actions])
+        self.modes['difference'].setPopupMode(QtWidgets.QToolButton.MenuButtonPopup)
+        self.modes['difference'].setMenu(menu)
+        row.addSpacing(8)
+        self.note = QtWidgets.QLabel()
+        self.note.setObjectName('hint')
+        self.note.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
+        row.addWidget(self.note, 1)
+        self.keep_button = QtWidgets.QPushButton('Keep Picture')
+        self.keep_button.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.keep_button.setToolTip('Finished renders are kept by themselves. This keeps the picture as it is now: of realtime, or of a render that is under way or was stopped.')
+        self.keep_button.clicked.connect(lambda checked=False: self.keep())
+        row.addWidget(self.keep_button)
+        self.settings_button = QtWidgets.QToolButton()
+        self.settings_button.setObjectName('compare')
+        self.settings_button.setText('Diagnostics')
+        self.settings_button.setCheckable(True)
+        self.settings_button.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.settings_button.setToolTip('List beside the picture what A and B differ in: their settings, time and noise.')
+        self.settings_button.setChecked(bool(self.panel.preferences.get('takes/settings')))
+        self.settings_button.toggled.connect(self._settings_toggled)
+        row.addWidget(self.settings_button)
+        layout.addLayout(row)
+        self.cards = Cards()
+        layout.addWidget(self.cards)
+        return strip
+
+    def open(self, on):
+        """The strip shown or put away, and with it whatever is compared."""
+        self.opened = bool(on)
+        if bool(self.panel.preferences.get('takes/open')) != self.opened:
+            self.panel.preferences.set('takes/open', self.opened)
+        self.strip.setVisible(self.opened)
+        if not self.opened:
+            self.mode, self.b = 'b', None
+        self.refresh()
+
+    def _settings_toggled(self, on):
+        self.panel.preferences.set('takes/settings', bool(on))
+        self.refresh()
+
+    def _gain_chosen(self, action):
+        self.preview.compare.set_gain(action.data())
+        self.panel.preferences.set('takes/gain', action.data())
+        self.set_mode('difference')
+
+    def _mode_clicked(self, mode, checked=False):
+        self.set_mode('b' if mode == 'a' and self.mode == 'a' else mode)
+
+    def set_mode(self, mode):
+        self.mode = mode
+        self.refresh()
+
+    def comparing(self):
+        """Whether there are two pictures here to look at in turn."""
+        return self.opened and self.side('a') is not None
+
+    def key(self, event):
+        """The keys A and B in the picture, taken before any shortcut of Modo's. Returns whether it was one of them."""
+        if event.key() not in (QtCore.Qt.Key_A, QtCore.Qt.Key_B) or event.modifiers() != QtCore.Qt.NoModifier or not self.comparing():
+            return False
+        event.accept()
+        if event.type() == QtCore.QEvent.KeyPress and not event.isAutoRepeat():
+            self._mode_clicked('a' if event.key() == QtCore.Qt.Key_A else 'b')
+        return True
+
+    # ---- which two
+
+    def sides(self):
+        """(A, B): the takes on the two sides, None for none. B is None as well where the window's own picture is no take: a render
+        under way, or realtime."""
+        kept = takes.STORE.of(self.scene)
+        other = self.b if self.b in kept else self.own if self.own in kept else None
+        one = self.a if self.a in kept and self.a is not other else None
+        if one is None and kept:
+            before = kept[:kept.index(other)] if other is not None else kept
+            one = before[-1] if before else next((take for take in kept if take is not other), None)
+        return one, other
+
+    def side(self, side):
+        return self.sides()['ab'.index(side)]
+
+    def _put(self):
+        """The take put in the place of the window's own picture, or None."""
+        other = self.side('b')
+        return other if other is not None and other is not self.own else None
+
+    def choose(self, side, take):
+        """A card clicked: this take looked at (b), or compared with (a), which chosen again is no longer. One that is on the other
+        side changes places with what is on this one."""
+        one, other = self.sides()
+        if side == 'a':
+            if take is other:
+                self.b = one if one is not self.own else None
+            self.a = None if take is self.a else take
+        else:
+            if take is self.a:
+                self.a = other
+            self.b = take if take is not self.own else None
+            if self.mode == 'a':
+                self.mode = 'b'
+        self.refresh()
+
+    def names(self):
+        """What the two sides are called."""
+        one, other = self.sides()
+        begun, going = self.begun, self.panel._rendering
+        now = 'this picture' if begun is None else 'realtime' if begun['following'] else 'draft' if begun['draft'] else 'rendering' if going else 'stopped'
+        return ('take %d' % one.number if one is not None else '', 'take %d' % other.number if other is not None else now)
+
+    # ---- shown
+
+    def _told(self, *args):
+        """Something is another now: a take, the window's buffer or view. Shown once what tells of it is done."""
+        self.later.start()
+
+    def refresh(self):
+        """Everything as it now stands: the picture, the strip and the settings beside it."""
+        panel = self.panel
+        if panel.disposed:
+            return
+        folders = takes.STORE.folders()
+        if self.folders - folders:
+            # One let go of: its pictures go with it.
+            panel.renderer.buffers._prune()
+        self.folders = folders
+        for take in takes.STORE.of(self.scene):
+            take.held = take is self.a
+            if take.thumbnail is None and take.frame is not None and take is not self.own:
+                self.pictures.want(take, 'beauty', first=False)
+        if not self.opened:
+            self.preview.compare.set(None)
+            self.differences.hide()
+            return
+        one, other = self.sides()
+        self._show_picture(one)
+        kept = takes.STORE.of(self.scene)
+        self.cards.show_takes(self, kept, {'a': one if one is not None and (self.mode != 'b' or self.settings_shown()) or self.a is one else None, 'b': other})
+        for mode, button in self.modes.items():
+            button.setEnabled(one is not None or mode == 'b')
+            button.setChecked(mode == (self.mode if one is not None else 'b'))
+            button.setToolTip(button.property('tip') if one is not None else 'There is one picture so far: render again to compare the two.')
+        style.restate(self.modes['difference'], 'lit' if self.modes['difference'].isChecked() else '')
+        self.keep_button.setEnabled(self.own is None and not self.preview.image.isNull())
+        shown = self.settings_shown()
+        self.differences.setVisible(shown)
+        if shown:
+            self.differences.show_two(one, other if other is not None else self.pending(), self.names())
+
+    def settings_shown(self):
+        return self.opened and self.settings_button.isChecked() and self.panel.width() >= ROOM
+
+    def _show_picture(self, one):
+        compare, put = self.preview.compare, self._put()
+        mode = self.mode if one is not None else 'b'
+        if mode == 'b' and put is None:
+            compare.set(None)
+            self.note.setText('')
+            return
+        key = self.panel.buffer.currentData()
+        needed = {'a': one if mode != 'b' else None, 'b': put if mode != 'a' else None}
+        pictures, notes, waiting = {}, [], False
+        for side, take in needed.items():
+            if take is None:
+                continue
+            pictures[side] = self.pictures.get(take, key)
+            if pictures[side] is None:
+                if self.pictures.want(take, key):
+                    waiting = True
+                else:
+                    notes.append('Take %d cannot be shown: %s' % (take.number, self.pictures.trouble(take, key)))
+            elif self.pictures.buffer_of(take, key) != key:
+                notes.append('Take %d has no %s: its %s is shown.' % (take.number, self.panel.buffer.currentText(), self._buffer_name(self.pictures.buffer_of(take, key))))
+        self.note.setText('  '.join(notes))
+        self.note.setToolTip('\n'.join(notes))
+        if waiting:
+            # What is shown stays until the other is made.
+            return
+        if 'b' in needed and needed['b'] is not None and pictures.get('b') is None:
+            compare.set(None)
+            return
+        if mode != 'b' and pictures.get('a') is None:
+            compare.set('b' if put is not None else None, None, pictures.get('b'), self.names())
+            return
+        compare.set(mode, pictures.get('a'), pictures.get('b'), self.names())
+
+    def _buffer_name(self, key):
+        buffers = self.panel.buffer
+        place = buffers.findData(key)
+        return buffers.itemText(place) if place >= 0 else str(key)
+
+    def flat(self):
+        """What the picture shows while something is compared, as one picture; None where it is the window's own."""
+        return None if self.preview.compare.mode is None else self.preview.compare.flat()
+
+    def _own_seen(self, *args):
+        """The window's own picture came: its take's thumbnail, where it is the beauty."""
+        take = self.own
+        if take is None:
+            if self.opened and not self.keep_button.isEnabled():
+                self.keep_button.setEnabled(True)
+        elif take.thumbnail is None and take.frame is not None:
+            if not take.frame['files']:
+                # (Kept from memory: made from its own numbers.)
+                self.pictures.want(take, 'beauty', first=False)
+                return
+            shown = self.panel.renderer.buffers.displayed or {}
+            if shown.get('folder') != take.frame.get('folder'):
+                return      # (not this one yet)
+            if shown.get('key') == 'beauty':
+                # (Once it is in the view: this hears of it in turn with the window.)
+                QtCore.QTimer.singleShot(0, functools.partial(self._thumbnail_of_own, take))
+            else:
+                self.pictures.want(take, 'beauty', first=False)
+
+    def _thumbnail_of_own(self, take):
+        if self.panel.disposed or take.thumbnail is not None or take is not self.own or self.preview.image.isNull():
+            return
+        take.thumbnail = thumbnail(self.preview.image)
+        self._told()
+
+    # ---- a take's settings
+
+    def would_change(self, take, stored=None):
+        """What putting a take's settings into the scene (stored: its settings, where they are read already) would change,
+        [(name, now, then)]."""
+        if take is None or not take.settings:
+            return []
+        try:
+            return takes.put_back(self.panel._settings_values_stored() if stored is None else stored, take)[1]
+        except Exception:
+            return []
+
+    def bring_back(self, take):
+        """A take's render settings put into the scene, as one step to undo."""
+        if take is None or not take.settings:
+            return
+        changes, changed = takes.put_back(self.panel._settings_values_stored(), take)
+        if not changes:
+            self.panel.status.setText('The scene has these settings already.')
+            return
+        if self.panel._store(**changes):
+            named = 'Take %d\'s render settings' % take.number if take.number else 'These render settings'
+            self.panel.status.setText('%s are in the scene (%d changed). Undo takes them out again.' % (named, len(changed)))
+        self.refresh()
+
+    def card_menu(self, take):
+        """A card's right-click menu."""
+        menu = self.menu = QtWidgets.QMenu(self.strip)
+        menu.setToolTipsVisible(True)
+        self.menu_actions = []
+
+        def entry(words, do, enabled=True, tip=''):
+            action = QtWidgets.QAction(words, menu)
+            action.triggered.connect(lambda checked=False: do())
+            action.setEnabled(enabled)
+            action.setToolTip(tip)
+            menu.addAction(action)
+            self.menu_actions.append(action)
+        one, other = self.sides()
+        entry('Look at This Take', lambda: self.choose('b', take), take is not other)
+        entry('Compare with This Take', lambda: self.choose('a', take), take is not one or self.a is not take)
+        menu.addSeparator()
+        entry('Use Its Render Settings', lambda: self.bring_back(take), bool(self.would_change(take)), 'Put the render settings of this take into the scene.')
+        menu.addSeparator()
+        entry('Remove Take', lambda: self.remove(take), tip='Let go of this take and its pictures.')
+        return menu
+
+    def remove(self, take):
+        if take is self.own:
+            self.own = None
+        self.a, self.b = (None if held is take else held for held in (self.a, self.b))
+        takes.STORE.remove(take)
+        self.refresh()
+
+    # ---- the window's renders
+
+    def look_at_scene(self, identity):
+        """The scene open in Modo now (scene_watch.identity): the takes shown are its own."""
+        if identity != self.scene:
+            self.scene, self.a, self.b, self.mode = identity, None, None, 'b'
+            if self.own is not None and self.own.scene != identity:
+                self.own = None
+            self._told()
+
+    def began(self, scene, values, output=None, by_itself=False, resumed=False):
+        """A render was handed to the renderer: the window's own picture is no take's from now on. by_itself: the same scene again,
+        for finer meshes or textures, with nobody asking for it. resumed: one that was stopped goes on."""
+        panel, was = self.panel, self.begun
+        if not resumed:
+            self.spent = (0.0, 0.0)
+        self.collecting = None
+        if output:
+            self.begun = self.own = None
+            self._told()
+            return
+        following = bool(panel._following)
+        self.begun = {'scene': scene, 'values': values, 'following': following, 'draft': panel.draft.isChecked(), 'engine': panel.preview_engine.currentData() or 'moonray'}
+        if (following and was is not None and was['following'] and self.own is None and (by_itself or (self.b is None and self.mode != 'a'))
+                and (not self.settings_shown() or (was['values'] == values and was['engine'] == self.begun['engine']))):
+            # Realtime goes on, step by step: nothing here is another for it.
+            return
+        self.own = None
+        self.look_at_scene(panel._scene_key())
+        if not by_itself:
+            # What is looked at is the new render, beside whatever it is being compared with.
+            self.b = None
+            if self.mode == 'a':
+                self.mode = 'b'
+        takes.STORE.lighten(*_current())
+        self._told()
+
+    def turned(self):
+        """Something renders now, or nothing any more: the picture under way is called by another name."""
+        if self.begun is not None and not self.begun['following']:
+            self._told()
+
+    def rendered_by(self, begun, done):
+        """The renderer of a render: (which, for its settings; its name). done: the one that made it, as XPU2 may have left the
+        scene to MoonRay, and MoonRay's XPU to its processor path; else the one it is asked of."""
+        from . import native
+        panel, renderer, low = self.panel, self.panel.renderer, begun['engine'] == 'moonray_ls'
+        if begun['engine'] == 'moonlightipr':
+            return 'moonlightipr', 'MoonLightIPR'
+        session = getattr(renderer, 'session', None)
+        if done:
+            xpu2 = bool(getattr(renderer, 'using_session', False) and getattr(session, 'xpu2_active', False))
+        else:
+            xpu2 = panel._xpu2_previews() and not getattr(session, 'xpu2_refused', None)
+        if xpu2:
+            rhea = begun['following'] and native.xpu2_rt_engine() == 'rhea' and not getattr(panel, '_through_glass', False)
+            return 'xpu2', ('MoonRay LS, ' if low else '') + ('Rhea' if rhea else 'XPU2')
+        if done:
+            path = str(getattr(renderer, 'backend_known', '')).split(' ')[0]
+        else:
+            path = {'xpu': 'XPU', 'vectorized': 'Vector', 'scalar': 'Scalar'}.get(begun['values'].get('execution_mode'))
+        return 'moonray_ls' if low else 'moonray', ('MoonRay LS' if low else 'MoonRay') + ((', ' if low else ' ') + path if path in ('XPU', 'Vector', 'Scalar') else '')
+
+    def _facts(self, begun, snapshot, done):
+        """What a take says of how its picture was made."""
+        engine, name = self.rendered_by(begun, done)
+        renderer = self.panel.renderer
+        given = getattr(renderer, 'moonlightipr_gathering', None) if engine == 'moonlightipr' else None
+        # (MoonRay LS samples as it was cut down to, whichever renders it.)
+        how = takes.sampling('moonray' if engine == 'xpu2' and snapshot.get('_ipr') else engine, begun['values'], snapshot, given, begun['following'])
+        if name == 'Rhea':
+            # (It has no samples of a render's kind: a light cache, and one path a pixel.)
+            how = ('Realtime', takes.UNKNOWN, takes.UNKNOWN)
+        return engine, {'name': name, 'sampling': how}
+
+    def pending(self):
+        """What the render under way, or realtime, is made with: a take that is none yet, for its settings to be listed."""
+        if self.begun is None or self.own is not None:
+            return None
+        engine, facts = self._facts(self.begun, self.begun['scene'], False)
+        return takes.Take(0, self.scene, None, engine, self.begun['values'], size=self._size(None), **facts)
+
+    def finished(self, stopped=False):
+        """A render ended with its picture whole: it is a take. Not one that was stopped by hand, nor realtime, a draft, an
+        animation or a playblast."""
+        panel, begun = self.panel, self.begun
+        if stopped:
+            self.spent = tuple(before + (more or 0.0) for before, more in zip(self.spent, panel.renderer.took))
+        if (stopped or begun is None or begun['following'] or begun['draft'] or panel._following or panel._playblasting() is not None
+                or (panel.sequence is not None and panel.sequence.running)):
+            self._told()
+            return
+        renderer = panel.renderer
+        if getattr(renderer, 'using_moonlightipr', False):
+            # Its last picture may still be on its way to the screen, and its numbers are in memory alone.
+            self.collecting = [renderer.moonlightipr_serial, 0]
+            self.watch.start()
+            return
+        frame = renderer.buffers.frame
+        if frame is None or frame.get('partial') or takes.STORE.holds(frame):
+            return
+        self._take(frame)
+
+    def _collect(self):
+        """MoonLightIPR's last picture, taken once the screen has it."""
+        renderer, cache = self.panel.renderer, self.panel.renderer.buffers
+        serial, looked = self.collecting
+        if serial != renderer.moonlightipr_serial or self.begun is None:
+            self.collecting = None
+            return
+        self.collecting[1] += 1
+        if (cache.busy() or cache.held_memory is not None or renderer.moonlightipr_frame is not None) and looked < 50:
+            return
+        self.collecting = None
+        frame, drawn = self._in_memory()
+        if frame is not None:
+            said = getattr(getattr(renderer, 'moonlightipr', None), 'samples_now', None)
+            self._take(frame, drawn=drawn, samples=float(said[1]) if said and said[0] == serial else None)
+
+    def _in_memory(self):
+        """The pictures the window holds in memory, as frames of their own: (frame, the picture that came drawn)."""
+        renderer, cache = self.panel.renderer, self.panel.renderer.buffers
+        numbers, last = {}, None
+        for key, held in list(cache.progressive_frames.items()):
+            last = held
+            for name, picture in held.get('linear', {}).items():
+                if name == key or name not in cache.progressive_frames:
+                    numbers[name] = tuple(picture)
+        if (getattr(renderer, 'using_moonlightipr', False) and 'beauty' in numbers and getattr(renderer, 'moonlightipr_denoises', False)
+                and getattr(renderer, 'moonlightipr_beauty_denoised', False)):
+            # Its denoised picture comes under the beauty's name.
+            numbers['denoised_beauty'] = numbers.pop('beauty')
+        snapshot = (last or cache.displayed or {}).get('snapshot') or (renderer.active or {}).get('snapshot')
+        drawn = (cache.key, self.preview.image.copy()) if cache.ready_shown and cache.key not in numbers and not self.preview.image.isNull() else None
+        if snapshot is None or (not numbers and drawn is None):
+            return None, None
+        runtime = (last or {}).get('runtime') or renderer.active['runtime']
+        return {'folder': takes.STORE.root() / uuid.uuid4().hex, 'files': {}, 'linear': numbers, 'runtime': Path(runtime), 'snapshot': snapshot,
+                'backend': renderer.backend_status, 'partial': False}, drawn
+
+    def keep(self):
+        """The picture as it is now, kept as a take."""
+        panel, cache = self.panel, self.panel.renderer.buffers
+        if self.preview.image.isNull():
+            panel.status.setText('Render a preview first.')
+            return
+        if self.own is not None and not panel._rendering:
+            panel.status.setText('This picture is take %d already.' % self.own.number)
+            return
+        if self.begun is None or self.begun['draft']:
+            panel.status.setText('A draft or an output render is not kept as a take.')
+            return
+        shown, frame, drawn, samples = cache.displayed or {}, cache.frame, None, None
+        if not cache.progressive_frames and not cache.ready_shown and frame is not None and shown.get('folder') == frame.get('folder'):
+            if takes.STORE.holds(frame):
+                panel.status.setText('This picture is kept already.')
+                return
+        else:
+            frame, drawn = self._in_memory()
+        if frame is None:
+            panel.status.setText('This picture cannot be kept: it is still on its way.')
+            return
+        renderer = panel.renderer
+        if getattr(renderer, 'using_moonlightipr', False):
+            said = getattr(getattr(renderer, 'moonlightipr', None), 'samples_now', None)
+            samples = float(said[1]) if said and said[0] == renderer.moonlightipr_serial else None
+        take = self._take(frame, drawn=drawn, samples=samples, by_hand=True)
+        if not self.opened:
+            panel.status.setText('Kept as take %d: Takes shows it.' % take.number)
+
+    def _size(self, frame):
+        """The size of a render's pictures, or None: as they are in memory, else as they were asked for."""
+        active = self.panel.renderer.active or {}
+        size = next((tuple(held[:2]) for held in ((frame or {}).get('linear') or {}).values()), None) or (active.get('width'), active.get('height'))
+        return size if all(size) else None
+
+    def _take(self, frame, drawn=None, samples=None, by_hand=False):
+        panel, begun, renderer = self.panel, self.begun, self.panel.renderer
+        snapshot = frame['snapshot']
+        engine, facts = self._facts(begun, snapshot, True)
+        seconds, whole = (None, None) if by_hand or renderer.took[0] is None else (before + more for before, more in zip(self.spent, renderer.took))
+        if by_hand and not panel._rendering and not begun['following'] and self.spent[0]:
+            # (One that was stopped: until then.)
+            seconds, whole = self.spent
+        from . import scene_watch
+        try:
+            import modo
+            key = scene_watch.key(modo.Scene().scene)
+        except Exception:
+            key = None
+        take = takes.STORE.add(self.scene, frame, engine, begun['values'], key=key, size=self._size(frame), seconds=seconds, whole=whole, samples=samples,
+                               drawn=drawn, by_hand=by_hand, **facts)
+        if not frame['files'] and (panel.buffer.currentData() == 'beauty' or not frame['linear']) and not self.preview.image.isNull():
+            # (Kept from memory: what the window shows is it.)
+            take.thumbnail = thumbnail(self.preview.image)
+        if not (by_hand and (panel._rendering or panel._following)):
+            # (Else the picture goes on, and is this take's no longer than now.)
+            self.own = take
+            self._own_seen()
+        self._measure(take)
+        self.refresh()
+        return take
+
+    # ---- what is worked out of a take, on a thread
+
+    def _measure(self, take):
+        take.measuring = bool(take.frame.get('readings'))
+        processes = []
+        current = any(take.frame is frame for frame in _current())
+        thread = threading.Thread(target=_work_out, args=(take, dict(take.frame), take.frame, current, processes), name='MoonRay take', daemon=True)
+        self.measured.append((take, thread, processes))
+        thread.start()
+        self.watch.start()
+
+    def _look(self):
+        """Whether MoonLightIPR's last picture is there, and what the threads have worked out."""
+        if self.collecting is not None:
+            self._collect()
+        done = [held for held in self.measured if not held[1].is_alive()]
+        if done:
+            self.measured = [held for held in self.measured if held not in done]
+            takes.STORE.weigh(next((take.free for take, _, _ in reversed(done) if take.free is not None), None))
+            takes.STORE.tell()
+        if not self.measured and self.collecting is None:
+            self.watch.stop()
+
+    def eventFilter(self, watched, event):
+        if watched is self.panel and event.type() == QtCore.QEvent.Resize and self.opened and self.differences.isVisible() != self.settings_shown():
+            self._told()
+        return False
+
+    def close(self):
+        """The window closes: what is being worked out is given up, and its takes go on without it."""
+        if self in BOARDS:
+            BOARDS.remove(self)
+        if self._told in takes.STORE.listeners:
+            takes.STORE.listeners.remove(self._told)
+        self.later.stop()
+        self.watch.stop()
+        self.pictures.close()
+        for take, thread, processes in self.measured:
+            for process in processes:
+                if process.poll() is None:
+                    try:
+                        process.kill()
+                    except OSError:
+                        pass
+        for take, thread, processes in self.measured:
+            thread.join(2)
+        self.measured = []
+
+
+def _current():
+    """The frames the open preview windows show."""
+    return [board.panel.renderer.buffers.frame for board in BOARDS if board.panel.renderer.buffers.frame is not None]
+
+
+def _work_out(take, frame, kept, current, processes):
+    """A take's noise and samples, what tells its scene from another's, and what it takes on the disk. Its frame is a copy: the
+    window may let go of parts of the one kept."""
+    from . import disk_room, native, render_noise
+    import shutil
+    readings = frame.get('readings')
+    folder = Path(frame['folder'])
+    if readings:
+        made = folder / 'noise'
+        try:
+            made.mkdir()
+            width, height = take.size
+            found = render_noise.measure(frame['runtime'], frame['files']['beauty'], readings['file'], width, height, made,
+                                         environment=native.environment(frame['runtime']), started=processes.append)
+            take.samples = found['samples']
+            if render_noise.tells_noise(readings['how'], frame['snapshot'], take.engine == 'xpu2'):
+                take.noise, take.worst = found['noise'], found['worst']
+        except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as exc:
+            take.trouble = str(exc)
+        finally:
+            shutil.rmtree(str(made), ignore_errors=True)
+            try:
+                Path(readings['file']).unlink()
+            except OSError:
+                pass
+            kept.pop('readings', None)
+            take.measuring = False
+    try:
+        take.parts = takes.scene_parts(frame['snapshot'])
+    except Exception:
+        take.parts = {}
+    try:
+        if not current:
+            takes.STORE.put_down(kept)
+        take.bytes = sum(path.stat().st_size for path in folder.iterdir() if path.is_file()) if folder.is_dir() else 0
+        take.free = disk_room.free(str(folder))
+    except OSError:
+        pass
+
+
+_started = []
+
+
+def _start():
+    """What the first window of this Modo sets going: what a Modo that ended badly left is cleared, a scene that is closed takes
+    its takes with it, and so does Modo."""
+    if _started:
+        return
+    _started.append(True)
+    from . import disk_work, scene_watch
+    disk_work.later(takes.clear_left)
+
+    def closed(key):
+        # (Told while Modo destroys the scene: nothing of the window is touched until that is over.)
+        QtCore.QTimer.singleShot(0, functools.partial(takes.STORE.closed, key))
+    _started.append(closed)
+    try:
+        scene_watch.watch(closed)
+    except Exception:
+        pass
+    application = QtCore.QCoreApplication.instance()
+    if application is not None:
+        application.aboutToQuit.connect(takes.STORE.clear)

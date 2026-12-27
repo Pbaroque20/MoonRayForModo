@@ -83,6 +83,9 @@ class _PreviewBody:
         self._crest_timer = QtCore.QTimer(self)
         self._crest_timer.setInterval(16)
         self._crest_timer.timeout.connect(self._crest_step)
+        # Another picture beside this one, or in its place (compare_view), while takes are compared.
+        from .compare_view import Compare
+        self.compare = Compare(self)
         self.setMouseTracking(True)
         self.setMinimumSize(256, 192)
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
@@ -147,7 +150,7 @@ class _PreviewBody:
             self._crest_fade = None
         moving = (self._crest_entered is not None and not crest.entered(now - self._crest_entered)) or self._crest_depth(now) > 0.0
         fading = self._crest_fade is not None and now - self._crest_fade[0] < crest.FADE
-        if not (fading or (moving and self.image.isNull())):
+        if not (fading or (moving and self.looked().isNull())):
             self._crest_timer.stop()
             if self._crest_settling is not None and self._crest_depth(now) <= 0.0:
                 self._crest_settling = None
@@ -192,6 +195,10 @@ class _PreviewBody:
         self._curved = None
         self.update()
 
+    def looked(self):
+        """The picture the view is fitted to: the window's own, or the one compared with it where that takes its place."""
+        return self.compare.frame()
+
     def set_channel(self, channel):
         """Show all of the picture ('rgb') or one of its channels ('r', 'g', 'b') as greys."""
         self.channel = channel if channel in ('r', 'g', 'b') else 'rgb'
@@ -211,10 +218,8 @@ class _PreviewBody:
             return self.image
         if self._curved is None:
             try:
-                # Every byte of the picture through one table: its colours, and a spare byte that stays as it is.
-                table = bytes(min(255, int(round(255.0 * (value / 255.0) ** (1.0 / self.gamma)))) for value in range(256))
-                data = bytes(self.image.constBits())[:self.image.width() * self.image.height() * 4].translate(table)
-                self._curved = (data, QtGui.QImage(data, self.image.width(), self.image.height(), self.image.width() * 4, self.image.format()))
+                from .compare_view import curved
+                self._curved = curved(self.image, self.gamma)
             except (TypeError, ValueError, RuntimeError):
                 return self.image
         return self._curved[1]
@@ -225,10 +230,8 @@ class _PreviewBody:
             return self.looked_at()
         if self._single is None:
             try:
-                # A pixel is held as blue, green, red and a spare byte: every fourth byte from the channel's place.
-                data = bytes(self.looked_at().constBits())[:self.image.width() * self.image.height() * 4]
-                one = data['bgr'.index(self.channel)::4]
-                self._single = (one, QtGui.QImage(one, self.image.width(), self.image.height(), self.image.width(), QtGui.QImage.Format_Grayscale8))
+                from .compare_view import single
+                self._single = single(self.looked_at(), self.channel)
             except (TypeError, ValueError, RuntimeError):
                 return self.looked_at()
         return self._single[1]
@@ -252,10 +255,10 @@ class _PreviewBody:
 
     def pixel_at(self, point):
         """The pixel of the picture under a point of the widget, from its top left, or None outside it."""
-        area = self.image_rect()
-        if self.image.isNull() or area.width() <= 0 or not area.contains(QtCore.QPointF(point)):
+        area, image = self.image_rect(), self.looked()
+        if image.isNull() or area.width() <= 0 or not area.contains(QtCore.QPointF(point)):
             return None
-        width, height = self.nominal or (self.image.width(), self.image.height())
+        width, height = self.nominal or (image.width(), image.height())
         x = int((point.x() - area.left()) / area.width() * width)
         y = int((point.y() - area.top()) / area.height() * height)
         return min(width - 1, max(0, x)), min(height - 1, max(0, y))
@@ -268,8 +271,9 @@ class _PreviewBody:
         self.update()
 
     def actual_size(self):
-        if not self.image.isNull():
-            scale=min(self.width()/self.image.width(),self.height()/self.image.height())
+        image=self.looked()
+        if not image.isNull():
+            scale=min(self.width()/image.width(),self.height()/image.height())
             if scale>0:self.zoom=1./scale;self.pan=QtCore.QPointF();self.update()
 
     # Timings are in seconds. Workers move between small film tiles much faster than
@@ -430,10 +434,11 @@ class _PreviewBody:
         self.update()
 
     def image_rect(self):
-        if self.image.isNull():
+        image = self.looked()
+        if image.isNull():
             return QtCore.QRectF()
-        scale = min(self.width() / self.image.width(), self.height() / self.image.height()) * self.zoom
-        size = QtCore.QSizeF(self.image.width() * scale, self.image.height() * scale)
+        scale = min(self.width() / image.width(), self.height() / image.height()) * self.zoom
+        size = QtCore.QSizeF(image.width() * scale, image.height() * scale)
         center = QtCore.QPointF(self.width() / 2, self.height() / 2) + self.pan
         return QtCore.QRectF(center - QtCore.QPointF(size.width() / 2, size.height() / 2), size)
 
@@ -454,7 +459,8 @@ class _PreviewBody:
                     painter.fillRect(frame, paper)
             else:
                 painter.fillRect(self.rect(), QtGui.QColor('#191b20'))
-            if self.image.isNull():
+            comparing = self.compare.mode is not None
+            if self.looked().isNull():
                 # No picture yet: MoonRay's crest, half seen through, which a click on the view starts a render from. It
                 # stays while a first render is on its way: how that is going is for the status line below to say.
                 # Words take its place only where the crest cannot be drawn.
@@ -465,10 +471,13 @@ class _PreviewBody:
                     painter.drawText(self.rect(), QtCore.Qt.AlignCenter, 'Click here to render the scene.')
             else:
                 painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
-                painter.drawImage(self.image_rect(), self.shown())
-                if self.overlay is not None and not self.overlay.isNull():
+                if comparing:
+                    self.compare.paint(painter)
+                else:
+                    painter.drawImage(self.image_rect(), self.shown())
+                if self.overlay is not None and not self.overlay.isNull() and not comparing:
                     painter.drawImage(self.image_rect(), self.overlay)
-                if self._crest_fade is not None and self._crest_fade[2] <= 0.0:
+                if self._crest_fade is not None and self._crest_fade[2] <= 0.0 and not comparing:
                     # The crest fading out over the first picture.
                     from . import crest
                     now = self._crest_now()
@@ -507,10 +516,17 @@ class _PreviewBody:
                         painter.fillRect(plate, QtGui.QColor(0, 0, 0, 190))
                         painter.setPen(QtGui.QColor(255, 255, 255))
                         painter.drawText(plate, QtCore.Qt.AlignCenter, text)
-            # XPU2's tiles where the GPU has handed samples on, half seen through, under the outlines.
-            for colour,box in self.handoff_rects():painter.fillRect(box,colour)
-            if self.show_buckets and (self._xpu_tiles is not None or self._fading):
-                self._paint_outlines(painter)
+            if self.compare.own():
+                painter.save()
+                # (Beside another picture, over the window's own alone.)
+                if comparing:painter.setClipRect(self.compare.part('b'))
+                # XPU2's tiles where the GPU has handed samples on, half seen through, under the outlines.
+                for colour,box in self.handoff_rects():painter.fillRect(box,colour)
+                if self.show_buckets and (self._xpu_tiles is not None or self._fading):
+                    self._paint_outlines(painter)
+                painter.restore()
+            if comparing:
+                self.compare.paint_over(painter)
         finally:
             painter.end()
 
@@ -616,7 +632,7 @@ class _PreviewBody:
                                for x0,y0,x1,y1 in rectangles])
 
     def wheelEvent(self, event):
-        if self.image.isNull():
+        if self.looked().isNull():
             return
         old = self.zoom
         self.zoom = max(.1, min(32.0, old * 1.2 ** (event.angleDelta().y() / 120.0)))
@@ -626,8 +642,10 @@ class _PreviewBody:
         event.accept()
 
     def mousePressEvent(self, event):
-        if self.image.isNull() and not self.buckets and event.button()==QtCore.Qt.LeftButton:
+        if self.looked().isNull() and not self.buckets and event.button()==QtCore.Qt.LeftButton:
             self.start_requested.emit();event.accept();return
+        if self.compare.press(event):
+            event.accept();return
         if self.region_tool and event.button() == QtCore.Qt.LeftButton and not self.image.isNull():
             # With the region tool on, the left button draws the region; the middle one still moves the picture.
             self._drawing = (event.pos(), event.pos())
@@ -648,8 +666,11 @@ class _PreviewBody:
             self._drawing = (self._drawing[0], event.pos())
             self.update()
             return
+        held = self.compare.move(event)
         found = self.pixel_at(event.pos())
         self.hovered.emit(*(found or (-1, -1)))
+        if held:
+            return
         if self._drag is not None:
             if (self._press is not None and self.click_selects and (event.pos() - self._press).manhattanLength() > CLICK_PIXELS
                     and self.cursor().shape() == QtCore.Qt.PointingHandCursor):
@@ -671,6 +692,8 @@ class _PreviewBody:
                 self.region_drawn.emit((kept.left() - area.left()) / area.width(), (kept.top() - area.top()) / area.height(),
                                        (kept.right() - area.left()) / area.width(), (kept.bottom() - area.top()) / area.height())
             self.update()
+            return
+        if self.compare.release(event):
             return
         # A press and release with the picture hardly moved is a click on the pixel under it.
         if self._press is not None and event.button() == QtCore.Qt.LeftButton and (event.pos() - self._press).manhattanLength() < 4:

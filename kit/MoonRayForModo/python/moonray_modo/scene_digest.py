@@ -37,20 +37,30 @@ def flat(value):
     return None
 
 
+def _hashed(value):
+    # Rows of numbers handed over whole (rows.Rows, rows.Faces) carry the digest of their bytes: known by it whether
+    # or not evaluated's hook is set. A scene read without Modo's render cache never set it, and marshal, which
+    # cannot write Rows, stopped the render ("unmarshallable object").
+    held = (value.data, value.digest) if isinstance(value, Rows) and value.digest else flat(value)
+    # A list made from a row handed over is known by that row's bytes, which were hashed as they came: the
+    # numbers of a large scene's meshes are not walked again. Else marshal walks nested lists of numbers and
+    # strings in C; version 2 writes floats exactly. A mesh's list of its faces' tags is known by its run (face_tags).
+    named = held is None and isinstance(value, list) and value and type(value[0]) is str
+    return held[1] if held is not None else (face_tags.digest(value) if named else None) or hashlib.blake2b(marshal.dumps(value, 2), digest_size=16).hexdigest()
+
+
+def known(value):
+    """content(value) without remembering it: for one look at a scene, which is not to put out what the next preview is told
+    apart by."""
+    entry = _remembered.get(id(value))
+    return entry[1] if entry is not None and entry[0] is value else _hashed(value)
+
+
 def content(value):
     """A stable hash of one large list; equal values hash equally within a session."""
     entry = _remembered.get(id(value))
     if entry is None or entry[0] is not value:
-        # Rows of numbers handed over whole (rows.Rows, rows.Faces) carry the digest of their bytes: known by it whether
-        # or not evaluated's hook is set. A scene read without Modo's render cache never set it, and marshal, which
-        # cannot write Rows, stopped the render ("unmarshallable object").
-        held = (value.data, value.digest) if isinstance(value, Rows) and value.digest else flat(value)
-        # A list made from a row handed over is known by that row's bytes, which were hashed as they came: the
-        # numbers of a large scene's meshes are not walked again. Else marshal walks nested lists of numbers and
-        # strings in C; version 2 writes floats exactly. A mesh's list of its faces' tags is known by its run (face_tags).
-        named = held is None and isinstance(value, list) and value and type(value[0]) is str
-        entry = (value, held[1] if held is not None else (face_tags.digest(value) if named else None)
-                 or hashlib.blake2b(marshal.dumps(value, 2), digest_size=16).hexdigest())
+        entry = (value, _hashed(value))
         with _lock:
             if len(_remembered) > 8192:
                 _remembered.clear()     # only digest() prunes; bound callers that never use it

@@ -1325,6 +1325,11 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         # is one being continued, to begin from what was saved of it before.
         lines += ['  ["checkpoint_active"] = true,', '  ["checkpoint_bg_write"] = false,', '  ["checkpoint_interval"] = %s,' % number(safe['minutes']),
                   '  ["resumable_output"] = true,', '  ["resume_render"] = %s,' % ('true' if safe.get('resume') else 'false')]
+    # How noisy the finished picture is, for the preview window's takes: the renderer's own readings, in a file of their own.
+    readings = None if output_file or recovery or safe else scene.get('_readings')
+    if readings:
+        from . import render_noise
+        lines += render_noise.lines(readings)[0]
     def kept(path):
         from .denoising import safe_name
         if not safe:
@@ -1506,6 +1511,8 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         for name, result in (('weight', 11), ('beauty_aux', 12), ('alpha_aux', 14), ('alpha', 1)):
             lines += ['RenderOutput(%s) {' % string('/modo/safe/' + name), '  ["file_name"] = %s,' % string(safe['data']), *kept(safe['data']),
                       '  ["channel_name"] = %s,' % string(name), '  ["channel_format"] = 0,', '  ["compression"] = 1,', '  ["result"] = %d,' % result, '}']
+    if readings:
+        lines += render_noise.lines(readings)[1]
     if entity_camera and entity_camera['class'] == 'BakeCamera':
         from .bake import resolve
         resolve(lines, render_meshes)

@@ -5,7 +5,7 @@ from pathlib import Path
 import shutil
 import tempfile
 from PySide2 import QtCore
-from . import denoising, native
+from . import denoising, native, takes
 from . import terminal
 
 class CachedDenoise(QtCore.QObject):
@@ -113,17 +113,21 @@ class CachedDenoise(QtCore.QObject):
             self.failed('Denoising failed; original beauty remains available.');return
         if self.jobs:self.next();return
         frame,engine=self.job
-        if self.cache.frame is frame and not self.cache.closed and self.requested in (engine,'auto'):
+        current=self.cache.frame is frame and self.requested in (engine,'auto')
+        # (A take keeps it, though another render has begun since: takes.)
+        if (current or takes.STORE.holds(frame)) and not self.cache.closed:
             try:
                 target=frame['folder']/('denoised-'+engine+'.exr')
                 shutil.copyfile(str(self.result),str(target))
                 frame['files']['denoised_beauty']=target;frame['denoise_engine']=engine
-                self.cache.serial+=1;self.cache._request()
-                self.cache.ready('Denoised Beauty ready')
-                # A composite that takes the denoised picture can be made now.
-                self.cache.compositor.again()
-                # And the display filters' buffers, over it (denoised_filters).
-                self.cache.films.again()
+                if current:
+                    self.cache.serial+=1;self.cache._request()
+                    self.cache.ready('Denoised Beauty ready')
+                    # A composite that takes the denoised picture can be made now.
+                    self.cache.compositor.again()
+                    # And the display filters' buffers, over it (denoised_filters).
+                    self.cache.films.again()
+                takes.STORE.tell()
             except OSError as exc:self.cache.notice.emit('Cannot retain denoised beauty: '+str(exc))
         repeat=self.cache.frame is not frame or self.requested not in (engine,'auto')
         self.cleanup()

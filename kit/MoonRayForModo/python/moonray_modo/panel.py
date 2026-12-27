@@ -290,11 +290,18 @@ class Panel(Tools, QtWidgets.QWidget):
         self.preview.set_worker_overlay(self.preferences.get('worker_tiles'))
         self.preview.set_show_buckets(self.preferences.get('show_buckets'))
         self.preview.set_show_handoff(self.preferences.get('handoff_tiles'))
-        layout.addWidget(self.preview, 1)
+        # The renders kept, and two of them compared: what they differ in at the right of the picture, the strip under it.
+        from .takes_view import Board
+        self.takes=Board(self)
+        middle=QtWidgets.QHBoxLayout();middle.setContentsMargins(0,0,0,0);middle.setSpacing(4)
+        middle.addWidget(self.preview,1);middle.addWidget(self.takes.differences)
+        layout.addLayout(middle,1)
         self.render_progress=QtWidgets.QProgressBar()
         self.render_progress.setRange(0,100);self.render_progress.setValue(0)
         self.render_progress.setTextVisible(False);self.render_progress.setFixedHeight(4)
         layout.addWidget(self.render_progress)
+        layout.addWidget(self.takes.strip)
+        self.takes_button.setChecked(bool(self.preferences.get('takes/open')))
         layout.addLayout(self._status_line())
         self.warnings=QtWidgets.QPlainTextEdit();self.warnings.setReadOnly(True);self.warnings.hide()
         self.warnings.setPlaceholderText('What the renderer could not carry over from the scene is listed here after a render.')
@@ -494,8 +501,15 @@ class Panel(Tools, QtWidgets.QWidget):
         row.addWidget(self.focus_pick)
         gear=self.options_button=QtWidgets.QToolButton();gear.setText('Options');gear.setPopupMode(QtWidgets.QToolButton.InstantPopup)
         gear.setMenu(self._options_menu())
+        # The finished renders, kept to be compared (takes_view): its strip under the picture, shown or not.
+        self.takes_button=QtWidgets.QToolButton();self.takes_button.setText('Takes');self.takes_button.setCheckable(True)
+        self.takes_button.setStyleSheet('QToolButton:checked { background-color: #8fb8de; color: #101010; border: 1px solid #8fb8de; border-radius: 3px; }')
+        self.takes_button.setToolTip('Show the renders you have finished, each kept with its settings, time and noise: look at two in turn, '
+                                     'drag a line between them or see how they differ, and bring the settings of one back.')
+        self.takes_button.toggled.connect(lambda on:self.takes.open(on))
         # Everything stands together from the left, in groups; what room is over is at the right.
         row.addSpacing(5)
+        row.addWidget(self.takes_button)
         row.addWidget(gear)
         row.addStretch(1)
         # One height for everything in the row, and as wide as each needs as Modo's own style draws it (its padding
@@ -902,7 +916,7 @@ class Panel(Tools, QtWidgets.QWidget):
         # And Shift+A fits the view to the selection, as in a Modo viewport (_fit_selected; the user, 2026-12-18): taken
         # before any shortcut of the application's (ShortcutOverride accepted), the picture taking the keyboard when the
         # pointer comes over it, as Modo's viewports do, unless something is being typed into.
-        if watched is self.preview and event.type()==QtCore.QEvent.Enter and self._navigating():
+        if watched is self.preview and event.type()==QtCore.QEvent.Enter and (self._navigating() or self.takes.comparing()):
             typing=QtWidgets.QApplication.focusWidget()
             if not isinstance(typing,(QtWidgets.QLineEdit,QtWidgets.QAbstractSpinBox,QtWidgets.QTextEdit,QtWidgets.QPlainTextEdit)):
                 self.preview.setFocus(QtCore.Qt.MouseFocusReason)
@@ -912,6 +926,8 @@ class Panel(Tools, QtWidgets.QWidget):
             event.accept()
             if event.type()==QtCore.QEvent.KeyPress and not event.isAutoRepeat():self._fit_selected()
             return True
+        # A and B: the two takes compared, in turn (takes_view).
+        if watched is self.preview and event.type() in (QtCore.QEvent.ShortcutOverride,QtCore.QEvent.KeyPress) and self.takes.key(event):return True
         # The mode's line keeps its place at the foot of the picture as the picture is made larger or smaller.
         if watched is self.preview and event.type()==QtCore.QEvent.Resize and hasattr(self,'hud') and self.hud.isVisible():self._hud_place()
         if watched is self.preview and event.type()==QtCore.QEvent.Resize and hasattr(self,'memory_meter'):self._meter_place()
@@ -1453,17 +1469,19 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _probe(self,x,y):
         """Say what is under the pointer: the render's own linear values where they are held, else what is on screen."""
-        if x<0 or self.preview.image.isNull():
+        # (With two takes compared, of the one there: takes_view.)
+        picture,own=self.preview.compare.pointed();seen=self.preview.looked()
+        if x<0 or picture.isNull():
             self.probe.setText('');self.swatch.setVisible(False);return
         # A draft is drawn finer than it is spoken of: the place given is found again in the picture as it is drawn.
-        named=self.preview.nominal or (self.preview.image.width(),self.preview.image.height())
-        shown=QtGui.QColor(self.preview.image.pixel(min(self.preview.image.width()-1,x*self.preview.image.width()//named[0]),min(self.preview.image.height()-1,y*self.preview.image.height()//named[1])))
+        named=self.preview.nominal or (seen.width(),seen.height())
+        shown=QtGui.QColor(picture.pixel(min(picture.width()-1,x*picture.width()//named[0]),min(picture.height()-1,y*picture.height()//named[1])))
         self.swatch.setStyleSheet('background-color: %s; border: 1px solid #101010;'%shown.name());self.swatch.setVisible(True)
         import struct
         frame=self.renderer.buffers.displayed or {}
         def linear(key,count):
             # A picture that came drawn (buffer_cache.show_ready): the numbers held are of one before it.
-            if self.renderer.buffers.ready_shown:return None
+            if self.renderer.buffers.ready_shown or not own:return None
             # A buffer held in memory is rows of three floats, the bottom row first.
             held=(frame.get('linear') or {}).get(key) or ((self.renderer.buffers.progressive_frames.get(key) or {}).get('linear') or {}).get(key)
             if not held or (held[0],held[1])!=(self.preview.image.width(),self.preview.image.height()):return None
@@ -1725,6 +1743,7 @@ class Panel(Tools, QtWidgets.QWidget):
             values=self._settings_values()
         except Exception:return
         opened=scene_id!=self._scene_id
+        self.takes.look_at_scene(scene_id[0])
         if opened:
             from .moonlightipr_detail import forget_sea
             self._scene_id=scene_id;self._geometry_cache=None;self._shown=None;forget_sea()
@@ -2794,6 +2813,7 @@ class Panel(Tools, QtWidgets.QWidget):
         """Keep the Render button saying what pressing it will do."""
         was=getattr(self,'_rendering',False)
         self._rendering=bool(rendering)
+        if was!=self._rendering:self.takes.turned()
         if self._rendering and not was:
             # A render begun: nothing shown of it yet, and the drives looked at with the next poll (_watch_room).
             import time
@@ -3047,6 +3067,7 @@ class Panel(Tools, QtWidgets.QWidget):
             self.renderer.moonlightipr_wanted=self._denoised_chosen()
         self.renderer.submit(scene, self.runtime_path(), width, height, grid,
                              values['environment'], values['threads'], output, persistent_preview=get('persistent_preview'), engine=engine, resume=resume)
+        self.takes.began(scene,values,output,by_itself=refining or fine,resumed=resume)
         if resume:self.status.setText('Continuing the stopped render.')
         self.last_digest = original_digest
         self._rendered_scene=self._scene_key()
@@ -4436,6 +4457,8 @@ class Panel(Tools, QtWidgets.QWidget):
         self._settle_token=None
         self._set_rendering(False)
         note=getattr(self,'_smart_note','');self._smart_note=''
+        # Smart Render's own stop is the render's end, and it is kept as a take; one by hand is not.
+        self.takes.finished(stopped=not (note and done))
         self.status.setText((note+' The picture is kept and denoised.' if note else 'Stopped. The picture is kept as it stood.') if done else 'Stopped.')
         self._settle_stopped(done)
 
@@ -4618,6 +4641,8 @@ class Panel(Tools, QtWidgets.QWidget):
             except Exception as exc:self._failed(str(exc))
             return
         self._settle_token=None
+        # Whether it was stopped by hand, its picture kept as it stood: no take, then (takes_view.Board.finished).
+        stopped=bool(getattr(self,'_stopping',False)) and not getattr(self,'_smart_note','')
         # A preview stopped under Safe Denoising can be taken up again while the scene stays as it was.
         self._continuable=self.last_digest if not output and getattr(self.renderer,'resumable',None) else None
         self._set_rendering(False)
@@ -4634,6 +4659,7 @@ class Panel(Tools, QtWidgets.QWidget):
             # XPU2 paused under Safe Denoising, saved where it stood: said as paused, with Continue (_kept_status).
             if not (self._continuable and getattr(self,'_pausing',False)):
                 self.status.setText(note+' The picture is kept with all its buffers.' if note else 'Stopped. The picture is kept with all its buffers.')
+        if not output:self.takes.finished(stopped)
         if not output and self._engine()!='moonlightipr' and self._playblasting() is None:
             engine=self._preview_denoiser()
             self.renderer.buffers.denoiser.request(engine)
@@ -4719,6 +4745,7 @@ class Panel(Tools, QtWidgets.QWidget):
             self.poll_timer.stop()
             if self.sequence is not None:
                 self.sequence.stop()
+            self.takes.close()
             self.renderer.close()
 
     def closeEvent(self, event):

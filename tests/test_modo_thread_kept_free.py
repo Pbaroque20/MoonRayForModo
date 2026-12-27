@@ -3,6 +3,7 @@
 """What the preview no longer does on Modo's own thread (2026-12-26, found while the film was tried with RT on): a folder made
 and deleted on the disk for every picture that stays in memory (buffer_cache), and the whole scene read again for an exposure
 changed (changes.nothing_to_render); and what the window says renders where Rhea has no view (a dwVintageCamera's glass)."""
+import os
 import shutil
 import sys
 import tempfile
@@ -28,7 +29,7 @@ class Folders(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         cache = SimpleNamespace(closed=False, ready_shown=False, worker=None, held_memory=None, process=QT.QProcess(), root=Path(folder.name) / 'pictures',
                                 key='beauty', serial=0, job=None, progressive_scene=None, progressive=None, progressive_frames={}, frame=None, displayed=None,
-                                folders=set(), converted=False, making=lambda key: False, _request=lambda: None,
+                                folders=set(), converted=False, making=lambda key: False, _request=lambda: None, takes=SimpleNamespace(folders=lambda: set()),
                                 compositor=SimpleNamespace(again=lambda: None, end=lambda: None), films=SimpleNamespace(again=lambda: None))
         cache.root.mkdir()
         self.source = Path(folder.name) / 'beauty.exr'
@@ -39,7 +40,7 @@ class Folders(unittest.TestCase):
         def thread(target, name, daemon):
             self.threads.append(daemon)
             return SimpleNamespace(start=target, join=lambda wait: None)
-        for name, function in functions('buffer_cache.py', *self.NAMES, uuid=uuid, shutil=shutil, Path=Path, QtCore=QT, threading=SimpleNamespace(Thread=thread)).items():
+        for name, function in functions('buffer_cache.py', *self.NAMES, uuid=uuid, shutil=shutil, os=os, Path=Path, QtCore=QT, threading=SimpleNamespace(Thread=thread)).items():
             if name in self.NAMES:
                 setattr(cache, name, types.MethodType(function, cache))
         return cache
@@ -75,6 +76,40 @@ class Folders(unittest.TestCase):
         cache.forget()
         self.assertEqual(self.there(cache), [])
         self.assertEqual(self.threads, [True] * 3, 'beside Modo, once for each')
+
+    def test_a_takes_pictures_stay_until_it_goes(self):
+        cache = self.cache()
+        held = set()
+        cache.takes = SimpleNamespace(folders=lambda: held)
+        cache.publish({'beauty': self.source}, 'runtime', {}, 'XPU2')
+        first = cache.frame['folder']
+        held.add(first)
+        for _ in range(2):
+            cache.publish({'beauty': self.source}, 'runtime', {}, 'XPU2')
+        self.assertEqual(self.there(cache), sorted([first.name, cache.frame['folder'].name]))
+        held.clear()
+        cache._prune()
+        self.assertEqual(self.there(cache), [cache.frame['folder'].name])
+
+    def test_the_readings_of_a_render_go_with_its_pictures(self):
+        cache = self.cache()
+        readings = self.source.with_name('render.readings.exr')
+        readings.write_bytes(b'r' * 40)
+        cache.publish({'beauty': self.source}, 'runtime', {}, 'XPU2', partial=True, readings={'file': str(readings), 'how': 'beside'})
+        self.assertNotIn('readings', cache.progressive, 'a picture on its way has none yet')
+        cache.publish({'beauty': self.source}, 'runtime', {}, 'XPU2', readings={'file': str(readings), 'how': 'beside'})
+        kept = cache.frame['readings']
+        self.assertEqual((kept['how'], kept['file'].parent, kept['file'].read_bytes()), ('beside', cache.frame['folder'], b'r' * 40))
+        # The renderer lets go of its own; with no second name for a file to be had, it is copied.
+        readings.unlink()
+        self.assertTrue(kept['file'].is_file())
+        readings.write_bytes(b's' * 40)
+        with mock.patch.object(os, 'link', side_effect=OSError('another drive')):
+            cache.publish({'beauty': self.source}, 'runtime', {}, 'XPU2', readings={'file': str(readings), 'how': 'resumable'})
+        self.assertEqual(cache.frame['readings']['file'].read_bytes(), b's' * 40)
+        readings.unlink()
+        cache.publish({'beauty': self.source}, 'runtime', {}, 'XPU2', readings={'file': str(readings), 'how': 'beside'})
+        self.assertNotIn('readings', cache.frame, 'none were written: the picture is shown all the same')
 
     def test_one_that_cannot_go_yet_goes_later(self):
         cache = self.cache()

@@ -43,6 +43,8 @@ class Progress:
         self.done=[];self.between=BETWEEN;self.ended=None
         # When the render is expected to end, by the clock: what is shown is how long until then.
         self.finish=None;self.percent=None
+        # When the renderer first said how far it is: the scene is made ready before that (Renderer.took).
+        self.under_way=None
         self.reset_pass()
     def plan(self,units,adaptive=False):
         """Say what passes the render is made of, by the work in each (its samples a pixel), and whether it
@@ -80,6 +82,7 @@ class Progress:
                 value=float(match.group(1))
             if value!=value:continue
             value=min(100.,max(0.,value));now=self.clock()
+            if self.under_way is None:self.under_way=now
             if self.adaptive and self.percent is not None and self.percent<100 and (value<self.percent-.05 or (value<=self.percent and now-self.last[0]>STALLED)):
                 self.shaky=True
             if self.percent is None or value>self.percent:
