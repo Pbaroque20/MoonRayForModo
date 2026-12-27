@@ -415,7 +415,7 @@ check('and again: B alone', (board.mode, window.preview.compare.mode), ('b', Non
 # ---- any two set as A and B, from a card's menu
 board.card_menu(card(window, 2).take)
 check('the menu', [(action.text(), action.isChecked()) for action in board.menu_actions],
-      [('Set as A', True), ('Set as B', False), ('Use Its Render Settings', False), ('Remove from History', False)])
+      [('Set as A', True), ('Set as B', False), ('Use Its Render Settings', False), ('Remove from History', False), ('Remove All but A and B', False)])
 menu(window, 1, 'Set as A')
 check('A set', ([take.number for take in board.sides()], lettered(window), board.slots['a'].title.text()), ([1, 3], {1: 'A', 3: 'B'}, 'Render 1'))
 menu(window, 2, 'Set as B')
@@ -543,6 +543,40 @@ for number in range(10, 15):
 check('ten, the second among them', [take.number for take in kept()], [2] + list(range(6, 15)))
 check('the others\' pictures are deleted', wait(lambda: [folder.exists() for folder in folders] == [False, True, False]), True)
 
+# ---- all but A and B removed, with the button and with a card's menu
+menu(window, 7, 'Set as A')
+click(card(window, 11).picture)
+window.settled()
+folders = [take.frame['folder'] for take in kept() if take.number not in (7, 14)]
+check('there are others', (board.clear_button.isEnabled(), [take.number for take in board.others()]), (True, [2, 6, 8, 9, 10, 11, 12, 13]))
+click(board.clear_button)
+window.settled()
+check('A and B alone', ([take.number for take in kept()], [take.number for take in board.sides()], lettered(window), outlined(window)),
+      ([7, 14], [7, 14], {7: 'A', 14: 'B'}, ([14], 'b')))
+check('the picture is B\'s again', near(seen(window, .5), shown(GREEN)), True)
+check('nothing more to remove', board.clear_button.isEnabled(), False)
+check('their pictures are deleted', wait(lambda: not any(folder.exists() for folder in folders)), True)
+window.begin()
+window.end('fifteen', RED)
+window.settled()
+menu(window, 7, 'Set as B')
+menu(window, 14, 'Set as A')
+check('chosen by hand', [take.number for take in board.sides()], [14, 7])
+menu(window, 15, 'Remove All but A and B')
+window.settled()
+check('the newest goes as well, and stays in the window', ([take.number for take in kept()], [take.number for take in board.sides()], board.own, board.keep_button.isEnabled()),
+      ([7, 14], [14, 7], None, True))
+click(board.keep_button)
+window.settled()
+check('from where it can be kept', ([take.number for take in kept()], near(QtGui.QColor(card(window, 16).picture.pixmap().toImage().pixel(40, 20)).getRgb()[:3], shown(RED))), ([7, 14, 16], True))
+menu(window, 7, 'Set as B')
+menu(window, 14, 'Set as A')
+for number in range(17, 25):
+    window.begin()
+    window.end('later%d' % number, GREEN)
+    window.settled()
+check('and on it goes', [take.number for take in kept()], [14] + list(range(16, 25)))
+
 # ---- the window made anew, as a workspace switched to makes one
 root = window.renderer.buffers.root
 window.close()
@@ -550,8 +584,8 @@ check('its folder is gone', wait(lambda: not root.exists()), True)
 window = Window(window.preferences)
 board = window.takes
 window.settled()
-check('the takes are there', [held.take.number for held in board.cards.cards], [2] + list(range(6, 15)))
-click(card(window, 14).picture)
+check('the takes are there', [held.take.number for held in board.cards.cards], [14] + list(range(16, 25)))
+click(card(window, 24).picture)
 window.settled()
 check('and are shown', near(seen(window, .5), shown(GREEN)), True)
 

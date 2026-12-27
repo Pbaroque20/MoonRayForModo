@@ -410,8 +410,9 @@ class Store:
             disk_work.later(shutil.rmtree, str(folder), True)
         take.frame = None
 
-    def remove(self, take):
-        self._let_go(take)
+    def remove(self, *gone):
+        for take in gone:
+            self._let_go(take)
         self.tell()
 
     def drop(self, scene):

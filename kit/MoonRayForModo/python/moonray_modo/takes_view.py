@@ -603,6 +603,11 @@ class Board(QtCore.QObject):
         self.keep_button.setToolTip('Finished renders are kept by themselves. This keeps the picture as it is now: of realtime, or of a render that is under way or was stopped.')
         self.keep_button.clicked.connect(lambda checked=False: self.keep())
         row.addWidget(self.keep_button)
+        self.clear_button = QtWidgets.QPushButton('Remove Others')
+        self.clear_button.setFocusPolicy(QtCore.Qt.NoFocus)
+        self.clear_button.setToolTip('Remove every render from the History but A and B. This cannot be undone.')
+        self.clear_button.clicked.connect(lambda checked=False: self.remove(*self.others()))
+        row.addWidget(self.clear_button)
         self.cards = Cards()
         column.addWidget(self.cards)
         rule = QtWidgets.QFrame()
@@ -660,8 +665,7 @@ class Board(QtCore.QObject):
 
     def room(self):
         """What the strip and the list beside the picture take of the window, as (across, down). A picture made to fit the window
-        (panel._fit_width) is made as if they were put away: opened or closed, they are no reason to render again, and the
-        renders of a history are all of one size."""
+        (panel._fit_width) is rendered as if they were put away: the renders of a history are all of one size."""
         across = 0 if self.differences.isHidden() else self.differences.width() + SPACING
         layout = self.panel.layout()
         return across, 0 if self.strip.isHidden() else self.strip.height() + (layout.spacing() if layout is not None else 0)
@@ -725,6 +729,11 @@ class Board(QtCore.QObject):
 
     def side(self, side):
         return self.sides()['ab'.index(side)]
+
+    def others(self):
+        """The renders that are neither A nor B."""
+        sides = self.sides()
+        return [take for take in takes.STORE.of(self.scene) if take not in sides]
 
     def look(self, take):
         """A card clicked: its render in the picture, and clicked again what was there before, B. What is compared stays."""
@@ -799,6 +808,7 @@ class Board(QtCore.QObject):
             button.setToolTip(button.property('tip') if one is not None else 'There is one picture so far: render again to compare the two.')
         style.restate(self.modes['difference'], 'lit' if self.modes['difference'].isChecked() else '')
         self.keep_button.setEnabled(self.own is None and not self.preview.image.isNull())
+        self.clear_button.setEnabled(bool(self.others()))
         shown = self.settings_shown()
         self.differences.setVisible(shown)
         if shown:
@@ -942,13 +952,13 @@ class Board(QtCore.QObject):
         entry('Use Its Render Settings', lambda: self.bring_back(take), bool(self.would_change(take)), 'Put the settings of this render into the scene.')
         menu.addSeparator()
         entry('Remove from History', lambda: self.remove(take), tip='Let go of this render and its pictures.')
+        entry('Remove All but A and B', lambda: self.remove(*self.others()), bool(self.others()), 'Let go of every other render and its pictures.')
         return menu
 
-    def remove(self, take):
-        if take is self.own:
-            self.own = None
-        self.a, self.b, self.looked = (None if held is take else held for held in (self.a, self.b, self.looked))
-        takes.STORE.remove(take)
+    def remove(self, *gone):
+        """Renders taken out of the History, with their pictures. The window's own picture stays in it."""
+        self.own, self.a, self.b, self.looked = (None if held in gone else held for held in (self.own, self.a, self.b, self.looked))
+        takes.STORE.remove(*gone)
         self.refresh()
 
     # ---- the window's renders
