@@ -647,11 +647,18 @@ def solar_discs(result):
 
 def picture_size(scene, camera=None):
     """The size the picture is rendered at: the Render item's resolution, or the camera's where it overrides it (the
-    render camera's, unless another is given)."""
+    render camera's, unless another is given); as wide, and as tall as its film's shape makes it, for a dwVintageCamera with
+    Lock film gate on (entities.gated)."""
     render, camera = scene.renderItem, camera or scene.renderCamera
     width, height = int(channel(render, 'resX', 1280)), int(channel(render, 'resY', 720))
     if camera is not None and channel(camera, 'resOverride', 0):
         width, height = int(channel(camera, 'resX', width)), int(channel(camera, 'resY', height))
+    if camera is not None:
+        # The camera's own channels say so already where Modo evaluated them (lxserv/moonray_entities.py, lens_modifiers).
+        from .entities import CHANNEL_PREFIX, gated
+        if channel(camera, CHANNEL_PREFIX + 'modo_lock_gate', 0):
+            made = gated(lambda key: float(channel(camera, CHANNEL_PREFIX + key, 1) or 0), {'resOverride': 1, 'resX': width}, width)
+            height = made['resY']
     return width, height
 
 

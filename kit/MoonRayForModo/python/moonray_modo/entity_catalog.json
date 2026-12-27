@@ -9054,10 +9054,10 @@
         "type": "Float"
       },
       "film_width_aperture": {
-        "comment": "Scale the aperture of the camera (i.e., the frustum) by this value.",
+        "comment": "How wide the film is: a wider film sees more to each side.",
         "default": 36.0,
-        "group": "Frustum",
-        "label": "film width aperture",
+        "group": "Film gate",
+        "label": "Film width (mm)",
         "name": "film_width_aperture",
         "type": "Float"
       },
@@ -9146,12 +9146,30 @@
         "name": "vertical_film_offset",
         "type": "Float"
       },
+      "modo_film_height": {
+        "name": "modo_film_height",
+        "type": "Float",
+        "default": 24.0,
+        "min": 1.0,
+        "max": 300.0,
+        "label": "Film height (mm)",
+        "group": "Film gate",
+        "comment": "How tall the film is, which shapes the picture with Lock film gate on."
+      },
+      "modo_lock_gate": {
+        "name": "modo_lock_gate",
+        "type": "Bool",
+        "default": false,
+        "label": "Lock film gate",
+        "group": "Film gate",
+        "comment": "Give the render the film's shape: it keeps its width, and the height follows the film."
+      },
       "lens_model": {
         "name": "lens_model",
         "type": "Int",
         "default": 0,
         "label": "Lens model",
-        "comment": "Select a prime. For a 6x6 frame with the US TLR triplets, set film width to 56 mm and render square.",
+        "comment": "Select a prime. For a 6x6 frame with the US TLR triplets, make the film 56 x 56 mm and turn on Lock film gate.",
         "group": "Vintage optics",
         "enum": {
           "Helios-44-2 58.6 mm f/2": 0,

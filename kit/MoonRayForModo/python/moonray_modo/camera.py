@@ -18,6 +18,17 @@ def framing(width, height, aperture_x, aperture_y, pixel_aspect=1, fit='fill'):
     return aperture_x,pixel_aspect
 
 
+def gate_height(width, film_width, film_height, pixel_aspect=1):
+    """How many pixels tall a picture this wide is in the shape of its film: a dwVintageCamera with Lock film gate on (the
+    user, 2026-12-26: "an option to lock the film gate so it overrides the render resolution to follow its proportions").
+    The width stays the render's, so the lens sees as far to each side as it did. MoonRay's projection makes the film as
+    tall as its width x height / width in pixels / pixel aspect: at this height, the whole gate and nothing past it."""
+    values = [float(v) for v in (width, film_width, film_height, pixel_aspect)]
+    if any(not math.isfinite(v) or v <= 0 for v in values):
+        raise ValueError('Picture width, film gate and pixel aspect must be positive and finite')
+    return max(16, int(round(values[0] * values[3] * values[2] / values[1])))
+
+
 def ortho_width(aperture_x, focus_distance, focal):
     """How wide, in the scene's units, an orthographic Modo camera sees: as wide as its film (as fitted, framing) seen at
     its Focus Distance through its lens, as Modo renders it (tools/probe_cl_ortho_camera.py). Its Target Distance plays

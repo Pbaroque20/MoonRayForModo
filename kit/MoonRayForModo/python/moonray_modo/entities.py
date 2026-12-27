@@ -1588,7 +1588,7 @@ def lens_inputs(name):
     """The attributes modo_lens() reads for a camera class."""
     if name == 'VintageCamera':
         # A prime has no focal length of its own: its lens model's.
-        return ('lens_model', 'film_width_aperture', 'horizontal_film_offset', 'vertical_film_offset')
+        return ('lens_model', 'film_width_aperture', 'modo_film_height', 'horizontal_film_offset', 'vertical_film_offset')
     return {'PerspectiveCamera': ('focal', 'film_width_aperture', 'horizontal_film_offset', 'vertical_film_offset'),
             'TiltShiftCamera': ('focal', 'film_width_aperture', 'horizontal_film_offset', 'vertical_film_offset'),
             'OrthographicCamera': ('film_width_aperture', 'horizontal_film_offset', 'vertical_film_offset'),
@@ -1610,6 +1610,8 @@ def modo_lens(name, number, target=1.0):
         film = max(1e-3, number('film_width_aperture'))
         lens.update(focalLen=(vintage_prime(number('lens_model'))[1] if name == 'VintageCamera' else max(1e-3, number('focal'))) / 1000.0, apertureX=film / 1000.0,
                     offsetX=number('horizontal_film_offset') / 1000.0, offsetY=number('vertical_film_offset') / 1000.0)
+        if name in GATED_CAMERAS:
+            lens['apertureY'] = max(1e-3, number('modo_film_height')) / 1000.0
         return lens
     if name == 'OrthographicCamera':
         # Modo's orthographic view is its film times its target distance over its focal length across.
@@ -1623,6 +1625,25 @@ def modo_lens(name, number, target=1.0):
     across = max(1.0, min(WIDEST_VIEW, abs(across)))
     lens.update(focalLen=MODO_FILM / 2 / math.tan(math.radians(across) / 2), apertureX=MODO_FILM)
     return lens
+
+
+# The cameras whose picture can take the shape of their film (Lock film gate), what that is worked out from, and the Modo
+# camera's own channels it is put into, with which a Modo camera has a resolution of its own.
+GATED_CAMERAS = ('VintageCamera',)
+GATE_INPUTS = ('modo_lock_gate', 'pixel_aspect_ratio')
+GATE_CHANNELS = ('resOverride', 'resX', 'resY', 'pAspect')
+
+
+def gated(number, own, width):
+    """GATE_CHANNELS as a camera's film gate has them. own: the channels as the camera's Camera tab has them; width: the
+    Render item's, for a camera without a resolution of its own. As they are where Lock film gate is off."""
+    if not number('modo_lock_gate'):
+        return dict(own)
+    from .camera import gate_height
+    wide = max(1, int(own['resX'] if own['resOverride'] else width))
+    aspect = max(1e-3, number('pixel_aspect_ratio'))
+    return {'resOverride': 1, 'resX': wide, 'pAspect': aspect,
+            'resY': gate_height(wide, max(1e-3, number('film_width_aperture')), max(1e-3, number('modo_film_height')), aspect)}
 
 
 # The items whose size Modo's scale tool is put into (scaled_size): each size channel and the scale it takes, by the

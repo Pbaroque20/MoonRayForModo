@@ -2092,12 +2092,11 @@ class Panel(Tools, QtWidgets.QWidget):
         if not offered and self.buffer.currentData()=='denoised_beauty':self.buffer.setCurrentIndex(self.buffer.findData('beauty'))
 
     def _planned_size(self):
-        """The size the scene renders at: its render camera's (the Camera Sequence's for the frame), as Modo has it."""
+        """The size the scene renders at: that of the camera it is rendered through (the preview's own, the Camera Sequence's
+        for the frame, a MoonRay camera chosen, or else Modo's render camera), as the reading takes it."""
         import modo
-        from .host import picture_size
-        from . import camera_sequence
-        scene=modo.Scene();keyed=camera_sequence.keyed(scene,round(lx.service.Selection().GetTime()*float(scene.fps)))
-        return picture_size(scene,keyed[0] if keyed and not keyed[1] else None)
+        scene=modo.Scene()
+        with host.through(self._preview_camera()):return host.picture_size(scene,host.rendered_camera(scene))
 
     def _planned_follows(self,opened):
         """While nothing is rendering, the label says the size the scene now renders at: a scene opened says its own
