@@ -45,6 +45,9 @@ class Progress:
         self.finish=None;self.percent=None
         # When the renderer first said how far it is: the scene is made ready before that (Renderer.took).
         self.under_way=None
+        # What XPU2 says the render took, once it is over: it first says how far it is with its first picture, a third
+        # of a short render done by then.
+        self.said=None
         self.reset_pass()
     def plan(self,units,adaptive=False):
         """Say what passes the render is made of, by the work in each (its samples a pixel), and whether it
@@ -66,6 +69,8 @@ class Progress:
         self.tail+=text
         lines=re.split(r'[\r\n]',self.tail);self.tail=lines.pop()[-1024:]
         for line in lines:
+            over=re.match(r'MoonRay XPU2: (?:finished|drained) in ([0-9.]+) s\b',line)
+            if over:self.said=float(over.group(1));continue
             # A persistent preview says how far it is itself; a batch render prints MoonRay's own line.
             match=re.match(r'@@MODO_PROGRESS (\S+) ([0-9.eE+-]+)\s*$',line)
             if match:
@@ -82,7 +87,7 @@ class Progress:
                 value=float(match.group(1))
             if value!=value:continue
             value=min(100.,max(0.,value));now=self.clock()
-            if self.under_way is None:self.under_way=now
+            if self.under_way is None:self.under_way=now;self.said=None  # (said before that, it was of the render before)
             if self.adaptive and self.percent is not None and self.percent<100 and (value<self.percent-.05 or (value<=self.percent and now-self.last[0]>STALLED)):
                 self.shaky=True
             if self.percent is None or value>self.percent:

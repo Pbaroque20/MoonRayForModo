@@ -160,6 +160,25 @@ class Adaptive(unittest.TestCase):
         self.assertFalse(state.shaky)
         self.assertAlmostEqual(state.percent, 2.27)
 
+    def test_what_xpu2_says_a_render_took_is_kept(self):
+        # Its first word on how far it is comes with its first picture: 1.5 s of these 3.9 were over by then.
+        now = [0.0]
+        state = Progress(clock=lambda: now[0])
+        state.generation = 2
+        state.feed('MoonRay XPU2: drained in 40.10 s (CPU 900 samples, GPU 1800)\n')
+        self.assertEqual(state.said, 40.10)
+        now[0] = 3.0
+        state.feed('@@MODO_PROGRESS 2 0.38649\n')
+        self.assertIsNone(state.said, 'said of the render before this one')
+        now[0] = 5.4
+        state.feed('@@MODO_PROGRESS 2 1.0\nMoonRay XPU2: 3 output files written in 0.02 s\nMoonRay XPU2: finished in 3.90 s (CPU 379904 samples, GPU 1188096)\n')
+        self.assertEqual(state.said, 3.90)
+        self.assertEqual(state.percent, 100.0)
+        # MoonRay's and MoonLightIPR's say nothing of the kind: counted from when they got under way.
+        other = Progress(clock=lambda: now[0])
+        other.feed('00:00:17    1.6 GB | Rendering [  2%]\n')
+        self.assertIsNone(other.said)
+
 
 if __name__ == '__main__':
     unittest.main()

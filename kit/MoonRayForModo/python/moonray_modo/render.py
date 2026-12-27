@@ -320,10 +320,10 @@ class Renderer(QtCore.QObject):
         self.progress_timer.stop()
         if self.progress_state:
             elapsed=self.progress_state.clock()-self.progress_state.started
-            # What the render took, for its take: from the moment it got under way (None: it never said so), and with the scene
-            # made ready before that.
-            began=self.progress_state.under_way
-            self.took=(None if began is None else self.progress_state.clock()-began,elapsed)
+            # What the render took, for its take: as the renderer says, else from the moment it got under way (None: it never
+            # said so); and with the scene made ready before that.
+            began,said=self.progress_state.under_way,self.progress_state.said
+            self.took=(said if said is not None else None if began is None else self.progress_state.clock()-began,elapsed)
             # XPU2 paused under Safe Denoising, kept to be continued (_keep_xpu2_saves): paused where it stood, not complete.
             if success and getattr(self,'pass_xpu2',False) and getattr(self,'draining',False) and getattr(self,'resumable',None):
                 self.progress.emit(int(round(self.progress_state.percent or 0)),'Paused · Elapsed '+duration(elapsed));return
