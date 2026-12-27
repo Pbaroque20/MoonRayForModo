@@ -28,9 +28,8 @@ def _rows(m):
     return [[float(m[4 * r + c]) for c in range(3)] for r in range(3)]
 
 
-def _parts(m):
-    """A transform's turn, as a quaternion (x, y, z, w), what it does before that turn (its scale and its shear, 3 x 3), and
-    whether it mirrors; None for one that is flat."""
+def _turn(m):
+    """A transform's turn, as a quaternion (x, y, z, w), its rows, and whether it mirrors; None for one that is flat."""
     rows = _rows(m)
     size = [math.sqrt(sum(v * v for v in row)) for row in rows]
     if min(size) <= 0.0 or not all(map(math.isfinite, size)):
@@ -51,7 +50,16 @@ def _parts(m):
         q = [0.0, 0.0, 0.0, (r[j][k] - r[k][j]) / s]
         q[i], q[j], q[k] = .25 * s, (r[i][j] + r[j][i]) / s, (r[i][k] + r[k][i]) / s
     length = math.sqrt(sum(v * v for v in q)) or 1.0
-    q = [v / length for v in q]
+    return [v / length for v in q], rows, mirrored
+
+
+def _parts(m):
+    """A transform's turn (_turn), what it does before that turn (its scale and its shear, 3 x 3), and whether it mirrors; None
+    for one that is flat."""
+    found = _turn(m)
+    if found is None:
+        return None
+    q, rows, mirrored = found
     turned = _turned(q)
     return q, [[sum(rows[i][k] * turned[j][k] for k in range(3)) for j in range(3)] for i in range(3)], mirrored
 
@@ -63,12 +71,16 @@ def _turned(q):
             [2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)]]
 
 
-def turn(first, last):
-    """The angle (radians, at most half a turn) between two transforms."""
-    a, b = _parts(first), _parts(last)
+def _angle(a, b):
+    """The angle (radians, at most half a turn) between two turns (_turn)."""
     if a is None or b is None:
         return 0.0
     return 2.0 * math.acos(min(1.0, abs(sum(p * q for p, q in zip(a[0], b[0])))))
+
+
+def turn(first, last):
+    """The angle (radians, at most half a turn) between two transforms."""
+    return _angle(_turn(first), _turn(last))
 
 
 def _solve(a, b):
@@ -168,7 +180,8 @@ def moments(read, count, most):
     than APART from one to the next needs where it turns fastest, at most most. Read twice at most: a part that turned more than
     half a turn from one moment to the next was read as turning the other way, and says so the second time."""
     held = read(count)
-    widest = math.degrees(max(turn(a, b) for a, b in zip(held, held[1:])))
+    turns = [_turn(m) for m in held]
+    widest = math.degrees(max(_angle(a, b) for a, b in zip(turns, turns[1:])))
     wanted = min(most, int(math.ceil(widest * (count - 1) / APART - 1e-6)) + 1)
     return read(wanted) if wanted > count else held
 
@@ -216,7 +229,7 @@ def at_moments(held, count):
 def read(document, snapshot, time, endpoints, fps):
     """follow, asked of Modo: the scene (modo.Scene) at time (seconds), its shutter's ends (frames from it)."""
     span = float(endpoints[1]) - float(endpoints[0])
-    items = {}
+    items, held = {}, {}
 
     def asked(identity, share):
         if identity not in items:
@@ -226,9 +239,11 @@ def read(document, snapshot, time, endpoints, fps):
                 items[identity] = None
         if items[identity] is None:
             return None
-        from .host import world_matrix
         try:
-            return world_matrix(items[identity], time + (endpoints[0] + share * span) / fps)
+            if share not in held:       # one reader a moment, for all parts
+                from .host import places
+                held[share] = places(document, time + (endpoints[0] + share * span) / fps)
+            return held[share](items[identity])
         except (LookupError, RuntimeError, TypeError, AttributeError):
             return None
     return follow(snapshot, asked, -float(endpoints[0]) / span)

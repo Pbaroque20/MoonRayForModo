@@ -109,19 +109,23 @@ try:
     fps, now = float(modo.Scene().fps), lx.service.Selection().GetTime()
     result.update(fps=fps, frame=now * fps)
     questions, spent = [0], [0.0]
-    ask, look = host.world_matrix, motion_steps.read
+    ask, look = host.places, motion_steps.read
 
-    def asked(*args, **kwargs):
-        questions[0] += 1
-        return ask(*args, **kwargs)
+    def asked(*args):
+        place = ask(*args)
+
+        def counted(item):
+            questions[0] += 1
+            return place(item)
+        return counted
 
     def looked(*args, **kwargs):
         questions[0], began = 0, time.perf_counter()
-        host.world_matrix = asked
+        host.places = asked
         try:
             return look(*args, **kwargs)
         finally:
-            host.world_matrix = ask
+            host.places = ask
             spent[0] = time.perf_counter() - began
     motion_steps.read = looked
     for way, evaluated in (('preview', False), ('evaluated', True)):

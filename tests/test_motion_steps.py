@@ -58,6 +58,36 @@ def far(one, other):
     return max(abs(a - b) for a, b in zip(one, other))
 
 
+class AskedOfModo(unittest.TestCase):
+    def test_one_reader_a_moment_serves_every_part(self):
+        ways = {'fast': lambda u: placed(270 * u), 'slower': lambda u: placed(200 * u, 4), 'gone': lambda u: placed(300 * u, 9)}
+        scene, _, _ = shot(ways)
+        expected, times, questions = [mesh['matrix_steps'] for mesh in scene['meshes']], [], []
+
+        def places(document, time):
+            times.append(time)
+            share = (time * 24.0 - 10.0 - SHUTTER[0]) / (SHUTTER[1] - SHUTTER[0])
+
+            def place(item):
+                questions.append(item)
+                return ways[item](share)
+            return place
+
+        def item(name):
+            if name == 'gone':
+                raise LookupError(name)
+            return name
+        with mock.patch.dict(sys.modules, {'moonray_modo.host': types.SimpleNamespace(places=places)}):
+            given = motion_steps.read(types.SimpleNamespace(item=item), scene, 10.0 / 24.0, SHUTTER, 24.0)
+        self.assertEqual(given, 2)
+        self.assertNotIn('matrix_steps', scene['meshes'][2])
+        for mesh, wanted in zip(scene['meshes'], expected[:2]):
+            self.assertEqual(len(mesh['matrix_steps']), len(wanted))
+            self.assertLess(max(far(a, b) for a, b in zip(mesh['matrix_steps'], wanted)), 1e-9)
+        self.assertEqual(len(times), len(set(times)))
+        self.assertLess(len(times), len(questions))
+
+
 class TheWayBetweenTwoMoments(unittest.TestCase):
     def test_the_ends_are_the_ends_for_sheared_and_mirrored_parts_too(self):
         sheared = [1.0, .4, 0, 0, -.3, 2.0, .1, 0, 0, .2, -1.5, 0, 3, 4, 5, 1]
