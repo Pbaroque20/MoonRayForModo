@@ -118,7 +118,7 @@ only puts it on the screen. The scene stays as it was loaded: letting go sends t
 
 **Following an edit.** An edit is sorted by what it can change (`incremental.classify`). A light, a camera, a film or a Toon
 filter has the scene around the meshes read again; a material has its own Shader Tree entries read and no other's
-(`material_edit.py`); a move, the places of what moved. Only an edit that can change anything at all, such as a layer switched
+(`material_edit.py`); a move, the places of what moved. Only an edit that can change anything at all, such as a material switched
 off, has the scene read whole. A material's value that is dragged goes to the renderer step by step in the same way. A film's own
 settings are no edit of the render at all where the preview's session makes the film itself (XPU2, MoonLightIPR): it is told of
 them alone and develops the picture it has again (`film_told.set_anew`, `panel._films_alone`).
