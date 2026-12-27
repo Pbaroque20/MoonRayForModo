@@ -7,7 +7,8 @@ its shutter half a frame open, at frame 5: a propeller turning 540 degrees a fra
 locator) that turns 240 degrees a frame, a wheel that rolls, a blade that speeds up, a part that turns slowly and one that
 stands still. The scene is read as the preview reads it and by Modo's evaluated geometry. Each part's moments are compared with
 the scene read again at three of them. Writes test-results/motion-steps-modo/report.json, and for the scene made here
-scene-<way>.rdla and .mls, to render outside Modo (scene-<way>-ends.mls: without its moments)."""
+scene-<way>.rdla and .mls, to render outside Modo (scene-<way>-ends.mls: without its moments); PROBE_SAVE: a file it is saved
+to as well, for a preview window's probe."""
 import json
 import math
 import os
@@ -102,6 +103,8 @@ try:
     else:
         lx.eval('scene.new')
         made(float(modo.Scene().fps))
+        if os.environ.get('PROBE_SAVE'):
+            lx.eval('!scene.saveAs {%s} $LXOB false' % os.environ['PROBE_SAVE'])
     from moonray_modo import animation, host, motion_steps, moonlightipr_scene, rdla
     fps, now = float(modo.Scene().fps), lx.service.Selection().GetTime()
     result.update(fps=fps, frame=now * fps)

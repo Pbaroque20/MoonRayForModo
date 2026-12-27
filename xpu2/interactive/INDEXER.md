@@ -761,8 +761,9 @@ pictures of it, in light of 0.6; MoonRay is 0.0016 away. Three things changed:
 - *Derivatives, polygon corners and motion vectors* are those of the two steps about the ray's time (`stepShading`). The motion vectors
   had been taken between the first two of the sixteen steps, and came out a fifteenth of their length.
 
-**Checked by** `tools/check_motion_steps.py` ([VALIDATING.md](VALIDATING.md)): twelve parts within 0.006 of the mean of their stills, where
-the shutter's ends alone are 0.07 to 0.33 away.
+**Checked by** `tools/check_motion_steps.py` ([VALIDATING.md](VALIDATING.md)): fifteen parts, each within 0.006 of the mean of its
+stills, on the processor and on the card. The shutter's ends tell the way of the first; by its ends alone, each of the other
+fourteen is 0.07 to 0.38 away.
 
 ## Order
 

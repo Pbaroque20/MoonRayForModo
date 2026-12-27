@@ -4,7 +4,8 @@
 ends do not tell, blurred in one picture, against the mean of still pictures of it at even moments of the same way.
 
 A box lit from one side turns three quarters round, a whole turn, unevenly, or flies along a half circle: as a mesh, a
-subdivision surface, a mesh smoothing its own normals, one that mirrors, and an instancer's copies written the kit's two ways.
+subdivision surface, a mesh smoothing its own normals, one displaced, one of a toon material, one that mirrors, and an instancer's
+copies written the kit's two ways.
 Each picture is compared with the stills' mean by its 6 x 6 pixel blocks, with its moments and without them (what the ends
 alone give). A turn the ends do tell is compared as well: its faces are lit as they turn, not as they stood at the opening.
 
@@ -56,6 +57,8 @@ CASES = {
     'smoothing its own normals': ('smooth', lambda u: turned('y', 270 * u), False),
     'mirrored': ('mesh', lambda u: turned('y', 270 * u, scale=(-1.0, 1.0, 1.0)), False),
     'mirrored, smoothing its own': ('smooth', lambda u: turned('y', 270 * u, scale=(-1.0, 1.0, 1.0)), False),
+    'displaced': ('displaced', lambda u: turned('y', 270 * u), False),
+    'a toon material': ('toon', lambda u: turned('y', 270 * u), False),
     'copies in one list': ('list', lambda u: turned('y', 270 * u, scale=(0.6,) * 3), False),
     'a copy of its own': ('copy', lambda u: turned('y', 270 * u), False),
 }
@@ -76,8 +79,8 @@ def box(kind):
     if kind == 'subdivision':
         lines += ['["is_subd"] = true', '["mesh_resolution"] = 8']
     else:
-        lines += ['["is_subd"] = false']
-        lines += (['["smooth_normal"] = true'] if kind == 'smooth' else
+        lines += ['["is_subd"] = false'] + (['["mesh_resolution"] = 6'] if kind == 'displaced' else [])
+        lines += (['["smooth_normal"] = true'] if kind in ('smooth', 'displaced') else
                   ['["normal_list"] = {%s}' % ', '.join('Vec3(%g, %g, %g)' % n for f, n in faces for v in f)])
     return lines
 
@@ -106,7 +109,13 @@ def scene(name, moments=True, still=None, image='picture.exr', samples=16):
             'local lights = LightSet("lights") { light, fill }',
             'local grey = DwaBaseMaterial("grey") { ["albedo"] = Rgb(0.5, 0.5, 0.5), ["specular"] = 0 }',
             'local part = RdlMeshGeometry("%s") { %s }' % (part, ', '.join(box(kind) + own + ['["use_rotation_motion_blur"] = true', '["curved_motion_blur_sample_count"] = 16', '["side_type"] = 0']))]
-    shown = 'part'
+    shown, given = 'part', 'grey, lights'
+    if kind == 'toon':
+        text.insert(-1, 'local toon = DwaToonMaterial("toon") {}')
+        given = 'toon, lights'
+    if kind == 'displaced':
+        text.insert(-1, 'local push = NormalDisplacement("push") { ["height"] = 0.12 }')
+        given = 'grey, lights, push'
     if instancer:
         named = COPIES + '/0' if kind == 'copy' else COPIES
         text += ['local copies = RdlInstancerGeometry("%s") { ["method"] = 2, ["references"] = {part}, ["use_reference_xforms"] = false, %s }' % (named, ', '.join(instancer))]
@@ -116,7 +125,7 @@ def scene(name, moments=True, still=None, image='picture.exr', samples=16):
         text += motion_steps.lines({'copy': COPIES + '/0', 'list': COPIES}.get(kind, PLACE), {'copy': [0], 'list': [1]}.get(kind, []), [held])
     return '\n'.join(text + [
         'GeometrySet("geometries") { %s }' % shown,
-        'local layer = Layer("layer") { %s }' % ', '.join('{%s, "", grey, lights}' % n for n in dict.fromkeys(('part', shown))),
+        'local layer = Layer("layer") { %s }' % ', '.join('{%s, "", %s}' % (n, given) for n in dict.fromkeys(('part', shown))),
         'RenderOutput("beauty") { ["result"] = 0, ["file_name"] = "%s" }' % image,
         'SceneVariables { ["camera"] = camera, ["layer"] = layer, ["image_width"] = %d, ["image_height"] = %d, ["pixel_samples"] = %d, ["light_samples"] = 1, ["bsdf_samples"] = 1, '
         '["max_depth"] = 1, ["sampling_mode"] = 0, ["two_stage_output"] = false, ["fps"] = 24, ["motion_steps"] = {-0.25, 0.25}, ["enable_motion_blur"] = %s }' % (SIZE, SIZE, samples, 'false' if still is not None else 'true')]) + '\n'

@@ -6,6 +6,34 @@ decision; work that needed none is in `docs/PARAMETER_SOAK_RESULTS.md`.
 
 ## Open
 
+### 11. Motion sub-samples: the camera's one control, or one of their own? (2026-12-27)
+XPU2 and MoonLightIPR now blur a part along the way it really takes while the shutter is open. Each part that needs it is
+placed at as many moments as the camera's *Rotation Motion Keys* says (16), and at more where it would turn further than
+12 degrees from one to the next. I used that control because every camera already has it and it asks for the same thing. With
+MoonRay XPU it keeps its old meaning: the steps of a turning part, not of one that flies along a curve.
+- **Option A (recommended):** keep the one control. Its tooltip says what it does in each engine.
+- **Option B:** a *Motion Sub-samples* of its own beside it, for XPU2 and MoonLightIPR alone, greyed out where MoonRay
+  renders: finer control, one more number to understand.
+
+### 10. XPU2 and a material whose layers change: loaded whole, or as a change? (2026-12-26)
+A material's colour or number reaches XPU2 as a change. A layer switched on or off, or a node connected, still loads the whole
+scene: on the AC Cobra Modo is held for 0.2 s, the first new picture comes after 3.6 to 5 s, and Rhea's light cache begins
+anew. MoonLightIPR shows the same edit after 0.3 to 0.5 s. A way to send it as a change is worked out, not written.
+- **Option A (recommended):** write it, after 0.6.5. It touches how XPU2 names a material's nodes and how the kit compares two
+  versions of a scene, so it wants a round of testing of its own.
+- **Option B:** leave it: such edits are rarer than pulling a value.
+
+### 9. Windows Defender took one of my XPU2 builds for a virus (2026-12-27)
+At 05:02 Defender put a `moonray_xpu2.exe` I had just built into quarantine as `Trojan:Win32/Bearfoos.A!ml`, a guess of its
+machine learning ("!ml"), not a known virus. The compiler and all 22 libraries were those of earlier builds, which scan clean, and so
+did the build's own object files; the file itself could not be read any more. I restored nothing, allowed nothing and added no
+exclusion. Every program built, staged or installed since scans clean. Our programs carry no signature, which makes such
+guesses likelier, and a tester's Defender could make one about a release: XPU2 would then be reported as missing.
+- **Option A (recommended):** go on scanning every program before it is installed or packaged, and send a file to Microsoft as a
+  false alarm if a release is ever flagged. Costs nothing.
+- **Option B:** sign the programs with a code signing certificate of yours: fewer such alarms, at a yearly price, and
+  Windows builds up its trust in a new certificate only over time.
+
 ### 8. An Ocean Plane's sun glint: MoonLightIPR shows one MoonRay does not (2026-12-03): decided, Option A (accepted; the judge notes that cell, tools/soak/judge.py ACCEPTED)
 The geometry sweep's Ocean Plane with waves (frame 9) matches in 91% of its tiles; MoonLightIPR alone shows a bright,
 striped sun glint in one corner, which lifts the cell's mean to 1.24x MoonRay's. MoonRay is given the ocean's shorter
