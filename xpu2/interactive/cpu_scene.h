@@ -3237,6 +3237,20 @@ inline bool admitMeshLight(const rdl::SceneObject& o,float sceneScale,const rdl:
 // that changed (geometry in motion is read over it), light filters (evaluated at the render origin), adaptive
 // tessellation (cameraDependent). A mapped volume's settings are worked out again at the new render origin.
 inline void admitCamera(const rdl::SceneObject& camera,const rdl::SceneVariables& sv,Plan& plan,const Plan* previous);
+// The picture's size as the scene now has it, for a plan that is kept (the kit's Fit to window with RT on, 2026-12-27: another size was
+// a scene loaded whole): its width and height, the pixels rendered, and the samples its budget comes to over them, as prepare works them
+// out. Its camera's windows are admitCamera's, its outputs' the session's. False where there is no picture, or too large a one.
+inline bool takeSize(Plan& plan,const rdl::SceneVariables& sv){
+ const auto window=sv.getRezedRegionWindow();const auto view=sv.getRezedSubViewport();
+ const int width=int(window.width()),height=int(window.height());
+ if(width<=0||height<=0||size_t(width)*height>Limits{}.pixels||view.max().x<=view.min().x||view.max().y<=view.min().y)return false;
+ auto rendered=[&]{return (unsigned long long)(plan.viewport[2]-plan.viewport[0])*(unsigned long long)(plan.viewport[3]-plan.viewport[1]);};
+ const unsigned long long before=rendered();
+ plan.width=unsigned(width);plan.height=unsigned(height);
+ plan.viewport[0]=view.min().x;plan.viewport[1]=view.min().y;plan.viewport[2]=view.max().x;plan.viewport[3]=view.max().y;
+ if(plan.sampleBudget&&before)plan.sampleBudget=plan.sampleBudget/before*rendered();
+ return true;
+}
 // why, where given: what kept the camera from being taken alone (the session's log).
 // keepCameraGeometry: geometry tessellated for the camera (cameraDependent) kept as it was tessellated, for the camera it
 // was made for (XPU2 RT's drag steps: the user's sea re-tessellated at every step, 0.7 s each; the release tessellates it
@@ -3252,6 +3266,8 @@ inline bool updateCamera(Plan& plan,const rdl::SceneContext& context,std::string
  if(!plan.pixelSamples.empty()||!get<rdl::String>(*camera,"pixel_sample_map").empty())return refuse("a pixel sample map");
  if(!(motionParams(sv,camera)==plan.motion))return refuse("the camera's motion blur changed");
  if(plan.motion.on&&get<rdl::Float>(*camera,"mb_shutter_bias")!=plan.shutterBias)return refuse("the shutter bias changed");
+ if(!takeSize(plan,sv))return refuse("the picture's size");
+ plan.frustumC2S.clear();plan.frustumPlanes.clear();plan.frustumViewports.clear();  // (admitCamera adds this camera's)
  const auto cm=rigid(*camera);const auto w=cm.inverse();
  {const double rows[12]={w[0][0],w[1][0],w[2][0],w[3][0],w[0][1],w[1][1],w[2][1],w[3][1],w[0][2],w[1][2],w[2][2],w[3][2]};
   for(int i=0;i<12;++i)plan.worldToRender[i]=float(rows[i]);

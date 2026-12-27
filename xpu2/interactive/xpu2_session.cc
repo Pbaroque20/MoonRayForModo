@@ -863,6 +863,7 @@ struct Scene {
     cpu::PlanView plan;
     std::unique_ptr<async::CpuScene> cpuScene;
     aov::DisplayFilters displayFilters;  // the scene's display filters, MoonRay's own (aov_display.h)
+    std::shared_ptr<const aov::Plan> displayFiltersOf;  // the outputs they were made for, and point into
     bool changed = true;
     // The camera-only fast path (realtime): whether the changes since the last preparation are the camera's alone, and
     // the plan the last camera-only one was made from (the GPU's configuration alone goes again, GpuLane::updateCamera).
@@ -983,7 +984,7 @@ struct Scene {
         for (auto it = source->beginSceneObject(); it != source->endSceneObject(); ++it) {
             const rdl::SceneObject* o = it->second;
             if (!o->isDirty() || o == dicing) continue;
-            if (o == camera) {
+            if (o == camera || sizeAlone(*o)) {
                 placementCamera = true;
                 continue;
             }
@@ -1107,6 +1108,21 @@ struct Scene {
             return nullptr;
         }
     }
+    // Whether an edited object is the scene's variables with nothing of them edited but the picture's size: the camera's own
+    // windows, which a kept plan takes with it (cpu::takeSize). The kit's Fit to window with RT on (the user, 2026-12-27):
+    // a line of its status coming or going, or its window resized, was a scene loaded and prepared whole.
+    bool sizeAlone(const rdl::SceneObject& o) const {
+        if (&o != &source->getSceneVariables()) return false;
+        const auto& cls = o.getSceneClass();
+        for (auto a = cls.beginAttributes(); a != cls.endAttributes(); ++a)
+            if (o.isAttributeSet(*a) && (*a)->getName() != "image_width" && (*a)->getName() != "image_height") return false;
+        return true;
+    }
+    // Whether the scene's picture is of another size than this plan's.
+    bool resized(const cpu::Plan& p) const {
+        const auto window = source->getSceneVariables().getRezedRegionWindow();
+        return int(window.width()) != int(p.width) || int(window.height()) != int(p.height);
+    }
     // Whether every object edited since the last full preparation is the camera the scene renders through (the source's
     // objects stay dirty until a full preparation has taken them into the canonical copy and commits them).
     // Render outputs may be edited too (outputsRenamed): the kit names each preview's files anew, so every edit of a
@@ -1120,7 +1136,7 @@ struct Scene {
         outputsRenamed = false;
         for (auto it = source->beginSceneObject(); it != source->endSceneObject(); ++it) {
             if (!it->second->isDirty()) continue;
-            if (it->second == camera || it->second == dicing) {
+            if (it->second == camera || it->second == dicing || sizeAlone(*it->second)) {
                 cameraDirty = true;
                 continue;
             }
@@ -1141,7 +1157,7 @@ struct Scene {
         bool any = false;
         for (auto it = source->beginSceneObject(); it != source->endSceneObject(); ++it) {
             const rdl::SceneObject& o = *it->second;
-            if (!o.isDirty() || &o == dicing || o.isA<rdl::RenderOutput>() || o.isA<rdl::Camera>()) continue;
+            if (!o.isDirty() || &o == dicing || o.isA<rdl::RenderOutput>() || o.isA<rdl::Camera>() || sizeAlone(o)) continue;
             if (!o.isA<rdl::Material>() && !o.isA<rdl::Map>() && !o.isA<rdl::NormalMap>()) {
                 std::printf("MoonRay XPU2: not materials alone: %s changed\n", o.getName().c_str());
                 return false;
@@ -1182,9 +1198,18 @@ struct Scene {
                a.metadataName == b.metadataName && a.metadataNames == b.metadataNames && a.metadataTypes == b.metadataTypes &&
                a.metadataValues == b.metadataValues;
     }
+    // The same display filters, by class and name: a plan's are those of the scene it was made from, the canonical copy or the
+    // source, and no two plans' are the same objects. (Compared as objects, a camera's edit that named the outputs' files, or
+    // the picture's size, prepared the whole scene again wherever a display filter was among the outputs; 2026-12-27.)
+    static bool sameFilters(const std::vector<const rdl::SceneObject*>& a, const std::vector<const rdl::SceneObject*>& b) {
+        return std::equal(a.begin(), a.end(), b.begin(), b.end(), [](const rdl::SceneObject* x, const rdl::SceneObject* y) {
+            return x == y || (x && y && x->getName() == y->getName() && x->getSceneClass().getName() == y->getSceneClass().getName());
+        });
+    }
     // Two plans of the outputs the same but for their files' names: the same files, images, entries, channels, labels
-    // and expressions, so that what the scene's plan took of the one holds for the other.
-    static bool sameButFiles(const aov::Plan& a, const aov::Plan& b) {
+    // and expressions, so that what the scene's plan took of the one holds for the other. anySize: nor need their pictures
+    // be of one size.
+    static bool sameButFiles(const aov::Plan& a, const aov::Plan& b, bool anySize = false) {
         if (a.files.size() != b.files.size() || a.all.size() != b.all.size() || a.entries.size() != b.entries.size() ||
             a.channels != b.channels || a.closestCount != b.closestCount || a.types != b.types || a.materials.size() != b.materials.size() ||
             a.materialSchemas != b.materialSchemas || a.materialExpressions != b.materialExpressions || a.labelLists != b.labelLists ||
@@ -1193,9 +1218,9 @@ struct Scene {
             a.lpeLabels != b.lpeLabels || a.lpeStride != b.lpeStride || a.lpeWords != b.lpeWords || a.lpeCamera != b.lpeCamera ||
             a.wireframe != b.wireframe || a.motion != b.motion || a.weight != b.weight || a.heatMap != b.heatMap || a.beautyAux != b.beautyAux ||
             a.alphaAux != b.alphaAux || a.cryptomatte != b.cryptomatte || a.deep != b.deep || a.resumable != b.resumable ||
-            a.checkpoint != b.checkpoint || a.resume != b.resume || a.displayFilters != b.displayFilters ||
-            !std::equal(std::begin(a.aperture), std::end(a.aperture), std::begin(b.aperture)) ||
-            !std::equal(std::begin(a.region), std::end(a.region), std::begin(b.region)))
+            a.checkpoint != b.checkpoint || a.resume != b.resume || !sameFilters(a.displayFilters, b.displayFilters) ||
+            (!anySize && (!std::equal(std::begin(a.aperture), std::end(a.aperture), std::begin(b.aperture)) ||
+                          !std::equal(std::begin(a.region), std::end(a.region), std::begin(b.region)))))
             return false;
         for (size_t i = 0; i < a.entries.size(); ++i)
             if (std::memcmp(&a.entries[i], &b.entries[i], sizeof a.entries[i]) != 0) return false;
@@ -1278,11 +1303,13 @@ struct Scene {
             const auto began = std::chrono::steady_clock::now();
             auto next = std::make_shared<cpu::Plan>(*plan);
             bool renamed = true;
-            if (outputsRenamed && outputsTold && next->aovs) {
-                // The outputs' plan made again for their files' new names, taken where it is the same in all else.
+            const bool sized = resized(*plan);
+            if (((outputsRenamed && outputsTold) || sized) && next->aovs) {
+                // The outputs' plan made again for their files' new names, or the picture's new size, taken where it is the
+                // same in all else.
                 try {
                     auto outputs = aov::buildPlan(*source);
-                    renamed = sameButFiles(*outputs, *next->aovs);
+                    renamed = sameButFiles(*outputs, *next->aovs, sized);
                     if (renamed) next->aovs = outputs;
                 } catch (...) {
                     renamed = false;
@@ -1302,9 +1329,11 @@ struct Scene {
                 changed = cameraOnly = outputsTold = false;
                 if (keep) cameraGeometryStale = true;
                 if (coarse) coarseCamera = true;
-                std::printf("MoonRay XPU2: the camera alone changed: prepared in %.1f ms%s\n",
+                keepDisplayFilters(sized);
+                std::printf("MoonRay XPU2: the camera alone changed: prepared in %.1f ms%s%s\n",
                             std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() * 1000.0,
-                            keep ? " (the geometry tessellated for the camera kept for the drag)" : "");
+                            keep ? " (the geometry tessellated for the camera kept for the drag)" : "",
+                            sized ? (", its picture now " + std::to_string(plan->width) + " x " + std::to_string(plan->height)).c_str() : "");
                 return;
             }
         }
@@ -1315,12 +1344,14 @@ struct Scene {
             const auto began = std::chrono::steady_clock::now();
             auto next = std::make_shared<cpu::Plan>(*basePlan);
             std::string why;
+            // (The base plan may be of a size the picture had before.)
+            const bool sizedSinceBase = resized(*basePlan), sized = !plan || resized(*plan);
             bool ok = !placementCamera || cpu::updateCamera(*next, *source);
             if (!ok) why = "the plan cannot take the camera";
-            if (ok && outputsRenamed && next->aovs) {
+            if (ok && (outputsRenamed || sizedSinceBase) && next->aovs) {
                 try {
                     auto outputs = aov::buildPlan(*source);
-                    ok = sameButFiles(*outputs, *next->aovs);
+                    ok = sameButFiles(*outputs, *next->aovs, sizedSinceBase);
                     if (ok) next->aovs = outputs;
                 } catch (...) {
                     ok = false;
@@ -1352,6 +1383,7 @@ struct Scene {
                             movedAlone, remade, std::chrono::duration<double>(std::chrono::steady_clock::now() - planned).count() * 1000.0);
                 changed = placementOnly = cameraOnly = outputsTold = false;
                 placementEdit = true;
+                keepDisplayFilters(sized);
                 std::printf("MoonRay XPU2: placements and lights alone changed (%zu geometries, %zu lights): prepared in %.1f ms\n",
                             moved.size(), editedLights.size(),
                             std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() * 1000.0);
@@ -1489,11 +1521,17 @@ struct Scene {
         else basePlan.reset();
     }
     // The display filters of the plan's outputs (aov_display.h), which they point into: made again with each plan, a
-    // coarse first pass's full plan too (its own outputs; the coarse plan's are let go with it).
+    // coarse first pass's full plan too (its own outputs; the coarse plan's are let go with it), and with a kept plan of another
+    // size (the canonical copy they are read from has the size of the last full preparation).
     void prepareDisplayFilters() {
         displayFilters = aov::DisplayFilters();
+        displayFiltersOf = plan->aovs;
         if (plan->aovs && !plan->aovs->displayFilters.empty())
-            displayFilters.prepare(canonical->replica(), *plan->aovs, dso.string(), plan->width, plan->height);
+            displayFilters.prepare(canonical->replica(), *plan->aovs, dso.string(), plan->width, plan->height, &source->getSceneVariables());
+    }
+    // The same for a plan made of a kept one: its display filters stand while its outputs and its size do.
+    void keepDisplayFilters(bool sized) {
+        if (sized || plan->aovs != displayFiltersOf) prepareDisplayFilters();
     }
     // The full plan after a coarse one (the coarse first pass): from the same canonical frame, the coarse plan's
     // materials, textures and lights taken over (its coarse meshes never are), and its CPU scene. On a thread of its own,
@@ -4494,7 +4532,7 @@ int session(const Args& args, const fs::path& directory) {
                         const char* why = !gpuButLook ? "more than materials and the camera changed since it was made"
                                           : !envOn("XPU2_SESSION_MATERIALS_ALONE", true) ? "XPU2_SESSION_MATERIALS_ALONE=0"
                                           : !async::GpuLane::cpuOnly(scene.plan).empty() ? "something of it is the processor's alone"
-                                          : !(gpuPlan->aovs && scene.plan->aovs ? Scene::sameButFiles(*gpuPlan->aovs, *scene.plan->aovs)
+                                          : !(gpuPlan->aovs && scene.plan->aovs ? Scene::sameButFiles(*gpuPlan->aovs, *scene.plan->aovs, true)
                                                                                 : gpuPlan->aovs == scene.plan->aovs)
                                               ? "other outputs"
                                               : gpu->updateMaterials(scene.plan);

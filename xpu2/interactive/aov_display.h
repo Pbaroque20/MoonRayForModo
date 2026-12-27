@@ -32,8 +32,10 @@ using VariablePixelBuffer = scene_rdl2::fb_util::VariablePixelBuffer;
 
 class DisplayFilters {
 public:
-    // The scene's display filters and what they read, copied from the proxies into a context of real DSOs.
-    void prepare(const rdl::SceneContext& proxy, const Plan& plan, const std::string& dsoPath, U32 width, U32 height) {
+    // The scene's display filters and what they read, copied from the proxies into a context of real DSOs. size: the scene
+    // variables that say how large the picture is, where a plan kept took another size than the proxies' (cpu::takeSize).
+    void prepare(const rdl::SceneContext& proxy, const Plan& plan, const std::string& dsoPath, U32 width, U32 height,
+                 const rdl::SceneVariables* size = nullptr) {
         width_ = width;
         height_ = height;
         alignedWidth_ = (width + 7) & ~7u;
@@ -47,6 +49,10 @@ public:
             rdl::SceneVariables& sv = real_->getSceneVariables();
             sv.beginUpdate();
             copyAttributes(proxy.getSceneVariables(), sv);
+            if (size) {
+                sv.set(rdl::SceneVariables::sImageWidth, size->get(rdl::SceneVariables::sImageWidth));
+                sv.set(rdl::SceneVariables::sImageHeight, size->get(rdl::SceneVariables::sImageHeight));
+            }
             sv.endUpdate();
         }
         outputs_.clear();

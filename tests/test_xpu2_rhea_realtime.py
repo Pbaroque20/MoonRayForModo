@@ -243,9 +243,48 @@ class Session(unittest.TestCase):
             self.assertIn(asked, fits)
         text = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
         kept = text[text.index('const auto materialsSent = [&] {'):][:1100]
-        for asked in ('!gpuButLook ? ', '!async::GpuLane::cpuOnly(scene.plan).empty() ? ', 'Scene::sameButFiles(*gpuPlan->aovs, *scene.plan->aovs)',
+        for asked in ('!gpuButLook ? ', '!async::GpuLane::cpuOnly(scene.plan).empty() ? ', 'Scene::sameButFiles(*gpuPlan->aovs, *scene.plan->aovs, true)',
                       ': gpu->updateMaterials(scene.plan);'):
             self.assertIn(asked, kept)
+
+    def test_another_picture_size_goes_with_the_camera(self):
+        # The kit's Fit to window with RT on (the user, 2026-12-27): another size of the picture loaded the scene whole.
+        session, scene, lane = ((ROOT / 'xpu2/interactive' / name).read_text(encoding='utf-8') for name in ('xpu2_session.cc', 'cpu_scene.h', 'async_gpu.h'))
+
+        def body(text, name):
+            begun = text.index(name)
+            return text[begun:text.index('\n    }\n' if text is not scene else '\n}\n', begun)]
+        self.assertIn('(*a)->getName() != "image_width" && (*a)->getName() != "image_height"', body(session, 'bool sizeAlone('))
+        for edits in ('bool onlyPlacementsDirty(', 'bool onlyCameraDirty(', 'bool onlyMaterialsDirty('):
+            self.assertIn('sizeAlone(', body(session, edits), edits)
+        camera = body(scene, 'inline bool updateCamera(')
+        self.assertLess(camera.index('takeSize(plan,sv)'), camera.index('admitCamera('))
+        self.assertIn('plan.frustumViewports.clear();', camera, 'the last camera\'s windows go')
+        # What the picture is kept in is of the plan's size, whichever way the plan came to the card.
+        for way in ('void updateCamera(', 'bool updatePlacements(', 'const char* updateMaterials('):
+            held = body(lane, way)
+            self.assertLess(held.index('const bool resized = otherSize(*plan);'), held.index('plan_ = plan;'), way)
+            self.assertIn('if (resized) resizeFilms(*plan);', held, way)
+        # And so is what the display filters read the size from.
+        self.assertIn('prepare(canonical->replica(), *plan->aovs, dso.string(), plan->width, plan->height, &source->getSceneVariables())', session)
+        self.assertEqual(session.count('keepDisplayFilters(sized);'), 2, 'after a camera alone, and after what was moved')
+        self.assertIn('if (sized || plan->aovs != displayFiltersOf) prepareDisplayFilters();', body(session, 'void keepDisplayFilters('))
+
+    def test_display_filters_are_the_same_whichever_copy_of_the_scene_they_are_of(self):
+        # An outputs' plan names a scene's filters: the replica's after a whole preparation, the scene's own where it was planned
+        # again for the pictures' new files. Compared as addresses, a film over the picture had every step of a camera prepare the
+        # scene whole.
+        session = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
+        files = session[session.index('static bool sameButFiles('):]
+        files = files[:files.index('\n    }\n')]
+        self.assertIn('!sameFilters(a.displayFilters, b.displayFilters)', files)
+        self.assertNotIn('a.displayFilters != b.displayFilters', session)
+        same = session[session.index('static bool sameFilters('):]
+        same = same[:same.index('\n    }\n')]
+        self.assertIn('x->getName() == y->getName() && x->getSceneClass().getName() == y->getSceneClass().getName()', same)
+        # The filters made ready point into the plan they were made for, which stays for as long as they do.
+        made = session[session.index('void prepareDisplayFilters() {'):]
+        self.assertIn('displayFiltersOf = plan->aovs;', made[:made.index('\n    }\n')])
 
     def test_the_cards_count_of_tiles_asked_for_starts_again_with_their_list(self):
         # A frame's begin() sets it back, but Rhea's light is launched before that where the scene was made again for an edit:

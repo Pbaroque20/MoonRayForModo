@@ -428,9 +428,11 @@ public:
 
 public:
     // A camera-only edit (the session's fast path, realtime): the plan is the one prepared, with only its camera, render
-    // space and render origin made again (cpu::updateCamera). Its configuration goes to the device; the rest stays.
+    // space and render origin made again (cpu::updateCamera), and its picture's size where that is another: its films are
+    // then made again (resizeFilms). Its configuration goes to the device; the rest stays.
     void updateCamera(const cpu::PlanView& plan) {
         if (!followers_.empty()) forwardOrDrop([&](GpuLane& f) { f.updateCamera(plan); });
+        const bool resized = otherSize(*plan);
         plan_ = plan;
         // The volumes' records again: a mapped one's settings at the render origin, where the camera now is.
         if (scene_.volumes && !plan->volumes.empty()) {
@@ -439,6 +441,18 @@ public:
             uploadRegions(*plan);
         }
         uploadConfig(plan);
+        if (resized) resizeFilms(*plan);
+    }
+    bool otherSize(const cpu::Plan& plan) const { return !plan_ || plan_->width != plan.width || plan_->height != plan.height; }
+    // The films of a plan kept at another size (makeFilms), nothing of a frame's out: the ones held go first, so that the card
+    // never has to hold both. What was free as the scene was prepared follows them (fineCacheTooBig: not another program's doing).
+    void resizeFilms(const cpu::Plan& plan) {
+        size_t before = 0, after = 0, total = 0;
+        const bool known = freeAfterPrepare_ && memoryInfo(before, total);
+        driver.drain();
+        makeFilms(plan);
+        driver.drain();
+        if (known && memoryInfo(after, total)) freeAfterPrepare_ = after >= before ? freeAfterPrepare_ + (after - before) : freeAfterPrepare_ - std::min(freeAfterPrepare_, before - after);
     }
     // A placement-only edit (the session's fast path, realtime): the plan is the one prepared with some meshes placed
     // anew (cpu::placeMoved), its lights and camera as they now are (cpu::updateLights, cpu::updateCamera). Each mesh's
@@ -478,6 +492,7 @@ public:
                 l.image = static_cast<const lights::Image*>(found->second);
             }
         }
+        const bool resized = otherSize(*plan);
         plan_ = plan;
         for (unsigned i : moved) {
             const auto& e = plan->meshes[i];
@@ -521,6 +536,7 @@ public:
         if (reflag && moved.empty()) buildTops(*plan);
         updateVolumes(*plan);
         uploadConfig(plan);
+        if (resized) resizeFilms(*plan);
         placementsMoved_ = moved.size();
         return true;
     }
@@ -584,7 +600,7 @@ public:
         if (const char* why = materialsMisfit(*plan)) return why;
         const cpu::Plan& was = *plan_;
         if (plan->volumes.size() != was.volumes.size() || mapsVolumes(*plan) != volumeMaps_) return "other volumes";
-        if (plan->width != was.width || plan->height != was.height || plan->adaptive != was.adaptive || plan->realtime != was.realtime) return "another frame";
+        if (plan->adaptive != was.adaptive || plan->realtime != was.realtime) return "another frame";
         if (plan->maxPresenceDepth != was.maxPresenceDepth || plan->aovPrimKeys != was.aovPrimKeys) return "other attributes or presence";
         if (plan->lights.size() != was.lights.size() || plan->lightMotion.size() != was.lightMotion.size() || plan->filterLists.size() != was.filterLists.size())
             return "other lights";
@@ -600,6 +616,7 @@ public:
         std::vector<shade::MaterialRecord> records;
         std::vector<surface::Lambert> plain;
         wornMaterials(*plan, records, plain);
+        const bool resized = otherSize(*plan);
         plan_ = plan;
         rheaMatter_.on = false;
         scene_.materials = upload(plain.data(), plain.size() * sizeof(surface::Lambert));
@@ -609,6 +626,7 @@ public:
             scene_.walkSequences = upload(plan->walkSequences->data(), plan->walkSequences->size() * sizeof(float));
         updateVolumes(*plan);
         uploadConfig(plan);
+        if (resized) resizeFilms(*plan);
         driver.drain();
         uploads_.clear();
         return nullptr;
@@ -1507,6 +1525,26 @@ public:
         uploadConfig(plan);
         if (cpu::gpuTextures(plan->domain)) prepareTextures(*plan);
         lap("textures");
+        makeFilms(*plan);
+        driver.drain();  // startup only: everything above has landed
+        uploads_.clear();
+        lap("films, and everything landed");
+        {
+            size_t totalBytes = 0;
+            if (!memoryInfo(freeAfterPrepare_, totalBytes)) freeAfterPrepare_ = 0;
+        }
+    }
+    std::vector<std::pair<const char*, double>> prepareLaps_;
+    // The picture's films and outputs on the card, and the host's buffers they come back into, for a plan's size. What its
+    // outputs are is known by now (prepareOwn).
+    void makeFilms(const cpu::Plan& held) {
+        const cpu::Plan* const plan = &held;
+        for (B* b : {&scene_.sums, &scene_.odd, &scene_.counts, &scene_.provSums, &scene_.provCounts, &scene_.aovs, &scene_.hostAovs, &scene_.aovClosest,
+                     &scene_.hostAovClosest, &scene_.hostAovDepths, &scene_.heat, &scene_.hostHeat, &scene_.cryptoHeads, &scene_.cryptoNodes, &scene_.deepHeads,
+                     &scene_.deepNodes, &scene_.hostSums, &scene_.hostOdd, &scene_.hostCounts, &scene_.hostProvSums, &scene_.hostProvCounts, &scene_.errors,
+                     &scene_.hostErrors})
+            b->reset();
+        for (U32 s = 0; s < PassSlots; ++s) scene_.passMask[s].reset(), scene_.passBase[s].reset(), scene_.passStaging[s].reset();
         const size_t pixels = size_t(plan->width) * plan->height;
         gpu::Allocating films("the picture's films and outputs");
         scene_.sums = device(pixels * 4 * sizeof(double));
@@ -1586,15 +1624,7 @@ public:
             scene_.errorsDone = std::make_shared<gpu::Event>(driver);
         }
         passDone_.assign(MaxPasses, 0u);
-        driver.drain();  // startup only: everything above has landed
-        uploads_.clear();
-        lap("films, and everything landed");
-        {
-            size_t totalBytes = 0;
-            if (!memoryInfo(freeAfterPrepare_, totalBytes)) freeAfterPrepare_ = 0;
-        }
     }
-    std::vector<std::pair<const char*, double>> prepareLaps_;
 
     // The film's rows a frame writes (a share of a frame, Rhizome: its region's rows): cleared as it begins and downloaded
     // as it ends, the rest left as they are (the next frames' shares clear their own). Unset: every row.
