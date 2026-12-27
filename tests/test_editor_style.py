@@ -82,6 +82,11 @@ class Sheet(unittest.TestCase):
 
     def test_its_pictures_are_in_the_kit(self):
         named = {Path(path) for path in re.findall(r'url\("([^"]+)"\)', style.sheet())} | {style.IMAGES / 'chevron-down.svg', style.IMAGES / 'chevron-right.svg'}
+        # The takes strip's own sheet, laid over this one (takes_view, which needs Qt: read as text).
+        strip = (Path(style.__file__).parent / 'takes_view.py').read_text(encoding='utf-8')
+        own = {style.IMAGES / name for name in re.findall(r'url\("%\(IMAGES\)s/([^"]+)"\)', strip)}
+        self.assertTrue(own)
+        named |= own
         self.assertGreater(len(named), 4)
         for path in named:
             with self.subTest(picture=path.name):
