@@ -46,7 +46,7 @@ class Sliders(unittest.TestCase):
 
     def test_the_form_makes_the_row(self):
         source = (PY / 'compositor_editor.py').read_text(encoding='utf-8')
-        self.assertIn('field = SliderRow(field, span,', source)
+        self.assertIn('field = SliderRow(field, span)', source)
         self.assertIn('import SliderRow', source)
 
 

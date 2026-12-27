@@ -12,6 +12,8 @@ from pathlib import Path
 from PySide2 import QtCore, QtGui, QtWidgets
 from . import compositor
 from .node_widgets import SliderRow, GraphView, QuickAdd, curve, MENU_STYLE, NODE_BODY, NODE_EDGE, ACCENT, TEXT, TEXT_PORT, TEXT_DIM, GRID
+from .parameter_state import kept_colour, shown_colour
+from .scrub_field import Brightening, ScrubSpinBox, scrub_in_progress
 
 WIDTH, HEADER, ROW = 170, 24, 20
 # A node's header and the wire out of it, by what the node is.
@@ -68,24 +70,139 @@ def linear(shown_value):
     return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
 
 
+SWATCH_TIP = 'Click to choose the colour\nShift-drag: brighter or darker'
+
+
+def brightening(point, colour):
+    """A Shift-drag begun at a point of the screen on a colour as a node keeps it, linear (scrub_field.Brightening)."""
+    return Brightening(point, [shown_colour(v) for v in colour])
+
+
+def brightened(drag, point):
+    """What such a drag has made of the colour with the pointer here, linear again; None while it is not a drag yet."""
+    parts = drag.moved(point) if drag is not None else None
+    return None if parts is None else [round(kept_colour(v), 6) for v in parts]
+
+
 class Swatch(QtWidgets.QGraphicsRectItem):
-    """A colour setting shown as a chip on its node, made of Qt's own shapes; a click on it chooses another colour."""
+    """A colour setting shown as a chip on its node, made of Qt's own shapes; a click on it chooses another colour, and a drag
+    with Shift held makes it brighter or darker, as on a swatch in the MoonShine graph."""
     def __init__(self, editor, identity, key, value, parent):
         super().__init__(parent)
         self.editor, self.identity, self.key = editor, identity, key
-        self.setBrush(QtGui.QColor.fromRgbF(*[shown(v) for v in value]))
+        self.brightening = None
+        self.setAcceptedMouseButtons(QtCore.Qt.LeftButton)      # (a right-click is the canvas's, for its menu)
+        self.show_colour(value)
         self.setPen(QtGui.QPen(QtGui.QColor(NODE_EDGE), 1))
         self.setCursor(QtCore.Qt.PointingHandCursor)
-        self.setToolTip('Click to choose the colour')
+        self.setToolTip(SWATCH_TIP)
+
+    def show_colour(self, value):
+        self.setBrush(QtGui.QColor.fromRgbF(*[shown(v) for v in value]))
 
     def mousePressEvent(self, event):
-        # The press is the chip's, so that the node is not moved by it; the colour is chosen when the button comes up.
+        # The press is the chip's, so that the node is not moved by it, nor a drag here taken for a move of the node as well (a
+        # second step to undo); the colour is chosen when the button comes up.
         event.accept()
+        self.editor.view.move_before = None
+        if event.modifiers() & QtCore.Qt.ShiftModifier:
+            self.brightening = brightening(event.screenPos(), compositor.parameters(self.editor.graph['nodes'][self.identity])[self.key])
+
+    def mouseMoveEvent(self, event):
+        event.accept()
+        colour = brightened(self.brightening, event.screenPos())
+        if colour is not None:
+            self.editor.set_colour(self.identity, self.key, colour)
 
     def mouseReleaseEvent(self, event):
         event.accept()
+        drag, self.brightening = self.brightening, None
+        if drag is not None and drag.over():
+            return
         if self.rect().contains(event.pos()):
             QtCore.QTimer.singleShot(0, lambda: self.editor.choose_colour(self.identity, self.key))
+
+
+class Number(ScrubSpinBox):
+    """A number of a node's settings, changed as the MoonShine graph's are (scrub_field): dragged on, by its arrows, or typed."""
+    def __init__(self, value, low, high, step=0.01, decimals=3):
+        super().__init__()
+        # A step, a tenth of one with Ctrl held and ten with Shift (five of a whole number's), as there.
+        self.COARSE = 10 if decimals else 5
+        self.setDecimals(decimals); self.setRange(low, high); self.setSingleStep(step); self.setKeyboardTracking(False)
+        self.setValue(float(value))
+        self.setToolTip('Drag to change it: Ctrl for finer steps, Shift for coarser')
+
+    def keyPressEvent(self, event):
+        # The press of a drag leaves the keyboard here: Ctrl+Z then undoes the drag (Editor.keyPressEvent), not a text nobody
+        # has typed. What is being typed has the undo of its own that every field has.
+        edit = self.lineEdit()
+        if (event.matches(QtGui.QKeySequence.Undo) and not edit.isUndoAvailable()) or (event.matches(QtGui.QKeySequence.Redo) and not edit.isRedoAvailable()):
+            event.ignore(); return
+        super().keyPressEvent(event)
+
+
+class ColourRow(QtWidgets.QWidget):
+    """A colour of a node's settings: a swatch, as in the MoonShine graph, and its three numbers, linear as the node keeps them.
+    taken(colour): at each change; choose(swatch): the swatch is clicked."""
+    def __init__(self, colour, taken, choose):
+        super().__init__()
+        self.colour, self.taken = [float(v) for v in colour], taken
+        self.brightening = None
+        row = QtWidgets.QHBoxLayout(self); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(2)
+        self.swatch = QtWidgets.QPushButton(); self.swatch.setFixedSize(28, 20); self.swatch.setAutoDefault(False); self.swatch.setDefault(False)
+        self.swatch.setToolTip(SWATCH_TIP); self.swatch.installEventFilter(self)
+        self.swatch.clicked.connect(lambda *_: choose(self.swatch))
+        row.addWidget(self.swatch)
+        self.spins = []
+        for index, words in enumerate(('Red', 'Green', 'Blue')):
+            spin = Number(self.colour[index], 0.0, 100.0)
+            spin.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons)
+            spin.setToolTip(words + ': drag to change it, Ctrl for finer steps, Shift for coarser')
+            spin.valueChanged.connect(lambda value, index=index: self.part(index, value))
+            row.addWidget(spin, 1); self.spins.append(spin)
+        self.paint()
+
+    def part(self, index, value):
+        """One of the numbers changed: the others are kept as they are, to the last digit."""
+        self.colour[index] = value
+        self.paint(); self.taken(list(self.colour))
+
+    def show_colour(self, colour):
+        """Another colour, chosen or dragged: shown, and nothing said of it."""
+        self.colour = [float(v) for v in colour]
+        for spin, value in zip(self.spins, self.colour):
+            blocker = QtCore.QSignalBlocker(spin); spin.setValue(value); del blocker
+        self.paint()
+
+    def paint(self):
+        self.swatch.setStyleSheet('background-color: %s; border: 1px solid #15171a; border-radius: 3px;'
+                                  % QtGui.QColor.fromRgbF(*[shown(v) for v in self.colour]).name())
+
+    def eventFilter(self, watched, event):
+        kind = event.type()
+        if kind == QtCore.QEvent.MouseButtonPress and event.button() == QtCore.Qt.LeftButton and event.modifiers() & QtCore.Qt.ShiftModifier:
+            self.brightening = brightening(event.globalPos(), self.colour)
+            return True
+        if self.brightening is None:
+            return False
+        if kind == QtCore.QEvent.MouseMove:
+            colour = brightened(self.brightening, event.globalPos())
+            if colour is not None:
+                self.taken(colour)
+            return True
+        if kind == QtCore.QEvent.MouseButtonRelease and event.button() == QtCore.Qt.LeftButton:
+            drag, self.brightening = self.brightening, None
+            if not drag.over():
+                QtCore.QTimer.singleShot(0, self.swatch.click)      # a click, whatever key was held
+            return True
+        return False
+
+    def hideEvent(self, event):
+        # Taken away mid-drag: the drag ends, so that nothing waits on its release.
+        if self.brightening is not None:
+            self.brightening.over(); self.brightening = None
+        super().hideEvent(event)
 
 
 class Socket(QtWidgets.QGraphicsEllipseItem):
@@ -189,7 +306,7 @@ class Node(QtWidgets.QGraphicsRectItem):
         elif kind == 'cryptomatte':
             title = 'Cryptomatte: ' + (('ID ' + held['matte'][1:]) if held['matte'].startswith('#') else held['matte'] or '(choose)')
         label(self, title, TEXT, 10, 4, WIDTH - 20).setToolTip(schema['tip'])
-        self.sockets = {}
+        self.sockets = {}; self.chip = None
         if kind == 'note':
             for index, line in enumerate(words):
                 label(self, line, TEXT, 10, HEADER + 4 + index * ROW, WIDTH - 20, size=-1)
@@ -204,8 +321,8 @@ class Node(QtWidgets.QGraphicsRectItem):
             socket = Socket(editor, identity, key, self, '#9aa3ad'); socket.setPos(0, y + ROW / 2); self.sockets[key] = socket
         if kind == 'constant':
             # The colour itself, to be clicked to choose another.
-            chip = Swatch(editor, identity, 'color', held['color'], self)
-            chip.setRect(12, HEADER + 5, WIDTH - 24, ROW - 4)
+            self.chip = Swatch(editor, identity, 'color', held['color'], self)
+            self.chip.setRect(12, HEADER + 5, WIDTH - 24, ROW - 4)
         elif not ports:
             label(self, 'a matte from the %s Cryptomatte' % held['category'] if kind == 'cryptomatte' else 'a buffer of the render',
                   TEXT_DIM, 12, HEADER + 6, WIDTH - 22, size=-1)
@@ -276,7 +393,9 @@ class Editor(QtWidgets.QDialog):
         self.panel = panel
         self.graph = self.stored() or compositor.new()
         self.pending = None; self.items = {}; self.links = []; self.busy = False; self.expanded = set()
-        self.undo_states = []; self.redo_states = []; self.fields = []
+        self.undo_states = []; self.redo_states = []; self.fields = []; self.colour_rows = {}
+        # The drag the last step to undo is of (remember), and how often the write has waited for one to end (write_when_let_go).
+        self.undo_drag = None; self.write_waits = 0
         layout = QtWidgets.QVBoxLayout(self); layout.setContentsMargins(6, 6, 6, 6); layout.setSpacing(4)
         toolbar = QtWidgets.QHBoxLayout(); toolbar.setSpacing(4); layout.addLayout(toolbar)
         self.menus = []
@@ -339,16 +458,17 @@ class Editor(QtWidgets.QDialog):
         footer = QtWidgets.QHBoxLayout(); layout.addLayout(footer)
         self.info = QtWidgets.QLabel('Tab or double-click adds a node. Drag between sockets to connect. The Composite buffer is made when a MoonRay render has finished.')
         self.info.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
-        self.info.setToolTip('Wheel zooms. Middle drag, or Alt and drag, pans. F frames the selection, A everything. Ctrl+D duplicates, Delete removes, Ctrl+Z undoes. Drag a wire off its input to disconnect it or move it to another input; right-click a socket or wire to disconnect.')
+        self.info.setToolTip('Wheel zooms. Middle drag, or Alt and drag, pans. F frames the selection, A everything. Ctrl+D duplicates, Delete removes, Ctrl+Z undoes. Drag a wire off its input to disconnect it or move it to another input; right-click a socket or wire to disconnect. '
+                             'Drag a number of a node to change it: Ctrl for finer steps, Shift for coarser.')
         footer.addWidget(self.info, 1)
         buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Close); footer.addWidget(buttons)
         buttons.rejected.connect(self.reject)
         self.canvas.selectionChanged.connect(self.inspect)
         for button in self.findChildren(QtWidgets.QPushButton):
             button.setAutoDefault(False); button.setDefault(False)
-        # An edit is written to the scene a moment after it is made, so that dragging a number is one write.
+        # An edit is written to the scene a moment after it is made, and a number or a colour dragged once it is let go.
         self.write_timer = QtCore.QTimer(self); self.write_timer.setSingleShot(True); self.write_timer.setInterval(250)
-        self.write_timer.timeout.connect(self.write)
+        self.write_timer.timeout.connect(self.write_when_let_go)
         # And the scene is looked at for a graph changed elsewhere: by Modo's undo, or by another scene coming up.
         self.watch_timer = QtCore.QTimer(self); self.watch_timer.setInterval(700); self.watch_timer.timeout.connect(self.watch); self.watch_timer.start()
         try:
@@ -440,6 +560,14 @@ class Editor(QtWidgets.QDialog):
         except Exception:
             pass    # A graph that cannot be is said as it is written.
 
+    def write_when_let_go(self):
+        """A drag is one change of the scene, however long it is held still. (A release never seen does not hold it off for good:
+        a minute at most.)"""
+        if scrub_in_progress() is not None and self.write_waits * self.write_timer.interval() < 60000:
+            self.write_waits += 1; self.write_timer.start(); return
+        self.write_waits = 0
+        self.write()
+
     def write(self):
         try:
             self._write()
@@ -465,9 +593,10 @@ class Editor(QtWidgets.QDialog):
                               else 'Written to the scene. The Composite buffer is made from the render that is kept.')
 
     def held_by_hand(self):
-        """Whether a node is being moved, or the mouse button is down on the canvas: the graph is not read again then,
-        or a node held for longer than the scene is looked at was put back where the scene last had it."""
-        return (getattr(self.view, 'move_before', None) is not None or self.view.start_socket is not None
+        """Whether a node is being moved, or the mouse button is down on the canvas, or a value is being dragged or a colour
+        chosen in its popup: the graph is not read again then, or a node held for longer than the scene is looked at was
+        put back where the scene last had it."""
+        return (getattr(self.view, 'move_before', None) is not None or self.view.start_socket is not None or scrub_in_progress() is not None
                 or QtWidgets.QApplication.mouseButtons() != QtCore.Qt.NoButton)
 
     def watch(self):
@@ -742,18 +871,30 @@ class Editor(QtWidgets.QDialog):
             key = what[1]
         self.add('input', point, target, {'buffer': key})
 
-    def choose_colour(self, identity, key):
-        """The colour picker for a colour setting of a node, from a click on its chip: what is chosen is kept linear."""
+    def choose_colour(self, identity, key, beside=None):
+        """The kit's colour popup (colour_popup) for a colour setting of a node, from a click on its chip, or on its swatch in the
+        form (beside): the graph and the Composite follow it as it is chosen, one step to undo, and Esc puts the colour back.
+        What is chosen is kept linear."""
         node = self.graph['nodes'].get(identity)
         if node is None:
             return
-        held = compositor.parameters(node)[key]
-        picked = QtWidgets.QColorDialog.getColor(QtGui.QColor.fromRgbF(*[shown(v) for v in held]), self, 'Colour')
-        if not picked.isValid():
-            return
-        self.set_value(identity, key, [round(linear(v), 6) for v in (picked.redF(), picked.greenF(), picked.blueF())], redraw=True)
-        if self.selected() == identity:
-            self.inspect()
+        from .colour_popup import pick
+        held, states = compositor.parameters(node)[key], (list(self.undo_states), list(self.redo_states))
+        chosen = pick([shown(v) for v in held], self, beside, lambda rgb: self.set_colour(identity, key, [round(linear(v), 6) for v in rgb]),
+                      key.replace('_', ' ').capitalize())
+        if chosen is None:
+            # Esc, or nothing changed: the colour as it was, exactly (one over white too), and the popup's step not left to undo.
+            self.set_colour(identity, key, held)
+            self.undo_states, self.redo_states = states
+
+    def set_colour(self, identity, key, colour):
+        """A colour of a node as it is typed, dragged or chosen, shown by its chip on the canvas and its row in the form."""
+        self.set_value(identity, key, colour)
+        item, row = self.items.get(identity), self.colour_rows.get((identity, key))
+        if item is not None and item.chip is not None and item.chip.key == key:
+            item.chip.show_colour(colour)
+        if row is not None and row.colour != colour:
+            row.show_colour(colour)
 
     def matte_choices(self, category):
         """The mattes given in the scene's Cryptomatte tabs, [(words, value)]: each name, and each ID as #number."""
@@ -834,9 +975,14 @@ class Editor(QtWidgets.QDialog):
                 edge.setToolTip('Right-click to disconnect ' + key); self.links.append(edge)
 
     def remember(self, before):
-        if before != self.graph:
-            self.undo_states.append(before); self.undo_states = self.undo_states[-50:]; self.redo_states = []
-            self.changed()
+        if before == self.graph:
+            return
+        # A number or a colour dragged (scrub_field) is one step to undo, back to where the drag began, however many it took.
+        drag = scrub_in_progress()
+        if drag is None or drag != self.undo_drag:
+            self.undo_states.append(before); self.undo_states = self.undo_states[-50:]
+        self.undo_drag = drag; self.redo_states = []
+        self.changed()
 
     def undo(self):
         if self.undo_states:
@@ -1157,17 +1303,31 @@ class Editor(QtWidgets.QDialog):
                 self.info.setText('There is no Composite buffer: the graph does nothing yet, or MoonLightIPR is chosen.')
         choose()
 
+    def event(self, event):
+        # Ctrl+Z and Ctrl+Y are the graph's wherever the keyboard is in this window, before a shortcut of Modo's takes them.
+        if event.type() == QtCore.QEvent.ShortcutOverride and (event.matches(QtGui.QKeySequence.Undo) or event.matches(QtGui.QKeySequence.Redo)):
+            event.accept(); return True
+        return super().event(event)
+
     def keyPressEvent(self, event):
         # Enter and Escape in a field must not close the window.
         if event.key() in (QtCore.Qt.Key_Return, QtCore.Qt.Key_Enter, QtCore.Qt.Key_Escape):
             event.accept(); return
+        for keys, does in ((QtGui.QKeySequence.Undo, self.undo), (QtGui.QKeySequence.Redo, self.redo)):
+            if event.matches(keys):
+                # (Once the key is dealt with: the form is made anew, and the field it came from with it.)
+                QtCore.QTimer.singleShot(0, does); event.accept(); return
         super().keyPressEvent(event)
 
     # ---- the selected node's settings ----
     def inspect(self, *args):
+        if scrub_in_progress() is not None:
+            # A drag on one of the fields ends as it goes: Qt deletes them without hiding them first.
+            for field in self.fields:
+                field.hide()
         while self.form.rowCount():
             self.form.removeRow(0)
-        self.fields = []
+        self.fields = []; self.colour_rows = {}
         identity = self.selected()
         if identity is None or identity not in self.graph['nodes']:
             self.property_title.setText('Properties'); self.property_help.setText('Select a node to edit its settings.'); return
@@ -1176,12 +1336,12 @@ class Editor(QtWidgets.QDialog):
         held = compositor.parameters(node)
         for key, spec in schema['parameters'].items():
             if spec[0] == 'number':
-                field = QtWidgets.QDoubleSpinBox(); field.setDecimals(3); field.setRange(spec[2], spec[3])
-                field.setSingleStep(max((spec[3] - spec[2]) / 200.0, 0.01)); field.setValue(float(held[key])); field.setKeyboardTracking(False)
+                field = Number(held[key], spec[2], spec[3], *compositor.number_step(node['type'], key))
                 field.valueChanged.connect(lambda value, key=key: self.set_value(identity, key, float(value)))
                 span = compositor.slider_range(node['type'], key, spec)
                 if span:
-                    field = SliderRow(field, span, lambda value, key=key: self.set_value(identity, key, float(value)))
+                    # The Composite keeps up with a drag, the slider's as the number's.
+                    field = SliderRow(field, span)
             elif spec[0] == 'choice':
                 field = QtWidgets.QComboBox(); field.addItems(list(spec[2])); field.setCurrentText(held[key])
                 field.currentTextChanged.connect(lambda value, key=key: self.set_value(identity, key, value, redraw=True))
@@ -1214,13 +1374,9 @@ class Editor(QtWidgets.QDialog):
                 field.setCurrentIndex(field.findData(held[key]))
                 field.currentIndexChanged.connect(lambda index, key=key, field=field: self.set_value(identity, key, field.itemData(index), redraw=True))
             else:
-                field = QtWidgets.QWidget(); row = QtWidgets.QHBoxLayout(field); row.setContentsMargins(0, 0, 0, 0); row.setSpacing(2)
-                spins = []
-                for part in held[key]:
-                    spin = QtWidgets.QDoubleSpinBox(); spin.setDecimals(3); spin.setRange(0.0, 100.0); spin.setSingleStep(0.05); spin.setValue(float(part)); spin.setKeyboardTracking(False)
-                    row.addWidget(spin); spins.append(spin)
-                for spin in spins:
-                    spin.valueChanged.connect(lambda value, key=key, spins=spins: self.set_value(identity, key, [s.value() for s in spins]))
+                field = ColourRow(held[key], lambda colour, key=key: self.set_colour(identity, key, colour),
+                                  lambda swatch, key=key: self.choose_colour(identity, key, swatch))
+                self.colour_rows[identity, key] = field
             self.form.addRow(key, field); self.fields.append(field)
             # Tab and Shift+Tab go from field to field.
             if getattr(self, 'tab_between', None) is None:

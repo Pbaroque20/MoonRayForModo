@@ -8,7 +8,7 @@ from shiboken2 import isValid
 from . import nodes,parameter_state
 
 from .file_inputs import file_parameter,named_as_image
-from .scrub_field import ScrubSpinBox,ScrubIntBox
+from .scrub_field import Brightening,ScrubSpinBox,ScrubIntBox,begin_drag,end_drag
 
 TYPED=(QtWidgets.QLineEdit,QtWidgets.QAbstractSpinBox,QtWidgets.QComboBox,QtWidgets.QAbstractButton,QtWidgets.QPlainTextEdit)
 
@@ -494,40 +494,50 @@ class QuietSlider(QtWidgets.QSlider):
 class SliderRow(QtWidgets.QWidget):
     """A number and a slider across a range. The slider moves the number as it is dragged and the value is taken when it is let
     go (commit), as one step to undo; a click or a key on it is taken at once. A number typed past the ends stands, with the
-    slider at that end."""
+    slider at that end. Without a commit the number says each step of the slider's drag itself, as it does when it is dragged on:
+    for an editor that keeps up with it, and keeps a drag as one step to undo (scrub_field)."""
     STEPS=1000
-    def __init__(self,number,span,commit,parent=None):
+    def __init__(self,number,span,commit=None,parent=None):
         super().__init__(parent)
         self.number,self.commit,self.low,self.high=number,commit,span[0],span[1]
         layout=QtWidgets.QHBoxLayout(self);layout.setContentsMargins(2,0,2,0);layout.setSpacing(6)
-        self.number.setDecimals(3);self.number.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons);self.number.setFixedWidth(64)
+        self.number.setDecimals(min(3,self.number.decimals()));self.number.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons);self.number.setFixedWidth(64)
         self.slider=QuietSlider(QtCore.Qt.Horizontal,self);self.slider.setRange(0,self.STEPS);self.slider.setFocusPolicy(QtCore.Qt.ClickFocus)
         self.slider.setSingleStep(self.STEPS//100);self.slider.setPageStep(self.STEPS//10)
         layout.addWidget(self.number);layout.addWidget(self.slider,1)
         self.place(self.number.value())
         self.number.valueChanged.connect(self.place)
         self.slider.valueChanged.connect(self.moved)
+        if self.commit is None:self.slider.sliderPressed.connect(begin_drag)
         self.slider.sliderReleased.connect(self.released)
     def interpretText(self):
         self.number.interpretText()
     def value(self):
         return self.number.value()
     def place(self,value):
+        # Under the hand the slider stays where the hand has it.
+        if self.slider.isSliderDown():return
         blocker=QtCore.QSignalBlocker(self.slider)
         self.slider.setValue(int(round((min(self.high,max(self.low,value))-self.low)/(self.high-self.low)*self.STEPS)))
         del blocker
     def picked(self,position):
         return round(self.low+(self.high-self.low)*position/self.STEPS,3)
     def moved(self,position):
-        if self.slider.isSliderDown():
+        if self.slider.isSliderDown() and self.commit is not None:
             # Shown as it is dragged; not yet taken.
             blocker=QtCore.QSignalBlocker(self.number)
             self.number.setValue(self.picked(position))
             del blocker
         else:self.number.setValue(self.picked(position))
     def released(self):
+        if self.commit is None:
+            end_drag();self.place(self.number.value())
         # Shown while dragged with the number's signals held, so this is what publishes it.
-        self.commit(self.number.value())
+        else:self.commit(self.number.value())
+    def hideEvent(self,event):
+        # Taken away mid-drag (another node chosen): the drag ends, so that nothing waits on its release.
+        if self.commit is None and self.slider.isSliderDown():end_drag()
+        super().hideEvent(event)
 
 
 class RadialField(SliderRow):
@@ -646,7 +656,7 @@ class VectorField(QtWidgets.QWidget):
         if self.is_color:
             self.swatch=QtWidgets.QPushButton();self.swatch.setFixedSize(28,20);self.swatch.setAutoDefault(False);self.swatch.setDefault(False)
             self.swatch.setToolTip('Choose a colour\nShift-drag: brighter or darker');self.swatch.clicked.connect(self.choose);layout.addWidget(self.swatch)
-            # A Shift-drag on it: (where it began, the colour then as shown, whether it has moved yet).
+            # A Shift-drag on it (scrub_field.Brightening), while there is one.
             self.brightening=None
             self.swatch.installEventFilter(self)
         self.spins=[]
@@ -673,40 +683,30 @@ class VectorField(QtWidgets.QWidget):
             event.ignore();return True
         return False
     def shift_drag(self,event):
-        """Shift held, a drag on the swatch makes the colour brighter (right or up) or darker, all its parts together, as
-        Modo's Shift-drag on a colour does, one step to undo. Each step is worked out from the colour the drag began
-        with (parameter_state.brightened), so a drag up to white and back gives that colour again, not a grey. A Shift
-        click that does not drag opens the picker, as a click does."""
-        from .scrub_field import begin_drag,end_drag,_Scrub
+        """Shift held, a drag on the swatch makes the colour brighter (right or up) or darker (scrub_field.Brightening). A
+        Shift click that does not drag opens the picker, as a click does."""
         kind=event.type()
         if kind==QtCore.QEvent.MouseButtonPress and event.button()==QtCore.Qt.LeftButton and event.modifiers()&QtCore.Qt.ShiftModifier:
-            self.brightening=(event.globalPos(),[spin.value() for spin in self.spins],False)
+            self.brightening=Brightening(event.globalPos(),[spin.value() for spin in self.spins])
             return True
         if self.brightening is None:
             return False
         if kind==QtCore.QEvent.MouseMove:
-            moved=event.globalPos()-self.brightening[0]
-            pixels=moved.x() if abs(moved.x())>=abs(moved.y()) else -moved.y()
-            if not self.brightening[2]:
-                if abs(pixels)<_Scrub.THRESHOLD:return True
-                begin_drag();self.brightening=self.brightening[:2]+(True,)
-            for spin,part in zip(self.spins,parameter_state.brightened(self.brightening[1],pixels)):
-                blocker=QtCore.QSignalBlocker(spin);spin.setValue(part);del blocker
-            self.publish()
+            parts=self.brightening.moved(event.globalPos())
+            if parts is not None:
+                for spin,part in zip(self.spins,parts):
+                    blocker=QtCore.QSignalBlocker(spin);spin.setValue(part);del blocker
+                self.publish()
             return True
         if kind==QtCore.QEvent.MouseButtonRelease and event.button()==QtCore.Qt.LeftButton:
-            dragged=self.brightening[2];self.brightening=None
-            if dragged:end_drag()
-            else:QtCore.QTimer.singleShot(0,self.choose)
+            dragged=self.brightening.over();self.brightening=None
+            if not dragged:QtCore.QTimer.singleShot(0,self.choose)
             return True
         return False
     def hideEvent(self,event):
         # Taken away mid-drag (another node chosen): the drag ends, so that nothing waits on its release.
         if getattr(self,'brightening',None) is not None:
-            if self.brightening[2]:
-                from .scrub_field import end_drag
-                end_drag()
-            self.brightening=None
+            self.brightening.over();self.brightening=None
         super().hideEvent(event)
     def value(self):
         if not self.is_color:return [spin.value() for spin in self.spins]

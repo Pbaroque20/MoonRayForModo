@@ -53,11 +53,11 @@ BRIGHTER_PER_PIXEL = .005   # a Shift-drag on a colour's swatch: from black to w
 
 def brightened(start, pixels):
     """A colour as a Shift-drag on its swatch leaves it, as Modo's Shift-drag on a colour does: its parts, as shown, all
-    up (right or up) or down by the same amount, each kept between 0 and 1. Worked out from the colour as it was when
-    the drag began, never from where the drag has got to: dragged up to white and back, it is its own colour again,
-    not a grey."""
+    up (right or up) or down by the same amount, each kept between 0 and 1 (one that was over 1 to begin with, as a
+    compositor's tint can be, goes no higher than it was). Worked out from the colour as it was when the drag began, never
+    from where the drag has got to: dragged up to white and back, it is its own colour again, not a grey."""
     change = float(pixels) * BRIGHTER_PER_PIXEL
-    return [min(1.0, max(0.0, float(part) + change)) for part in start]
+    return [min(max(1.0, float(part)), max(0.0, float(part) + change)) for part in start]
 
 
 def kept_colour(value):
