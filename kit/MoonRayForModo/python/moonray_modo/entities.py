@@ -1628,10 +1628,11 @@ def modo_lens(name, number, target=1.0):
 
 
 # The cameras whose picture can take the shape of their film (Lock film gate), what that is worked out from, and the Modo
-# camera's own channels it is put into, with which a Modo camera has a resolution of its own.
+# camera's own channels it is put into, with which a Modo camera has a resolution of its own (its pixels' shape is not among
+# them: a Modo camera takes the Render item's).
 GATED_CAMERAS = ('VintageCamera',)
 GATE_INPUTS = ('modo_lock_gate', 'pixel_aspect_ratio')
-GATE_CHANNELS = ('resOverride', 'resX', 'resY', 'pAspect')
+GATE_CHANNELS = ('resOverride', 'resX', 'resY')
 
 
 def gated(number, own, width):
@@ -1641,9 +1642,9 @@ def gated(number, own, width):
         return dict(own)
     from .camera import gate_height
     wide = max(1, int(own['resX'] if own['resOverride'] else width))
-    aspect = max(1e-3, number('pixel_aspect_ratio'))
-    return {'resOverride': 1, 'resX': wide, 'pAspect': aspect,
-            'resY': gate_height(wide, max(1e-3, number('film_width_aperture')), max(1e-3, number('modo_film_height')), aspect)}
+    return {'resOverride': 1, 'resX': wide,
+            'resY': gate_height(wide, max(1e-3, number('film_width_aperture')), max(1e-3, number('modo_film_height')),
+                                max(1e-3, number('pixel_aspect_ratio')))}
 
 
 # The items whose size Modo's scale tool is put into (scaled_size): each size channel and the scale it takes, by the

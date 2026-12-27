@@ -33,7 +33,7 @@ def picture(label):
         if shown:
             shown[0].grab().save(str(out / (label + '.png')))
         held = panel()
-        result['steps'][label] = {'camera': {c: camera.channel(c).get() for c in ('resOverride', 'resX', 'resY', 'pAspect', 'apertureY')},
+        result['steps'][label] = {'camera': {c: camera.channel(c).get() for c in ('resOverride', 'resX', 'resY', 'apertureY')},
                                   'planned': held and list(held._planned_size()), 'words': [w.text() for w in held.findChildren(QtWidgets.QLabel) if ' x ' in w.text()] if held else None}
         save()
     return grab
@@ -45,11 +45,16 @@ def through():
     lx.eval('view3d.cameraItem {%s}' % camera.id)
 
 
-def film(**values):
+def given(item, **values):
+    """Channels set as a hand sets them: by command (from a timer Modo takes no other way)."""
     def step():
         for key, value in values.items():
-            camera.channel('mr_' + key).set(value)
+            lx.eval('!item.channel %s %s item:{%s}' % (key, value, item.id))
     return step
+
+
+def film(**values):
+    return given(camera, **{'mr_' + key: value for key, value in values.items()})
 
 
 def run(steps, index=0):
@@ -76,7 +81,7 @@ try:
     lx.eval('moonray.entity.add VintageCamera')
     camera = scene.selected[-1]
     lx.eval('transform.channel pos.Z 4.0')
-    lx.eval('moonray.camera.through true')
+    camera.channel('mr_modo_render_camera').set(1)
     lx.eval('render.camera {%s}' % camera.id)
 except Exception:
     result['error'] = traceback.format_exc()
@@ -84,5 +89,5 @@ save()
 QtCore.QTimer.singleShot(6000, lambda: run([
     (through, 3000), (picture('1-off'), 1500), (film(modo_lock_gate=1), 3000), (picture('2-36x24'), 1500),
     (film(film_width_aperture=56.0, modo_film_height=56.0), 3000), (picture('3-56x56'), 1500),
-    (lambda: scene.renderItem.channel('resX').set(1280), 3000), (picture('4-width-1280'), 1500),
+    (given(scene.renderItem, resX=1280), 3000), (picture('4-width-1280'), 1500),
     (film(modo_lock_gate=0), 3000), (picture('5-off-again'), 1500)]))

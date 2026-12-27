@@ -118,11 +118,9 @@ def lens_modifiers():
                 attributes.SetInt(self.mod_cust_index(slots['out.'+channel]),LENS_CHOICES[channel][lens[channel]])
             if self.gated:
                 places={channel:self.mod_cust_index(slots['out.'+channel]) for channel in entities.GATE_CHANNELS}
-                own={channel:attributes.GetFlt(place) if channel=='pAspect' else attributes.GetInt(place) for channel,place in places.items()}
+                own={channel:attributes.GetInt(place) for channel,place in places.items()}
                 width=attributes.GetInt(self.mod_cust_index(slots['render.resX'])) if 'render.resX' in slots else own['resX']
-                for channel,value in entities.gated(number,own,width).items():
-                    if channel=='pAspect':attributes.SetFlt(places[channel],float(value))
-                    else:attributes.SetInt(places[channel],int(value))
+                for channel,value in entities.gated(number,own,width).items():attributes.SetInt(places[channel],int(value))
 
     meta=lxu.meta.Meta_EvalModifier('moonray.cameraLens',Lens)
     meta.set_itemtype('camera')

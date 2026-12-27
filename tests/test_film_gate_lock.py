@@ -36,7 +36,7 @@ def item(**channels):
 
 
 def vintage(own=(), **film):
-    held = {'resOverride': 0, 'resX': 640, 'resY': 480, 'pAspect': 1.0, **dict(own)}
+    held = {'resOverride': 0, 'resX': 640, 'resY': 480, **dict(own)}
     return item(**held, **{entities.CHANNEL_PREFIX + key: value for key, value in {**FILM, **film}.items()})
 
 
@@ -81,14 +81,14 @@ class Size(unittest.TestCase):
 
     def test_the_same_from_what_modo_worked_out(self):
         """The camera's own channels as the evaluation leaves them (entities.gated) give the size worked out from the film."""
-        for own in ({'resOverride': 0, 'resX': 640, 'resY': 480, 'pAspect': 1.0}, {'resOverride': 1, 'resX': 640, 'resY': 480, 'pAspect': 1.0}):
+        for own in ({'resOverride': 0, 'resX': 640, 'resY': 480}, {'resOverride': 1, 'resX': 640, 'resY': 480}):
             made = entities.gated(FILM.__getitem__, own, 1920)
-            self.assertEqual((made['resOverride'], made['pAspect']), (1, 1.0))
+            self.assertEqual(made['resOverride'], 1)
             self.assertEqual(size(vintage(own=made)), (made['resX'], made['resY']))
             self.assertEqual(size(vintage(own=made)), size(vintage(own=own)))
 
     def test_off_the_cameras_own_resolution_is_as_it_was(self):
-        own = {'resOverride': 0, 'resX': 640, 'resY': 480, 'pAspect': 1.0}
+        own = {'resOverride': 0, 'resX': 640, 'resY': 480}
         self.assertEqual(entities.gated(dict(FILM, modo_lock_gate=0).__getitem__, own, 1920), own)
 
 
@@ -97,6 +97,9 @@ class Viewport(unittest.TestCase):
     def modifier(self):
         class EvalModifier:
             def mod_add_chan(self, of, channel, kind=1):
+                # As in Modo: one name the item has no channel for, and nothing of the modifier is evaluated on it.
+                if channel not in of:
+                    raise LookupError(channel)
                 self._custom.append((of, channel, kind))
 
             def mod_cust_index(self, index):
@@ -150,7 +153,7 @@ class Viewport(unittest.TestCase):
     def evaluated(self, kind='VintageCamera', render=1920, own=(), **film):
         self.kind, self.render = kind, render and self.Item(resX=render)
         held = {'target': 1.0, 'filmFit': 0, 'projType': 0, 'focalLen': .05, 'apertureX': .036, 'apertureY': .02, 'offsetX': 0.0, 'offsetY': 0.0,
-                'resOverride': 0, 'resX': 640, 'resY': 480, 'pAspect': 1.0, **dict(own)}
+                'resOverride': 0, 'resX': 640, 'resY': 480, **dict(own)}     # (a Modo camera has no pAspect)
         values = {'lens_model': 0, 'focal': 30.0, 'horizontal_film_offset': 0.0, 'vertical_film_offset': 0.0, 'modo_lens': 0, **FILM, **film}
         held.update({entities.CHANNEL_PREFIX + key: value for key, value in values.items()})
         made, place, bound = self.modifier()(), self.Item(held), []
@@ -164,7 +167,7 @@ class Viewport(unittest.TestCase):
 
     def test_locked_the_camera_has_a_resolution_of_its_own(self):
         made = self.evaluated()
-        self.assertEqual({key: made.written[key] for key in entities.GATE_CHANNELS}, {'resOverride': 1, 'resX': 1920, 'resY': 1280, 'pAspect': 1.0})
+        self.assertEqual({key: made.written[key] for key in entities.GATE_CHANNELS}, {'resOverride': 1, 'resX': 1920, 'resY': 1280})
         self.assertAlmostEqual(made.written['apertureX'], .036)
         self.assertAlmostEqual(made.written['apertureY'], .024)
         square = self.evaluated(render=1000, film_width_aperture=56.0, modo_film_height=56.0)
@@ -173,7 +176,7 @@ class Viewport(unittest.TestCase):
 
     def test_unlocked_its_own_stays(self):
         made = self.evaluated(modo_lock_gate=0)
-        self.assertEqual({key: made.written[key] for key in entities.GATE_CHANNELS}, {'resOverride': 0, 'resX': 640, 'resY': 480, 'pAspect': 1.0})
+        self.assertEqual({key: made.written[key] for key in entities.GATE_CHANNELS}, {'resOverride': 0, 'resX': 640, 'resY': 480})
 
     def test_without_a_render_item_it_goes_by_the_cameras_own_width(self):
         made = self.evaluated(render=None)

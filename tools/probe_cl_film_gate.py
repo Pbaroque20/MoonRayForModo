@@ -18,7 +18,7 @@ out.mkdir(parents=True, exist_ok=True)
 for old in out.glob('*'):
     old.unlink()
 report = {'steps': {}, 'wrong': []}
-NAMES = ('resOverride', 'resX', 'resY', 'pAspect', 'apertureX', 'apertureY', 'filmFit')
+NAMES = ('resOverride', 'resX', 'resY', 'focalLen', 'apertureX', 'apertureY', 'filmFit')
 
 
 def save():
@@ -27,7 +27,7 @@ def save():
 
 def look(label, camera, size, override):
     from moonray_modo import host
-    held = {name: camera.channel(name).get() for name in NAMES}
+    held = {name: camera.channel(name).get() if camera.channel(name) else None for name in NAMES}
     held['picture_size'] = list(host.picture_size(modo.Scene(), camera))
     held['rendered through'] = list(host.picture_size(modo.Scene(), host.rendered_camera(modo.Scene())))
     report['steps'][label] = held
@@ -53,6 +53,7 @@ try:
     lx.eval('moonray.entity.add VintageCamera')
     camera = next(i for i in scene.items('camera') if entities.class_of(i) == 'VintageCamera')
     own = tuple(int(camera.channel(name).get()) for name in ('resOverride', 'resX', 'resY'))
+    report['channels'] = [name for name in camera.channelNames if re.search('res|spect|film|apert', name, re.I)]
     report['own'] = own
     look('off', camera, (1920, 1080), own)
     film(camera, modo_lock_gate=1)
@@ -79,7 +80,10 @@ try:
     look('rendered through', camera, (480, 320), (1, 480, 320))
     taken = snapshot()
     text = rdla.scene_text(taken, taken['width'], taken['height'], 4, 0, 'x.exr')
-    held = {key: re.search(r'\["%s"\] = ([\d.]+)' % key, text).group(1) for key in ('image_width', 'image_height', 'film_width_aperture')}
+    (out / 'scene.rdla').write_text(text, encoding='utf-8')
+    # (A number that is MoonRay's own default, as a film 36 mm wide is, is not written.)
+    held = {key: (re.findall(r'\["%s"\] = ([\d.]+)' % key, text) or [default])[0]
+            for key, default in (('image_width', ''), ('image_height', ''), ('film_width_aperture', '36'))}
     report['steps']['scene text'] = dict(held, size=[taken['width'], taken['height']], modo_=len(re.findall(r'"modo_(?:lock_gate|film_height)"', text)))
     if (held['image_width'], held['image_height']) != ('480', '320') or float(held['film_width_aperture']) != 36.0:
         report['wrong'].append(['scene text', held])
