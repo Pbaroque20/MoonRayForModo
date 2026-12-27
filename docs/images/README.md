@@ -108,3 +108,7 @@ The preview window in Modo 16.1v9 with Bedroom (SlykDrako, CC0), imported from t
 ## The editors' look (`moonshine-look.png`, `compositor-look.png`)
 
 The MoonShine graph editor and the Compositor with a small graph each, before and after 0.6.4.2's look was changed.
+
+## Film shapes (`film-gate-shapes.jpg`)
+
+The garden of `experiments/dwVintageCamera/garden.py` through dwVintageCamera's *Twin-Lens Reflex* preset, rendered by MoonRay XPU from one place on three sizes of film, each as wide in pixels as the others and as tall as *Lock film gate* makes it.
