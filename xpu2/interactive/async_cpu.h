@@ -1825,7 +1825,8 @@ struct CpuCounters {
         }
     }
     // A diagnostic: the failed sample's first steps again (its filter draws and camera ray), said.
-    static void explain(const mixed::Config& c, U32 pixel, U32 index) {
+    static void explain(const mixed::Config& c, U32 pixel, U32 frameIndex) {
+        const U32 index = pairPlace(pixel, frameIndex);
         const sample::Identity root{pixel, index, c.seed, 0};
         float x = 0, y = 0;
         const bool fx = surface::filter(c.filter, c.filterWidth, sample::draw(root, 0, c.sampling), x);

@@ -230,6 +230,18 @@ generations (async_adaptive.h Cellular); the scene's sampling mode picks only wh
   block's light against the truth's: a hood's edge 0.0111 -> 0.0052, haze 0.0172 -> 0.0056, a soft shadow
   0.0074 -> 0.0037, evenly noisy pictures the same, strands and silhouettes within 7 %; 15 to 24 ms a generation at 1920 x
   1080 with every tile open. The render's own processor work: no graphics card program changes.
+  Beside brighter tiles (2026-12-27; the far corners of the same lens kept black 8x8 steps): a tile that has some light
+  where few of its neighbours see it as seldom goes by its own lit pixels where their number has grown since the last
+  generation (a hair's does not), and a tile with none as if half a pixel had been lit, at the error of its neighbours'
+  lit pixels. Against 1,024 samples a pixel (coffee maker, 280 x 280, 40 samples), an 8x8 block's light where it is .002
+  to .01 of white: off by 0.228 -> 0.211; .01 to .05: 0.078 -> 0.069; brighter as before, in the same time; 7 -> 4 dark
+  blocks of 1,225, none beside a block as bright as .05.
+- The two halves (pairPlace, async_integrator.h, 2026-12-27): a pixel's error is its even samples against its odd ones, as
+  MoonRay's. The Sobol sequence puts every second point into the same half of the pixel, so at a level edge or a slope the
+  halves differed for good: an edge's tile took all the samples it may (256 where 8 do), and the noise read there stayed
+  (60 against a true 15 after 32 samples). The two samples of a pair now change places by chance. The set of samples is the
+  same one, so a picture of an even number of samples is too; what the halves say falls as the root of the samples and is
+  never less than what a pixel is off by (test_xpu2_halves.py). The path tracer's program compiles anew.
 - Both, with a GPU: the CPU lane takes chunks too (open cells, 4 samples of a tile: milliseconds, so no generation waits
   on it), and its samples join the GPU's errors on the host (Adaptive::merged: the two lanes' errors pooled by their
   counts, sqrt(nG^2 eG^2 + nC^2 eC^2) / n).
