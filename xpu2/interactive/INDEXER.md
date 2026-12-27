@@ -220,6 +220,16 @@ generations (async_adaptive.h Cellular); the scene's sampling mode picks only wh
   the time is up, at most twice uniform's samples and 16 times its samples a pixel. spp stays uniform's (ray
   differentials, progress). Not with a pixel sample map, a bake camera, or at 16 samples a pixel or fewer.
 - Adaptive: as before, its target error, its min samples the seed and its max the most.
+- Light seldom seen (Cellular::seldomLit, 2026-12-26; a render through a dwVintageCamera with a narrow hood, haze and
+  dust had dark 8x8 squares its denoiser kept): a pixel no sample has found light in reports no error, so a tile whose
+  first samples all missed was done after the seed while its neighbours went on. A tile with fewer than half its pixels
+  lit is judged with those of its eight neighbours that fit one chance of light a sample with it (within two standard
+  deviations of the pixels that would be lit), if half of the neighbours that have any light do: their squared errors
+  pooled, over the fourth root of the share of pixels lit. Never less than its own error; where most neighbours differ (a
+  silhouette over black, a hair) its own error alone. It only says where samples go. Simulated at 64 a pixel, an 8x8
+  block's light against the truth's: a hood's edge 0.0111 -> 0.0052, haze 0.0172 -> 0.0056, a soft shadow
+  0.0074 -> 0.0037, evenly noisy pictures the same, strands and silhouettes within 7 %; 15 to 24 ms a generation at 1920 x
+  1080 with every tile open. The render's own processor work: no graphics card program changes.
 - Both, with a GPU: the CPU lane takes chunks too (open cells, 4 samples of a tile: milliseconds, so no generation waits
   on it), and its samples join the GPU's errors on the host (Adaptive::merged: the two lanes' errors pooled by their
   counts, sqrt(nG^2 eG^2 + nC^2 eC^2) / n).
