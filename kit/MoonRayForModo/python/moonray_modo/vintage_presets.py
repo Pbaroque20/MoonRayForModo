@@ -4,11 +4,12 @@
 cameras and vintagefilters"), after dwOcean's and the atmospherics' (ocean_presets.py, atmosphere_presets.py): three
 Preset popups, each at the head of the settings it sets, undoably, a starting point to change from.
 
-- 'lens' (moonray.lens.preset), dwVintageCamera's Vintage optics: one of its lenses with the aperture, the film width and
-  the state of its glass that show what the lens is for. Where the camera stands, its focus, front filters, hood, iris
-  angle and exposure are the shot's, and left as they are, as is RGB dispersion: no preset is made of it, because even the
-  lens that lays red and blue the farthest apart (Lowenthal Telephoto, 44 um on the film toward its sides) shows it as two
-  pixels in a picture 1920 wide, for a good deal of coloured noise.
+- 'lens' (moonray.lens.preset), dwVintageCamera's Vintage optics: one of its lenses with the aperture, the film's width and
+  height and the state of its glass that show what the lens is for. Where the camera stands, its focus, front filters, hood,
+  iris angle and exposure are the shot's, and left as they are; so is Lock film gate, the shape of the render (on, the
+  picture takes the shape of the preset's film at once). RGB dispersion is left too: no preset is made of it, because even
+  the lens that lays red and blue the farthest apart (Lowenthal Telephoto, 44 um on the film toward its sides) shows it as
+  two pixels in a picture 1920 wide, for a good deal of coloured noise.
 - 'glass' (moonray.glass.preset), dwVintageFilter's Front filter: what is held in front of the lens. It shows where a
   dwVintageCamera names the filter in one of its Front filter slots.
 - 'film' (moonray.film.preset), dwVintageFilter's Film: a stock with the exposure, grain and halation of a look. A small
@@ -19,10 +20,10 @@ Glass and film are one item's, and each popup leaves the other's settings alone.
 from . import entities
 
 
-def _lens(prime, aperture, film=36.0, corrected=0.0, haze=0.0, dust=0.0):
+def _lens(prime, aperture, film=(36.0, 24.0), corrected=0.0, haze=0.0, dust=0.0):
     """A lens preset's settings, all of them each time: a preset chosen after another leaves nothing of it."""
     return dict(lens_model=[name for name, _, _ in entities.VINTAGE_PRIMES].index(prime), dof=True, dof_aperture=aperture,
-                film_width_aperture=film, vignette_compensation=corrected, lens_haze=haze, lens_dust=dust)
+                film_width_aperture=film[0], modo_film_height=film[1], vignette_compensation=corrected, lens_haze=haze, lens_dust=dust)
 
 
 def _glass(tint=(1.0, 1.0, 1.0), diffusion=0.0, profile=0, thickness=0.0, reflection=1.0, ring=0.0, depth=0.0):
@@ -60,10 +61,10 @@ PRESETS = {
          _lens('Lowenthal Telephoto', 4.5)),
         ('Folding Camera', 'Tessar, 50 mm at f/4.5, with the light haze and dust of an old uncoated lens.',
          _lens('Tessar', 4.5, haze=0.6, dust=0.2)),
-        ('Twin-Lens Reflex', 'US TLR Triplet, 85 mm at f/3.5 on 6 x 6 roll film (56 mm wide): render a square picture.',
-         _lens('US TLR Triplet', 3.5, film=56.0)),
-        ('Super 35 Cinema', 'JP Double Gauss, 55 mm at f/2.8 on a 24.9 mm wide cine frame, half its falloff corrected.',
-         _lens('JP Double Gauss', 2.8, film=24.9, corrected=50.0)),
+        ('Twin-Lens Reflex', 'US TLR Triplet, 85 mm at f/3.5 on 6 x 6 roll film (56 x 56 mm): turn on Lock film gate for a square '
+                             'picture.', _lens('US TLR Triplet', 3.5, film=(56.0, 56.0))),
+        ('Super 35 Cinema', 'JP Double Gauss, 55 mm at f/2.8 on a 24.9 x 18.7 mm cine frame, half its falloff corrected.',
+         _lens('JP Double Gauss', 2.8, film=(24.9, 18.7), corrected=50.0)),
         ('Attic Find', 'Heliar, 75 mm at f/3.5, never cleaned: haze and dust lie over the picture and turn its blacks grey. '
                        'Noisier: use more samples.', _lens('Heliar', 3.5, haze=10.0, dust=3.0)),
     ),
@@ -111,7 +112,7 @@ PRESETS = {
 CLASSES = {'lens': 'VintageCamera', 'glass': 'VintageFilter', 'film': 'VintageFilter'}
 COMMANDS = {'lens': 'moonray.lens.preset', 'glass': 'moonray.glass.preset', 'film': 'moonray.film.preset'}
 GROUPS = {'lens': 'Vintage optics', 'glass': 'Front filter', 'film': 'Film'}
-_LEAVES = {'lens': 'Its focus, front filters, hood, exposure and RGB dispersion are left as they are.',
+_LEAVES = {'lens': 'Its focus, front filters, hood, exposure, RGB dispersion and Lock film gate are left as they are.',
            'glass': 'It shows where a dwVintageCamera names this filter as a front filter; the film below is left as it is.',
            'film': "The preview shows the film in this filter's buffer, in plain sRGB whatever the view. The glass, film input, grain motion "
                    'and seed are left as they are.'}
@@ -167,7 +168,7 @@ def matching(kind, read):
 
 def tip(kind):
     """The popup's tooltip: what the presets do and what they leave alone."""
-    what = {'lens': 'a lens with the aperture, film width and glass to try it with', 'glass': 'what is held in front of the lens',
+    what = {'lens': 'a lens with the aperture, film size and glass to try it with', 'glass': 'what is held in front of the lens',
             'film': 'a film stock with its exposure, grain and halation'}[kind]
     return ('A starting point: %s, set below at once (one undo). %s Change any setting after; the popup then shows Custom.'
             % (what, _LEAVES[kind]))

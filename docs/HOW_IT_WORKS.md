@@ -118,8 +118,10 @@ only puts it on the screen. The scene stays as it was loaded: letting go sends t
 
 **Following an edit.** An edit is sorted by what it can change (`incremental.classify`). A light, a camera, a film or a Toon
 filter has the scene around the meshes read again; a material has its own Shader Tree entries read and no other's
-(`material_edit.py`); a move, the places of what moved. Only an edit that can change anything at all, such as a layer switched
-off, has the scene read whole. A material's value that is dragged goes to the renderer step by step in the same way. A film's own
+(`material_edit.py`); a move, the places of what moved, and the meshes it gives another shape. Those are found in Modo's
+*deformers* graph, which leads from a joint, a falloff or a mesh operation to the mesh it shapes (`shapes.py`): a joint turned has
+the meshes it bends read again and no other, and a character moved with all its joints none. Only an edit that can change anything
+at all, such as a material switched off, has the scene read whole. A material's value that is dragged goes to the renderer step by step in the same way. A film's own
 settings are no edit of the render at all where the preview's session makes the film itself (XPU2, MoonLightIPR): it is told of
 them alone and develops the picture it has again (`film_told.set_anew`, `panel._films_alone`).
 
@@ -264,9 +266,10 @@ sees them. The adapter reads them from **Modo's render cache** (`render_cache.cp
 ### Plain meshes: read from themselves
 
 Most of what the render cache does on a scene's first reading is cut its meshes into triangles, on one thread: 50 s of
-114 on a car of 213 meshes and ten million triangles. A mesh that no deformer bends and Modo does not displace has
-nothing in the cache that is not in the mesh, so the kit reads it from there (`scene_meshes.py`, and `MR_scene_meshes` in
-`scene_meshes.cpp`), and asks the cache only for what it alone knows:
+114 on a car of 213 meshes and ten million triangles. A mesh that Modo does not displace has nothing in the cache that is
+not in the mesh as Modo evaluates it, with what its rig, its falloffs and its mesh operations make of it, so the kit reads it
+from there (`scene_meshes.py`, and `MR_scene_meshes` in `scene_meshes.cpp`; only what Modo's own *deform* items bend, an MDD file
+or a mix of morphs, is left to the cache), and asks the cache only for what it alone knows:
 
 - **Each mesh is readied on Modo's main thread:** its evaluated surface is made, its material groups counted, and one
   normal asked for. The order matters. At a mesh's first normal Modo decides how its material groups smooth, by the

@@ -492,10 +492,8 @@ class Tools:
             return
         from .playblast import Playblast, PlayblastDialog, Player
         try:
-            import modo
-            # Never wider than the picture itself; a camera with a size of its own may narrow it further.
-            widest = int(modo.Scene().renderItem.channel('resX').get())
-            tallest = int(modo.Scene().renderItem.channel('resY').get())
+            # Never wider than the picture itself.
+            widest, tallest = self._planned_size()
         except Exception:
             widest, tallest = 8192, 4608
         # The realtime preview's share of the picture's width to start from (Realtime preview resolution; with Fit to

@@ -2,12 +2,11 @@
 # Copyright 2026 Raphael Tobar
 """Value-state comparison for graph properties, independent of Qt."""
 import math
+from . import editor_style
 from .node_defaults import value as declared_default
 
-DEFAULT_COLOR='#000000'
-EDITED_COLOR='#00ffff'
-# An input with a connection: its number is kept but not used (the connection gives the value), so it is greyed out.
-CONNECTED_COLOR='#5f6368'
+# A value's text by its state (state): as it starts, edited, and greyed out where a connection gives the value.
+DEFAULT_COLOR,EDITED_COLOR,CONNECTED_COLOR=editor_style.TEXT,editor_style.EDITED,editor_style.CONNECTED
 
 # The values that go round a circle, and the range a slider gives each where the node declares none: hues in degrees, angles
 # in degrees. A range the node declares comes first (some hues run from 0 to 1). A number can still be typed past the ends.
@@ -35,9 +34,15 @@ def equal(a,b):
         return a.keys()==b.keys() and all(equal(a[k],b[k]) for k in a)
     return type(a) is type(b) and a==b
 
+def state(value,spec,kind=None,key=None,connected=False):
+    """'connected' for an input with a connection (its number is kept but not used: the connection gives the value), 'edited'
+    for a value that is not the one it starts as, '' for one that is."""
+    if connected:return 'connected'
+    return 'edited' if not equal(value,default(spec,kind,key)) else ''
+
+
 def color(value,spec,kind=None,key=None,connected=False):
-    if connected:return CONNECTED_COLOR
-    return EDITED_COLOR if not equal(value,default(spec,kind,key)) else DEFAULT_COLOR
+    return {'connected':CONNECTED_COLOR,'edited':EDITED_COLOR,'':DEFAULT_COLOR}[state(value,spec,kind,key,connected)]
 
 
 def shown_colour(value):
@@ -53,11 +58,11 @@ BRIGHTER_PER_PIXEL = .005   # a Shift-drag on a colour's swatch: from black to w
 
 def brightened(start, pixels):
     """A colour as a Shift-drag on its swatch leaves it, as Modo's Shift-drag on a colour does: its parts, as shown, all
-    up (right or up) or down by the same amount, each kept between 0 and 1. Worked out from the colour as it was when
-    the drag began, never from where the drag has got to: dragged up to white and back, it is its own colour again,
-    not a grey."""
+    up (right or up) or down by the same amount, each kept between 0 and 1 (one that was over 1 to begin with, as a
+    compositor's tint can be, goes no higher than it was). Worked out from the colour as it was when the drag began, never
+    from where the drag has got to: dragged up to white and back, it is its own colour again, not a grey."""
     change = float(pixels) * BRIGHTER_PER_PIXEL
-    return [min(1.0, max(0.0, float(part) + change)) for part in start]
+    return [min(max(1.0, float(part)), max(0.0, float(part) + change)) for part in start]
 
 
 def kept_colour(value):

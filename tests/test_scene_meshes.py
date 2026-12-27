@@ -17,7 +17,7 @@ from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
-from moonray_modo import evaluated, geometry_cache, incremental, scene_meshes, scene_reading, unfinished  # noqa: E402
+from moonray_modo import evaluated, geometry_cache, scene_meshes, scene_reading, unfinished  # noqa: E402
 from moonray_modo.rows import Faces, Rows  # noqa: E402
 
 
@@ -509,7 +509,7 @@ class Straight(unittest.TestCase):
         host = types.ModuleType('moonray_modo.host')
         host.render_visible = lambda held: held.id != 'hidden'
         with mock.patch.dict(sys.modules, {'modo': modo, 'moonray_modo.host': host}), \
-                mock.patch.object(incremental, 'deformed_meshes', return_value=bent), \
+                mock.patch.object(geometry_cache, '_left_to_the_cache', return_value=bent), \
                 mock.patch.object(geometry_cache, 'displacing', return_value={'bumps'}), \
                 mock.patch.object(scene_meshes, 'read', side_effect=lambda asked, time, layers=(): asked + sorted(layers)):
             return geometry_cache.straight(identities, 0.0, displaced)
@@ -518,7 +518,7 @@ class Straight(unittest.TestCase):
         self.assertEqual(self.ask(None), ['car', 'cloth'])
         self.assertEqual(self.ask({'cloth', 'hidden'}), ['cloth'])
 
-    def test_not_what_a_deformer_bends(self):
+    def test_not_what_is_left_to_the_render_cache(self):
         self.assertEqual(self.ask(None, {'cloth'}), ['car'])
         # Nothing is known of what bends them: the render cache reads them all.
         self.assertEqual(self.ask(None, None), {})

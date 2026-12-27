@@ -106,15 +106,16 @@ class Lens(unittest.TestCase):
 
     def test_modos_lens_is_the_primes(self):
         self.assertEqual(entities.lens_inputs('VintageCamera'),
-                         ('lens_model', 'film_width_aperture', 'horizontal_film_offset', 'vertical_film_offset'))
-        given = dict(lens_model=11, film_width_aperture=36.0, horizontal_film_offset=0.0, vertical_film_offset=0.0)
+                         ('lens_model', 'film_width_aperture', 'modo_film_height', 'horizontal_film_offset', 'vertical_film_offset'))
+        given = dict(lens_model=11, film_width_aperture=36.0, modo_film_height=24.0, horizontal_film_offset=0.0, vertical_film_offset=0.0)
         lens = entities.modo_lens('VintageCamera', lambda key: float(given[key]))
         self.assertAlmostEqual(lens['focalLen'], entities.vintage_prime(11)[1] / 1000.0)
         self.assertAlmostEqual(lens['apertureX'], .036)
+        self.assertAlmostEqual(lens['apertureY'], .024)
 
     def test_tlr_framing(self):
         for index, focal in ((18, 85.), (19, 120.)):
-            values = dict(lens_model=index, film_width_aperture=56., horizontal_film_offset=0., vertical_film_offset=0.)
+            values = dict(lens_model=index, film_width_aperture=56., modo_film_height=56., horizontal_film_offset=0., vertical_film_offset=0.)
             lens = entities.modo_lens('VintageCamera', values.__getitem__)
             self.assertAlmostEqual(lens['focalLen'], focal / 1000.)
             self.assertAlmostEqual(lens['apertureX'], .056)

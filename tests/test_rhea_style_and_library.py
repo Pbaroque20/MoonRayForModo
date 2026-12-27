@@ -102,7 +102,7 @@ class NodeLibraryDocked(unittest.TestCase):
     def test_shown_by_default_at_a_width(self):
         editor = (KIT / 'node_editor.py').read_text(encoding='utf-8')
         self.assertIn("library_on=settings.value('dock_node_library',True) in (True,'true','1',1)", editor)
-        self.assertIn('splitter.setSizes([180 if library_on else 0,1000,240 if shown else 0])', editor)
+        self.assertIn('splitter.setSizes([180 if library_on else 0,1000,304 if shown else 0])', editor)
         self.assertNotIn('self.show_library.setChecked(False);self.library.setVisible(False)', editor)
 
 

@@ -51,8 +51,13 @@ def build():
 
 def click():
     editor = held['editor']
-    # The colour picker answers with an orange.
-    QtWidgets.QColorDialog.getColor = staticmethod(lambda *args, **kw: QtGui.QColor(255, 128, 0))
+    # The kit's colour popup answers with an orange, said as it is chosen and again as it closes.
+    from moonray_modo import colour_popup
+
+    def orange(rgb, parent=None, anchor=None, live=None, title=''):
+        live((1.0, 128 / 255.0, 0.0))
+        return (1.0, 128 / 255.0, 0.0)
+    colour_popup.pick = orange
     chip = chip_of(editor, held['node'])
     event = QtWidgets.QGraphicsSceneMouseEvent(QtCore.QEvent.GraphicsSceneMouseRelease)
     event.setPos(chip.rect().center())

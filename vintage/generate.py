@@ -193,7 +193,8 @@ ENTITIES = ROOT / 'kit/MoonRayForModo/python/moonray_modo/entities.py'
 def kit():
     """The kit's schemas of the two (entity_catalog.json, its forms made from it by tools/generate_entity_forms.py), as
     build.py's stage_kit makes them: the camera is the PerspectiveCamera's with no focal length of its own (the prime's),
-    no stereo, bokeh image or Modo lens, the vintage optics' settings and four front filter slots; the filter is film.py's.
+    no stereo, bokeh image or Modo lens, the vintage optics' settings and four front filter slots, and a film gate the
+    picture can be locked to, which is the kit's alone (modo_: entities.gated); the filter is film.py's.
     And the primes' names, focal lengths and widest apertures for the kit (entities.VINTAGE_PRIMES)."""
     from profiles import models
     db = json.loads(CATALOG.read_text(encoding='utf-8'))
@@ -203,7 +204,12 @@ def kit():
     for k in list(attrs):
         if k.startswith(('stereo_', 'bokeh')) or k in ('modo_lens', 'focal'):
             del attrs[k]
-    attrs['film_width_aperture']['default'] = 36.
+    attrs['film_width_aperture'].update(default=36., label='Film width (mm)', group='Film gate',
+                                        comment='How wide the film is: a wider film sees more to each side.')
+    attrs['modo_film_height'] = dict(name='modo_film_height', type='Float', default=24., min=1., max=300., label='Film height (mm)', group='Film gate',
+                                     comment='How tall the film is, which shapes the picture with Lock film gate on.')
+    attrs['modo_lock_gate'] = dict(name='modo_lock_gate', type='Bool', default=False, label='Lock film gate', group='Film gate',
+                                   comment="Give the render the film's shape: it keeps its width, and the height follows the film.")
     attrs['dof'].update(default=True, label='Trace vintage optics', comment='Off uses a pinhole with the selected lens framing.')
     attrs['dof_aperture'].update(default=2., min=1.4, max=16., label='Aperture (f-number)',
                                  comment='Enter 1.4 to 16, with values below the lens minimum giving its widest opening.')
@@ -211,7 +217,8 @@ def kit():
                                        comment='Minimum 0.5 m from film, about 0.575 m for the 135 mm telephoto and 0.9144 m for the US TLR triplets.')
     for name, kind, default, label, comment in SETTINGS:
         attrs[name] = dict(name=name, type=kind, default=default, label=label, comment=comment, group='Vintage optics')
-    attrs['lens_model']['enum'] = labels
+    attrs['lens_model'].update(enum=labels, comment='Select a prime. For a 6x6 frame with the US TLR triplets, make the film 56 x 56 mm '
+                                                    'and turn on Lock film gate.')
     attrs.update(json.loads(json.dumps(film.slots)))
     for key, low, high in [('vignette_compensation', 0., 100.), ('hood_length', 0., 300.),
                            ('hood_rear_diameter', .1, 500.), ('hood_front_diameter', 0., 500.)]:

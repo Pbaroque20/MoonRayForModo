@@ -1,14 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
 """Mouse graph navigation and schema-driven property editors for Modo Qt."""
-import copy,json,re,weakref
+import copy,json,math,re,weakref
 from pathlib import Path
 from PySide2 import QtCore,QtGui,QtWidgets
 from shiboken2 import isValid
-from . import nodes,parameter_state
-
+from . import editor_style,nodes,parameter_state
+# (The canvas and what is drawn on it. Everything is made of Qt's own items and brushes: in Modo a painter handed to a Python
+# paint callback can outlive its wrapper, so nothing here paints from Python.)
+from .editor_style import ACCENT,CANVAS,CLOSEST,COLORS,GRID,GRID_MAJOR,GRID_MINOR,HEADERS,NODE_BODY,NODE_EDGE,TEXT,TEXT_DIM,TEXT_PORT,even_zoom  # noqa: F401
 from .file_inputs import file_parameter,named_as_image
-from .scrub_field import ScrubSpinBox,ScrubIntBox
+from .scrub_field import Brightening,ScrubSpinBox,ScrubIntBox,begin_drag,end_drag
 
 TYPED=(QtWidgets.QLineEdit,QtWidgets.QAbstractSpinBox,QtWidgets.QComboBox,QtWidgets.QAbstractButton,QtWidgets.QPlainTextEdit)
 
@@ -47,44 +49,32 @@ class TabBetween(QtCore.QObject):
         return False
 
 
-COLORS={'map':'#77bce8','material':'#89ce94','normal':'#c6a0e9','displacement':'#e4b367'}
-
 def tint_value(widget,value,spec,kind=None,key=None,connected=False):
-    """Use native palette roles; do not add Python paint/style callbacks. A field made for a connected input stays greyed
-    out when it is tinted again after an edit (the connection still gives the value)."""
-    if connected:widget.setProperty('moonray_connected',True)
-    connected=connected or bool(widget.property('moonray_connected'))
-    color=QtGui.QColor(parameter_state.color(value,spec,kind,key,connected))
-    palette=widget.palette()
-    for role in (QtGui.QPalette.Text,QtGui.QPalette.ButtonText,QtGui.QPalette.WindowText):
-        palette.setColor(role,color)
-    widget.setPalette(palette)
-    # Modo's style sheet gives its fields their text colour, over any palette: the grey of a connected input goes in
-    # the field's own sheet, which Modo's cannot override (a VectorField's numbers each get theirs, as tinted one by one).
-    if connected and not isinstance(widget,VectorField):widget.setStyleSheet('color: %s;'%parameter_state.CONNECTED_COLOR)
+    """Show in a field's text whether its value is the one it starts as, edited, or a connection's (parameter_state.state), by a
+    property the window's style sheet reads (editor_style.restate); a field of several parts shows it in each. No Python paint or
+    style callbacks. A field made for a connected input stays greyed out when it is tinted again after an edit (the connection
+    still gives the value)."""
+    for part in getattr(widget,'spins',None) or [getattr(widget,'number',None) or getattr(widget,'line',None) or widget]:
+        if connected:part.setProperty('moonray_connected',True)
+        editor_style.restate(part,parameter_state.state(value,spec,kind,key,connected or bool(part.property('moonray_connected'))))
 
 
-# The canvas and what is drawn on it. Everything is made of Qt's own items and brushes: in
-# Modo a painter handed to a Python paint callback can outlive its wrapper, so nothing here
-# paints from Python.
-CANVAS='#1d1f23';GRID_MINOR='#24272c';GRID_MAJOR='#2d3138'
-NODE_BODY='#2a2d32';NODE_EDGE='#131518';ACCENT='#f5a623'
-TEXT='#e8eaed';TEXT_PORT='#c5cad1';TEXT_DIM='#8b929c'
-HEADERS={'map':'#35627f','material':'#3d7449','normal':'#65548a','displacement':'#86682f'}
-GRID=20
-MENU_STYLE='QMenu::item { padding: 5px 24px 5px 24px; } QMenu::separator { height: 1px; margin: 4px 10px; }'
-
-
-def grid_brush():
-    """The canvas background: a tile of fine lines with a stronger one every fifth."""
-    size=GRID*5;tile=QtGui.QPixmap(size,size);tile.fill(QtGui.QColor(CANVAS))
+def grid_brush(zoom=1.0):
+    """The canvas background at a zoom: a tile of fine lines with a stronger one every fifth. It is drawn at the size it shows at
+    (stretched with the view, some of its lines doubled and others went), each line on a whole pixel, and of as many squares as
+    bring it nearest to a whole number of pixels, so that it stays in step with the nodes, which settle on the grid."""
+    step=GRID*zoom
+    while step<CLOSEST:step*=5
+    squares=min(range(1,9),key=lambda count:(round(abs(count*5*step-round(count*5*step)),3),count))
+    size=max(1,int(round(squares*5*step)));tile=QtGui.QPixmap(size,size);tile.fill(QtGui.QColor(CANVAS))
     painter=QtGui.QPainter(tile)
-    painter.setPen(QtGui.QPen(QtGui.QColor(GRID_MINOR),1))
-    for step in range(GRID,size,GRID):painter.drawLine(step,0,step,size);painter.drawLine(0,step,size,step)
-    painter.setPen(QtGui.QPen(QtGui.QColor(GRID_MAJOR),1))
-    painter.drawLine(0,0,0,size);painter.drawLine(0,0,size,0)
+    for colour,each in ((GRID_MINOR,1),(GRID_MAJOR,5)):
+        painter.setPen(QtGui.QPen(QtGui.QColor(colour),1))
+        for line in range(0,squares*5,each):
+            at=int(round(line*step));painter.drawLine(at,0,at,size);painter.drawLine(0,at,size,at)
     painter.end()
-    return QtGui.QBrush(tile)
+    brush=QtGui.QBrush(tile);brush.setTransform(QtGui.QTransform.fromScale(1.0/zoom,1.0/zoom))
+    return brush
 
 
 def dragged_files(event):
@@ -112,19 +102,23 @@ class QuickAdd(QtWidgets.QFrame):
     """The Add Node popup: a field to type a node's name in, over the list of every node. What is typed picks the node
     it names and scrolls the list to it: the first whose name begins with it, or else the first whose name holds it.
     Enter, or a click on a name, adds that node; the arrow keys move through the list. tips gives each name's tooltip;
-    without it, the material nodes' descriptions are used."""
-    def __init__(self,parent,kinds,chosen,tips=None):
-        super().__init__(parent,QtCore.Qt.Popup)
+    without it, the material nodes' descriptions are used. colours: that of each name's wires, a dot before it."""
+    def __init__(self,parent,kinds,chosen,tips=None,colours=None):
+        super().__init__(parent,QtCore.Qt.Popup);self.setObjectName('popup')
         self.chosen=chosen;self.kinds=sorted(kinds,key=str.casefold)
-        layout=QtWidgets.QVBoxLayout(self);layout.setContentsMargins(6,6,6,6);layout.setSpacing(4)
+        layout=QtWidgets.QVBoxLayout(self);layout.setContentsMargins(8,8,8,8);layout.setSpacing(6)
         self.search=QtWidgets.QLineEdit();self.search.setPlaceholderText('Node name');layout.addWidget(self.search)
-        self.results=QtWidgets.QListWidget();self.results.setMinimumSize(240,300);layout.addWidget(self.results)
+        self.results=QtWidgets.QListWidget();self.results.setIconSize(QtCore.QSize(editor_style.DOT,editor_style.DOT));layout.addWidget(self.results)
+        self.results.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
         self.results.setFocusPolicy(QtCore.Qt.NoFocus)
         if tips is None:
             from .node_descriptions import tooltip
             tips={kind:tooltip(kind) for kind in self.kinds}
         for kind in self.kinds:
             row=QtWidgets.QListWidgetItem(kind);row.setToolTip(tips.get(kind,''));self.results.addItem(row)
+            if colours and kind in colours:row.setIcon(editor_style.dot(colours[kind]))
+        # As wide as its longest name.
+        self.results.ensurePolished();self.results.setMinimumSize(max(240,self.results.sizeHintForColumn(0)+18),300)
         if self.results.count():self.results.setCurrentRow(0)
         self.search.textChanged.connect(self.find);self.search.returnPressed.connect(self.accept)
         self.results.itemClicked.connect(lambda item:self.accept())
@@ -206,9 +200,22 @@ class GraphView(QtWidgets.QGraphicsView):
         # Zooming in is always allowed up to three times life size, and zooming out down to a twentieth. Framing a
         # large graph can leave the view smaller than a fifth; held to that as a floor in both directions, the wheel
         # then did nothing at all.
-        scale=self.transform().m11()*factor
-        if (factor>1 and scale<=3.0) or (factor<1 and scale>=.05):self.scale(factor,factor)
+        now=self.transform().m11();wanted=now*factor
+        if (factor>1 and wanted<=3.0) or (factor<1 and wanted>=.05):
+            settled=even_zoom(wanted)
+            # (Far out, that may be the zoom it has.)
+            if (settled-now)*(factor-1)<=1e-9:settled=wanted
+            self.scale(settled/now,settled/now)
         event.accept()
+    def fit(self,bounds):
+        """Show this part of the canvas whole, never larger than life: a small graph is not blown up to fill the window."""
+        self.fitInView(bounds,QtCore.Qt.KeepAspectRatio)
+        now=self.transform().m11();settled=even_zoom(min(1.0,now),math.floor);self.scale(settled/now,settled/now)
+    # The grid is drawn for the zoom it is seen at (grid_brush). fitInView is followed by one of these (fit).
+    def scale(self,across,down):
+        super().scale(across,down);self.setBackgroundBrush(grid_brush(self.transform().m11()))
+    def resetTransform(self):
+        super().resetTransform();self.setBackgroundBrush(grid_brush())
     def mousePressEvent(self,event):
         # Middle drag pans, and so does Alt with the left button.
         if event.button()==QtCore.Qt.MiddleButton or (event.button()==QtCore.Qt.LeftButton and event.modifiers()&QtCore.Qt.AltModifier):
@@ -336,7 +343,7 @@ class GraphView(QtWidgets.QGraphicsView):
         owner=self.node_at(event.pos())
         identity=getattr(owner,'identity',None)
         graph=self.editor.graph
-        menu=QtWidgets.QMenu(self);menu.setStyleSheet(MENU_STYLE);connection=None
+        menu=QtWidgets.QMenu(self);connection=None
         def entry(label,what,enabled=True):
             # Made first and then added; each says what it does through its data.
             action=QtWidgets.QAction(label,menu);action.setData(what);action.setEnabled(enabled);menu.addAction(action)
@@ -437,7 +444,7 @@ class VectorEdit(QtWidgets.QWidget):
             self.update_swatch()
     def update_swatch(self,*args):
         color=QtGui.QColor.fromRgbF(*[max(0,min(1,s.value())) for s in self.spins[:3]])
-        self.swatch.setStyleSheet('background-color: '+color.name()+'; border: 1px solid #888; border-radius: 3px;')
+        self.swatch.setStyleSheet(editor_style.swatch(color.name()))
         self.swatch.setToolTip('Choose color — RGB '+', '.join(format(s.value(),'.4g') for s in self.spins[:3]))
     def choose(self):
         # The kit's colour popup (colour_popup), beside the swatch; the numbers follow it as it is chosen.
@@ -494,40 +501,50 @@ class QuietSlider(QtWidgets.QSlider):
 class SliderRow(QtWidgets.QWidget):
     """A number and a slider across a range. The slider moves the number as it is dragged and the value is taken when it is let
     go (commit), as one step to undo; a click or a key on it is taken at once. A number typed past the ends stands, with the
-    slider at that end."""
+    slider at that end. Without a commit the number says each step of the slider's drag itself, as it does when it is dragged on:
+    for an editor that keeps up with it, and keeps a drag as one step to undo (scrub_field)."""
     STEPS=1000
-    def __init__(self,number,span,commit,parent=None):
+    def __init__(self,number,span,commit=None,parent=None):
         super().__init__(parent)
         self.number,self.commit,self.low,self.high=number,commit,span[0],span[1]
-        layout=QtWidgets.QHBoxLayout(self);layout.setContentsMargins(2,0,2,0);layout.setSpacing(6)
-        self.number.setDecimals(3);self.number.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons);self.number.setFixedWidth(64)
+        layout=QtWidgets.QHBoxLayout(self);layout.setContentsMargins(0,0,0,0);layout.setSpacing(8)
+        self.number.setDecimals(min(3,self.number.decimals()));self.number.setButtonSymbols(QtWidgets.QAbstractSpinBox.NoButtons);self.number.setFixedWidth(64)
         self.slider=QuietSlider(QtCore.Qt.Horizontal,self);self.slider.setRange(0,self.STEPS);self.slider.setFocusPolicy(QtCore.Qt.ClickFocus)
         self.slider.setSingleStep(self.STEPS//100);self.slider.setPageStep(self.STEPS//10)
         layout.addWidget(self.number);layout.addWidget(self.slider,1)
         self.place(self.number.value())
         self.number.valueChanged.connect(self.place)
         self.slider.valueChanged.connect(self.moved)
+        if self.commit is None:self.slider.sliderPressed.connect(begin_drag)
         self.slider.sliderReleased.connect(self.released)
     def interpretText(self):
         self.number.interpretText()
     def value(self):
         return self.number.value()
     def place(self,value):
+        # Under the hand the slider stays where the hand has it.
+        if self.slider.isSliderDown():return
         blocker=QtCore.QSignalBlocker(self.slider)
         self.slider.setValue(int(round((min(self.high,max(self.low,value))-self.low)/(self.high-self.low)*self.STEPS)))
         del blocker
     def picked(self,position):
         return round(self.low+(self.high-self.low)*position/self.STEPS,3)
     def moved(self,position):
-        if self.slider.isSliderDown():
+        if self.slider.isSliderDown() and self.commit is not None:
             # Shown as it is dragged; not yet taken.
             blocker=QtCore.QSignalBlocker(self.number)
             self.number.setValue(self.picked(position))
             del blocker
         else:self.number.setValue(self.picked(position))
     def released(self):
+        if self.commit is None:
+            end_drag();self.place(self.number.value())
         # Shown while dragged with the number's signals held, so this is what publishes it.
-        self.commit(self.number.value())
+        else:self.commit(self.number.value())
+    def hideEvent(self,event):
+        # Taken away mid-drag (another node chosen): the drag ends, so that nothing waits on its release.
+        if self.commit is None and self.slider.isSliderDown():end_drag()
+        super().hideEvent(event)
 
 
 class RadialField(SliderRow):
@@ -538,11 +555,6 @@ class RadialField(SliderRow):
         self.identity,self.key=identity,key
         self.changed,self.focused=number.changed,number.focused
         self.slider.sliderPressed.connect(lambda:self.focused.emit(self.identity,self.key))
-    def setPalette(self,palette):
-        # The number shows whether the value is its default or edited (tint_value).
-        self.number.setPalette(palette)
-    def palette(self):
-        return self.number.palette()
 
 
 # The spaces a ramp or gradient can be laid out in, said plainly and with the usual ones first.
@@ -568,7 +580,7 @@ class ChoiceField(QtWidgets.QComboBox):
             entries.sort(key=lambda entry:SPACE_ORDER.index(entry[1]) if entry[1] in SPACE_ORDER else len(SPACE_ORDER))
         for label,number in entries:self.addItem(label,number)
         self.setCurrentIndex(max(0,self.findData(int(value or 0))))
-        self.setFrame(False);self.setAccessibleName(key);self.setFocusPolicy(QtCore.Qt.StrongFocus)
+        self.setFrame(False);self.setAccessibleName(key);self.setFocusPolicy(QtCore.Qt.StrongFocus);editor_style.roomy(self)
         tint_value(self,value,spec,kind,key,connected)
         # Only a choice made by hand counts, not the value being set from the graph.
         self.activated.connect(self.publish)
@@ -641,12 +653,12 @@ class VectorField(QtWidgets.QWidget):
         self.is_color=spec['type']=='Rgb'
         # The numbers of a colour are in sRGB, as in Modo's form: what is not edited keeps its exact value.
         self.held=[float(part) for part in value[:count]] if self.is_color and isinstance(value,(list,tuple)) else []
-        layout=QtWidgets.QHBoxLayout(self);layout.setContentsMargins(2,0,2,0);layout.setSpacing(2)
+        layout=QtWidgets.QHBoxLayout(self);layout.setContentsMargins(0,0,0,0);layout.setSpacing(3)
         self.swatch=None
         if self.is_color:
             self.swatch=QtWidgets.QPushButton();self.swatch.setFixedSize(28,20);self.swatch.setAutoDefault(False);self.swatch.setDefault(False)
             self.swatch.setToolTip('Choose a colour\nShift-drag: brighter or darker');self.swatch.clicked.connect(self.choose);layout.addWidget(self.swatch)
-            # A Shift-drag on it: (where it began, the colour then as shown, whether it has moved yet).
+            # A Shift-drag on it (scrub_field.Brightening), while there is one.
             self.brightening=None
             self.swatch.installEventFilter(self)
         self.spins=[]
@@ -673,40 +685,30 @@ class VectorField(QtWidgets.QWidget):
             event.ignore();return True
         return False
     def shift_drag(self,event):
-        """Shift held, a drag on the swatch makes the colour brighter (right or up) or darker, all its parts together, as
-        Modo's Shift-drag on a colour does, one step to undo. Each step is worked out from the colour the drag began
-        with (parameter_state.brightened), so a drag up to white and back gives that colour again, not a grey. A Shift
-        click that does not drag opens the picker, as a click does."""
-        from .scrub_field import begin_drag,end_drag,_Scrub
+        """Shift held, a drag on the swatch makes the colour brighter (right or up) or darker (scrub_field.Brightening). A
+        Shift click that does not drag opens the picker, as a click does."""
         kind=event.type()
         if kind==QtCore.QEvent.MouseButtonPress and event.button()==QtCore.Qt.LeftButton and event.modifiers()&QtCore.Qt.ShiftModifier:
-            self.brightening=(event.globalPos(),[spin.value() for spin in self.spins],False)
+            self.brightening=Brightening(event.globalPos(),[spin.value() for spin in self.spins])
             return True
         if self.brightening is None:
             return False
         if kind==QtCore.QEvent.MouseMove:
-            moved=event.globalPos()-self.brightening[0]
-            pixels=moved.x() if abs(moved.x())>=abs(moved.y()) else -moved.y()
-            if not self.brightening[2]:
-                if abs(pixels)<_Scrub.THRESHOLD:return True
-                begin_drag();self.brightening=self.brightening[:2]+(True,)
-            for spin,part in zip(self.spins,parameter_state.brightened(self.brightening[1],pixels)):
-                blocker=QtCore.QSignalBlocker(spin);spin.setValue(part);del blocker
-            self.publish()
+            parts=self.brightening.moved(event.globalPos())
+            if parts is not None:
+                for spin,part in zip(self.spins,parts):
+                    blocker=QtCore.QSignalBlocker(spin);spin.setValue(part);del blocker
+                self.publish()
             return True
         if kind==QtCore.QEvent.MouseButtonRelease and event.button()==QtCore.Qt.LeftButton:
-            dragged=self.brightening[2];self.brightening=None
-            if dragged:end_drag()
-            else:QtCore.QTimer.singleShot(0,self.choose)
+            dragged=self.brightening.over();self.brightening=None
+            if not dragged:QtCore.QTimer.singleShot(0,self.choose)
             return True
         return False
     def hideEvent(self,event):
         # Taken away mid-drag (another node chosen): the drag ends, so that nothing waits on its release.
         if getattr(self,'brightening',None) is not None:
-            if self.brightening[2]:
-                from .scrub_field import end_drag
-                end_drag()
-            self.brightening=None
+            self.brightening.over();self.brightening=None
         super().hideEvent(event)
     def value(self):
         if not self.is_color:return [spin.value() for spin in self.spins]
@@ -718,7 +720,7 @@ class VectorField(QtWidgets.QWidget):
     def paint_swatch(self):
         if self.swatch is None:return
         color=QtGui.QColor.fromRgbF(*[max(0.0,min(1.0,spin.value())) for spin in self.spins])
-        self.swatch.setStyleSheet('background-color: '+color.name()+'; border: 1px solid #15171a; border-radius: 3px;')
+        self.swatch.setStyleSheet(editor_style.swatch(color.name()))
     def choose(self):
         # The kit's colour popup (colour_popup), beside the swatch: the graph and its preview follow it as it is chosen,
         # one step to undo; Esc puts the colour back.
@@ -743,13 +745,13 @@ class TextField(QtWidgets.QWidget):
         super().__init__(parent)
         self.identity,self.key,self.layer=identity,key,layer
         self.spec,self.kind=spec,kind
-        layout=QtWidgets.QHBoxLayout(self);layout.setContentsMargins(2,0,2,0);layout.setSpacing(2)
+        layout=QtWidgets.QHBoxLayout(self);layout.setContentsMargins(0,0,0,0);layout.setSpacing(3)
         self.line=QtWidgets.QLineEdit(str(value or ''));self.line.setFrame(False);self.line.setPlaceholderText(hint)
         self.held=self.line.text()
         self.line.editingFinished.connect(self.publish);layout.addWidget(self.line,1)
         tint_value(self.line,value,spec,kind,key,connected)
         if file_parameter(spec):
-            button=QtWidgets.QToolButton();button.setText('...');button.setToolTip('Browse for a file');button.setAutoRaise(True)
+            button=QtWidgets.QToolButton();button.setObjectName('browse');button.setText('...');button.setToolTip('Browse for a file')
             # The property list is rebuilt after a file is chosen; let this click finish first.
             button.clicked.connect(lambda:QtCore.QTimer.singleShot(0,lambda:self.browse.emit(self.identity,self.key)));layout.addWidget(button)
     def publish(self):
@@ -773,7 +775,7 @@ class NameField(QtWidgets.QComboBox):
             # A name the scene no longer has is kept, and shown for what it is.
             self.addItem(value+'  (not found)',value)
         self.setCurrentIndex(self.findData(value))
-        self.setFrame(False);self.setAccessibleName(key);self.setFocusPolicy(QtCore.Qt.StrongFocus)
+        self.setFrame(False);self.setAccessibleName(key);self.setFocusPolicy(QtCore.Qt.StrongFocus);editor_style.roomy(self)
         tint_value(self,value,spec,kind,key,connected)
         self.activated.connect(self.publish)
     def wheelEvent(self,event):
@@ -826,7 +828,7 @@ class MatrixField(QtWidgets.QPushButton):
         self.identity,self.key,self.layer,self.value,self.kind=identity,key,layer,list(value),kind
         self.setAutoDefault(False);self.setDefault(False);self.setFlat(True);self.setCursor(QtCore.Qt.PointingHandCursor)
         self.setAccessibleName(key);self.setText(words(value));self.setToolTip('Click to move, turn or size it.')
-        self.setStyleSheet('QPushButton { text-align: left; padding: 0 4px; color: #000000; border: 1px solid #15171a; border-radius: 3px; }')
+        self.setStyleSheet('QPushButton { text-align: left; padding: 2px 6px; margin: 2px 0px; }')
         # The property list is rebuilt once the value has changed; let this click finish first.
         self.clicked.connect(lambda:QtCore.QTimer.singleShot(0,self.open))
     def open(self):
@@ -858,8 +860,7 @@ class RampField(QtWidgets.QPushButton):
             shown=[max(0.0,min(1.0,float(v)))**(1/2.2) for v in parts]
             stops.append('stop:%.4f %s'%(max(0.0,min(1.0,float(position))),QtGui.QColor.fromRgbF(*shown).name()))
         if not stops:stops=['stop:0 #ffffff','stop:1 #000000']
-        self.setStyleSheet('QPushButton { border: 1px solid #15171a; border-radius: 3px; min-height: 16px; '
-                           'background: qlineargradient(x1:0, y1:0, x2:1, y2:0, %s); }'%', '.join(stops))
+        self.setStyleSheet(editor_style.swatch('qlineargradient(x1:0, y1:0, x2:1, y2:0, %s)'%', '.join(stops))+' QPushButton { margin: 2px 0px; min-height: 16px; }')
         self.setToolTip('%d stops. Click to edit the ramp.'%len(positions))
 
 

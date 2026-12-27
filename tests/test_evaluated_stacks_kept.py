@@ -5,6 +5,7 @@ surfaces wear (evaluated.assign_materials). An edit of one layer makes those tha
 the others from the reading before: all 21 of a car scene were made again for each edit (0.25 s of 0.58, December 2026), and an edit
 of a mesh, which took them again, lost what they had said among the notices."""
 import copy
+import importlib
 import sys
 import types
 import unittest
@@ -15,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
 for name in ('modo', 'lx', 'lxifc', 'lxu', 'lxu.utils'):
     sys.modules.setdefault(name, types.ModuleType(name))
-from moonray_modo import evaluated, extra_geometry, host, layers, material_edit, properties  # noqa: E402
+from moonray_modo import evaluated, host, layers, material_edit, properties  # noqa: E402
 
 
 class Item:
@@ -157,7 +158,11 @@ class Lines(unittest.TestCase):
             warnings.append('Lines: a notice')
             return [{'source_item': 'wire', 'points': [1, 2, 3]}, {'source_item': 'given', 'points': []}]
         data, scene = {}, None
-        with mock.patch.object(extra_geometry, 'collect', collect), mock.patch.object(properties, 'scene_settings', lambda: {}):
+        # Both as the reading finds them when it asks: a test before this one may have left the package with other modules
+        # than this file took.
+        from moonray_modo import properties as settings
+        lines = importlib.import_module('moonray_modo.extra_geometry')
+        with mock.patch.object(lines, 'collect', collect), mock.patch.object(settings, 'scene_settings', lambda: {}):
             for turn in range(2):
                 said = []
                 entries = host.evaluated_extras([{'source_item': 'given'}], scene, said, data)

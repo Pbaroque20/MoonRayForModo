@@ -163,10 +163,11 @@ def creases_natively(mesh, map_id, faces):
     return creases, [(points[k], min(1.0, point_weights[k]) * 10.0) for k in range(made[1])]
 
 
-def first_map(mesh, map_type, name=None):
+def maps_of(mesh, map_type, name=None):
+    """A mesh's vertex maps of a kind (those of a name, where one is given), by name: [(name, id)]."""
     accessor = lx.object.MeshMap(mesh.MeshMapAccessor())
     if not accessor.test():
-        return None
+        return []
     found = []
     class Maps(lxifc.Visitor):
         def vis_Evaluate(self):
@@ -174,8 +175,34 @@ def first_map(mesh, map_type, name=None):
                 found.append((accessor.Name(), int(accessor.ID())))
     visitor = Maps()
     accessor.Enumerate(lx.symbol.iMARK_ANY, visitor, 0)
+    return sorted(found)
+
+
+def first_map(mesh, map_type, name=None):
+    found = maps_of(mesh, map_type, name)
     index=int(name.split(':',1)[1]) if str(name).startswith('@index:') else 0
-    return sorted(found)[index][1] if len(found)>index else None
+    return found[index][1] if len(found)>index else None
+
+
+def first_uv_maps(mesh):
+    """For a mesh read a polygon at a time, the UV maps an image that names none tries, in order, for each material's
+    polygons: {tag: [map ids]}. As mesh_reader.Mesh.first_uvs chooses for a mesh the adapter reads."""
+    from . import mesh_reader
+    maps = maps_of(mesh, lx.symbol.i_VMAP_TEXTUREUV)
+    polygons = lx.object.Polygon(mesh.PolygonAccessor())
+    tags = lx.object.StringTag(polygons)
+    worn, valid = [], [[] for _ in maps]
+    for index in range(mesh.PolygonCount()):
+        polygons.SelectByIndex(index)
+        try:
+            worn.append(tags.Get(lx.symbol.i_POLYTAG_MATERIAL) or '')
+        except LookupError:
+            worn.append('')
+        for held, (_, which) in zip(valid, maps):
+            # (One map alone is tried whatever it covers.)
+            held.append(1 if len(maps) == 1 or corner_values(polygons, which, polygons.VertexCount(), 2) else 0)
+    orders = mesh_reader.first_maps(range(len(maps)), [name for name, _ in maps], valid, worn)
+    return {tag: [maps[which][1] for which in order] for tag, order in orders.items()}
 
 
 def corner_values(polygons, map_id, count, dimension):
@@ -620,11 +647,18 @@ def solar_discs(result):
 
 def picture_size(scene, camera=None):
     """The size the picture is rendered at: the Render item's resolution, or the camera's where it overrides it (the
-    render camera's, unless another is given)."""
+    render camera's, unless another is given); as wide, and as tall as its film's shape makes it, for a dwVintageCamera with
+    Lock film gate on (entities.gated)."""
     render, camera = scene.renderItem, camera or scene.renderCamera
     width, height = int(channel(render, 'resX', 1280)), int(channel(render, 'resY', 720))
     if camera is not None and channel(camera, 'resOverride', 0):
         width, height = int(channel(camera, 'resX', width)), int(channel(camera, 'resY', height))
+    if camera is not None:
+        # The camera's own channels say so already where Modo evaluated them (lxserv/moonray_entities.py, lens_modifiers).
+        from .entities import CHANNEL_PREFIX, gated
+        if channel(camera, CHANNEL_PREFIX + 'modo_lock_gate', 0):
+            made = gated(lambda key: float(channel(camera, CHANNEL_PREFIX + key, 1) or 0), {'resOverride': 1, 'resX': width}, width)
+            height = made['resY']
     return width, height
 
 
@@ -1529,7 +1563,9 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
         instances = {}
         from . import primitive_attributes
         instance_attributes = {}
-        for instance in ([] if evaluated_geometry or reuse_geometry is not None else scene.items('meshInst', superType=False)):
+        # (Asked only where meshes are read: all of them, or those an edit changed, whose instances are read with them.)
+        reads_meshes = not evaluated_geometry and (reuse_geometry is None or bool(dirty_meshes))
+        for instance in (scene.items('meshInst', superType=False) if reads_meshes else []):
             if not render_visible(instance):
                 continue
             source, visited = instance, set()
@@ -1549,8 +1585,6 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                 instance_attributes[instance.id]=primitive_attributes.read(instance)
             except (ValueError, LookupError) as exc:
                 warnings.append('Instance %s: %s.' % (instance.name, exc))
-        # (Asked only where meshes are read.)
-        reads_meshes = not evaluated_geometry and (reuse_geometry is None or bool(dirty_meshes))
         asking = result['materials'] if reads_meshes else {}
         # Rest positions, where a material reads its surface in reference space (glitter): reference_points.
         from . import reference_points
@@ -1611,12 +1645,16 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
             def missing_uvs(name, tag, count):
                 """A polygon without the UV map its material's textures ask for: given UVs of 0, so that the render
                 goes on, with a notice once for each map and material of each mesh. A material whose texture names a UV
-                map of another mesh (a tyre's sidewall map, on a mesh that has none) stopped the render here."""
+                map of another mesh (a tyre's sidewall map, on a mesh that has none) stopped the render here, and one that
+                names none (First UV map) after it, on a polygon the mesh's first map leaves out."""
+                name = '' if mesh_reader.unnamed(name) else name
                 if (name, tag) not in told_missing:
                     told_missing.add((name, tag))
-                    warnings.append('Mesh %s has no UV values in map %s on some polygons, which material %s reads: '
-                                    'they are rendered with that map at 0. Give the mesh that UV map, or the '
-                                    'texture a UV map the mesh has.' % (item.name, name, tag or '(base)'))
+                    warnings.append(('Mesh %s has no UV values in map %s on some polygons, which material %s reads: '
+                                     'they are rendered with that map at 0. Give the mesh that UV map, or the '
+                                     'texture a UV map the mesh has.' % (item.name, name, tag or '(base)')) if name else
+                                    ('Mesh %s has no UVs on some polygons, which the First UV map of material %s needs: its '
+                                     'images are one flat colour there. Give those polygons UVs.' % (item.name, tag or '(base)')))
                 return [[0.0, 0.0]] * count
 
             def polygon(face, tag, subdivision, uv_of, normals, ordinal):
@@ -1629,7 +1667,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                 if uv_name and not face_uv:
                     face_uv = missing_uvs(uv_name, tag, len(face))
                 # A UV map several images read, each moved or scaled its own way, is read from the polygon once.
-                read = {uv_name: face_uv}
+                read = {uv_name: face_uv} if face_uv else {}
                 extra_uvs = {}
                 if tag not in tag_descriptors:
                     tag_descriptors[tag] = coordinates.descriptors({tag:(result['materials'].get(tag) or result['materials'].get('', {}))})
@@ -1651,18 +1689,22 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                 """A UV map's value at every corner of a mesh the adapter read whole, 0 at the corners of polygons
                 without it, which polygon() gives the same way (missing_uvs), with its notice for each material of
                 those polygons (of tags, by their places among the mesh's tags, where given). None where it cannot."""
-                which = whole.uv_map(name)
                 count = len(whole.counts)
-                valid = whole.uv_valid[which] if which is not None else None
+                if mesh_reader.unnamed(name):
+                    values, valid = whole.first_uvs()
+                else:
+                    which = whole.uv_map(name)
+                    values, valid = (whole.uv_values[which], whole.uv_valid[which]) if which is not None else (None, None)
                 if valid is not None and valid.count(1) == count:
-                    return whole.uv_values[which]
+                    return values
                 lacking = {whole.tag_indices[f] for f in range(count) if (valid is None or not valid[f])}
                 for index in sorted(lacking if tags is None else lacking & set(tags)):
                     missing_uvs(name, whole.tags[index], 0)
                 if valid is None:
                     corners = len(whole.indices)
                     return Rows(array('f', bytes(8 * corners)), 2, 'zeros:%d' % corners)
-                return rows_mask(whole.uv_values[which], 2, whole.counts, bytes(valid))
+                # (The first map's come with 0 where there are none.)
+                return values if mesh_reader.unnamed(name) else rows_mask(values, 2, whole.counts, bytes(valid))
 
             def whole_mesh_sets(whole, faces, tag_descriptors, transform):
                 """Each texture's own UVs for a mesh the adapter read whole, {key: a UV for every corner}: those of the
@@ -1721,10 +1763,9 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                 def whole_group(source, uv_name, ordinal):
                     """A group of polygons all drawn with one UV map, put together whole: (its faces, tags, UVs, normals,
                     textures' own UVs), or None where a polygon lacks a UV map it is drawn with or a texture reads."""
-                    which = source.uv_map(uv_name)
-                    complete = which is not None and source.uv_valid[which].count(1) == len(source.counts)
-                    # A polygon without the UV map it is drawn with: 0 there, and the notice (uv_source).
-                    drawn = (source.uv_values[which] if complete else uv_source(source, uv_name)) if uv_name else []
+                    # A polygon without the UV map it is drawn with: 0 there, and the notice (uv_source). Where no map is
+                    # named, the mesh's first, and no notice: nothing may read it.
+                    drawn = uv_source(source, uv_name) if uv_name else source.first_uvs()[0] or []
                     if drawn is None:
                         return None
                     faces_of = source.faces()
@@ -1735,7 +1776,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                         return None
                     normal = source.normal_values is not None and source.normal_valid.count(1) == len(source.counts)
                     ordinals[(bool(source.subdivided[0]), uv_name)] = ordinal
-                    return (faces_of, face_tags.listed(source.tags, source.tag_indices), drawn if uv_name else (source.uv_values[which] if complete else []),
+                    return (faces_of, face_tags.listed(source.tags, source.tag_indices), drawn,
                             source.normal_values if normal else [], sets)
                 made = {}
                 if plain and len(names) == 1:
@@ -1774,9 +1815,11 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
 
                     def uv_of(name, index=index, offset=offset, limit=limit):
                         if name not in chosen:
-                            chosen[name] = whole.uv_map(name)
-                        which = chosen[name]
-                        return uv_values[which][offset:limit] if which is not None and uv_valid[which][index] else []
+                            which = None if mesh_reader.unnamed(name) else whole.uv_map(name)
+                            chosen[name] = (whole.first_uvs() if mesh_reader.unnamed(name) else
+                                            (uv_values[which], uv_valid[which]) if which is not None else (None, None))
+                        values, valid = chosen[name]
+                        return values[offset:limit] if values is not None and valid[index] else []
                     polygon(list(indices[offset:limit]), whole.tags[whole.tag_indices[index]], bool(whole.subdivided[index]), uv_of,
                             normal_values[offset:limit] if normal_values is not None and normal_valid[index] else [], index)
                     offset = limit
@@ -1788,7 +1831,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                     points.SelectByIndex(index)
                     point_indices[int(points.ID())] = index
                     vertices.append(list(points.Pos()))
-                uv_maps = {}
+                uv_maps, firsts = {}, first_uv_maps(mesh)
                 normal_map = first_map(mesh, lx.symbol.i_VMAP_NORMAL)
                 tags = lx.object.StringTag(polygons)
                 surfaces = 0
@@ -1804,7 +1847,10 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                     except LookupError:
                         tag = ''
 
-                    def uv_of(name, count=count):
+                    def uv_of(name, count=count, tag=tag):
+                        if mesh_reader.unnamed(name):
+                            tried = (corner_values(polygons, which, count, 2) for which in firsts.get(tag, ()))
+                            return next((values for values in tried if values), [])
                         if name not in uv_maps:
                             uv_maps[name] = first_map(mesh, lx.symbol.i_VMAP_TEXTUREUV, name)
                         return corner_values(polygons, uv_maps[name], count, 2)
@@ -1844,7 +1890,8 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                     face_uvs = face_normals = extras = None
                 else:
                     faces, face_materials, face_uvs, face_normals, extras = zip(*tagged_faces)
-                    whole_uvs = [uv for values in face_uvs for uv in values] if all(face_uvs) else []
+                    # (0 at a polygon without any, as whole_group has them; none at all where no polygon has.)
+                    whole_uvs = [uv for face, values in zip(faces, face_uvs) for uv in values or [[0.0, 0.0]] * len(face)] if any(face_uvs) else []
                     whole_normals = [n for values in face_normals for n in values] if all(face_normals) else []
                     whole_sets = {key:[uv for face,values in zip(faces,extras) for uv in values.get(key,[[0,0]]*len(face))]
                                   for key in sorted({k for values in extras for k in values})}

@@ -2,7 +2,7 @@
 # Copyright 2026 Raphael Tobar
 """A move after the scene was read is never a whole reading again (incremental.classify): any item moved (a group, a
 locator, the root a car hangs from) has every mesh that stands with its item asked where it now is, instances among
-them; only copies that stand with no item of their own (a replicator's), meshes a deformer bends and meshes textured by
+them; only copies that stand with no item of their own (a replicator's), meshes given another shape and meshes textured by
 a projection are read again from Modo. A car with instances had every move of a part read whole, 28 s."""
 import sys
 import unittest
@@ -11,7 +11,7 @@ from types import ModuleType, SimpleNamespace
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'kit/MoonRayForModo/python'))
-from moonray_modo import incremental  # noqa: E402
+from moonray_modo import incremental, shapes  # noqa: E402
 
 HERE = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 2, 0, 0, 1]
 THERE = HERE[:12] + [7, 0, 0, 1]
@@ -24,21 +24,20 @@ def host(where):
     return mock.patch.dict(sys.modules, {'moonray_modo.host': fake})
 
 
-def item(identity, kind, owners=(), deforms=()):
-    graphs = {'xfrmCore': list(owners), 'deformers': list(deforms)}
+def item(identity, kind, owners=()):
+    graphs = {'xfrmCore': list(owners)}
     return SimpleNamespace(id=identity, type=kind, children=lambda recursive=False: [],
                            itemGraph=lambda name: SimpleNamespace(forward=lambda: graphs.get(name, [])))
 
 
-def scene(items, deform=(), kinds=None):
+def scene(items, kinds=None):
     held = {i.id: i for i in items}
-    kinds = kinds or {}
+    return SimpleNamespace(item=lambda identity: held[identity], items=lambda kind, superType=False: (kinds or {}).get(kind, []))
 
-    def listed(kind, superType=False):
-        if kind == 'deform':
-            return list(deform)
-        return kinds.get(kind, [])
-    return SimpleNamespace(item=lambda identity: held[identity], items=listed)
+
+def noted(driven=False, **meshes):
+    """What a reading noted of the meshes others shape (shapes.note): each by its name, with the items that shape it."""
+    return {'meshes': {name: shapes.Shaped(frozenset(by), frozenset(by), True, None) for name, by in meshes.items()}, 'driven': driven}
 
 
 class Standing(unittest.TestCase):
@@ -69,7 +68,7 @@ class Moves(unittest.TestCase):
     def setUp(self):
         self.group = item('wheels', 'groupLocator')
         self.move = item('move', 'translation', owners=[self.group])
-        self.cache = {'_evaluated_data': {}, '_item_transforms': True, 'materials': {},
+        self.cache = {'_evaluated_data': {}, '_item_transforms': True, 'materials': {}, '_shapes': noted(),
                       'meshes': [{'identity': 'wheel|rubber|0', 'source_item': 'wheel', 'material': 'rubber'}]}
 
     def test_moving_a_group_follows_its_meshes(self):
@@ -81,11 +80,39 @@ class Moves(unittest.TestCase):
         found = scene([self.group, self.move])
         self.assertEqual(incremental.classify(found, {'move'}, self.cache), {'dirty_meshes': {'rivets'}, 'placements': True})
 
-    def test_moving_with_a_deformer_reads_what_it_bends(self):
-        body = item('body', 'mesh')
-        bend = item('bend', 'deformBend', deforms=[item('falloff', 'falloff', deforms=[body])])
-        found = scene([self.group, self.move, body, bend], deform=[bend])
-        self.assertEqual(incremental.classify(found, {'move'}, self.cache), {'dirty_meshes': {'body'}, 'placements': True})
+    def test_moving_a_joint_reads_what_it_bends_whatever_the_surfaces_setting(self):
+        self.cache['_shapes'] = noted(body=['wheels', 'hip'], prop=['bone'])
+        for evaluated in ({}, None):
+            self.cache['_evaluated_data'] = evaluated
+            found = scene([self.group, self.move, item('body', 'mesh'), item('prop', 'mesh')])
+            self.assertEqual(incremental.classify(found, {'move'}, self.cache), {'dirty_meshes': {'body'}, 'placements': True})
+
+    def test_a_drag_looks_at_the_shapes_once(self):
+        found, known = scene([self.group, self.move]), {}
+        with mock.patch.object(shapes, 'reshaped', return_value=set()) as asked:
+            for _ in range(3):
+                self.assertEqual(incremental.classify(found, {'move'}, self.cache, known), 'transforms')
+            self.assertEqual(asked.call_count, 1)
+            incremental.classify(found, {'move'}, self.cache)
+            self.assertEqual(asked.call_count, 2)
+
+    def test_a_light_that_carries_a_falloff(self):
+        lamp = item('lamp', 'spotLight')
+        found = scene([lamp, item('turn', 'rotation', owners=[lamp])])
+        self.assertIs(incremental.classify(found, {'turn'}, self.cache), True)
+        self.cache['_shapes'] = noted(body=['lamp'])
+        self.assertEqual(incremental.classify(found, {'turn'}, self.cache), {'dirty_meshes': {'body'}, 'placements': True})
+
+    def test_where_modo_cannot_say_what_shapes_the_meshes_the_scene_is_read(self):
+        self.cache['_shapes'] = None
+        self.assertIs(incremental.classify(scene([self.group, self.move]), {'move'}, self.cache), False)
+
+    def test_an_edited_cage_reads_what_it_wraps_too(self):
+        cache = {'meshes': [], 'materials': {}, '_shapes': noted(body=['cage'], prop=['bone'])}
+        meshes = [SimpleNamespace(id=name, type='mesh', channel=lambda name: SimpleNamespace(get=lambda: 0)) for name in ('cage', 'body', 'prop')]
+        self.assertEqual(incremental.classify(scene(meshes), {'cage'}, cache), {'dirty_meshes': {'cage', 'body'}, 'shading_kept': True})
+        cache['_shapes'] = None
+        self.assertIs(incremental.classify(scene(meshes), {'cage'}, cache), False)
 
     def test_unfollowed_meshes_keep_the_whole_reading(self):
         self.cache['_item_transforms'] = False

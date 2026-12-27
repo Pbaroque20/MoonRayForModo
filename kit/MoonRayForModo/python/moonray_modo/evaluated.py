@@ -513,6 +513,38 @@ def _gather(values, faces, indices, face_varying):
     return _derived('points', (values, faces), lambda: [values[i] for i in indices])
 
 
+def _first_uvs(names, uv_sets, faces, indices, face_varying):
+    """An evaluated surface's UVs for an image that names no UV map (First UV map), at each corner: of the maps Modo gives
+    it, chosen as for a mesh read directly (mesh_reader.first_of). A polygon without a map comes with 0 at its corners. []
+    where it has none."""
+    if not uv_sets:
+        return []
+    corners, names = [_gather(values, faces, indices, face_varying) for values in uv_sets], names[:len(uv_sets)]
+    if len(corners) == 1:
+        return corners[0]
+
+    def choose():
+        from .mesh_reader import first_of
+        from .rows import counts, numbers
+        sizes = counts(faces)
+        sizes = sizes if sizes is not None else [len(face) for face in faces]
+        held = []
+        for values in corners:
+            flat = numbers(values, 2)
+            held.append(Rows(flat if flat is not None else array('f', (v for uv in values for v in uv)), 2, ''))
+        valid = []
+        for values in held:
+            raw, at, has = values.data.tobytes(), 0, bytearray()
+            for size in sizes:
+                has.append(1 if raw[at:at + 8 * size].strip(b'\0') else 0)
+                at += 8 * size
+            valid.append(bytes(has))
+        first, _ = first_of(names, valid, held, sizes, bytes(len(sizes)))
+        # One of Modo's own as it came, for what is kept by it.
+        return next((own for own, values in zip(corners, held) if values is first), first if first is not None else corners[0])
+    return _derived('first-uvs', tuple(corners) + (faces,), choose)
+
+
 def _merged_segments(segments):
     """A surface's segments joined, one for each kind there is (with or without normals, the number of UV sets, a
     value at each corner or at each point): Modo's render cache cuts a mesh into many (41,940 for the 16 surfaces of
@@ -1220,7 +1252,7 @@ def meshes(data, materials, warnings, scene=None):
             uv_name = ''
             uv_index = len(uv_names) + 1
         else:
-            uv_index = uv_names.index(uv_name) if uv_name else 0
+            uv_index = uv_names.index(uv_name) if uv_name else None   # none named: the first (_first_uvs)
         surfaces.sort(key=lambda s:(s['source_item'],s.get('instance_index',0)))
         for segment_index,segment in enumerate(_merged_segments(prototype['segments'])):
             if not segment['faces'] or len(segment['faces'][0])<3: continue
@@ -1241,7 +1273,8 @@ def meshes(data, materials, warnings, scene=None):
             mesh = dict(name=surfaces[0]['source_item'], identity=identity, vertices=vertices,
                         faces=segment['faces'], matrix=surfaces[0]['matrix'], material=tag,
                         normals=_gather(segment['normals'], segment['faces'], indices, segment.get('face_varying')) if segment['normals'] else [],
-                        uvs=_gather(uv_sets[uv_index], segment['faces'], indices, segment.get('face_varying')) if uv_index < len(uv_sets) else [],
+                        uvs=_first_uvs(uv_names, uv_sets, segment['faces'], indices, segment.get('face_varying')) if uv_index is None else
+                            _gather(uv_sets[uv_index], segment['faces'], indices, segment.get('face_varying')) if uv_index < len(uv_sets) else [],
                         subdivision=False, subdivision_level=1, smooth=True,
                         object_override=True, evaluated_geometry=True, geometry_settings=dict(settings), visibility=list(visibility))
             # Its Part and its own material's tag, for a graph's Modo Mask by Part or Material Tag (shader_tree_masks).
@@ -1271,11 +1304,18 @@ def meshes(data, materials, warnings, scene=None):
                 if descriptor.get('projection','uv') != 'uv':
                     continue
                 source_name = descriptor.get('uv_map','')
+                if not source_name or source_name == '@index:0':
+                    # None named (First UV map).
+                    if not uv_names:
+                        missing_uv_map(warnings, item_name(scene, surfaces[0]['source_item']), '', tag)
+                        continue
+                    first = _first_uvs(uv_names, uv_sets, segment['faces'], indices, segment.get('face_varying'))
+                    named_values[key] = _derived('named:'+key, (first, segment['faces']),
+                        lambda: coordinates.mesh_corners(descriptor,vertices,segment['faces'],first,mesh['matrix']))
+                    continue
                 if source_name.startswith('@index:'):
-                    names=sorted(uv_names);uv_index=int(source_name.split(':',1)[1])
-                    if uv_index>=len(names):raise ValueError('Evaluated mesh has no UV set '+str(uv_index))
-                    source_name=names[uv_index]
-                elif not source_name and uv_names:source_name=sorted(uv_names)[0]
+                    names=sorted(uv_names);which=int(source_name.split(':',1)[1])
+                    source_name=names[which] if which<len(names) else source_name
                 if source_name not in uv_names:
                     missing_uv_map(warnings, item_name(scene, surfaces[0]['source_item']), source_name, tag)
                     continue
@@ -1355,7 +1395,9 @@ def missing_uv_map(warnings, item, name, tag):
     """Say once that a mesh has not the UV map its material reads (a texture set up on another mesh's map): it renders
     without it, where it stopped the render."""
     said = ('Mesh %s has no UV map %s, which material %s reads: it is rendered without it. Give the mesh that UV map, or '
-            'the texture a UV map the mesh has.' % (item, name, tag or '(base)'))
+            'the texture a UV map the mesh has.' % (item, name, tag or '(base)')) if name else (
+            'Mesh %s has no UV map, which the First UV map of material %s needs: its images are one flat colour there. Give '
+            'the mesh a UV map.' % (item, tag or '(base)'))
     if said not in warnings:
         warnings.append(said)
 

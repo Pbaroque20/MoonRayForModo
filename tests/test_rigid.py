@@ -17,12 +17,13 @@ def item(identity,kind,supers=()):
 class Rigid(unittest.TestCase):
     def check(self,items,snapshot=None,descriptors=None,deformers=()):
         scene=SimpleNamespace(iterItems=lambda:iter(items),item=lambda identity:{i.id:i for i in items}[identity],
-                              items=lambda kind,superType=True:[i for i in items if i.type==kind or (kind=='deform' and i in deformers)])
+                              items=lambda kind,superType=True:[i for i in items if i.type==kind])
         fake_lx=types.ModuleType('lx');fake_lx.service=SimpleNamespace(Scene=lambda:SimpleNamespace(ItemTypeLookup=lambda name:name))
         host=types.ModuleType('moonray_modo.host');host.world_matrix=lambda held:list(MATRIX)
         coordinates=types.ModuleType('moonray_modo.coordinates');coordinates.descriptors=lambda materials:descriptors or {}
         snapshot=snapshot or {'meshes':[{'identity':'sofa|tag|0','matrix':list(MATRIX)}],'materials':{}}
-        with patch.dict(sys.modules,{'lx':fake_lx,'moonray_modo.host':host,'moonray_modo.coordinates':coordinates}):
+        with patch.dict(sys.modules,{'lx':fake_lx,'moonray_modo.host':host,'moonray_modo.coordinates':coordinates}),\
+                patch.object(incremental,'deformed_meshes',return_value={'sofa'} if deformers else set()):
             return incremental.rigid(scene,snapshot)
 
     def steady(self):

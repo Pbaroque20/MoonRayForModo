@@ -22,7 +22,8 @@ KINDS = ('lens', 'glass', 'film')
 SHOT = {'VintageCamera': {'dof_focus_distance', 'near', 'far', 'horizontal_film_offset', 'vertical_film_offset', 'pixel_aspect_ratio',
                           'pixel_sample_map', 'mb_shutter_open', 'mb_shutter_close', 'mb_shutter_bias', 'medium_geometry', 'medium_material',
                           'modo_render_camera', 'front_filter', 'front_filter_2', 'front_filter_3', 'front_filter_4', 'hood_length',
-                          'hood_rear_diameter', 'hood_front_diameter', 'iris_rotation', 'physical_exposure', 'lens_dispersion'},
+                          'hood_rear_diameter', 'hood_front_diameter', 'iris_rotation', 'physical_exposure', 'lens_dispersion',
+                          'modo_lock_gate'},
         'VintageFilter': {'input', 'grain_motion', 'grain_period', 'seed'}}
 
 
@@ -101,8 +102,13 @@ class Presets(unittest.TestCase):
     def test_the_twin_lens_reflex_takes_6_x_6_film(self):
         held = vintage_presets.values('lens', 'Twin-Lens Reflex')
         self.assertEqual(entities.vintage_prime(held['lens_model'])[0], 'US TLR Triplet')
-        self.assertEqual(held['film_width_aperture'], 56)
+        self.assertEqual((held['film_width_aperture'], held['modo_film_height']), (56, 56))
         self.assertIn('square', vintage_presets.described('lens', 'Twin-Lens Reflex'))
+        # Every other one's film is as wide as it is tall and a half, but for the cine frame's four perforations.
+        for name in vintage_presets.names('lens'):
+            held = vintage_presets.values('lens', name)
+            shape = held['film_width_aperture'] / held['modo_film_height']
+            self.assertAlmostEqual(shape, {'Twin-Lens Reflex': 1.0, 'Super 35 Cinema': 24.89 / 18.66}.get(name, 1.5), 2, name)
 
     def test_films(self):
         stocks = spec('film')['stock']['enum']

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
-"""A number changed by dragging on it, as Modo's own fields are: the preview window's EV and gamma, and the MoonShine
-graph's numbers.
+"""A number changed by dragging on it, as Modo's own fields are: the preview window's EV and gamma, and the numbers of the
+MoonShine graph and of the compositor's.
 
 Qt's spin box changes only from its small arrows, held to repeat slowly, or by typing; a tester found sliding slow and
 the arrows hard to hit, a few pixels apart, each going one way only. Pressed anywhere on this one, the number or its
@@ -152,6 +152,32 @@ class _Scrub:
     def mouseReleaseEvent(self, event):
         if not self._released(event, self.lineEdit()):
             super().mouseReleaseEvent(event)
+
+
+class Brightening:
+    """A drag with Shift held on a colour's swatch: the colour brighter (right or up) or darker, all its parts together, as
+    Modo's Shift-drag on a colour does (parameter_state.brightened), and one step to undo. point: where the button went down,
+    on the screen; colour: its parts then, as they are shown."""
+    def __init__(self, point, colour):
+        self.point, self.colour, self.moving = point, [float(part) for part in colour], False
+
+    def moved(self, point):
+        """The colour's parts with the pointer here; None while it has not gone far enough to be a drag."""
+        from .parameter_state import brightened
+        gone = point - self.point
+        pixels = gone.x() if abs(gone.x()) >= abs(gone.y()) else -gone.y()
+        if not self.moving:
+            if abs(pixels) < _Scrub.THRESHOLD:
+                return None
+            self.moving = True
+            begin_drag()
+        return brightened(self.colour, pixels)
+
+    def over(self):
+        """The button has come up, or what was dragged on is gone: whether it had been a drag, and not a click."""
+        if self.moving:
+            end_drag()
+        return self.moving
 
 
 class ScrubSpinBox(_Scrub, QtWidgets.QDoubleSpinBox):

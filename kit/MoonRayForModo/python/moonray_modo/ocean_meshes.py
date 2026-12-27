@@ -208,11 +208,10 @@ def _signature(inner):
     return points, polygons, tuple(places)
 
 
-def _faces_wanted(read, tag, every, index):
-    """One byte a face of a mesh read whole: 1 where the face wears tag's material and has a value of the UV map."""
+def _faces_wanted(read, tag, every, valid):
+    """One byte a face of a mesh read whole: 1 where the face wears tag's material and has UVs (valid: a byte a face)."""
     from_tag = bytes(1 if (name if name in every else '') == tag else 0 for name in read.tags)
     flags = bytes(from_tag[t] if 0 <= t < len(from_tag) else 0 for t in read.tag_indices)
-    valid = read.uv_valid[index]
     return bytes(a & b for a, b in zip(flags, valid))
 
 
@@ -235,11 +234,11 @@ def surface(identity, inner, tag, every, matrix, name):
     if made is not None and made['key'] == key:
         return made['facts']
     read = held['mesh']
-    index = read.uv_map(None)
+    uvs, valid = read.first_uvs()
     code, facts = 3, None
-    if index is not None:
-        code, facts = ocean_viewport.mesh_surface(name, read.vertices.data, read.counts, read.indices, read.uv_values[index].data,
-                                                  _faces_wanted(read, tag, every, index), matrix)
+    if uvs is not None:
+        code, facts = ocean_viewport.mesh_surface(name, read.vertices.data, read.counts, read.indices, uvs.data,
+                                                  _faces_wanted(read, tag, every, valid), matrix)
     _surfaces[name] = {'key': key, 'facts': facts, 'code': code, 'tag': tag, 'mesh': identity}
     return facts
 

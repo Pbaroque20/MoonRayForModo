@@ -143,6 +143,15 @@ def _smoothing(scene, read):
     return hashlib.blake2b(';'.join(parts).encode('utf-8', errors='replace'), digest_size=16).hexdigest()
 
 
+def _left_to_the_cache(scene):
+    """The meshes read from Modo's render cache alone, not from themselves: those something of its type 'deform' bends (a Morph
+    Mix, an MDD cache), which were never compared. A rig's, a Morph Influence's, a falloff's are read from their evaluated
+    mesh, which holds what bends them (tools/probe_cl_straight.py, PROBE_POSE): a joint turned reads a dragon of 78,000
+    subdivided polygons again in 6 s, by the render cache in 13. None where Modo cannot be asked."""
+    from . import shapes
+    return shapes.bent(scene, by='deform')
+
+
 def fingerprints(time, identities=None, watched=None):
     """Each plain mesh's fingerprint by its identity: the adapter's digest of its evaluated mesh, with its own
     channels'. None where the adapter has no digest (older than this kit). watched: what is held in memory for the
@@ -155,8 +164,8 @@ def fingerprints(time, identities=None, watched=None):
     import modo
     scene = modo.Scene()
     read = lx.object.Scene(scene).Channels(None, float(time))
-    from .incremental import deformed_meshes, own_geometry
-    bent = deformed_meshes(scene)
+    from .incremental import own_geometry
+    bent = _left_to_the_cache(scene)
     if bent is None:
         return None
     earlier = {}
@@ -510,16 +519,16 @@ DIRECT = '_direct'
 
 
 def straight(identities, time, displaced=False):
-    """Those of the mesh items (None: of all the scene's) that Modo renders and no deformer bends, nor, displaced, any layer
-    displaces, read straight from their meshes where they can be: {identity: scene_meshes.Mesh}."""
+    """Those of the mesh items (None: of all the scene's) that Modo renders and that are not left to its render cache
+    (_left_to_the_cache), nor, displaced, displaced by any layer, read straight from their meshes where they can be:
+    {identity: scene_meshes.Mesh}."""
     import modo
     from . import scene_meshes
     from .host import render_visible
     scene = modo.Scene()
     items = [item for item in scene.items('mesh', superType=False) if identities is None or item.id in identities]
     if identities is None:
-        from .incremental import deformed_meshes
-        bent = deformed_meshes(scene)
+        bent = _left_to_the_cache(scene)
         if bent is None:
             return {}
         items = [item for item in items if item.id not in bent]

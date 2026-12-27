@@ -12,7 +12,9 @@ import os
 import struct
 import tempfile
 from array import array
+from collections import Counter
 from contextlib import contextmanager
+from itertools import accumulate, groupby
 from pathlib import Path
 
 # Below this many polygons a mesh is read a polygon at a time, through Modo's own accessors. Every mesh is read by the
@@ -115,7 +117,7 @@ class Mesh:
         self.subdivided, _ = held.numbers('B', faces)
         self.indices, cornered = held.numbers('i', corners)
         self.face_mark = cornered + counted if counted else None
-        self.uv_names, self.uv_valid, self.uv_values = [], [], []
+        self.uv_names, self.uv_valid, self.uv_values, self._first = [], [], [], None
         for _ in range(uv_count):
             self.uv_names.append(held.text())
             self.uv_valid.append(held.numbers('B', faces)[0])
@@ -191,13 +193,73 @@ class Mesh:
         return Faces(indices, counts, 'mesh-faces:' + self.face_mark)
 
     def uv_map(self, name):
-        """Which of the mesh's UV maps a name means, as the slow reader chooses: none named is the first by name,
-        @index:N the Nth; None if there is no such map."""
-        order = sorted(range(len(self.uv_names)), key=lambda i: self.uv_names[i])
-        if not name or str(name).startswith('@index:'):
-            index = int(str(name).split(':', 1)[1]) if name else 0
+        """Which of the mesh's UV maps a name means, as the slow reader chooses: @index:N is the Nth by name; None if there
+        is no such map. (None named, the mesh's first, may be several: first_uvs.)"""
+        if str(name).startswith('@index:'):
+            order = sorted(range(len(self.uv_names)), key=lambda i: self.uv_names[i])
+            index = int(str(name).split(':', 1)[1])
             return order[index] if index < len(order) else None
         return self.uv_names.index(name) if name in self.uv_names else None
+
+    def first_uvs(self):
+        """The UVs of an image that names no UV map (First UV map), first_of the mesh's: (a UV for every corner, a byte for
+        each polygon, whether it has any), or (None, None) where the mesh has no UVs. Worked out once."""
+        if self._first is None:
+            self._first = first_of(self.uv_names, [bytes(valid) for valid in self.uv_valid], self.uv_values, self.counts, self.tag_indices)
+        return self._first
+
+
+def first_of(names, valid, values, counts, tags):
+    """The UVs an image that names no UV map reads, out of a mesh's maps: names, valid (for each, a byte for each polygon,
+    whether it has UVs there) and values (rows.Rows, a UV for every corner). counts and tags: each polygon's number of
+    corners and its material. (a UV for every corner, a byte for each polygon), or (None, None) where there are none.
+
+    Each material's polygons take the map that covers the most of them, the first by name among equals, and those it leaves
+    out the next that has them (first_maps). So the first by name wherever that covers them, but not one without a UV in it
+    (a mesh's own "Texture", beside the map it was unwrapped into) nor another part's, in a mesh put together of several:
+    taken all the same, the image had no UVs, and a render stopped over it."""
+    faces = len(counts)
+    # Those with a UV in them, by name.
+    maps = [which for which in sorted(range(len(names)), key=lambda i: names[i]) if valid[which].count(1)]
+    if not maps:
+        return None, None
+    if valid[maps[0]].count(1) == faces:
+        return values[maps[0]], valid[maps[0]]
+    if len(maps) == 1:
+        from .rows import mask_corners
+        masked = mask_corners(values[maps[0]], 2, counts, valid[maps[0]])
+        if masked is not None:
+            return masked, valid[maps[0]]
+    orders = first_maps(maps, names, valid, tags)
+    chosen = {order[0] for order in orders.values()}
+    if len(chosen) == 1 and valid[min(chosen)].count(1) == faces:
+        return values[min(chosen)], valid[min(chosen)]
+    # Each polygon's map: of its material's, in their order, the first that has it.
+    found = [next((which for which in orders[tag] if valid[which][face]), None) for face, tag in enumerate(tags)]
+    # The corners of polygons side by side that take the same map, copied at once; the others stay 0.
+    starts = array('q', accumulate(counts, initial=0))
+    flat = array('f', bytes(8 * starts[-1]))
+    face = 0
+    for which, run in groupby(found):
+        upto = face + sum(1 for _ in run)
+        if which is not None:
+            first, last = 2 * starts[face], 2 * starts[upto]
+            flat[first:last] = values[which].data[first:last]
+        face = upto
+    return Mesh.rows(flat, size=2), bytes(which is not None for which in found)
+
+
+def unnamed(name):
+    """Whether a texture's UV map is the mesh's first (First UV map): none named, or the first UV set of a MaterialX graph."""
+    return not name or name == '@index:0'
+
+
+def first_maps(maps, names, valid, tags):
+    """For each material of a mesh (tags: each polygon's), the UV maps (maps: their places among names) in the order an image
+    that names none tries them: by how many of the material's polygons they cover, the first by name among equals. valid:
+    for each map, a byte for each polygon, whether it has UVs there."""
+    covered = {which: Counter(zip(tags, valid[which])) for which in maps}
+    return {tag: sorted(maps, key=lambda which: (-covered[which][(tag, 1)], names[which])) for tag in set(tags)}
 
 
 # In a reading of the scene (threads): whether the adapter was asked to keep its threads. None outside one.
@@ -292,7 +354,7 @@ class Part:
         self.counts = pick(mesh.counts, 4, picked)
         self.tag_indices = pick(mesh.tag_indices, 4, picked)
         self.subdivided = pick(mesh.subdivided, 1, picked)
-        self.uv_names = mesh.uv_names
+        self.uv_names, self._first = mesh.uv_names, None
         self.uv_valid = [pick(valid, 1, picked) for valid in mesh.uv_valid]
         self.uv_values = [self._rows(pick(values.data, 8), size=2) for values in mesh.uv_values]
         self.normal_valid = pick(mesh.normal_valid, 1, picked) if mesh.normal_valid is not None else None
@@ -301,4 +363,4 @@ class Part:
 
     _rows = staticmethod(Mesh.rows)
     faces = Mesh.faces
-    uv_map = Mesh.uv_map
+    uv_map, first_uvs = Mesh.uv_map, Mesh.first_uvs

@@ -62,23 +62,39 @@ def lens_modifiers():
     MoonRay one (entities.modo_lens), so that Modo's viewport, looking through it, frames what MoonRay renders and
     draws its resolution gate there. The Modo channels are then driven, and follow each change to the MoonRay ones,
     undo included. A camera that uses the Modo camera's lens (modo_lens) keeps its own: they are passed through as
-    they are, to be edited in its Camera tab. Other cameras are left alone."""
+    they are, to be edited in its Camera tab. Other cameras are left alone.
+
+    A dwVintageCamera with Lock film gate on is also given a resolution of its own there, of the Render item's width and its
+    film's shape (entities.gated), so that the viewport's gate and Modo's own renders have the shape MoonRay's have."""
     import lxu.meta
     from moonray_modo import entities
 
     class Lens(lxu.meta.EvalModifier):
+        def render_item(self,item):
+            """The scene's Render item, the same object at each bind: lxu compares what two of them add (mod_Test)."""
+            if getattr(self,'_render',None) is None:
+                try:self._render=lx.object.Item(lx.object.Scene(item.Context()).AnyItemOfType(lx.service.Scene().ItemTypeLookup('polyRender')))
+                except (RuntimeError,LookupError,TypeError,AttributeError):self._render=None
+            return self._render
         def bind(self,item,ident):
             # Read: the MoonRay lens and the target distance. Written: the Modo lens. Each by its place in self.slots.
             self.slots={};self.kind=camera_kind(item)
             if self.kind is None:return
-            def add(label,channel,kind=lx.symbol.fECHAN_READ):
-                self.slots[label]=len(self.slots);self.mod_add_chan(item,channel,kind)
+            def add(label,channel,kind=lx.symbol.fECHAN_READ,of=item):
+                self.slots[label]=len(self.slots);self.mod_add_chan(of,channel,kind)
             for key in entities.lens_inputs(self.kind):add(key,entities.CHANNEL_PREFIX+key)
             add('target','target')
             self.own=self.kind in entities.MODO_LENS_CAMERAS
             if self.own:add('modo_lens',entities.CHANNEL_PREFIX+'modo_lens')
+            self.gated=self.kind in entities.GATED_CAMERAS
+            self.floats=LENS_FLOATS+(('apertureY',) if self.gated else ())
             # Read as well as written, so that the Modo camera's own values can be passed through.
-            for channel in LENS_FLOATS+tuple(LENS_CHOICES):add('out.'+channel,channel,lx.symbol.fECHAN_READ|lx.symbol.fECHAN_WRITE)
+            for channel in self.floats+tuple(LENS_CHOICES)+(entities.GATE_CHANNELS if self.gated else ()):
+                add('out.'+channel,channel,lx.symbol.fECHAN_READ|lx.symbol.fECHAN_WRITE)
+            if self.gated:
+                for key in entities.GATE_INPUTS:add(key,entities.CHANNEL_PREFIX+key)
+                render=self.render_item(item)
+                if render is not None:add('render.resX','resX',of=render)
         def change_test(self):
             # A camera made a MoonRay camera (or no longer one) is bound again, with the channels of its kind.
             try:return camera_kind(self.mod_item())==self.kind
@@ -86,10 +102,10 @@ def lens_modifiers():
         def eval(self):
             if self.kind is None:return
             attributes=self.mod_attr();slots=self.slots
-            # The vintage prime's lens model is a whole number among the lens's float channels.
+            # The vintage prime's lens model, and the switch that locks its gate, are whole numbers among the lens's float channels.
             def number(label):
                 index=self.mod_cust_index(slots[label])
-                return attributes.GetInt(index) if label=='lens_model' else attributes.GetFlt(index)
+                return attributes.GetInt(index) if label in ('lens_model','modo_lock_gate') else attributes.GetFlt(index)
             if self.own and attributes.GetInt(self.mod_cust_index(slots['modo_lens'])):
                 for channel in LENS_FLOATS:
                     index=self.mod_cust_index(slots['out.'+channel]);attributes.SetFlt(index,attributes.GetFlt(index))
@@ -97,9 +113,14 @@ def lens_modifiers():
                     index=self.mod_cust_index(slots['out.'+channel]);attributes.SetInt(index,attributes.GetInt(index))
                 return
             lens=entities.modo_lens(self.kind,number,number('target'))
-            for channel in LENS_FLOATS:attributes.SetFlt(self.mod_cust_index(slots['out.'+channel]),float(lens[channel]))
+            for channel in self.floats:attributes.SetFlt(self.mod_cust_index(slots['out.'+channel]),float(lens[channel]))
             for channel in LENS_CHOICES:
                 attributes.SetInt(self.mod_cust_index(slots['out.'+channel]),LENS_CHOICES[channel][lens[channel]])
+            if self.gated:
+                places={channel:self.mod_cust_index(slots['out.'+channel]) for channel in entities.GATE_CHANNELS}
+                own={channel:attributes.GetInt(place) for channel,place in places.items()}
+                width=attributes.GetInt(self.mod_cust_index(slots['render.resX'])) if 'render.resX' in slots else own['resX']
+                for channel,value in entities.gated(number,own,width).items():attributes.SetInt(places[channel],int(value))
 
     meta=lxu.meta.Meta_EvalModifier('moonray.cameraLens',Lens)
     meta.set_itemtype('camera')

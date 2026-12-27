@@ -1986,7 +1986,7 @@ private:
             if (cellular) {
                 // A frame by sampling generations: the target the samples still to spend would bring every tile to.
                 const adaptive::Budget budget{&planned, samplesLeft(), plan.maxSamples, plan.noiseTarget};
-                stop = cells.update(e, plan.sampleBudget ? &budget : nullptr) == 0;
+                stop = cells.update(e, plan.sampleBudget ? &budget : nullptr, &planned) == 0;
             } else {
                 pool.run(unsigned(regions.count()), [&](unsigned i) { regions.update(i, e); });
                 stop = regions.done();

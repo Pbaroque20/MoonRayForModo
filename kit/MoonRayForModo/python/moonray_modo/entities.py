@@ -1588,7 +1588,7 @@ def lens_inputs(name):
     """The attributes modo_lens() reads for a camera class."""
     if name == 'VintageCamera':
         # A prime has no focal length of its own: its lens model's.
-        return ('lens_model', 'film_width_aperture', 'horizontal_film_offset', 'vertical_film_offset')
+        return ('lens_model', 'film_width_aperture', 'modo_film_height', 'horizontal_film_offset', 'vertical_film_offset')
     return {'PerspectiveCamera': ('focal', 'film_width_aperture', 'horizontal_film_offset', 'vertical_film_offset'),
             'TiltShiftCamera': ('focal', 'film_width_aperture', 'horizontal_film_offset', 'vertical_film_offset'),
             'OrthographicCamera': ('film_width_aperture', 'horizontal_film_offset', 'vertical_film_offset'),
@@ -1610,6 +1610,8 @@ def modo_lens(name, number, target=1.0):
         film = max(1e-3, number('film_width_aperture'))
         lens.update(focalLen=(vintage_prime(number('lens_model'))[1] if name == 'VintageCamera' else max(1e-3, number('focal'))) / 1000.0, apertureX=film / 1000.0,
                     offsetX=number('horizontal_film_offset') / 1000.0, offsetY=number('vertical_film_offset') / 1000.0)
+        if name in GATED_CAMERAS:
+            lens['apertureY'] = max(1e-3, number('modo_film_height')) / 1000.0
         return lens
     if name == 'OrthographicCamera':
         # Modo's orthographic view is its film times its target distance over its focal length across.
@@ -1623,6 +1625,26 @@ def modo_lens(name, number, target=1.0):
     across = max(1.0, min(WIDEST_VIEW, abs(across)))
     lens.update(focalLen=MODO_FILM / 2 / math.tan(math.radians(across) / 2), apertureX=MODO_FILM)
     return lens
+
+
+# The cameras whose picture can take the shape of their film (Lock film gate), what that is worked out from, and the Modo
+# camera's own channels it is put into, with which a Modo camera has a resolution of its own (its pixels' shape is not among
+# them: a Modo camera takes the Render item's).
+GATED_CAMERAS = ('VintageCamera',)
+GATE_INPUTS = ('modo_lock_gate', 'pixel_aspect_ratio')
+GATE_CHANNELS = ('resOverride', 'resX', 'resY')
+
+
+def gated(number, own, width):
+    """GATE_CHANNELS as a camera's film gate has them. own: the channels as the camera's Camera tab has them; width: the
+    Render item's, for a camera without a resolution of its own. As they are where Lock film gate is off."""
+    if not number('modo_lock_gate'):
+        return dict(own)
+    from .camera import gate_height
+    wide = max(1, int(own['resX'] if own['resOverride'] else width))
+    return {'resOverride': 1, 'resX': wide,
+            'resY': gate_height(wide, max(1e-3, number('film_width_aperture')), max(1e-3, number('modo_film_height')),
+                                max(1e-3, number('pixel_aspect_ratio')))}
 
 
 # The items whose size Modo's scale tool is put into (scaled_size): each size channel and the scale it takes, by the
@@ -2677,33 +2699,48 @@ CURTAINS = ('RainVolume', 'FogVolume', 'IceCloudVolume')
 
 
 def curtain_fit(curtain_matrix, size, camera, aspect):
-    """A curtain sized to the camera's frame where it stands (the user, 2026-12-14: "a button to set the size of the
-    volume to fit in a camera's frame"): the frame's four corners, seen through the curtain's middle plane, give its
-    width and height in its own frame, and it slides along its own sides to stand centred on them. Its depth, distance
-    and facing stay; a rainbow stays where it is in the sky (the sun places it), the curtain only showing it across the
-    frame. camera as the reading has it (host.snapshot's: matrix, focal_mm, film_mm, film_offset, pixel_aspect,
-    projection, ortho_width), aspect the picture's width over its height. ((x, y, z) its new place in the world, [width,
-    height, depth] in its own units), or None where a corner of the frame does not meet the plane ahead of the camera
-    (the curtain edge-on to the view, or behind it)."""
-    from .backplate import card, inverse, transform, turn
+    """A curtain brought before the camera, wherever it stood (the user, 2026-12-14: "a button to set the size of the
+    volume to fit in a camera's frame"; 2026-12-26: "the curtain itself should just position itself to where the user
+    already has the camera oriented"): in the middle of the frame, facing the camera, as wide and as high as the frame is
+    there. Its depth stays, and its distance: along the view where the camera has it ahead, straight to it where not
+    (behind the camera, or far off to a side), and never so near that the camera stands in it. A rainbow stays where it is
+    in the sky (the sun places it), the curtain only showing it across the frame. camera as the reading has it
+    (host.snapshot's: matrix, focal_mm, film_mm, film_offset, pixel_aspect, projection, ortho_width), aspect the picture's
+    width over its height. (its world matrix there, its scale kept; [width, height, depth] in its own units)."""
+    from .backplate import card, unit
+
+    def dot(a, b):
+        return sum(x * y for x, y in zip(a, b))
+
+    def less(a, b):
+        return [x - y for x, y in zip(a, b)]
+
+    def length(v):
+        return math.sqrt(dot(v, v))
     matrix = [float(v) for v in curtain_matrix]
-    to_local = inverse(matrix)
-    # Each corner's ray: from the camera's own plane (its place, for a perspective camera) through the frame at 1.
-    near, _, _ = card(camera, aspect, 0.0)
-    far, _, _ = card(camera, aspect, 1.0)
-    xs, ys = [], []
-    for start, end in zip(near, far):
-        o = transform(to_local, start)
-        d = turn(to_local, [end[k] - start[k] for k in range(3)])
-        if abs(d[2]) < 1e-12:
-            return None
-        t = -o[2] / d[2]
-        if not t > 0.0:
-            return None
-        xs.append(o[0] + t * d[0])
-        ys.append(o[1] + t * d[1])
-    middle = [(min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0, 0.0]
-    return tuple(transform(matrix, middle)), [max(xs) - min(xs), max(ys) - min(ys), float(size[2])]
+    held = [float(v) for v in camera.get('matrix') or IDENTITY]
+    # The camera's axes, square and right-handed whatever its scale: the curtain's, its +Z toward the camera.
+    back = unit(held[8:11])
+    up = unit([v - back[k] * dot(held[4:7], back) for k, v in enumerate(held[4:7])])
+    right = [up[1] * back[2] - up[2] * back[1], up[2] * back[0] - up[0] * back[2], up[0] * back[1] - up[1] * back[0]]
+    near, far = (card(camera, aspect, away)[0] for away in (0.0, 1.0))
+    unit_deep = -dot(less(far[0], near[0]), back) or 1.0
+
+    def frame(depth):
+        """The frame's corners that deep before the camera, and their middle."""
+        corners = [[a[k] + (b[k] - a[k]) * depth / unit_deep for k in range(3)] for a, b in zip(near, far)]
+        return corners, [sum(corner[k] for corner in corners) / 4.0 for k in range(3)]
+    eye = frame(0.0)[1]
+    ahead = less(frame(1.0)[1], eye)  # (aside of the view's axis under a shifted film)
+    there = less(matrix[12:15], eye)
+    scale = [length(matrix[4 * row:4 * row + 3]) or 1.0 for row in range(3)]
+    seen = dot(there, ahead) > 0.5 * length(there) * length(ahead)  # (within 60 degrees of the frame's middle)
+    distance = -dot(there, back) if seen else length(there) / length(ahead)
+    # Its near face a little before the camera, at the least.
+    corners, where = frame(max(distance, 0.505 * float(size[2]) * scale[2], 1e-6))
+    placed = [v * scale[0] for v in right] + [0.0] + [v * scale[1] for v in up] + [0.0] + [v * scale[2] for v in back] + [0.0]
+    return placed + where + [1.0], [length(less(corners[1], corners[0])) / scale[0], length(less(corners[2], corners[1])) / scale[1],
+                                    float(size[2])]
 
 
 # Meteorological visibility: the distance at which a dark object's contrast falls to 2% (Koschmieder), ln(50) / extinction.

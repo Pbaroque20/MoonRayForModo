@@ -37,6 +37,20 @@ def slider_range(kind, key, spec):
     return SLIDERS.get((kind, key))
 
 
+# What one step of a number's drag (or of its arrows) adds, where it is not a hundredth as in the MoonShine graph: a width is
+# in pixels of the picture, and a film's grain is a few hundredths in all. And the numbers that are taken as whole ones.
+STEPS = {('blur', 'radius'): 0.1, ('glow', 'radius'): 0.1, ('sharpen', 'radius'): 0.1, ('grain', 'amount'): 0.001}
+WHOLE = {('median', 'radius'), ('grow', 'pixels'), ('grain', 'seed'), ('note', 'probe_x'), ('note', 'probe_y')}
+
+
+def number_step(kind, key):
+    """(step, decimals) of a node's number: decimals enough for the tenth of a step a drag with Ctrl held goes by."""
+    if (kind, key) in WHOLE:
+        return 1.0, 0
+    step = STEPS.get((kind, key), 0.01)
+    return step, 4 if step < 0.01 else 3
+
+
 NODES = {
     'input': {'label': 'Buffer', 'inputs': (), 'tip': 'One of the render\'s buffers.',
               'parameters': {'buffer': ('buffer', 'beauty')}},

@@ -18,7 +18,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 ADAPTER = ROOT / 'build/modo-bridge/MoonRayGeometry.lx'
 os.environ.setdefault('MOONRAY_MODO_GEOMETRY', str(ADAPTER))
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
-from moonray_modo import evaluated, geometry_cache, incremental, mesh_reader, rows, scene_reading, unfinished  # noqa: E402
+from moonray_modo import evaluated, geometry_cache, mesh_reader, rows, scene_reading, unfinished  # noqa: E402
 
 
 class _Mesh:
@@ -68,7 +68,7 @@ class Together(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         for each in (mock.patch.dict(sys.modules, {'lx': lx, 'modo': modo}), mock.patch.dict(os.environ, {'LOCALAPPDATA': folder.name}),
-                     mock.patch.object(scene_reading, 'adapter_mark', return_value='1:2'), mock.patch.object(incremental, 'deformed_meshes', return_value=set()),
+                     mock.patch.object(scene_reading, 'adapter_mark', return_value='1:2'), mock.patch.object(geometry_cache, '_left_to_the_cache', return_value=set()),
                      mock.patch.object(geometry_cache, '_smoothing', return_value='s'),
                      mock.patch.object(geometry_cache, '_channels', side_effect=lambda digest, item, read: digest.update(item.id.encode())),
                      mock.patch.dict(mesh_reader.SURFACES_ONLY, {}, clear=True)):

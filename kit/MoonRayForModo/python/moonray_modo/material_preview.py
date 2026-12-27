@@ -8,7 +8,7 @@ import json
 import math
 from pathlib import Path
 from PySide2 import QtCore, QtGui, QtWidgets
-from . import coordinates, native, nodes, options, shader_library
+from . import coordinates, editor_style, native, nodes, options, shader_library
 from .ipr import WIDGET_DEFAULT,WIDGET_SAMPLES,widget_samples
 from .rdla import IDENTITY
 from .preview_diagnostics import record
@@ -121,8 +121,8 @@ class Panel(QtWidgets.QWidget):
         super().__init__(parent)
         self.item,self.draft=item,draft;self.closed=False;self.refreshing=False;self.last_signature=None
         self.embedded=embedded;self.warmed=False;self.rendering=None;self.picture=None;self.done=None
-        layout=QtWidgets.QVBoxLayout(self);layout.setContentsMargins(4,4,4,4)
-        layout.addWidget(QtWidgets.QLabel('MoonRay Widget'))
+        layout=QtWidgets.QVBoxLayout(self);layout.setContentsMargins(*(10,8,10,8) if embedded else (4,4,4,4))
+        heading=QtWidgets.QLabel('MoonRay Widget');heading.setObjectName('title');layout.addWidget(heading)
         bar=QtWidgets.QHBoxLayout();layout.addLayout(bar)
         # On unless it was switched off by hand (kept for the next graph editor); Stop pressing it off is not that.
         self.live=QtWidgets.QCheckBox('Live material preview')
@@ -133,10 +133,10 @@ class Panel(QtWidgets.QWidget):
         self.button.setAutoDefault(False);self.button.setDefault(False)
         self.parts=QtWidgets.QCheckBox('Apply material to base and stand');layout.addWidget(self.parts)
         from .clay import CHOICES
-        self.clay_mode=QtWidgets.QComboBox()
+        self.clay_mode=editor_style.roomy(QtWidgets.QComboBox())
         for label,key in CHOICES:self.clay_mode.addItem(label,key)
         self.clay_mode.setToolTip('Preview only: show the material graph, terracotta clay or gray clay.')
-        self.samples=QtWidgets.QComboBox()
+        self.samples=editor_style.roomy(QtWidgets.QComboBox())
         for key,label,*_ in WIDGET_SAMPLES:self.samples.addItem(label,key)
         stored=self.samples.findData(QtCore.QSettings('MoonRayForModo','GraphEditor').value('widget_samples',WIDGET_DEFAULT))
         # A choice no longer offered (32 to 256 samples) opens on the default.
@@ -152,7 +152,7 @@ class Panel(QtWidgets.QWidget):
         # What the material is shown on: the MoonRay Widget, or water, subsurface or velvet scenes (preview_shapes).
         # Kept for the next widget.
         from .preview_shapes import SHAPES
-        self.shape=QtWidgets.QComboBox()
+        self.shape=editor_style.roomy(QtWidgets.QComboBox())
         for key,label,tip in SHAPES:
             self.shape.addItem(label,key);self.shape.setItemData(self.shape.count()-1,tip,QtCore.Qt.ToolTipRole)
         held=self.shape.findData(QtCore.QSettings('MoonRayForModo','GraphEditor').value('widget_shape','widget'))
@@ -164,7 +164,9 @@ class Panel(QtWidgets.QWidget):
         self.status=QtWidgets.QLabel('Live preview is on.' if self.live.isChecked() and embedded else 'Live preview is off. Enable it or click Refresh.')
         self.status.setWordWrap(True);layout.addWidget(self.status)
         self.setToolTip('Previews the current draft with widget UVs and studio lighting. Scene masks, projectors and hair geometry are not recreated. Live preview updates committed graph edits after a short pause.')
-        credit=QtWidgets.QLabel('MoonRay Widget Copyright 2023–2025 DreamWorks Animation LLC. All rights reserved.\nASWF Digital Assets License v1.1');credit.setWordWrap(True);layout.addWidget(credit)
+        credit=QtWidgets.QLabel('MoonRay Widget Copyright 2023–2025 DreamWorks Animation LLC. All rights reserved.\nASWF Digital Assets License v1.1');credit.setWordWrap(True);credit.setEnabled(False);layout.addWidget(credit)
+        # (Three lines in a narrow panel, of which Qt counts two when it says how low the panel may go.)
+        credit.setMinimumHeight(self.fontMetrics().lineSpacing()*3)
         self.renderer=Renderer(self)
         # XPU2 renders the widget even where the preview window's choice is MoonRay XPU (persistent.Session.xpu2_chosen):
         # its 1024 to 4096 samples are for the graphics card.
