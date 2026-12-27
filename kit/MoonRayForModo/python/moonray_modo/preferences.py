@@ -107,6 +107,8 @@ KEYS = {
     'open_sheet_refraction': (False, bool),
     # A light seen by the camera alone is seen: Camera Background Color and Image (native.camera_only_lights).
     'camera_only_lights': (True, bool),
+    # A light the camera sees stays where it is through a lens, and past a see-through surface (native.lens_lights).
+    'lens_lights': (True, bool),
     # A cookie filter or IES profile with no blur lights as it should, not NaN (native.cookie_unblurred).
     'cookie_unblurred': (True, bool),
     # MoonRay XPU places a turning part at the camera's Rotation Motion Keys along its arc (native.rotation_keys).

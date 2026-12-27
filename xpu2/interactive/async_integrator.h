@@ -2403,7 +2403,10 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
         if (pv.depth == 0 && c.visibleLights) {
             const bool missed = hit.geom == ~0u;
             U32 hitLight = ~0u;
-            const V3 Lv = pv.T * visibleLightRadiance(c, root, backend, missed ? ray.origin : cameraPosition, ray.direction,
+            // From where this ray starts: a point of the lens, or the see-through surface it goes on from. (MoonRay's vector
+            // code looks from the middle of the camera wherever the ray met a surface, MOONRAY_MODO_LENS_LIGHTS=0; through a
+            // lens XPU2 never did.)
+            const V3 Lv = pv.T * visibleLightRadiance(c, root, backend, missed || (c.modoSwitches & 128u) ? ray.origin : cameraPosition, ray.direction,
                                                       missed ? 3.4028234663852886e+38f : hit.t, missed, footprint, pv.presenceDepth, &hitLight);
             radiance += Lv;
             // LPE: the camera saw a light in front of a surface (PathIntegratorBundled). One seen past every surface adds

@@ -4091,7 +4091,8 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
   for(const auto& [name,index]:materialIds){const auto kept=plan->keptMaterials.find(name);
    if(kept!=plan->keptMaterials.end()&&kept->second->glitter&&kept->second->textures.empty())plan->flaked[index]=1;}
   plan->modoSwitches=(on("MOONRAY_MODO_TOON_ALBEDO")?1u:0u)|(on("MOONRAY_MODO_FOG_ALPHA")?2u:0u)|(on("MOONRAY_MODO_CRYPTO_VOLUMES")?4u:0u)|(on("MOONRAY_MODO_CAMERA_LIGHT_LPE")?8u:0u)|(on("MOONRAY_MODO_MIRRORED_MESHES")?16u:0u)|
-                     (on("MOONRAY_MODO_GLASS_ALPHA")?32u:0u);}  // glass in alpha (tools/port_glass_alpha.py)
+                     (on("MOONRAY_MODO_GLASS_ALPHA")?32u:0u)|  // glass in alpha (tools/port_glass_alpha.py)
+                     (on("MOONRAY_MODO_LENS_LIGHTS")?128u:0u);}  // lights past a see-through surface (tools/port_lens_lights.py)
  // Overlapping dielectrics (dielectric_core.h): every Material's priority (rdl2 Material "priority", which the kit sets
  // from an object's Dielectric Priority) and its index (Material::ior: a DwaBase material's refractive_index, 1 for
  // others). A scene with any priority turns the integrator's handling on (modoSwitches 64).

@@ -409,6 +409,12 @@
     {
       "patch": "settled-filters.moonray.patch",
       "repo": "upstream/openmoonray/moonray/moonray"
+    },
+    {
+      "patch": "lens-lights.moonray.patch",
+      "repo": "upstream/openmoonray/moonray/moonray",
+      "script": "tools/port_lens_lights.py",
+      "switch": "MOONRAY_MODO_LENS_LIGHTS"
     }
   ]
 }

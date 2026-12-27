@@ -1,0 +1,181 @@
+diff --git a/lib/rendering/pbr/core/ModoLensLights.h b/lib/rendering/pbr/core/ModoLensLights.h
+new file mode 100644
+index 0000000..1631b23
+--- /dev/null
++++ b/lib/rendering/pbr/core/ModoLensLights.h
+@@ -0,0 +1,20 @@
++// Modo: the lights a camera ray sees, looked for from where the ray starts (tools/port_lens_lights.py).
++#pragma once
++
++#include <cstdlib>
++
++namespace moonray {
++namespace pbr {
++
++/// True unless MoonRay was started with MOONRAY_MODO_LENS_LIGHTS=0. Read once.
++inline bool modoLensLights()
++{
++    static const bool on = [] {
++        const char *value = std::getenv("MOONRAY_MODO_LENS_LIGHTS");
++        return !value || value[0] != '0';
++    }();
++    return on;
++}
++
++} // namespace pbr
++} // namespace moonray
+diff --git a/lib/rendering/pbr/handlers/RayHandlers.cc b/lib/rendering/pbr/handlers/RayHandlers.cc
+index 02bf353..b8c0884 100644
+--- a/lib/rendering/pbr/handlers/RayHandlers.cc
++++ b/lib/rendering/pbr/handlers/RayHandlers.cc
+@@ -17,6 +17,7 @@
+ #include <moonray/rendering/pbr/core/PbrTLState.h>
+ #include <moonray/rendering/pbr/core/ModoFogAlpha.h>
+ #include <moonray/rendering/pbr/core/ModoGlassAlpha.h>
++#include <moonray/rendering/pbr/core/ModoLensLights.h>
+ #include <moonray/rendering/pbr/core/RayState.h>
+ #include <moonray/rendering/pbr/core/Scene.h>
+ #include <moonray/rendering/pbr/integrator/PathIntegrator.h>
+@@ -578,7 +579,13 @@ rayBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+                                              rs->mSubpixel.mSubpixelIndex,
+                                              fs.mInitialSeed);
+                     IntegratorSample1D lightChoiceSamples(sid);
+-                    hitLight = fs.mScene->intersectVisibleLight(rs->mRay,
++                    // Modo: from where the path starts, not from the see-through surface it came through last: that
++                    // took its share alone of a light before it (tools/port_lens_lights.py).
++                    mcrt_common::RayDifferential modoRay = rs->mRay;
++                    if (modoLensLights() && rs->mPathVertex.pathDistance > 0.f) {
++                        modoRay.org = rs->mRay.org - rs->mRay.dir * rs->mPathVertex.pathDistance;
++                    }
++                    hitLight = fs.mScene->intersectVisibleLight(modoRay,
+                         sInfiniteLightDistance, lightChoiceSamples, hitLightIsect, numHits);
+                     modoCameraLight = hitLight;
+ 
+@@ -592,7 +599,7 @@ rayBundleHandler(mcrt_common::ThreadLocalState *tls, unsigned numEntries,
+                             scene_rdl2::math::Vec2f(0.f, 0.f), 
+                             scene_rdl2::math::Vec3f(0.f, 0.f, 0.f)}; // light filters don't apply to camera rays
+                         radiance = rs->mPathVertex.pathThroughput *
+-                            hitLight->eval(tls, rs->mRay.getDirection(), rs->mRay.getOrigin(),
++                            hitLight->eval(tls, modoRay.getDirection(), modoRay.getOrigin(),
+                                            lightFilterR, rs->mRay.getTime(), hitLightIsect, true, nullptr, nullptr,
+                                            rs->mRay.getDirFootprint(), nullptr, nullptr) * numHits;
+                         // attenuate based on volume transmittance
+diff --git a/lib/rendering/pbr/handlers/XPURayHandlers.cc b/lib/rendering/pbr/handlers/XPURayHandlers.cc
+index 2e6a996..7e04cae 100644
+--- a/lib/rendering/pbr/handlers/XPURayHandlers.cc
++++ b/lib/rendering/pbr/handlers/XPURayHandlers.cc
+@@ -16,6 +16,7 @@
+ #include <moonray/rendering/pbr/core/PbrTLState.h>
+ #include <moonray/rendering/pbr/core/ModoFogAlpha.h>
+ #include <moonray/rendering/pbr/core/ModoGlassAlpha.h>
++#include <moonray/rendering/pbr/core/ModoLensLights.h>
+ #include <moonray/rendering/pbr/core/RayState.h>
+ #include <moonray/rendering/pbr/integrator/PathIntegrator.h>
+ #include <moonray/rendering/pbr/integrator/PathIntegratorUtil.h>
+@@ -561,7 +562,13 @@ xpuRayBundleHandler(mcrt_common::ThreadLocalState *tls,
+                                              rs->mSubpixel.mSubpixelIndex,
+                                              fs.mInitialSeed);
+                     IntegratorSample1D lightChoiceSamples(sid);
+-                    hitLight = fs.mScene->intersectVisibleLight(rs->mRay,
++                    // Modo: from where the path starts, not from the see-through surface it came through last: that
++                    // took its share alone of a light before it (tools/port_lens_lights.py).
++                    mcrt_common::RayDifferential modoRay = rs->mRay;
++                    if (modoLensLights() && rs->mPathVertex.pathDistance > 0.f) {
++                        modoRay.org = rs->mRay.org - rs->mRay.dir * rs->mPathVertex.pathDistance;
++                    }
++                    hitLight = fs.mScene->intersectVisibleLight(modoRay,
+                         sInfiniteLightDistance, lightChoiceSamples, hitLightIsect, numHits);
+                     modoCameraLight = hitLight;
+ 
+@@ -575,7 +582,7 @@ xpuRayBundleHandler(mcrt_common::ThreadLocalState *tls,
+                             scene_rdl2::math::Vec2f(0.f, 0.f),
+                             scene_rdl2::math::Vec3f(0.f, 0.f, 0.f)}; // light filters don't apply to camera rays
+                         radiance = rs->mPathVertex.pathThroughput *
+-                            hitLight->eval(tls, rs->mRay.getDirection(), rs->mRay.getOrigin(),
++                            hitLight->eval(tls, modoRay.getDirection(), modoRay.getOrigin(),
+                                            lightFilterR, rs->mRay.getTime(), hitLightIsect, true, nullptr, nullptr,
+                                            rs->mRay.getDirFootprint(), nullptr, nullptr) * numHits;
+                         // attenuate based on volume transmittance
+diff --git a/lib/rendering/pbr/integrator/PathIntegrator.isph b/lib/rendering/pbr/integrator/PathIntegrator.isph
+index 997ceab..d25110a 100644
+--- a/lib/rendering/pbr/integrator/PathIntegrator.isph
++++ b/lib/rendering/pbr/integrator/PathIntegrator.isph
+@@ -67,6 +67,10 @@ CPP_modoGlassAlpha();
+ extern "C" uniform int
+ CPP_modoMirrorOutsideTotal();
+ 
++// Modo: the lights a camera ray sees, from where it starts: the switch (tools/port_lens_lights.py)
++extern "C" uniform int
++CPP_modoLensLights();
++
+ extern "C" void
+ CPP_addOcclusionQueueEntries(           uniform PbrTLState *     uniform pbrTls,
+                                   const varying BundledOcclRay * uniform occlRays,
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorBundled.ispc b/lib/rendering/pbr/integrator/PathIntegratorBundled.ispc
+index 2a04fde..afca7cc 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorBundled.ispc
++++ b/lib/rendering/pbr/integrator/PathIntegratorBundled.ispc
+@@ -363,10 +363,22 @@ integrateBundled( const uniform PathIntegrator * uniform this,
+             // The ray origin has already been moved to the surface intersection point, so we must
+             // explicitly use the origin of render space for this ray query
+             varying Vec3f origin = Vec3f_ctor(0.0f, 0.0f, 0.0f);
++            // Modo: which is where a pinhole camera's rays start. Others start at a point of the lens or on the image
++            // plane: the way back from the hit, the see-through surfaces the path came through counted in, for each of
++            // those took its share alone of a light before it (tools/port_lens_lights.py). A path from render space's
++            // origin keeps it to the last bit.
++            varying float modoWay = Ray_getEnd(ray);
++            if (CPP_modoLensLights() != 0) {
++                modoWay = pv.pathDistance + modoWay;
++                const varying Vec3f modoStart = Ray_getOrigin(ray) - Ray_getDirection(ray) * modoWay;
++                if (lengthSqr(modoStart) > 1e-10f * modoWay * modoWay) {
++                    origin = modoStart;
++                }
++            }
+ 
+             // No lobe lightsets because this is a primary ray
+             varying int lightIdx = LightSet_intersect(pbrTls, visibleLightSet, origin, cullingNormal,
+-                                                      Ray_getDirection(ray), Ray_getTime(ray), Ray_getEnd(ray), false,
++                                                      Ray_getDirection(ray), Ray_getTime(ray), modoWay, false,
+                                                       lightChoiceSamples, 0, -1, hitLightIsect, numHits, 0, 0);
+ 
+             if (lightIdx >= 0) {
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorUtil.cc b/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
+index 847fa92..ed894c8 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
++++ b/lib/rendering/pbr/integrator/PathIntegratorUtil.cc
+@@ -44,6 +44,7 @@ using namespace moonray::shading;
+ #include <moonray/rendering/pbr/core/ModoShadowCatcher.h>
+ #include <moonray/rendering/pbr/core/ModoGlassAlpha.h>
+ #include <moonray/rendering/pbr/core/ModoMirrorDepth.h>
++#include <moonray/rendering/pbr/core/ModoLensLights.h>
+ #include <scene_rdl2/scene/rdl2/Material.h>
+ 
+ namespace moonray {
+@@ -1786,6 +1787,13 @@ CPP_modoMirrorOutsideTotal()
+     return modoMirrorOutsideTotal() ? 1 : 0;
+ }
+ 
++// Modo: the lights a camera ray sees, from where it starts: the switch, 1 for on (tools/port_lens_lights.py).
++int
++CPP_modoLensLights()
++{
++    return modoLensLights() ? 1 : 0;
++}
++
+ } // namespace pbr
+ } // namespace moonray
+ 
+diff --git a/lib/rendering/pbr/integrator/PathIntegratorUtil.h b/lib/rendering/pbr/integrator/PathIntegratorUtil.h
+index c4de0cc..89fcd78 100644
+--- a/lib/rendering/pbr/integrator/PathIntegratorUtil.h
++++ b/lib/rendering/pbr/integrator/PathIntegratorUtil.h
+@@ -363,6 +363,9 @@ int CPP_modoGlassAlpha();
+ // Modo: mirror and refraction bounces past Total bounces' switch (tools/port_mirror_outside_total.py)
+ int CPP_modoMirrorOutsideTotal();
+ 
++// Modo: the lights a camera ray sees, from where it starts: the switch, 1 for on (tools/port_lens_lights.py)
++int CPP_modoLensLights();
++
+ bool CPP_isIspcAccumulatorRunning(pbr::TLState *pbrTls);
+ 
+ void CPP_computeRadianceSubsurface(const PathIntegrator * pathIntegrator,
