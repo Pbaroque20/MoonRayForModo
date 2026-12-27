@@ -306,6 +306,20 @@ generations' UserData carries realtime (its ninth value, cpu_scene.h):
 - A realtime frame is the GPU's alone; its first pass covers every pixel (sparse first passes, a quarter of the pixels
   then the rest, flashed as scanlines before they settled and are off since 2026-10-30; XPU2_SESSION_RT_SPARSE=1), with launches sized to about 15 ms of the GPU's rate across frames (rateHint), and
   its pictures every 33 ms.
+- A drag's steps that XPU2 draws itself (motion blur, a dwVintageCamera, or XPU2 as XPU2 RT's engine; Rhea draws the others)
+  start coarse, and so does the frame of the release after them (2026-12-27): the first generation goes over the view in
+  three passes, one pixel in each 4 x 4, then the others of one in each 2 x 2, then the rest (`firstLevel`,
+  `RenderOptions::coarseFirst`). The first picture waits for the first of them, half a second at most; a pixel without a
+  sample shows the one of its block that was sampled first (`sampled`, xpu2_session.cc); a step is stopped once a picture of it
+  is out and a newer one waits. Before, a step's first picture had samples in 2 to 8% of the view, or none, and it was the
+  only one. XPU2_SESSION_STEP_COARSE: 1 is this, 0 neither, 2 every frame of XPU2's own, at rest too.
+- The pictures of XPU2's own frames are made on a thread beside the feeder, as Rhea's are (`picturesAside`), at most four a
+  second between passes, but for a drag's step, which ends with its picture; XPU2_SESSION_RT_ASIDE=0 makes them on the
+  feeder's, where the card waits for each. Their memory is kept from frame to frame (`PictureRoom`), and the film's arrays
+  are zeroed as they are first used (`ZeroPages`). A field of boxes at 1920 x 1080 (RTX 3090): a drag's step 0.38 to 0.14 s
+  (set up 12 ms, samples 65, the picture's copy 6, making it 21, handing it on 2, stopping 11: XPU2_SESSION_LAUNCH_LOG=1
+  prints these for each frame); at rest with 8 samples a pixel 13.2 to 9.6 s, with a film looked through (16 samples) 23.7 to
+  17.7 s. The files a render writes are the same.
 - Not used by the 0.5 kit, which under XPU2 offers no Denoised Beauty in realtime and writes no guides for it
   (`panel.py` `_offer_denoised`, `denoising.py`); the session keeps the capability, and the measurements below are
   its record. Pictures with Denoised Beauty chosen are denoised in the session (RealtimeDenoiser, on a thread of its own): OptiX's
@@ -316,7 +330,10 @@ generations' UserData carries realtime (its ninth value, cpu_scene.h):
   such a picture all but as it was (a mean change of 0.0001 against 0.03 once every pixel had a sample). The frame's
   last picture is denoised too, and the kit keeps it as the frame's until its own denoiser makes one from the files.
   Open Image Denoise on the CPU was tried first: 0.24 s for a 640 by 360 picture at its fast quality on six cores, and
-  as long again for each guide it cleans.
+  as long again for each guide it cleans. (From 2026-10-29 to 2026-12-27 every such half-size picture but a session's first
+  was enlarged twice: striped, and of the wrong part of the view. A coarse start's first picture is denoised at a quarter,
+  each size with a denoiser of its own: setting one up anew took 0.5 s. At 1920 x 1080 a drag's step is out in 0.3 to 0.4 s, and
+  a frame of 16 samples at rest takes 19.6 s where it took 80.)
 
 His dragon at 640 by 360: a camera move's first picture 125-160 ms after it arrives, raw; denoised 195-300 ms, OptiX
 taking 65-70 ms while the path tracer has the GPU (5.5 ms on its own), the half-size pictures included. Diagnostics:

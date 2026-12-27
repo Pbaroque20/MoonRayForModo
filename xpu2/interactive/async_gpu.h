@@ -2112,14 +2112,17 @@ public:
         driver.drain();  // the staging buffers are the downloads' too
     }
     // halves: the odd-index samples' sums with it (a checkpoint's Beauty Aux).
-    void downloadPreview(bool aovs = false, bool halves = false) {
-        if (!followers_.empty()) forward([&](GpuLane& f) { f.downloadPreview(aovs, halves); });
+    // provisional: the provisional film too, half as much again as the rest: only where a sample of this frame has been one.
+    void downloadPreview(bool aovs = false, bool halves = false, bool provisional = true) {
+        if (!followers_.empty()) forward([&](GpuLane& f) { f.downloadPreview(aovs, halves, provisional); });
         previewAdded_ = false, previewHalves_ = halves && adaptive_;
         const size_t pixels = size_t(plan_->width) * plan_->height;
         copyOut(scene_.hostSums, scene_.sums, pixels * 4 * sizeof(double));
         copyOut(scene_.hostCounts, scene_.counts, pixels * sizeof(U32));
-        copyOut(scene_.hostProvSums, scene_.provSums, pixels * 4 * sizeof(double));
-        copyOut(scene_.hostProvCounts, scene_.provCounts, pixels * sizeof(U32));
+        if (provisional) {
+            copyOut(scene_.hostProvSums, scene_.provSums, pixels * 4 * sizeof(double));
+            copyOut(scene_.hostProvCounts, scene_.provCounts, pixels * sizeof(U32));
+        }
         if (previewHalves_) copyOut(scene_.hostOdd, scene_.odd, pixels * 4 * sizeof(double));
         if (aovs) {  // a preview of an AOV: its film too
             if (aovChannels_) copyOut(scene_.hostAovs, scene_.aovs, pixels * aovChannels_ * sizeof(float));

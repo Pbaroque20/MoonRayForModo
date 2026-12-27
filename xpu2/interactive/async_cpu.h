@@ -14,10 +14,13 @@
 #include "cpu_jobs.h"
 #include "multi_device.h"
 #include "room.h"
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <deque>
 #include <mutex>
+#include <new>
 #include <thread>
 
 namespace xpu2::interactive::async {
@@ -1421,6 +1424,33 @@ inline void mergeAovPixel(const aov::Tables& t, double* acc, float* accDepths, c
     }
 }
 
+// An array Windows hands over zeroed, page by page as each is first used, with nothing written as it is made: of a film's hundred
+// bytes a pixel the processor touches few in a realtime frame, and one thread wrote through all of them before each (75 ms at
+// 1920 x 1080). For arrays made anew, never resized: a resize would leave what stood there before.
+template <class T>
+struct ZeroPages {
+    using value_type = T;
+    ZeroPages() = default;
+    template <class U>
+    ZeroPages(const ZeroPages<U>&) noexcept {}
+    T* allocate(size_t n) {
+        void* const p = std::calloc(n, sizeof(T));
+        if (!p) throw std::bad_alloc();
+        return static_cast<T*>(p);
+    }
+    void deallocate(T* p, size_t) noexcept { std::free(p); }
+    template <class U>
+    void construct(U*) noexcept {}  // zero as it is
+    template <class U, class V>
+    void construct(U* p, V&& v) { ::new (static_cast<void*>(p)) U(std::forward<V>(v)); }
+    template <class U>
+    bool operator==(const ZeroPages<U>&) const noexcept { return true; }
+    template <class U>
+    bool operator!=(const ZeroPages<U>&) const noexcept { return false; }
+};
+template <class T>
+using Zeroed = std::vector<T, ZeroPages<T>>;
+
 // Per-pixel sums and sample counts in double precision (ACC-06). A chunk covers
 // one tile, so a lock per tile serialises only workers on the same tile. Sums of
 // the odd-index samples are kept beside the totals, for the adaptive error
@@ -1429,17 +1459,23 @@ inline void mergeAovPixel(const aov::Tables& t, double* acc, float* accDepths, c
 class HostFilm {
 public:
     HostFilm(U32 width, U32 height)
-        : width_(width), height_(height), sums_(size_t(width) * height * 4, 0.0), odd_(size_t(width) * height * 4, 0.0),
-          counts_(size_t(width) * height, 0),
+        : width_(width), height_(height), sums_(size_t(width) * height * 4), odd_(size_t(width) * height * 4),
+          counts_(size_t(width) * height),
           locks_(((width + TileSize - 1) / TileSize) * ((height + TileSize - 1) / TileSize)) {}
     // The AOV schema the film accumulates (none: empty), and whether it times its pixels.
     void initAovs(const aov::Tables& t, bool heat) {
         aovTables_ = t;
         const size_t pixels = size_t(width_) * height_;
-        aov_.assign(pixels * t.channels, 0.0);
-        aovDepth_.assign(pixels * t.closestCount, 0.0f);
-        for (size_t p = 0; p < pixels; ++p) initAovPixel(t, aov_.data() + p * t.channels, aovDepth_.data() + p * t.closestCount);
-        if (heat) heat_.assign(pixels, 0.0);
+        aov_ = Zeroed<double>(pixels * t.channels);
+        aovDepth_ = Zeroed<float>(pixels * t.closestCount);
+        // What is not zero before a pixel's first sample: a least and a greatest value, and how near the closest one is.
+        bool zero = !t.closestCount;
+        for (U32 i = 0; i < t.count; ++i) zero = zero && aovInitial(t.entries[i]) == 0.0;
+        if (!zero)
+            cpu::parallelRange(pixels, [&](size_t from, size_t to) {
+                for (size_t p = from; p < to; ++p) initAovPixel(t, aov_.data() + p * t.channels, aovDepth_.data() + p * t.closestCount);
+            });
+        if (heat) heat_ = Zeroed<double>(pixels);
     }
     const aov::Tables& aovTables() const { return aovTables_; }
     // Cryptomatte's fragments (aov_crypto.h), when an output asks for them.
@@ -1455,12 +1491,14 @@ public:
     // A frame taken up from a resumable checkpoint (async_render.h ResumeState): the saved samples' beauty (where no card
     // renders: else the card's film takes them), AOV accumulators and Cryptomatte fragments, before any sample of its own.
     void seedBeauty(const std::vector<double>& sums, const std::vector<double>& odd, const std::vector<U32>& counts) {
-        if (sums.size() == sums_.size()) sums_ = sums;
-        if (odd.size() == odd_.size()) odd_ = odd;
-        if (counts.size() == counts_.size()) counts_ = counts;
+        if (sums.size() == sums_.size()) std::copy(sums.begin(), sums.end(), sums_.begin());
+        if (odd.size() == odd_.size()) std::copy(odd.begin(), odd.end(), odd_.begin());
+        if (counts.size() == counts_.size()) std::copy(counts.begin(), counts.end(), counts_.begin());
     }
     void seedAovs(const std::vector<double>& acc, const std::vector<float>& depths) {
-        if (acc.size() == aov_.size() && depths.size() == aovDepth_.size()) aov_ = acc, aovDepth_ = depths;
+        if (acc.size() != aov_.size() || depths.size() != aovDepth_.size()) return;
+        std::copy(acc.begin(), acc.end(), aov_.begin());
+        std::copy(depths.begin(), depths.end(), aovDepth_.begin());
     }
     void seedCrypto(const aov::CryptoBuffer& c) {
         if (!crypto_.empty() && c.categories() == crypto_.categories()) crypto_ = c;
@@ -1505,8 +1543,8 @@ public:
     // Partial shading: the GPU's provisional samples rendered again in full here, whose values leave the GPU's
     // provisional film (GpuLane::provSums, provCounts) when the two are put together.
     void initSettled() {
-        settled_.assign(sums_.size(), 0.0);
-        settledCounts_.assign(counts_.size(), 0u);
+        settled_ = Zeroed<double>(sums_.size());
+        settledCounts_ = Zeroed<U32>(counts_.size());
     }
     void settle(U32 pixel, const float* rgba) {
         const U32 tilesX = (width_ + TileSize - 1) / TileSize;
@@ -1568,27 +1606,47 @@ public:
     // The picture so far, RGB: each pixel's mean over its samples here and in a copy of the GPU's film (gpuSums
     // and gpuCounts, or none) and its provisional film (provSums and provCounts, or none), black where none has
     // landed. Consistent tile by tile, taken while workers keep adding. Returns the samples it saw.
-    // covered (or none): whether each pixel has a sample.
+    // covered (or none): whether each pixel has a sample. cardAlone: the processor has added none to this frame yet, so that
+    // its film, zero throughout, is not read. The picture is split over the processor's threads: made by the feeder's alone, the
+    // card had done what it was given long before (45 ms at 1920 x 1080, up to a third of a realtime frame's time).
     U64 preview(float* rgb, const double* gpuSums, const U32* gpuCounts, const double* provSums = nullptr, const U32* provCounts = nullptr,
-                unsigned char* covered = nullptr) {
-        U64 seen = 0;
-        for (U32 tile = 0; tile < locks_.size(); ++tile) {
-            auto& lock = locks_[tile].flag;
-            while (lock.test_and_set(std::memory_order_acquire)) std::this_thread::yield();
-            for (U32 p = 0; p < TilePixels; ++p) {
-                const U32 pixel = tilePixel(tile, p, width_, height_);
-                if (pixel == ~0u) continue;
-                double extra[4] = {0, 0, 0, 0};
-                const U32 count = counts_[pixel] + (gpuCounts ? gpuCounts[pixel] : 0u) + provisional(pixel, provSums, provCounts, extra);
-                seen += count;
-                if (covered) covered[pixel] = count ? 1 : 0;
-                for (int c = 0; c < 3; ++c)
-                    rgb[size_t(pixel) * 3 + c] =
-                        count ? float((sums_[size_t(pixel) * 4 + c] + (gpuSums ? gpuSums[size_t(pixel) * 4 + c] : 0.0) + extra[c]) / count) : 0.0f;
-            }
-            lock.clear(std::memory_order_release);
+                unsigned char* covered = nullptr, bool cardAlone = false) {
+        std::atomic<U64> seen{0};
+        if (cardAlone && gpuSums && gpuCounts) {
+            cpu::parallelRange(counts_.size(), [&](size_t from, size_t to) {
+                U64 mine = 0;
+                for (size_t i = from; i < to; ++i) {
+                    const U32 waiting = provCounts ? provCounts[i] : 0u, count = gpuCounts[i] + waiting;
+                    mine += count;
+                    if (covered) covered[i] = count ? 1 : 0;
+                    for (int c = 0; c < 3; ++c)
+                        rgb[i * 3 + c] = count ? float((gpuSums[i * 4 + c] + (waiting ? provSums[i * 4 + c] : 0.0)) / count) : 0.0f;
+                }
+                seen.fetch_add(mine, std::memory_order_relaxed);
+            });
+            return seen.load();
         }
-        return seen;
+        cpu::parallelRange(locks_.size() * TilePixels, [&](size_t from, size_t to) {
+            U64 mine = 0;
+            for (U32 tile = U32((from + TilePixels - 1) / TilePixels); tile < U32((to + TilePixels - 1) / TilePixels); ++tile) {
+                auto& lock = locks_[tile].flag;
+                while (lock.test_and_set(std::memory_order_acquire)) std::this_thread::yield();
+                for (U32 p = 0; p < TilePixels; ++p) {
+                    const U32 pixel = tilePixel(tile, p, width_, height_);
+                    if (pixel == ~0u) continue;
+                    double extra[4] = {0, 0, 0, 0};
+                    const U32 count = counts_[pixel] + (gpuCounts ? gpuCounts[pixel] : 0u) + provisional(pixel, provSums, provCounts, extra);
+                    mine += count;
+                    if (covered) covered[pixel] = count ? 1 : 0;
+                    for (int c = 0; c < 3; ++c)
+                        rgb[size_t(pixel) * 3 + c] =
+                            count ? float((sums_[size_t(pixel) * 4 + c] + (gpuSums ? gpuSums[size_t(pixel) * 4 + c] : 0.0) + extra[c]) / count) : 0.0f;
+                }
+                lock.clear(std::memory_order_release);
+            }
+            seen.fetch_add(mine, std::memory_order_relaxed);
+        });
+        return seen.load();
     }
     // A copy of the film, consistent tile by tile, for a preview of an AOV: sums, counts, odd sums, the AOV
     // accumulators and closest depths, and the seconds each pixel took.
@@ -1638,12 +1696,12 @@ public:
             lock.clear(std::memory_order_release);
         }
     }
-    const std::vector<double>& sums() const { return sums_; }
-    const std::vector<double>& odd() const { return odd_; }
-    const std::vector<U32>& counts() const { return counts_; }
-    const std::vector<double>& aovs() const { return aov_; }
-    const std::vector<float>& aovDepths() const { return aovDepth_; }
-    const std::vector<double>& heat() const { return heat_; }
+    const Zeroed<double>& sums() const { return sums_; }
+    const Zeroed<double>& odd() const { return odd_; }
+    const Zeroed<U32>& counts() const { return counts_; }
+    const Zeroed<double>& aovs() const { return aov_; }
+    const Zeroed<float>& aovDepths() const { return aovDepth_; }
+    const Zeroed<double>& heat() const { return heat_; }
     // A film kept from frame to frame (a share of a frame, Rhizome): rows [first, end) emptied for the next share, the
     // others left as they are. No worker may be adding.
     void clearRows(U32 first, U32 end) {
@@ -1666,17 +1724,17 @@ public:
 private:
     struct Lock { std::atomic_flag flag = ATOMIC_FLAG_INIT; };
     U32 width_, height_;
-    std::vector<double> sums_, odd_;
-    std::vector<U32> counts_;
+    Zeroed<double> sums_, odd_;
+    Zeroed<U32> counts_;
     std::vector<Lock> locks_;
     aov::Tables aovTables_;
-    std::vector<double> aov_;
-    std::vector<float> aovDepth_;
-    std::vector<double> heat_;
+    Zeroed<double> aov_;
+    Zeroed<float> aovDepth_;
+    Zeroed<double> heat_;
     aov::CryptoBuffer crypto_;
     aov::DeepFilm deep_;
-    std::vector<double> settled_;  // partial shading: provisional samples settled here (initSettled)
-    std::vector<U32> settledCounts_;
+    Zeroed<double> settled_;  // partial shading: provisional samples settled here (initSettled)
+    Zeroed<U32> settledCounts_;
 };
 
 // An adaptive frame's pass tables, host side: for each pass slot, the active-pixel
@@ -1684,7 +1742,7 @@ private:
 // each pass has completed on the CPU.
 struct PassTables {
     std::vector<std::uint64_t> masks[PassSlots];
-    std::vector<U32> bases[PassSlots];
+    Zeroed<U32> bases[PassSlots];
     std::atomic<U64> cpuDone[MaxPasses] = {};
 };
 

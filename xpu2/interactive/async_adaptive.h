@@ -42,7 +42,7 @@ inline std::vector<Pass> schedule(U32 maxSamples) {
 // (async_adaptive_core.h).
 class Tree {
 public:
-    Tree(IBox root, float target) : root_(root), target_(target), sat_(size_t(width() + 1) * (height() + 1), 0.0) {
+    Tree(IBox root, float target) : root_(root), target_(target) {
         nodes_.push_back({{float(root.x0), float(root.y0), float(root.x1), float(root.y1)}, -1, 0});
     }
 
@@ -52,8 +52,10 @@ public:
         nodes_.resize(1);
         nodes_[0].children = -1;
         nodes_[0].complete = 0;
-        // A summed-area table of the errors: any node's marginal sums in O(length).
+        // A summed-area table of the errors: any node's marginal sums in O(length). (Its memory with the first errors: a frame by
+        // sampling generations asks no tree.)
         const size_t w1 = size_t(width()) + 1;
+        if (sat_.empty()) sat_.assign(w1 * (height() + 1), 0.0);
         for (int y = root_.y0; y < root_.y1; ++y) {
             double row = 0;
             const size_t r = size_t(y - root_.y0);

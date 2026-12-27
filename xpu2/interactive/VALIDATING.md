@@ -67,6 +67,14 @@ leaving the moments out made no difference. The processor lane renders unless `-
 `tools/check_moonlightipr_steps.py <folder with moonlightipr_session.exe>`. Run them when the kit's `motion_steps.py`, a mesh's time
 steps or what is read at a hit changes.
 
+**What a drag shows** (`python tools/check_drag_pictures.py <folder with moonray_xpu2.exe> [out]`), a program of its own: a drag's
+steps, a release after them, and each picture XPU2 hands over on the way, for the drags Rhea does not draw. It exits 1 where a
+picture has samples in too little of the view (`--whole`), is not like the last one (`--like`: striped, stretched, or of another
+part of the view), or where fewer than a third of the steps were shown. `--view` and `--scene guides` try another buffer or the
+denoised picture, `--film` a film as the kit looks through one, `--rhea` Rhea's. The harness has what it needs: `--channel` sends the
+commands through shared memory as the kit does (a step not taken yet is written over by the next), and `--keep-pictures` writes the
+pictures out. Run it when `async_render.h`'s passes or pictures, or the session's, change.
+
 Each comparison reports the values that are identical, the pixels that differ, the largest difference, the first
 differing pixels (x, y from the top left) and a heat map (`heat-<a>-<b>.png`: black identical; dark red about 1e-7,
 white 1 or more, on a log scale).

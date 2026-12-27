@@ -6,6 +6,27 @@ decision; work that needed none is in `docs/PARAMETER_SOAK_RESULTS.md`.
 
 ## Open
 
+### 13. Denoised Beauty in XPU2 RT: back in the list? (2026-12-27)
+On 22 November you had it taken out of XPU2's realtime: its first passes came out as blotches. While checking drags I found a
+fault of XPU2's own from 29 October on: it enlarged such early pictures twice, so that they were striped and showed the wrong
+part of the view. That may be some of what you saw. It is mended, and the pictures come far quicker: in my test scene at
+1920 x 1080 a clean picture 0.3 to 0.4 seconds after a move, and a frame at rest in 20 seconds instead of 80. Nobody sees any of
+it today, as the kit does not offer the view there.
+- **Option A (recommended):** offer it where XPU2 draws RT itself (motion blur, a dwVintageCamera, or XPU2 chosen as RT's engine)
+  and a Denoiser is chosen, picked by hand; Beauty stays what RT starts with. Rhea keeps its own look. It wants a round on your
+  scenes first.
+- **Option B:** leave RT with the beauty and the films.
+
+### 12. XPU2 RT at rest: begin with the whole view, coarse, or with squares as now? (2026-12-27)
+Where XPU2 draws RT itself, a drag now begins with the whole view, one pixel in sixteen, and refines it. A frame at rest (RT
+switched on, or an edit) still fills in from a few small squares, each stretched over what is missing: in my test scene at
+1920 x 1080, 13% of the view after a quarter of a second and a third of it after 0.6. On 30 October you had an earlier coarse
+start taken out, because it flashed as scanlines before it settled. This one starts from a grid of 4 x 4 pixels, not lines, and
+looks like a rough picture that sharpens.
+- **Option A (recommended):** begin at rest as in a drag. It is written and can be tried today: set the environment variable
+  `XPU2_SESSION_STEP_COARSE` to 2 and start Modo.
+- **Option B:** leave it as it is.
+
 ### 11. Motion sub-samples: the camera's one control, or one of their own? (2026-12-27)
 XPU2 and MoonLightIPR now blur a part along the way it really takes while the shutter is open. Each part that needs it is
 placed at as many moments as the camera's *Rotation Motion Keys* says (16), and at more where it would turn further than
