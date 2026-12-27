@@ -155,7 +155,7 @@ def face(layer, positions, uv, world_matrix):
     projection = layer.get('projection', 'uv')
     if projection == 'uv':
         if len(uv) != len(positions):
-            raise ValueError('Missing UV values for ' + layer.get('uv_map', ''))
+            raise ValueError('Missing UV values for ' + (layer.get('uv_map') or 'the first UV map'))
         values = uv
     elif projection == 'front':
         values = front_corners([positions], world_matrix, layer.get('object_space'))
