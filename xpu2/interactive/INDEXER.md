@@ -318,8 +318,11 @@ generations' UserData carries realtime (its ninth value, cpu_scene.h):
   colour sees it and give it all three (`lenstrace::Table::rays`, `cpu::lensRays`, `Plan::plainLens`; MoonLightIPR's steps too,
   scene_loader.cpp); the release parts them again, also where nothing else moved. XPU2_SESSION_STEP_PLAIN_LENS=0 leaves the
   steps as the release. And in every picture on the way, a pixel with one to three samples shows the colours it has at their
-  own light and takes the others from the nearest pixels that have them (`Renderer::joinColours`). The film, and so the
-  finished picture and what is saved, is not touched.
+  own light and takes the others from the nearest pixels that have them (`Renderer::joinColours`). In realtime every
+  pixel's colours are weighed by the samples that had them, the finished frame's too: of four samples one colour has two, which
+  was red, green and blue grain on a plain wall (noise in the smoothest fifth of the coffee maker's picture without a hood 0.050
+  instead of 0.083, at 18 samples a pixel). Other frames' film, and so their finished picture and what is saved, is not touched
+  (docs/DECISIONS_BACKLOG.md, 14).
 - The pictures of XPU2's own frames are made on a thread beside the feeder, as Rhea's are (`picturesAside`), at most four a
   second between passes, but for a drag's step, which ends with its picture; XPU2_SESSION_RT_ASIDE=0 makes them on the
   feeder's, where the card waits for each. Their memory is kept from frame to frame (`PictureRoom`), and the film's arrays

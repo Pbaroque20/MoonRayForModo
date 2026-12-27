@@ -1460,6 +1460,11 @@ public:
             result.gpuSamples += gc;
         }
         if (unknown * 10 > halved) std::fill(result.odd.begin(), result.odd.end(), 0.0f);
+        if (plan_->realtime) {
+            std::vector<PictureLevel> levels;
+            std::vector<unsigned char> there;
+            joinColours(result.rgba.data(), 4, result.counts.data(), false, levels, there);
+        }
         resolveAovs(film, result, adaptive, useGpu ? gpu_ : nullptr);
         result.cpuSteals = cpuLane.counters.steals.load();
         result.cpuBusySeconds = cpuLane.counters.busyMicros.load() * 1e-6;
@@ -2161,16 +2166,29 @@ private:
         if (!std::memchr(covered.data(), 0, covered.size())) return;
         fillFrom<1>(rgb.data(), 3, w, h, levels, true, [&](size_t i) { return covered[i] ? 7u : 0u; });
     }
-    // A picture through a lens that parts the colours (lenstrace::bandOf: each ray has one of the three, at three times its
-    // light) where pixels have few samples: red, green and blue dots. What a pixel has is brought to its own light, and a
-    // colour none of its samples has is taken from the nearest pixels that have it, as fillUncovered takes a pixel's. For the
-    // pictures on the way alone: the film is untouched. values: stride numbers a pixel, the first three its colour. counts: each
-    // pixel's samples. gaps: fill the pixels without a sample as well. there: room for the colours each pixel has, a bit each.
-    // Returns whether there was anything to do.
+    // The lens the frame is seen through, if it parts the colours (each ray has one of the three, at three times its light) and
+    // a pixel's samples are its first: none otherwise.
+    const lenstrace::Lens* partingLens() const {
+        const auto* const lens = plan_->lens ? static_cast<const lenstrace::Lens*>(plan_->camera.map) : nullptr;
+        return lens && lens->bands > 1 && plan_->sampleBase.empty() && fromTheFirst_ ? lens : nullptr;
+    }
+    // How many of a pixel's first n samples have each colour (lenstrace::bandOf, one after another; pairPlace swaps within pairs).
+    static void coloursOf(const lenstrace::Lens& lens, U32 pixel, U32 n, U32* of) {
+        const U32 first = U32(lenstrace::bandOf(lens, pixel, 0)), paired = n & ~1u;
+        for (U32 c = 0; c < 3; ++c) of[c] = paired / 3 + ((c + 3 - first) % 3 < paired % 3);
+        if (n & 1) ++of[lenstrace::bandOf(lens, pixel, pairPlace(pixel, n - 1))];
+    }
+    // A picture through such a lens where pixels have few samples: red, green and blue dots. What a pixel has is brought to its
+    // own light, and a colour none of its samples has is taken from the nearest pixels that have it, as fillUncovered takes a
+    // pixel's. Of four samples one colour has two, of five one has a single one: grain on a plain wall. In realtime, whose
+    // frames end about there and which nothing is added to or saved from, every pixel's colours are weighed by their samples;
+    // in other frames only the pictures on the way are touched, where a pixel has fewer than four. The film never is. values:
+    // stride numbers a pixel, the first three its colour. counts: each pixel's samples. gaps: fill the pixels without a sample
+    // as well. there: room for the colours each pixel has, a bit each. Returns whether any pixel lacked some.
     template <class Count>
     bool joinColours(float* values, U32 stride, const Count* counts, bool gaps, std::vector<PictureLevel>& levels, std::vector<unsigned char>& there) const {
-        const auto* const lens = plan_->lens ? static_cast<const lenstrace::Lens*>(plan_->camera.map) : nullptr;
-        if (!lens || lens->bands == 1 || !plan_->sampleBase.empty() || !fromTheFirst_) return false;
+        const auto* const lens = partingLens();
+        if (!lens) return false;
         constexpr U32 Few = 4;  // from the fourth sample on a pixel has all three, whichever place pairPlace gives each
         there.resize(size_t(plan_->width) * plan_->height);
         std::atomic<bool> few{false};
@@ -2179,13 +2197,13 @@ private:
             for (size_t i = from; i < to; ++i) {
                 const U32 count = U32(counts[i]);
                 there[i] = count ? 7 : 0;
-                if (!count || count >= Few) continue;
-                U32 of[3] = {};
-                for (U32 k = 0; k < count; ++k) ++of[lenstrace::bandOf(*lens, U32(i), pairPlace(U32(i), k))];
+                if (!count || (count >= Few && !plan_->realtime)) continue;
+                U32 of[3];
+                coloursOf(*lens, U32(i), count, of);
                 for (int c = 0; c < 3; ++c)
                     if (of[c]) values[i * stride + c] *= float(count) / float(3 * of[c]);
                     else there[i] ^= 1 << c;
-                mine = true;
+                mine = mine || count < Few;
             }
             if (mine) few = true;
         });

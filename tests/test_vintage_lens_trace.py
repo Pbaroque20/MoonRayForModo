@@ -429,6 +429,7 @@ struct Plan {
     std::shared_ptr<const lenstrace::Table> lens;
     struct { const void* map; } camera;
     std::vector<U32> sampleBase;
+    bool realtime;
 };
 struct Renderer {
     const Plan* plan_;
@@ -439,7 +440,7 @@ struct Renderer {
 int main() {
     helios::Options o;
     o.dispersion = true;
-    Plan plan{97, 61, lenstrace::Table::of(o, 1000, nullptr), {}, {}};
+    Plan plan{97, 61, lenstrace::Table::of(o, 1000, nullptr), {}, {}, false};
     plan.camera.map = plan.lens->words.data();
     const size_t pixels = size_t(plan.width) * plan.height;
     auto light = [&](size_t i, int c) {
@@ -450,9 +451,20 @@ int main() {
     std::vector<PictureLevel> levels;
     std::vector<unsigned char> there;
     int wrong = 0;
+    // How many samples have each colour, against one after another.
+    for (U32 pixel = 0; pixel < 2000; ++pixel)
+        for (U32 n = 0, of[3], one[3] = {}; n < 40; ++n) {
+            Renderer::coloursOf(plan.lens->lens(), pixel, n, of);
+            for (int c = 0; c < 3; ++c) one[c] = 0;
+            for (U32 k = 0; k < n; ++k) ++one[lenstrace::bandOf(plan.lens->lens(), pixel, pairPlace(pixel, k))];
+            for (int c = 0; c < 3; ++c) wrong += of[c] != one[c];
+        }
     // A sample a pixel; a sample in one pixel of each 4 x 4 (a drag's first pass); up to three of them, or none; and up to six,
-    // where a pixel with four or more keeps what it has, up to half as much again of one colour.
-    for (int kind = 0; kind < 4; ++kind) {
+    // where a pixel with four or more keeps what it has, up to half as much again of one colour, but not in realtime (the last
+    // four), where every pixel's colours are weighed by their samples.
+    for (int run = 0; run < 8; ++run) {
+        const int kind = run % 4;
+        plan.realtime = run > 3;
         std::vector<unsigned char> counts(pixels);
         for (size_t i = 0; i < pixels; ++i) counts[i] = kind == 0 ? 1 : kind == 1 ? !(i % plan.width % 4) && !(i / plan.width % 4) : random() % (kind == 2 ? 4 : 7);
         std::vector<float> rgba(pixels * 4, 7.0f);
@@ -471,13 +483,14 @@ int main() {
         for (size_t i = 0; i < pixels; ++i) {
             touched += rgba[i * 4 + 3] != 7;
             for (int c = 0; c < 3; ++c) {
-                if (counts[i] >= 4) touched += rgba[i * 4 + c] != before[i * 4 + c];
+                if (counts[i] >= 4 && !plan.realtime) touched += rgba[i * 4 + c] != before[i * 4 + c];
+                else if (counts[i] >= 4) touched += std::fabs(rgba[i * 4 + c] / light(i, c) - 1) > 1e-5f;
                 else worst = std::max(worst, std::fabs(rgba[i * 4 + c] / light(i, c) - 1));
             }
         }
-        const bool good = done && !touched && worst < (kind == 3 ? .6f : kind == 1 ? .25f : .12f);
+        const bool good = done && !touched && worst < (kind == 3 && !plan.realtime ? .6f : kind == 1 ? .25f : .12f);
         wrong += !good;
-        std::printf("%s kind %d: at most %.3f from its light, %d touched\n", good ? "  " : "!!", kind, worst, touched);
+        std::printf("%s kind %d%s: at most %.3f from its light, %d touched\n", good ? "  " : "!!", kind, plan.realtime ? ", realtime" : "", worst, touched);
         // The same, but for the pixels without a sample, where they are to stay as they were.
         std::vector<float> kept = before;
         wrong += !Renderer{&plan}.joinColours(kept.data(), 4, counts.data(), false, levels, there);
@@ -492,6 +505,7 @@ int main() {
             rgba = before;
             wrong += Renderer{&p}.joinColours(rgba.data(), 4, counts.data(), true, levels, there) || rgba != before;
         }
+        if (plan.realtime) continue;
         std::vector<unsigned char> enough(pixels, 5);
         wrong += Renderer{&plan}.joinColours(rgba.data(), 4, enough.data(), true, levels, there) || rgba != before;
         wrong += Renderer{&plan, false}.joinColours(rgba.data(), 4, counts.data(), true, levels, there) || rgba != before;
@@ -571,7 +585,7 @@ class Xpu2(unittest.TestCase):
         render = read('xpu2/interactive/async_render.h')
         pieces = {'@PAIR@': cut(read('xpu2/interactive/async_integrator.h'), 'X2_HD inline U32 pairPlace(', '\n}\n'),
                   '@LEVEL@': cut(render, 'struct PictureLevel {', '\n};\n'),
-                  '@FILL@': ''.join(cut(render, start, '\n    }\n') for start in ('    static void fillUncovered(',
+                  '@FILL@': ''.join(cut(render, start, '\n    }\n') for start in ('    static void fillUncovered(', '    const lenstrace::Lens* partingLens(', '    static void coloursOf(',
                                     '    template <class Count>\n    bool joinColours(', '    template <U32 N, class Has>\n    static void fillFrom('))}
         source = PICTURES
         for name, piece in pieces.items():
@@ -581,7 +595,9 @@ class Xpu2(unittest.TestCase):
         self.assertIn('if (!joinColours(previewRgb.data(), 3, covered.data(), true, room.levels, room.scratch.colours)) fillUncovered(', render)
         self.assertIn('if (!whole) joinColours(r.rgba.data(), 4, r.counts.data(), false, s.levels, s.colours);', render)
         self.assertIn('fromTheFirst_ = !share || !o.sampleFirst;', render)
-        self.assertEqual(render.count('joinColours('), 3)
+        # And of realtime's finished frame, where every pixel's colours are weighed.
+        self.assertRegex(render, r'if \(plan_->realtime\) \{\n[^}]*joinColours\(result\.rgba\.data\(\), 4, result\.counts\.data\(\), false, levels, there\);\n')
+        self.assertEqual(render.count('joinColours('), 4)
         self.assertEqual(read('xpu2/interactive/async_cpu.h').count('(unsigned char)std::min(count, 255u);'), 2)
 
     def test_rhea_leaves_it_to_xpu2_and_says_so(self):

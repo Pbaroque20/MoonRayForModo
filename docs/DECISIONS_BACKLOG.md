@@ -9,14 +9,14 @@ decision; work that needed none is in `docs/PARAMETER_SOAK_RESULTS.md`.
 ### 14. Less grain through a lens that parts the colours? (2026-12-27)
 With *RGB dispersion* on, each ray through a dwVintageCamera carries one of the three colours, in turn. Of a pixel's 16 samples
 one colour gets six and the others five, so that even a plain wall has faint red, green and blue grain. Weighing each colour by the
-samples it really had takes that away. Tried on XPU2's own renders of your coffee maker with the Helios-44-2 at f/4 and no lens hood:
+samples it really had takes that away. XPU2's RT does it since today: its frames have few samples and nothing is made from them
+afterwards. Finished renders do not yet. Tried on XPU2's renders of your coffee maker with the Helios-44-2 at f/4 and no lens hood:
 in the cleanest fifth of the picture the noise was a third at 4 samples a pixel, half at 16 and three quarters at 64; where the
 picture is noisy anyway nothing changed. Through the lens you chose there, whose hood takes most of the rays, it brings next to
-nothing. It is not written: it touches how finished pictures are made, how a render is taken up again and how machines' shares are
-added up.
-- **Option A (recommended):** write it after 0.6.5, for XPU2 and MoonLightIPR, with a round of tests of its own. MoonRay would keep
+nothing. In a render it touches what is saved, how it is taken up again and how machines' shares are added up.
+- **Option A (recommended):** after 0.6.5, for XPU2's renders and MoonLightIPR, with a round of tests of its own. MoonRay would keep
   its grain, or get a Source Override later.
-- **Option B:** leave it: all three engines have the same grain.
+- **Option B:** leave it at RT: a finished render has the same grain in all three engines.
 
 ### 13. Denoised Beauty in XPU2 RT: back in the list? (2026-12-27)
 On 22 November you had it taken out of XPU2's realtime: its first passes came out as blotches. While checking drags I found a
