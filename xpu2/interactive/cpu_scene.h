@@ -328,6 +328,8 @@ struct Plan {
     // A VintageCamera's lens as both lanes trace it (vintage/lens_table.h, camera_core.h's lensSample), which plan.camera
     // points into; none: another camera, or its depth of field off.
     std::shared_ptr<const lenstrace::Table> lens;
+    // Its rays carry all three colours together, not one each (lensRays; a step of a drag).
+    bool plainLens=false;
     // The pixels rendered (SceneVariables::getRezedSubViewport: min x, min y, max x, max y, half open, rows from the
     // bottom); the rest of the frame keeps no sample.
     int viewport[4]={0,0,0x7fffffff,0x7fffffff};
@@ -394,7 +396,7 @@ constexpr size_t HardGeometryCount=size_t(1)<<29;
 // The count the default Limits allow, and the least a card's memory sets (a smaller card keeps what it had).
 constexpr size_t DefaultGeometryCount=16000000;
 struct Limits {size_t vertices=DefaultGeometryCount,triangles=DefaultGeometryCount,bytes=1ull<<30,objects=1000000,pixels=size_t(16384)*16384,gpuBytes=~size_t(0);bool coarse=false;
- std::shared_ptr<const std::set<std::string>> fullDetail;std::shared_ptr<const std::atomic<bool>> cancel;};
+ std::shared_ptr<const std::set<std::string>> fullDetail;std::shared_ptr<const std::atomic<bool>> cancel;bool plainLens=false;};
 // A preparation abandoned (Limits::cancel).
 struct Cancelled:std::exception{const char* what()const noexcept override{return "preparation abandoned";}};
 // Whether the plan being prepared is the coarse first pass's (cpu::prepare sets it about the preparation; coarse_geometry.h).
@@ -802,6 +804,12 @@ inline void admitCamera(const rdl::SceneObject& camera,const rdl::SceneVariables
   cam.flags=get<rdl::Bool>(camera,"use_relative_bias")?unsigned(surface::BakeRelativeBias):0u;
   need(std::isfinite(get<rdl::Float>(camera,"map_factor")),name+": invalid map factor");
  }
+}
+// The rays of a plan's vintage lens: one colour each, as its glass parts them, or, for a step of a drag in a realtime plan, whose
+// picture has a ray or less a pixel, all three together (lenstrace::Table::plain). Said again wherever the camera is taken anew.
+inline void lensRays(Plan& plan,bool together){
+ plan.plainLens=together&&plan.realtime;
+ if(plan.lens&&plan.camera.map)plan.camera.map=plan.lens->rays(plan.plainLens).data();
 }
 // A bake camera's position map (BakeCamera::bakeUvMapsImpl over the mesh's TriMesh::bakePosMap or QuadMesh::bakePosMap,
 // Mesh::rasterizeTrianglePos, interpolatePosInTri and udimxform): each face's triangles laid out by their texture
@@ -3884,7 +3892,7 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
      g.noise=std::isfinite(v[4])?std::max(0.0f,v[4]):0.0f;g.seed=unsigned(std::clamp(v[5],0.0f,16384.0f));
      g.most=unsigned(std::clamp(v[6],0.0f,16384.0f));g.cpu=v[7]!=0;if(v.size()>=9)g.realtime=v[8]!=0;if(v.size()>=10)g.guiding=v[9]!=0;}}
    const char* off=std::getenv("XPU2_SESSION_UNIFORM_BUDGET");if(off&&off[0]=='0')g.on=false;
-   plan->generationsCpu=g.cpu;plan->realtime=g.realtime;
+   plan->generationsCpu=g.cpu;plan->realtime=g.realtime;lensRays(*plan,limits.plainLens);
    // Path guiding (guide_core.h; the user, 2026-12-09): the kit's tenth value (XPU2 Path Guiding), or
    // XPU2_SESSION_PATH_GUIDING (1 on, 0 off).
    if(const char* e=std::getenv("XPU2_SESSION_PATH_GUIDING"))g.guiding=e[0]!='0';

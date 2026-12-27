@@ -73,7 +73,8 @@ picture has samples in too little of the view (`--whole`), is not like the last 
 part of the view), or where fewer than a third of the steps were shown. `--view` and `--scene guides` try another buffer or the
 denoised picture, `--film` a film as the kit looks through one, `--rhea` Rhea's. The harness has what it needs: `--channel` sends the
 commands through shared memory as the kit does (a step not taken yet is written over by the next), and `--keep-pictures` writes the
-pictures out. Run it when `async_render.h`'s passes or pictures, or the session's, change.
+pictures out. Run it when `async_render.h`'s passes or pictures, or the session's, change. It knows a tile with samples by its
+green alone: through a lens that parts the colours, where a pixel takes the ones it lacks from around it, ask for `--whole 0.1`.
 
 Each comparison reports the values that are identical, the pixels that differ, the largest difference, the first
 differing pixels (x, y from the top left) and a heat map (`heat-<a>-<b>.png`: black identical; dark red about 1e-7,

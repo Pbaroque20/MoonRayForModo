@@ -874,6 +874,9 @@ struct Scene {
     // and phase one's picture stopped at its coarse stage). cameraGeometryStale: kept so since the last full preparation;
     // the next command not a drag's step tessellates it again for its camera (apply, prepare).
     bool keepCameraGeometry = false, cameraGeometryStale = false;
+    // A drag's steps (the session's, for each command): a vintage lens's rays carry all three colours together (cpu::lensRays);
+    // the next command not a step has them parted again, though it changes nothing else (apply).
+    bool plainLens = false;
     // The plan the last placement-only one was made from (the card's instances, mesh records and lights go again,
     // GpuLane::updatePlacements).
     cpu::PlanView placedFrom;
@@ -1278,6 +1281,11 @@ struct Scene {
                 changed = cameraOnly = true;
                 return;
             }
+            if (plan->lens && plan->plainLens && !plainLens) {
+                std::printf("MoonRay XPU2: the colours parted by the camera's lens again after a drag\n");
+                changed = cameraOnly = true;
+                return;
+            }
             std::printf("MoonRay XPU2: an edit that changed nothing: the scene as it was\n");
             return;
         }
@@ -1324,6 +1332,7 @@ struct Scene {
                 std::printf("MoonRay XPU2: not the camera alone: %s\n",
                             renamed ? ("the plan cannot take a camera alone: " + refused).c_str() : "the outputs changed besides their files");
             if (moved) {
+                cpu::lensRays(*next, plainLens);
                 cameraFrom = plan;
                 plan = next;
                 cpuScene = std::make_unique<async::CpuScene>(plan, std::move(*cpuScene));
@@ -1362,6 +1371,7 @@ struct Scene {
             if (ok) ok = cpu::placeMoved(*next, moved, instancePlaces, baseW2R, why, &pendingBakes);
             if (ok) ok = cpu::updateLights(*next, *source, editedLights, why);
             if (ok) {
+                cpu::lensRays(*next, plainLens);
                 placedFrom = plan;
                 plan = next;
                 // The CPU's Embree scenes taken over where no mesh is placed otherwise (lights alone, or the moves undone),
@@ -1422,6 +1432,7 @@ struct Scene {
             // (carryOn), so a render shows its first picture as soon as realtime does and never seems to start again (the
             // user, 2026-12-13: "first pixel timing and accumulative updates without restart").
             limits.coarse = coarseFirst && !plan && heavyTessellation();
+            limits.plainLens = plainLens;
             if (alongside) {
                 // The plan, and the CPU's scene where there is none to take over, on a worker from the canonical replica (as
                 // the full plan behind a coarse first pass is: refine), while this thread does its own work. The canonical
@@ -3334,7 +3345,7 @@ int session(const Args& args, const fs::path& directory) {
         std::mutex mutex;
         std::vector<float> color, albedo, normal;
         std::vector<unsigned char> covered;
-        std::vector<async::PictureRoom::Level> levels;
+        std::vector<async::PictureLevel> levels;
     } fullPicture;
     cpu::PlanView rheaKeepLater;  // a drag's step whose picture is on screen, kept if the next command ends the drag
     // The step whose picture is on screen as a command comes. A camera's move was told by the camera of XPU2's last frame, that
@@ -4086,6 +4097,7 @@ int session(const Args& args, const fs::path& directory) {
             auto moved = std::make_shared<cpu::Plan>(*st.first);
             std::string refused;
             if (cpu::updateCamera(*moved, *scene.source, &refused)) {
+                cpu::lensRays(*moved, scene.plainLens);
                 moved->aovs = scene.plan->aovs;
                 st.second = std::make_unique<async::CpuScene>(moved, std::move(*st.second));
                 st.first = moved;
@@ -4114,6 +4126,7 @@ int session(const Args& args, const fs::path& directory) {
             auto moved = std::make_shared<cpu::Plan>(*full.first);
             std::string refused;
             if (cpu::updateCamera(*moved, *scene.source, &refused)) {
+                cpu::lensRays(*moved, scene.plainLens);
                 moved->aovs = scene.plan->aovs;  // their files' names as the last edit left them
                 full.second = std::make_unique<async::CpuScene>(moved, std::move(*full.second));
                 full.first = moved;
@@ -6614,6 +6627,8 @@ int session(const Args& args, const fs::path& directory) {
         // A drag's step under Rhea keeps geometry tessellated for the camera (Scene::keepCameraGeometry); the release, any
         // other command, tessellates it again. XPU2_SESSION_RHEA_DRAG_KEEP_TESSELLATION=0: each step tessellates it.
         scene.keepCameraGeometry = rheaDragStep && rheaWanted && envOn("XPU2_SESSION_RHEA_DRAG_KEEP_TESSELLATION", true);
+        // XPU2_SESSION_STEP_PLAIN_LENS=0: a vintage lens parts the colours in a drag's steps too, a ray each.
+        scene.plainLens = rheaDragStep && envOn("XPU2_SESSION_STEP_PLAIN_LENS", true);
         if (!command.enabled()) fs::remove(mailbox, ignored);
         if (mode_ == "quit") {
             // Rhea's radiance cache: a flush the kit asked for first (Clear Radiance Cache leaves nothing to write), then

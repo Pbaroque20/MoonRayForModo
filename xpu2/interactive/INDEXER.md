@@ -313,6 +313,13 @@ generations' UserData carries realtime (its ninth value, cpu_scene.h):
   sample shows the one of its block that was sampled first (`sampled`, xpu2_session.cc); a step is stopped once a picture of it
   is out and a newer one waits. Before, a step's first picture had samples in 2 to 8% of the view, or none, and it was the
   only one. XPU2_SESSION_STEP_COARSE: 1 is this, 0 neither, 2 every frame of XPU2's own, at rest too.
+- Through a dwVintageCamera whose lens parts the colours (lens_dispersion) a ray has one of the three, at three times its
+  light: a coarse picture was made of red, green and blue blocks. A drag's steps trace every ray through the glass as the middle
+  colour sees it and give it all three (`lenstrace::Table::rays`, `cpu::lensRays`, `Plan::plainLens`; MoonLightIPR's steps too,
+  scene_loader.cpp); the release parts them again, also where nothing else moved. XPU2_SESSION_STEP_PLAIN_LENS=0 leaves the
+  steps as the release. And in every picture on the way, a pixel with one to three samples shows the colours it has at their
+  own light and takes the others from the nearest pixels that have them (`Renderer::joinColours`). The film, and so the
+  finished picture and what is saved, is not touched.
 - The pictures of XPU2's own frames are made on a thread beside the feeder, as Rhea's are (`picturesAside`), at most four a
   second between passes, but for a drag's step, which ends with its picture; XPU2_SESSION_RT_ASIDE=0 makes them on the
   feeder's, where the card waits for each. Their memory is kept from frame to frame (`PictureRoom`), and the film's arrays

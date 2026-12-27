@@ -1340,9 +1340,10 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     // A back material that is not among the scene's is none.
     for (auto& m : materials)
         if (m.backMaterial >= int(materials.size())) m.backMaterial = -1;
-    // Before the materials: both choose the kernel. Its words are the table's own, which goes on living with them.
+    // Before the materials: both choose the kernel. Its words are the table's own, which goes on living with them. A step of a
+    // drag, one sample a pixel, has all three colours in each ray; the release has them parted again.
     lens = lensUnit > 0.0f ? lenstrace::Table::of(lensOptions, lensUnit, lens) : nullptr;
-    renderer.setLens(lens ? std::shared_ptr<const std::vector<uint32_t>>(lens, &lens->words) : nullptr);
+    renderer.setLens(lens ? std::shared_ptr<const std::vector<uint32_t>>(lens, &lens->rays((sceneFlags & SCENE_DRAG) != 0)) : nullptr);
     renderer.setMaterials(materials.data(), materials.size(), layers.data(), layers.size(), tiles.data(), tiles.size());
     renderer.setWorkingSpace(sceneFlags & SCENE_WORKING_SPACE ? workingSpace : nullptr);
     for (auto entry = grids.begin(); entry != grids.end();) {

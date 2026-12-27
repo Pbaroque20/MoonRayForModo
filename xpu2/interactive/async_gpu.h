@@ -420,8 +420,10 @@ public:
                 config.camera.map = reinterpret_cast<const void*>(keep(&view, sizeof(view)));
             }
             // A lens is one block that points nowhere (vintage/lens_trace.h).
-            if (plan->lens && config.camera.map)
-                config.camera.map = reinterpret_cast<const void*>(keep(plan->lens->words.data(), plan->lens->bytes()));
+            if (plan->lens && config.camera.map) {
+                const auto& lens = plan->lens->rays(plan->plainLens);
+                config.camera.map = reinterpret_cast<const void*>(keep(lens.data(), lens.size() * sizeof lens[0]));
+            }
         }
         scene_.config = upload(&config, sizeof(config));
     }

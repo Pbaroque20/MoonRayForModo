@@ -1606,7 +1606,7 @@ public:
     // The picture so far, RGB: each pixel's mean over its samples here and in a copy of the GPU's film (gpuSums
     // and gpuCounts, or none) and its provisional film (provSums and provCounts, or none), black where none has
     // landed. Consistent tile by tile, taken while workers keep adding. Returns the samples it saw.
-    // covered (or none): whether each pixel has a sample. cardAlone: the processor has added none to this frame yet, so that
+    // covered (or none): each pixel's samples, 255 for as many or more. cardAlone: the processor has added none to this frame yet, so that
     // its film, zero throughout, is not read. The picture is split over the processor's threads: made by the feeder's alone, the
     // card had done what it was given long before (45 ms at 1920 x 1080, up to a third of a realtime frame's time).
     U64 preview(float* rgb, const double* gpuSums, const U32* gpuCounts, const double* provSums = nullptr, const U32* provCounts = nullptr,
@@ -1618,7 +1618,7 @@ public:
                 for (size_t i = from; i < to; ++i) {
                     const U32 waiting = provCounts ? provCounts[i] : 0u, count = gpuCounts[i] + waiting;
                     mine += count;
-                    if (covered) covered[i] = count ? 1 : 0;
+                    if (covered) covered[i] = (unsigned char)std::min(count, 255u);
                     for (int c = 0; c < 3; ++c)
                         rgb[i * 3 + c] = count ? float((gpuSums[i * 4 + c] + (waiting ? provSums[i * 4 + c] : 0.0)) / count) : 0.0f;
                 }
@@ -1637,7 +1637,7 @@ public:
                     double extra[4] = {0, 0, 0, 0};
                     const U32 count = counts_[pixel] + (gpuCounts ? gpuCounts[pixel] : 0u) + provisional(pixel, provSums, provCounts, extra);
                     mine += count;
-                    if (covered) covered[pixel] = count ? 1 : 0;
+                    if (covered) covered[pixel] = (unsigned char)std::min(count, 255u);
                     for (int c = 0; c < 3; ++c)
                         rgb[size_t(pixel) * 3 + c] =
                             count ? float((sums_[size_t(pixel) * 4 + c] + (gpuSums ? gpuSums[size_t(pixel) * 4 + c] : 0.0) + extra[c]) / count) : 0.0f;

@@ -270,23 +270,27 @@ struct RenderResult {
     std::string error;
 };
 
+// A picture at a half, a quarter ... of its size: what of it is there (Renderer::fillFrom).
+struct PictureLevel {
+    U32 w = 0, h = 0;
+    std::vector<float> sum, n;
+};
+
 // The working arrays of a picture with the frame's outputs (Renderer::snapshotResult).
 struct PictureScratch {
     std::vector<double> sums, odd, aov, heat;
     std::vector<U32> counts;
     std::vector<float> depths;
+    std::vector<PictureLevel> levels;
+    std::vector<unsigned char> colours;  // joinColours'
 };
 
 // Room for the pictures of a frame in the making, for a caller to keep from one frame to the next (RenderOptions::room): in a drag's
 // step, which shows one picture, the memory's first use took longer than the picture did.
 struct PictureRoom {
-    struct Level {
-        U32 w = 0, h = 0;
-        std::vector<float> sum, n;
-    };
     std::vector<float> rgb;
     std::vector<unsigned char> covered;
-    std::vector<Level> levels;  // fillUncovered's
+    std::vector<PictureLevel> levels;
     RenderResult result;        // a picture with the frame's outputs, and what it is made with
     PictureScratch scratch;
 };
@@ -519,6 +523,7 @@ public:
         const auto config = mixed::config(plan_);
         // A share of a frame is uniform: exactly its samples a pixel.
         const bool share = o.share && o.sampleCount > 0;
+        fromTheFirst_ = !share || !o.sampleFirst;
         const bool adaptive = plan_->adaptive && !share;
         int shareView[4];
         if (share)
@@ -906,7 +911,7 @@ public:
             // A frame by sampling generations runs for uniform's time: its share of it, once the seed has priced it.
             if (plan_->sampleBudget && plan_->budgetBySamples) fraction = std::min(1.0, double(seen) / double(plan_->sampleBudget));
             else if (plan_->sampleBudget && state.budgetSeconds > 0) fraction = std::min(1.0, state.at() / state.budgetSeconds);
-            fillUncovered(previewRgb, covered, plan_->width, plan_->height, room.levels);
+            if (!joinColours(previewRgb.data(), 3, covered.data(), true, room.levels, room.scratch.colours)) fillUncovered(previewRgb, covered, plan_->width, plan_->height, room.levels);
             result.pictureSeconds += at() - makingFrom;
             pictured_.store(passPicture ? passesPictured : NotPictured, std::memory_order_release);
             watch->preview(previewRgb, plan_->width, plan_->height, fraction);
@@ -1490,8 +1495,8 @@ public:
     }
     // A picture's pixels no sample has reached filled from the nearest that have (fillUncovered), for the session's
     // own pictures: realtime's, denoised.
-    static void fillGaps(std::vector<float>& rgb, const std::vector<unsigned char>& covered, U32 w, U32 h, std::vector<PictureRoom::Level>* kept = nullptr) {
-        std::vector<PictureRoom::Level> levels;
+    static void fillGaps(std::vector<float>& rgb, const std::vector<unsigned char>& covered, U32 w, U32 h, std::vector<PictureLevel>* kept = nullptr) {
+        std::vector<PictureLevel> levels;
         fillUncovered(rgb, covered, w, h, kept ? *kept : levels);
     }
 
@@ -1539,6 +1544,7 @@ private:
         });
         const U64 seen = all.load();
         if (stop && (*stop)()) return 0;
+        if (!whole) joinColours(r.rgba.data(), 4, r.counts.data(), false, s.levels, s.colours);
         resolveAovValues(film.aovTables(), host ? aov.data() : nullptr, host ? depths.data() : nullptr, gpu ? gpu->aovs() : nullptr,
                          gpu ? gpu->aovDepths() : nullptr, r.counts, adaptive, r.aov, nullptr, stop);
         if (!heat.empty()) {
@@ -2151,8 +2157,47 @@ private:
     // A picture's pixels no sample has reached yet, filled from the nearest ones that have samples (the finest level
     // of a pyramid of averages that covers them), so the whole frame shows from its first samples on, as MoonRay's
     // coarse passes show it. The picture alone: the film is untouched.
-    static void fillUncovered(std::vector<float>& rgb, const std::vector<unsigned char>& covered, U32 w, U32 h, std::vector<PictureRoom::Level>& levels) {
+    static void fillUncovered(std::vector<float>& rgb, const std::vector<unsigned char>& covered, U32 w, U32 h, std::vector<PictureLevel>& levels) {
         if (!std::memchr(covered.data(), 0, covered.size())) return;
+        fillFrom<1>(rgb.data(), 3, w, h, levels, true, [&](size_t i) { return covered[i] ? 7u : 0u; });
+    }
+    // A picture through a lens that parts the colours (lenstrace::bandOf: each ray has one of the three, at three times its
+    // light) where pixels have few samples: red, green and blue dots. What a pixel has is brought to its own light, and a
+    // colour none of its samples has is taken from the nearest pixels that have it, as fillUncovered takes a pixel's. For the
+    // pictures on the way alone: the film is untouched. values: stride numbers a pixel, the first three its colour. counts: each
+    // pixel's samples. gaps: fill the pixels without a sample as well. there: room for the colours each pixel has, a bit each.
+    // Returns whether there was anything to do.
+    template <class Count>
+    bool joinColours(float* values, U32 stride, const Count* counts, bool gaps, std::vector<PictureLevel>& levels, std::vector<unsigned char>& there) const {
+        const auto* const lens = plan_->lens ? static_cast<const lenstrace::Lens*>(plan_->camera.map) : nullptr;
+        if (!lens || lens->bands == 1 || !plan_->sampleBase.empty() || !fromTheFirst_) return false;
+        constexpr U32 Few = 4;  // from the fourth sample on a pixel has all three, whichever place pairPlace gives each
+        there.resize(size_t(plan_->width) * plan_->height);
+        std::atomic<bool> few{false};
+        cpu::parallelRange(there.size(), [&](size_t from, size_t to) {
+            bool mine = false;
+            for (size_t i = from; i < to; ++i) {
+                const U32 count = U32(counts[i]);
+                there[i] = count ? 7 : 0;
+                if (!count || count >= Few) continue;
+                U32 of[3] = {};
+                for (U32 k = 0; k < count; ++k) ++of[lenstrace::bandOf(*lens, U32(i), pairPlace(U32(i), k))];
+                for (int c = 0; c < 3; ++c)
+                    if (of[c]) values[i * stride + c] *= float(count) / float(3 * of[c]);
+                    else there[i] ^= 1 << c;
+                mine = true;
+            }
+            if (mine) few = true;
+        });
+        if (!few) return false;
+        fillFrom<3>(values, stride, plan_->width, plan_->height, levels, gaps, [&](size_t i) { return unsigned(there[i]); });
+        return true;
+    }
+    // The colours a picture's pixels lack, from the nearest that have them: the finest level of a pyramid of averages with any.
+    // has(i): the colours of pixel i, a bit each. N: 3 where a pixel may have some of them, 1 where it has all or none. gaps: also
+    // of the pixels with none.
+    template <U32 N, class Has>
+    static void fillFrom(float* values, U32 stride, U32 w, U32 h, std::vector<PictureLevel>& levels, bool gaps, const Has& has) {
         // Rows y of a picture w wide, split over the processor's threads where it is large.
         const auto rows = [](U32 w, U32 h, const auto& f) {
             cpu::parallelRange(size_t(w) * h, [&](size_t from, size_t to) {
@@ -2161,7 +2206,7 @@ private:
         };
         // Level 1, 2 ...: a picture half as large each way, each of its pixels the sum of the up to four below it that have samples
         // and their count; none past the first that has no hole, which no pixel looks beyond.
-        using Level = PictureRoom::Level;
+        using Level = PictureLevel;
         size_t made = 0;
         for (std::atomic<bool> holes{true}; holes.load(); ++made) {
             if (levels.size() <= made) levels.emplace_back();
@@ -2171,24 +2216,26 @@ private:
             Level& next = levels[made];
             next.w = (fw + 1) / 2, next.h = (fh + 1) / 2;
             next.sum.resize(size_t(next.w) * next.h * 3);
-            next.n.resize(size_t(next.w) * next.h);
+            next.n.resize(size_t(next.w) * next.h * N);
             holes = false;
             rows(next.w, next.h, [&](U32 y) {
                 bool hole = false;
                 for (U32 x = 0; x < next.w; ++x) {
-                    float sum[3] = {}, n = 0;
+                    float sum[3] = {}, n[N] = {};
                     for (U32 yy = 2 * y; yy < std::min(2 * y + 2, fh); ++yy)
                         for (U32 xx = 2 * x; xx < std::min(2 * x + 2, fw); ++xx) {
                             const size_t from = size_t(yy) * fw + xx;
-                            if (!below && !covered[from]) continue;
-                            const float* const v = below ? &below->sum[from * 3] : &rgb[from * 3];
-                            for (int c = 0; c < 3; ++c) sum[c] += v[c];
-                            n += below ? below->n[from] : 1.0f;
+                            const unsigned there = below ? 7u : has(from);
+                            if (!there) continue;
+                            const float* const v = below ? &below->sum[from * 3] : &values[from * stride];
+                            for (int c = 0; c < 3; ++c)
+                                if (there >> c & 1) sum[c] += v[c];
+                            for (U32 c = 0; c < N; ++c) n[c] += below ? below->n[from * N + c] : float(there >> c & 1);
                         }
                     const size_t to = size_t(y) * next.w + x;
                     std::copy_n(sum, 3, &next.sum[to * 3]);
-                    next.n[to] = n;
-                    hole = hole || !(n > 0);
+                    std::copy_n(n, N, &next.n[to * N]);
+                    for (U32 c = 0; c < N; ++c) hole = hole || !(n[c] > 0);
                 }
                 if (hole) holes = true;
             });
@@ -2196,14 +2243,16 @@ private:
         rows(w, h, [&](U32 y) {
             for (U32 x = 0; x < w; ++x) {
                 const size_t i = size_t(y) * w + x;
-                if (covered[i]) continue;
-                for (size_t l = 1; l <= made; ++l) {
+                unsigned lacks = 7u & ~has(i);
+                if (lacks == 7 && !gaps) continue;
+                for (size_t l = 1; lacks && l <= made; ++l) {
                     const Level& L = levels[l - 1];
                     const size_t at = size_t(y >> l) * L.w + (x >> l);
-                    if (L.n[at] > 0) {
-                        for (int c = 0; c < 3; ++c) rgb[i * 3 + c] = L.sum[at * 3 + c] / L.n[at];
-                        break;
-                    }
+                    for (U32 c = 0; c < 3; ++c)
+                        if (lacks >> c & 1 && L.n[at * N + c % N] > 0) {
+                            values[i * stride + c] = L.sum[at * 3 + c] / L.n[at * N + c % N];
+                            lacks &= ~(1u << c);
+                        }
                 }
             }
         });
@@ -2294,6 +2343,7 @@ private:
     std::vector<U32> live_;  // liveTiles()
     std::atomic<U32> retired_{0};  // retiredPasses()
     std::atomic<U32> pictured_{NotPictured};  // picturedPasses()
+    bool fromTheFirst_ = true;  // whether the frame's samples begin at each pixel's first (RenderOptions::sampleFirst)
     std::atomic<U32> whole_{0};               // wholePasses()
     U32 cellSize_ = 64;
     HandoffTiles handoff_;  // handoff(): where the GPU's deferred and provisional samples wait
