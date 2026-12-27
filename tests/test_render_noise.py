@@ -162,9 +162,9 @@ class Measured(unittest.TestCase):
         # (A region's surroundings have none, nor do the pixels a render left out.)
         self.compared(1, 5, empty=set(range(0, 60)))
 
-    def test_a_picture_xpu2_was_stopped_in_has_samples_and_no_noise(self):
-        # It is written with nothing in the half kept apart: 38 samples were said to have a noise of 270, where the same scene
-        # rendered to its end had 76 at 22.
+    def test_a_picture_with_nothing_in_the_half_kept_apart_has_samples_and_no_noise(self):
+        # As XPU2 writes one it was stopped in before it knew the halves of most pixels: 38 samples were said to have a noise of
+        # 270, where the same scene rendered to its end had 76 at 22.
         with tempfile.TemporaryDirectory() as folder:
             shown, readings, wanted = self.picture(Path(folder), 5, 19, stopped=True)
             found = render_noise.measure(RUNTIME, shown, readings, self.WIDTH, self.HEIGHT, folder, native.environment(RUNTIME))

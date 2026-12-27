@@ -561,7 +561,14 @@ public:
         const bool chainFrame = adaptive && useGpu && o.deviceChain && !o.cellular && !plan_->sampleBudget && !standIns && gpu_->hasChain();
         const bool partial = o.partial && useGpu && !chainFrame && gpu_->followers().empty();  // one card's alone
         if (partial) film.initSettled();
-        if (useGpu) gpu_->begin(gridOptions.samplesPerChunk, adaptive, partial);
+        // The odd-index samples' half of a uniform frame: for the outputs made of it (Beauty Aux and Alpha Aux, from which the
+        // kit works out a picture's noise), and of a share of an adaptive frame, whose error whoever adds the shares works out
+        // from it (Rhizome's master). A pass's sample indices end where a range's first one has no more room beside its pass.
+        const bool halves = !adaptive && ((plan_->aovs && (plan_->aovs->beautyAux || plan_->aovs->alphaAux)) || (share && plan_->adaptive)) &&
+                            U64(share ? o.sampleFirst + o.sampleCount : plan_->spp) <= (U64(1) << PassShift);
+        if (useGpu) gpu_->begin(gridOptions.samplesPerChunk, adaptive, partial, halves);
+        if (useGpu && halves)
+            gpu_->uploadPass(0, std::vector<std::uint64_t>(size_t((plan_->width + 7) / 8) * ((plan_->height + 7) / 8), ~std::uint64_t(0)), 0);
         Adaptive state(*plan_, gridOptions.samplesPerChunk, o.cellular);
         state.cpuSamples = adaptive && useGpu && useCpu;
         retired_.store(0, std::memory_order_release);
@@ -1313,9 +1320,7 @@ public:
         const size_t pixels = size_t(plan_->width) * plan_->height;
         result.rgba.resize(pixels * 4);
         result.counts.resize(pixels);
-        const bool aux = plan_->aovs && (plan_->aovs->beautyAux || plan_->aovs->alphaAux);
-        // A share of an adaptive frame too: whoever adds the shares (Rhizome's master) works out the error from them.
-        if (adaptive || aux || (share && plan_->adaptive)) result.odd.resize(pixels * 4);
+        if (adaptive || halves) result.odd.resize(pixels * 4);
         const auto& hs = film.sums();
         const auto& hc = film.counts();
         U64 planned = 0;
@@ -1324,6 +1329,11 @@ public:
         // one; pixels outside the sub viewport take none.
         const bool dropsRays = plan_->camera.type == surface::CameraFisheye || plan_->camera.type == surface::CameraBake;
         const int* view = frameView;
+        // A stopped frame's odd half (the kit works a picture's noise out from it). A pixel's samples after its first go out in
+        // ranges of an even number, so that every second one that landed is in it, whichever ranges the stop let go of. A pixel
+        // that lacks single samples (dropped where they waited for a texture's tile) or has provisional ones is given halves that
+        // agree, and a picture with more than one such in ten none at all, as if the half had not been asked for.
+        size_t halved = 0, unknown = 0;
         result.shareFrom = band_.first, result.shareTo = band_.second;
         for (size_t i = band_.first; i < band_.second; ++i) {
             double provisional[4] = {0, 0, 0, 0};
@@ -1347,6 +1357,13 @@ public:
             if (drained) {
                 for (int c = 0; c < 4; ++c)
                     result.rgba[i * 4 + c] = count ? float((hs[i * 4 + c] + (useGpu ? gpu_->sums()[i * 4 + c] : 0.0) + provisional[c]) / count) : 0.0f;
+                if (count > 1 && !result.odd.empty()) {
+                    const bool known = !left && count % 2 == expected % 2;
+                    ++halved, unknown += known ? 0 : 1;
+                    for (int c = 0; c < 4; ++c)
+                        result.odd[i * 4 + c] = known ? float((film.odd()[i * 4 + c] + (useGpu ? gpu_->odd()[i * 4 + c] : 0.0)) / count)
+                                                      : result.rgba[i * 4 + c] * (float(count / 2) / float(count));
+                }
                 result.cpuSamples += hc[i];
                 result.gpuSamples += gc;
                 continue;
@@ -1361,12 +1378,13 @@ public:
             for (int c = 0; c < 4; ++c) {
                 const double sum = hs[i * 4 + c] + (useGpu ? gpu_->sums()[i * 4 + c] : 0.0);
                 result.rgba[i * 4 + c] = count ? float(sum / count) : 0.0f;
-                if (adaptive || aux)
+                if (adaptive || halves)
                     result.odd[i * 4 + c] = count ? float((film.odd()[i * 4 + c] + (useGpu ? gpu_->odd()[i * 4 + c] : 0.0)) / count) : 0.0f;
             }
             result.cpuSamples += hc[i];
             result.gpuSamples += gc;
         }
+        if (unknown * 10 > halved) std::fill(result.odd.begin(), result.odd.end(), 0.0f);
         resolveAovs(film, result, adaptive, useGpu ? gpu_ : nullptr);
         result.cpuSteals = cpuLane.counters.steals.load();
         result.cpuBusySeconds = cpuLane.counters.busyMicros.load() * 1e-6;

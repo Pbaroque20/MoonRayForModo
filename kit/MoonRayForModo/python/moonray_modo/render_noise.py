@@ -106,8 +106,8 @@ def read_spots(path):
 
 def figures(spots, taken):
     """The noise over all the spots, the noise at the worst one and the samples a pixel, of those that had any: each None where it
-    is not known. A pixel of one sample has no noise to tell, and neither has a picture XPU2 was stopped in, which it writes with
-    nothing in the half kept apart. From the numbers of the two small pictures."""
+    is not known. A pixel of one sample has no noise to tell, and neither has a picture with nothing in the half kept apart: XPU2
+    writes one where it was stopped before it knew the halves of most pixels. From the numbers of the two small pictures."""
     squares = count = worst = 0.0
     halves = any(light > 0 for light in spots[2::3])
     for error, compared in zip(spots[0::3], spots[1::3]):

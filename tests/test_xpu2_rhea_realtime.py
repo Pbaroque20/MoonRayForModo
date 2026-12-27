@@ -286,6 +286,19 @@ class Session(unittest.TestCase):
         made = session[session.index('void prepareDisplayFilters() {'):]
         self.assertIn('displayFiltersOf = plan->aovs;', made[:made.index('\n    }\n')])
 
+    def test_every_second_sample_is_kept_wherever_the_noise_is_asked_for(self):
+        # The kit works a picture's noise out from the two halves of its samples (render_noise). The card kept the second of
+        # them in a frame by generations alone, and a stopped picture had none.
+        frame = (ROOT / 'xpu2/interactive/async_render.h').read_text(encoding='utf-8')
+        self.assertIn('gpu_->begin(gridOptions.samplesPerChunk, adaptive, partial, halves);', frame)
+        self.assertIn('if (useGpu && halves)\n            gpu_->uploadPass(0, ', frame)
+        self.assertEqual(frame.count('if (adaptive || halves)'), 2)
+        stopped = frame[frame.index('            if (drained) {\n'):]
+        stopped = stopped[:stopped.index('continue;')]
+        self.assertIn('const bool known = !left && count % 2 == expected % 2;', stopped)
+        # Half of what a range of samples gives a pixel is odd: ranges are of an even number, after the first sample.
+        self.assertRegex((ROOT / 'xpu2/interactive/async_grid.h').read_text(encoding='utf-8'), r'U32 samplesPerChunk = [2468];')
+
     def test_the_cards_count_of_tiles_asked_for_starts_again_with_their_list(self):
         # A frame's begin() sets it back, but Rhea's light is launched before that where the scene was made again for an edit:
         # the old scene's count was read out of the new list, none of it written yet, and the session ended (0xC0000005).

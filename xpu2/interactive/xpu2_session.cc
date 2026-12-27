@@ -2148,7 +2148,8 @@ async::RenderResult stagedFrame(async::Renderer& renderer, const async::RenderOp
 // A frame by sampling generations as its resumable checkpoint saves it (async::ResumeState), beside its checkpoint files
 // as <checkpoint file>.xpu2resume, under its own mark ("X2RG"; a uniform frame's staged film is "X2RS"): the frame's
 // size and sampling first, to be checked when it is read back, then the films and the generations.
-constexpr uint32_t GenerationsMagic = 0x47523258u, GenerationsVersion = 1;
+// (2: the generations' own state holds more, adaptive::Cellular::save; one saved before is begun again.)
+constexpr uint32_t GenerationsMagic = 0x47523258u, GenerationsVersion = 2;
 struct GenerationsHeader {
     uint32_t magic = GenerationsMagic, version = GenerationsVersion, width = 0, height = 0, minSamples = 0, maxSamples = 0;
     unsigned long long budget = 0;

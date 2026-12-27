@@ -1647,8 +1647,10 @@ public:
 
     // Starts a frame: an empty film and empty queues. partial: texture misses finish from a coarser level as
     // provisional samples (never in the pass chain, which runs on the device alone).
-    void begin(U32 samplesPerChunk, bool adaptive = false, bool partial = false) {
-        if (!followers_.empty()) forwardOrDrop([&](GpuLane& f) { f.begin(samplesPerChunk, adaptive, partial); });
+    // halves: a uniform frame that keeps the odd-index samples' sums too, as an adaptive one does. Its ranges of samples are
+    // taken as pass 0's (uploadPass: every pixel's, from its first sample on).
+    void begin(U32 samplesPerChunk, bool adaptive = false, bool partial = false, bool halves = false) {
+        if (!followers_.empty()) forwardOrDrop([&](GpuLane& f) { f.begin(samplesPerChunk, adaptive, partial, halves); });
         cpu::need(plan_ && inFlight_.empty(), "GPU frame overlap");
         rheaOutgrown_.clear();  // nothing out: freed at once
         cpu::need(!adaptive || single_ || programs_[1].pipeline, "No adaptive GPU program");
@@ -1656,7 +1658,7 @@ public:
         // A scene with volumes whose maps the card runs, or a camera that traces its lens: the program with that module.
         if (program_ == &programs_[0]) program_ = &programFor(volumeMaps_, surface::tracesLens(plan_->camera));
         itemsPerChunk_ = samplesPerChunk * TilePixels;
-        adaptive_ = adaptive;
+        adaptive_ = adaptive || halves;
         sizeParked(partial);
         program_->fitStack(!plan_->volumes.empty(), plan_->subsurface);
         holdStacks(*program_);
@@ -5292,7 +5294,7 @@ private:
     U32 itemsPerChunk_ = 0, parkedCapacity_ = 0;
     bool mayPark_ = false;  // the frame may park samples (sizeParked)
     bool singleLevel_ = false;  // a texture of one level, which partial shading cannot read a level up
-    bool adaptive_ = false;
+    bool adaptive_ = false;  // the card keeps the odd-index samples' sums and counts its passes (begin)
     // The AOV film's channels and closest depths a pixel, a sample's scratch for them, and the clock's seconds a tick.
     U32 aovChannels_ = 0, aovClosest_ = 0, aovClosestChannels_ = 0;
     std::vector<aov::Entry> aovEntries_;  // the tables' entries, for reading the closest filter's words
