@@ -69,7 +69,7 @@ struct RenderOptions {
     // made on the host), or, false, MoonRay's error trees.
     bool cellular = false;
     // Frames by sampling generations (cellular, uniform or adaptive) with a GPU: the CPU lane takes chunks too, by the
-    // grid's rights of passage, and its samples join the GPU's errors (Adaptive::merged); false, the GPU takes them all.
+    // grid's rights of passage, and its samples join the GPU's errors (Adaptive::judged); false, the GPU takes them all.
     bool generationsCpu = true;
     // A camera move's frame under Rhea's completion fade (rhea/DESIGN.md 29): the seed (the uniform stage of an adaptive
     // frame) rendered region by region rather than pass by pass over the picture - regionalBatch[tile] (8-pixel tiles, the
@@ -535,7 +535,7 @@ public:
         // A scene with GPU stand-ins needs the CPU lane for the samples the GPU defers, whatever the mode.
         const bool standIns = o.mode != 0 && gpu_ && gpu_->standIns();
         // Sampling generations (cellular rules) make each pass on the host: the CPU lane takes chunks the grid's rights of
-        // passage let it finish before the GPU would, and its samples join the GPU's errors (Adaptive::merged).
+        // passage let it finish before the GPU would, and its samples join the GPU's errors (Adaptive::judged).
         // (The kit's render settings may leave the CPU out: plan_->generationsCpu.)
         // Realtime leaves the CPU lane to what the GPU defers: cells the CPU owned filled seconds after the rest.
         const bool cpuInGenerations = adaptive && (o.cellular || plan_->sampleBudget != 0) && plan_->generationsCpu && o.generationsCpu &&
@@ -619,6 +619,7 @@ public:
             gpu_->uploadPass(0, std::vector<std::uint64_t>(size_t((plan_->width + 7) / 8) * ((plan_->height + 7) / 8), ~std::uint64_t(0)), 0);
         Adaptive state(*plan_, gridOptions.samplesPerChunk, o.cellular, o.coarseFirst && !share && !chainFrame && o.regionalBatch.empty() ? 3 : 0);
         state.cpuSamples = adaptive && useGpu && useCpu;
+        if (useGpu) gpu_->filmWithErrors(state.readsFilms());
         retired_.store(0, std::memory_order_release);
         whole_.store(0, std::memory_order_release);
         if (adaptive && !o.regionalBatch.empty()) state.regional(o.regionalBatch, o.regionalCount, o.regionalRounds);
@@ -1755,9 +1756,10 @@ private:
         double treeSeconds = 0, errorSeconds = 0;
         std::vector<PassTrace> trace;
         double at() const { return std::chrono::duration<double>(Clock::now() - start).count(); }
-        std::vector<double> sums, odd;  // frames without a GPU: the host film's copy
-        std::vector<U32> counts;
-        std::vector<float> errors;
+        std::vector<float> errors;             // each pixel's, and each tile's halves, from the films (judged)
+        std::vector<adaptive::Halves> halves;
+        // Whether a frame on the cards takes them from the films, and not the pixels' errors as the card works them out.
+        bool readsFilms() const { return cpuSamples || cellular; }
 
         Adaptive(const cpu::Plan& p, U32 spc, bool cellularRules = false, U32 firstPasses = 0)
             : plan(p), samplesPerChunk(spc), tiles(((p.width + 7) / 8) * ((p.height + 7) / 8)), tilesX((p.width + 7) / 8),
@@ -2069,40 +2071,33 @@ private:
                         errorSeconds += std::chrono::duration<double>(Clock::now() - askedAt).count();
                         trace[generated - 1].errors = at();
                         asked = false;
-                        rebuild(cpuSamples ? merged(gpu->errors(), film, pool) : gpu->errors(), pool);
+                        rebuild(readsFilms() ? judged(gpu, film, pool) : gpu->errors(), pool);
                     }
                 }
             } else if (needTrees && retired == generated) {  // no GPU: the host film
-                film.snapshot(sums, odd, counts);
-                errors.resize(counts.size());
-                const unsigned n = pool.size() + 1;
-                pool.run(n, [&](unsigned part) {
-                    for (size_t i = part; i < counts.size(); i += n)
-                        errors[i] = pixelError(&sums[i * 4], &odd[i * 4], counts[i]);
-                });
-                rebuild(errors.data(), pool);
+                rebuild(judged(nullptr, film, pool), pool);
             }
             generateReady(grid, gpu);
         }
-        // The GPU's errors with the CPU lane's samples in them. A pixel both lanes sampled has two of MoonRay's errors,
-        // each over its own samples: the CPU's from the host film, the GPU's over the rest of the pixel's planned
-        // samples. An error is the pixel's spread over the square root of its samples (the two half-images'
-        // difference), so the two pool by their counts, sqrt(nG^2 eG^2 + nC^2 eC^2) / n; where one lane has too few
-        // samples for an error, the other's stands for the pixel, scaled to all of its samples.
-        const float* merged(const float* gpuErrors, HostFilm& film, Pool& pool) {
-            film.snapshot(sums, odd, counts);
-            errors.assign(gpuErrors, gpuErrors + counts.size());
+        // Each pixel's error from all its samples, the host film's and the cards' together (adaptive::jointError), so that the
+        // samples go where they would with one device, and each tile's halves. The host film is read where it lies, a tile at a
+        // time: a worker may still be adding a sample it took over from the card, counted in its pass before it is rendered.
+        const float* judged(const GpuLane* gpu, HostFilm& film, Pool& pool) {
+            std::vector<adaptive::Film> films;
+            if (!gpu || cpuSamples) films.push_back({film.sums().data(), film.odd().data(), film.counts().data()});
+            if (gpu) gpu->errorFilms(films);
+            errors.resize(size_t(plan.width) * plan.height);
+            halves.resize(tiles);
             const unsigned parts = pool.size() + 1;
             pool.run(parts, [&](unsigned part) {
-                for (size_t i = part; i < counts.size(); i += parts) {
-                    const U32 nc = counts[i], n = std::max(planned[i], nc);
-                    if (!nc || !n) continue;
-                    const double ng = double(n - nc), c = double(nc);
-                    const float ec = pixelError(&sums[i * 4], &odd[i * 4], nc), eg = ng > 0 ? errors[i] : ErrorNotReady;
-                    if (ec < 0 && eg < 0) errors[i] = ErrorNotReady;
-                    else if (eg < 0) errors[i] = float(double(ec) * std::sqrt(c / n));
-                    else if (ec < 0) errors[i] = float(double(eg) * std::sqrt(ng / n));
-                    else errors[i] = float(std::sqrt(ng * ng * double(eg) * eg + c * c * double(ec) * ec) / n);
+                for (U32 tile = U32(U64(tiles) * part / parts), end = U32(U64(tiles) * (part + 1) / parts); tile < end; ++tile) {
+                    adaptive::Halves of;
+                    film.still(tile, [&] {
+                        for (U32 p = 0; p < TilePixels; ++p)
+                            if (const U32 i = tilePixel(tile, p, plan.width, plan.height); i != ~0u)
+                                errors[i] = adaptive::jointError(films.data(), films.size(), i, of);
+                    });
+                    halves[tile] = of;
                 }
             });
             return errors.data();
@@ -2112,7 +2107,8 @@ private:
             if (cellular) {
                 // A frame by sampling generations: the target the samples still to spend would bring every tile to.
                 const adaptive::Budget budget{&planned, samplesLeft(), plan.maxSamples, plan.noiseTarget};
-                stop = cells.update(e, plan.sampleBudget ? &budget : nullptr, &planned) == 0;
+                const auto spread = [&](unsigned parts, const std::function<void(unsigned)>& f) { pool.run(parts, f); };
+                stop = cells.update(e, plan.sampleBudget ? &budget : nullptr, &planned, spread, halves.data()) == 0;
             } else {
                 pool.run(unsigned(regions.count()), [&](unsigned i) { regions.update(i, e); });
                 stop = regions.done();

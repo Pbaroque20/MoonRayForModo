@@ -96,7 +96,8 @@ class CachedDenoise(QtCore.QObject):
             for key in extra:guides[key[len('denoise_'):]]=str(root/(key+'.exr'))
             try:detail=denoising.settings(frame.get('snapshot',{}).get('denoising',{}))['detail']
             except ValueError:detail='some'
-            self.jobs=before+denoising.jobs(frame['runtime'],beauty,root/'result',engine,guides,detail)
+            self.jobs=before+denoising.jobs(frame['runtime'],beauty,root/'result',engine,guides,detail,
+                                             glass=denoising.through_glass(frame.get('snapshot',{})))
             self.result=self.jobs[-1][2];self.job=(frame,engine)
             env=QtCore.QProcessEnvironment()
             for key,value in native.environment(frame['runtime']).items():env.insert(key,value)

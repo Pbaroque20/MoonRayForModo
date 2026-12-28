@@ -229,6 +229,18 @@ public:
         use();
     }
     const std::vector<std::shared_ptr<GpuLane>>& followers() const { return followers_; }
+    // Whether the film comes to the host with an adaptive frame's errors, for the renderer to work them out from it and from what
+    // other devices rendered (async_render.h Adaptive::judged). A follower's always does.
+    void filmWithErrors(bool on) { filmRead_ = on, countsWithErrors_ = on || !followers_.empty(); }
+    // Every card's film as it came with the errors last asked for.
+    void errorFilms(std::vector<adaptive::Film>& films) const {
+        const auto add = [&](const GpuLane& lane) {
+            films.push_back({static_cast<const double*>(lane.errorSums_->host()), static_cast<const double*>(lane.errorOdd_->host()),
+                             static_cast<const U32*>(lane.errorCounts_->host())});
+        };
+        add(*this);
+        for (const auto& f : followers_) add(*f);
+    }
     // This lane's context current on the calling thread.
     void use() const { gpu::Driver::check(driver.cuCtxSetCurrent_p(driver.context)); }
     // The same, saying nothing: a lane let go after a GPU program failed (CUDA error 719) has its context broken, and its
@@ -3045,40 +3057,19 @@ public:
         if (!scene_.errorsDone->ready()) return false;
         if (followers_.empty() || errorsPooled_) return true;
         if (!followersReady([](GpuLane& f) { return f.errorsReady(); })) return false;
-        poolErrors();
+        if (!filmRead_) poolErrors();
         errorsPooled_ = true;
         return true;
     }
-    // The cards' errors as one card's: each pixel's sums, odd sums and counts added over the cards, and its error worked
-    // out from them as the device works out its own (pixelError), so it is the error one card with all the samples
-    // would have found. (Pooling each card's error by its count was noisier: each card's error rests on its share of a
-    // pixel's samples alone, and the samples went to the wrong places; three simulated cards came out past the noise.)
+    // The cards' errors as one card's (adaptive::jointError). Pooling each card's error by its count was noisier, and the
+    // samples went to the wrong places; three simulated cards came out past the noise.
     void poolErrors() {
         const size_t pixels = size_t(plan_->width) * plan_->height;
         pooled_.resize(pixels);
-        const double* sums = static_cast<const double*>(errorSums_->host());
-        const double* odd = static_cast<const double*>(errorOdd_->host());
-        const U32* counts = errorCounts();
-        for (size_t i = 0; i < pixels; ++i) {
-            double total[4], halves[4];
-            U32 n = counts[i];
-            for (int c = 0; c < 4; ++c) {
-                total[c] = sums[i * 4 + c];
-                halves[c] = odd[i * 4 + c];
-            }
-            for (const auto& f : followers_) {
-                const double* s = static_cast<const double*>(f->errorSums_->host());
-                const double* o = static_cast<const double*>(f->errorOdd_->host());
-                for (int c = 0; c < 4; ++c) {
-                    total[c] += s[i * 4 + c];
-                    halves[c] += o[i * 4 + c];
-                }
-                n += f->errorCounts()[i];
-            }
-            pooled_[i] = pixelError(total, halves, n);
-        }
+        std::vector<adaptive::Film> films;
+        errorFilms(films);
+        for (size_t i = 0; i < pixels; ++i) pooled_[i] = adaptive::jointError(films.data(), films.size(), i);
     }
-    const U32* errorCounts() const { return static_cast<const U32*>(errorCounts_->host()); }
     const float* errorsOwn() const { return static_cast<const float*>(scene_.hostErrors->host()); }
     const float* errors() const { return followers_.empty() ? errorsOwn() : pooled_.data(); }
     // A pass's tables, ahead of any launch that reads them: its tile masks, and
@@ -5331,7 +5322,7 @@ private:
     mutable std::vector<U32> passSum_;
     std::vector<float> pooled_;
     gpu::B errorSums_, errorOdd_, errorCounts_;  // the film read back with the errors, to pool them (poolErrors)
-    bool countsWithErrors_ = false, filmAdded_ = false, previewAdded_ = false, errorsPooled_ = false;
+    bool countsWithErrors_ = false, filmRead_ = false, filmAdded_ = false, previewAdded_ = false, errorsPooled_ = false;
     bool previewHalves_ = false;  // the preview asked for last brings the odd-index samples' sums
     U64 published_ = 0, launches_ = 0;
     U64 parkedTail_ = 0, parkedIssued_ = 0;

@@ -220,22 +220,23 @@ generations (async_adaptive.h Cellular); the scene's sampling mode picks only wh
   the time is up, at most twice uniform's samples and 16 times its samples a pixel. spp stays uniform's (ray
   differentials, progress). Not with a pixel sample map, a bake camera, or at 16 samples a pixel or fewer.
 - Adaptive: as before, its target error, its min samples the seed and its max the most.
-- Light seldom seen (Cellular::seldomLit, 2026-12-26; a render through a dwVintageCamera with a narrow hood, haze and
-  dust had dark 8x8 squares its denoiser kept): a pixel no sample has found light in reports no error, so a tile whose
-  first samples all missed was done after the seed while its neighbours went on. A tile with fewer than half its pixels
-  lit is judged with those of its eight neighbours that fit one chance of light a sample with it (within two standard
-  deviations of the pixels that would be lit), if half of the neighbours that have any light do: their squared errors
-  pooled, over the fourth root of the share of pixels lit. Never less than its own error; where most neighbours differ (a
-  silhouette over black, a hair) its own error alone. It only says where samples go. Simulated at 64 a pixel, an 8x8
-  block's light against the truth's: a hood's edge 0.0111 -> 0.0052, haze 0.0172 -> 0.0056, a soft shadow
-  0.0074 -> 0.0037, evenly noisy pictures the same, strands and silhouettes within 7 %; 15 to 24 ms a generation at 1920 x
-  1080 with every tile open. The render's own processor work: no graphics card program changes.
-  Beside brighter tiles (2026-12-27; the far corners of the same lens kept black 8x8 steps): a tile that has some light
-  where few of its neighbours see it as seldom goes by its own lit pixels where their number has grown since the last
-  generation (a hair's does not), and a tile with none as if half a pixel had been lit, at the error of its neighbours'
-  lit pixels. Against 1,024 samples a pixel (coffee maker, 280 x 280, 40 samples), an 8x8 block's light where it is .002
-  to .01 of white: off by 0.228 -> 0.211; .01 to .05: 0.078 -> 0.069; brighter as before, in the same time; 7 -> 4 dark
-  blocks of 1,225, none beside a block as bright as .05.
+- A tile's two halves over the tile's light (Halves, Cellular::judge; 2026-12-27). A pixel's error is over the root of the
+  light its own samples found, so where light is seldom found (a lens's haze, a narrow hood over it, a soft shadow) a pixel
+  that has missed it reads clean, up to three times too clean on the dark parts of a coffee maker's picture: tiles stopped by
+  luck beside others at 100 samples, and a denoiser kept them as black squares. So a tile is judged as a whole too. D is the
+  sum over its pixels of the squares of how far the even samples' mean is from the odd ones' (luma), A the sum of the
+  pixels' luma: sqrt(n D / A) is the tile's noise at one sample, which does not fall for want of light. At n samples
+  the tile's error is at least .798 (an even spread's mean size over its root mean square) times that noise over sqrt(n), the
+  noise averaged over the 3 x 3 tiles about it (one tile's own reading is a guess from 64 pixels) and never under .7 of the
+  tile's own. The mean of the pixels' errors stands where it is larger: it judges the bright parts, as before. A half's mean
+  counts for no more than white, or a spark no samples would settle took them all.
+  That picture (800 x 1000, Halt at Noise 40), its films at 5 to 71 samples a pixel run through the rule and held against
+  256: an 8x8 block's light was off by 48 to 122 ten-thousandths in ten parts of it, now by 45 to 56; 915 blocks of 12,500
+  had half the samples of neighbours like them or fewer, now none; 27.5 -> 35.0 samples a pixel. Forty-seven made pictures
+  at the same setting: 25.5 -> 27.0 samples, 74 -> 70. Dearer: strong rare sparks on a dim wall, 16.8 -> 37.9.
+  It took the place of three questions put to a tile's lit pixels on 2026-12-26 and -27 (has it found its light yet, by its
+  neighbours' chances of light, beside brighter tiles, under a glow), each of which knew one way of missing light.
+  The films come to the host with every generation for it, the card alone included: 68 bytes a pixel.
 - The two halves (pairPlace, async_integrator.h, 2026-12-27): a pixel's error is its even samples against its odd ones, as
   MoonRay's. The Sobol sequence puts every second point into the same half of the pixel, so at a level edge or a slope the
   halves differed for good: an edge's tile took all the samples it may (256 where 8 do), and the noise read there stayed
@@ -243,8 +244,11 @@ generations (async_adaptive.h Cellular); the scene's sampling mode picks only wh
   same one, so a picture of an even number of samples is too; what the halves say falls as the root of the samples and is
   never less than what a pixel is off by (test_xpu2_halves.py). The path tracer's program compiles anew.
 - Both, with a GPU: the CPU lane takes chunks too (open cells, 4 samples of a tile: milliseconds, so no generation waits
-  on it), and its samples join the GPU's errors on the host (Adaptive::merged: the two lanes' errors pooled by their
-  counts, sqrt(nG^2 eG^2 + nC^2 eC^2) / n).
+  on it), and a pixel's error is worked out from the samples of both (Adaptive::judged, adaptive::jointError): the card's
+  sums, odd sums and counts cross with its errors, 68 bytes a pixel, which takes no time that shows (a scene at 1920 x 1080
+  and at 3840 x 2160). Until 2026-12-27 the lanes' own errors were pooled by their counts, sqrt(nG^2 eG^2 + nC^2 eC^2) / n.
+  Where one lane alone has found a pixel's light that reads as little as half of the error, for the lane's is over the root
+  of its own light, not of the pixel's: the coffee maker above had 136 dark blocks with both, 94 with either alone.
 - Test switches: XPU2_SESSION_UNIFORM_BUDGET=0 (exact uniform, for the rounds against MoonRay's uniform renders),
   XPU2_SESSION_ADAPTIVE_CPU=0 (the GPU takes every adaptive chunk), XPU2_SESSION_ADAPTIVE=trees (MoonRay's trees).
 - The kit's render settings (the XPU2 Sampling group, scene_settings.py): Generation Samples (a pixel on average; 0:

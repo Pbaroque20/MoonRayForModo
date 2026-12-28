@@ -318,7 +318,7 @@ differ: presence shadows, shadow linking, volumes, a minimum shadow distance and
   - adaptive: until the target error, between the minimum and maximum samples.
 
   With a GPU, the CPU lane takes chunks too, and the two lanes' errors are pooled by their counts
-  (`Adaptive::merged`).
+  (`Adaptive::judged`).
 - **The reference's own adaptive sampler** is available too (`XPU2_SESSION_ADAPTIVE=trees`): MoonRay's error trees,
   regions and pass schedule. The host and the GPU build identical trees from `async_adaptive_core.h`, which writes out
   every multiply-add a compiler could fuse (`mulRn`, `addRn`).

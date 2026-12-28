@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <vector>
 
 namespace xpu2::interactive::async::adaptive {
@@ -148,6 +149,52 @@ private:
     std::vector<char> done_;  // not vector<bool>: regions are written from different threads
 };
 
+// One device's film of an adaptive frame, on the host: each pixel's sums and odd-index sums (four channels) and its samples.
+struct Film {
+    const double *sums, *odd;
+    const U32* counts;
+};
+// What a tile's pixels say of its noise together: their light added up, and the squares of how far the means of their even and of
+// their odd samples lie apart (luma). A half's mean over White counts for White: more is a spark, which no number of samples settles.
+struct Halves {
+    static constexpr double White = 1.0;
+    double light = 0, apart = 0;
+    void add(const double* total, const double* odd, U32 samples) {
+        const U32 nOdd = samples / 2, nEven = samples - nOdd;
+        if (!nOdd) return;
+        static constexpr double luma[3] = {0.299, 0.587, 0.114};
+        double mean = 0, off = 0;
+        for (int c = 0; c < 3; ++c) {
+            mean += luma[c] * std::min(total[c] / samples, White);
+            off += luma[c] * std::fabs(std::min((total[c] - odd[c]) / nEven, White) - std::min(odd[c] / nOdd, White));
+        }
+        light += mean, apart += off * off;
+    }
+};
+// A pixel's error where several devices took its samples: from all their sums, odd sums and counts together, so it is the error
+// one device with all the samples finds. (Pooled from each one's own error by its count, it was noisier, each error resting on
+// a share of the samples; and where one alone had found the pixel's light it read as little as half of what it is, for that
+// one's error is over the root of its own light, not of the pixel's: blocks stopped too early. A coffee maker through a lens with haze,
+// 2026-12-27: 136 black squares of 12,500 with card and processor together, 94 with either alone.)
+// Its halves are added to its tile's.
+inline float jointError(const Film* films, size_t count, size_t pixel, Halves& tile) {
+    double total[4] = {0, 0, 0, 0}, odd[4] = {0, 0, 0, 0};
+    U32 samples = 0;
+    for (size_t f = 0; f < count; ++f) {
+        for (int c = 0; c < 4; ++c) {
+            total[c] += films[f].sums[pixel * 4 + c];
+            odd[c] += films[f].odd[pixel * 4 + c];
+        }
+        samples += films[f].counts[pixel];
+    }
+    tile.add(total, odd, samples);
+    return pixelError(total, odd, samples);
+}
+inline float jointError(const Film* films, size_t count, size_t pixel) {
+    Halves none;
+    return jointError(films, count, pixel, none);
+}
+
 // Cellular generations (the preview session's default; MoonRay's trees above are the option). Each adaptive pass is
 // a generation of the image's 8x8 tiles as cells, and a live tile samples all its pixels in the pass. A tile's error
 // is MoonRay's node error over it (areaError of its pixels' summed error: the test MoonRay's trees put to a leaf) over
@@ -157,12 +204,12 @@ private:
 // missing one of its halves stays alive. The rules decide only where samples go: every sample is MoonRay's estimator,
 // so the image converges to MoonRay's.
 //
-// A pixel no sample has found light in yet reports no error, as one that is done does. Where light is seldom seen (a
-// lens's hood stops most rays, its haze brings in a few from elsewhere, a lamp shows through a gap), a tile's error was
-// that of its few lit pixels spread over all of them, and a tile whose first samples all missed had none: it stopped
-// there, a black square among neighbours still at work, which a denoiser keeps for a thing in the picture (the user,
-// 2026-12-26, a dwVintageCamera's vignette). Such tiles are judged with their neighbours instead, or, where the light falls off
-// so steadily that no neighbour sees it alike (a picture's darkest corners), by their own few lit pixels: seldomLit.
+// MoonRay's pixel error is over the root of the pixel's own light, and that hides the noise of a place where light is seldom
+// found (a lamp that one sample in 30 reaches: through a lens's haze, in the corner its hood darkens, through a gap): a pixel no
+// sample has found light in reports none, and the dot that one sample makes in the next counts as if that pixel were as bright as
+// the dot. After few samples such a tile read as up to three times cleaner than it was and stopped there, one by luck and not the
+// next: black squares in the dark parts of a picture, which a denoiser keeps for things in it (the user, 2026-12-26 and 27, a
+// coffee maker through a dwVintageCamera). So a tile is judged by its halves over the light of the whole tile as well: judge.
 //
 // A uniform frame by sampling generations (cpu::Plan::sampleBudget) has no target of its own: each generation's is
 // the error every tile would come down to if the samples still to spend (what the frame's time left buys,
@@ -180,17 +227,14 @@ class Cellular {
 public:
     static constexpr float Survive = 0.5f, Birth = 0.75f;
     static constexpr int SurviveNeighbours = 3, BirthNeighbours = 5;
-    // seldomLit: the share of a tile's pixels that have seen light below which it is asked; how far from its chance a count
-    // of lit pixels may be by luck (standard deviations, squared); the most one pixel's error counts for (black to white:
-    // more is a spark, which no number of samples settles); a mean error over the root of the mean square, for even noise; the
-    // lit pixels a tile that has none is taken to have beside tiles where light is still being found.
-    static constexpr double Seldom = 0.5, Luck = 4.0, White = 1.0, Even = 0.798, Unseen = 0.5;
+    // judge: a mean error over the root of the mean square, for even noise; the part of its own reading that a tile among
+    // quieter ones is judged by at least.
+    static constexpr double Even = 0.798, Own = 0.7;
 
     Cellular(int width, int height, float target)
         : width_(width), height_(height), tilesX_((width + 7) / 8), tilesY_((height + 7) / 8), target_(target),
           alive_(size_t(tilesX_) * tilesY_, 1), next_(alive_.size(), 0), ratio_(alive_.size(), 0.0f),
-          error_(alive_.size(), 0.0f), pixels_(alive_.size(), 0.0), samples_(alive_.size(), 0.0), lit_(alive_.size(), 0.0),
-          squares_(alive_.size(), 0.0), rate_(alive_.size(), 0.0), first_(alive_.size(), 0.0), was_(alive_.size(), 0.0) {}
+          error_(alive_.size(), 0.0f), pixels_(alive_.size(), 0.0), samples_(alive_.size(), 0.0), noise_(alive_.size(), -1.0) {}
 
     // Tiles outside the render region never live (inImage: each tile's pixels in the image). A tile across the region's
     // edge is judged by its pixels inside it alone: those outside never take a sample, so their error stays unknown, and
@@ -202,42 +246,20 @@ public:
             if (!inImage[t]) dead_[t] = 1, alive_[t] = 0;
     }
     // The next generation from the image's per-pixel errors (pixelError, width a row); the live tiles' count. samples: each
-    // pixel's so far (a budget has them), which seldomLit goes by. With a budget, the target is the budget's (budgetTarget).
-    size_t update(const float* errors, const Budget* budget = nullptr, const std::vector<U32>* samples = nullptr) {
+    // pixel's so far (a budget has them). With a budget, the target is the budget's (budgetTarget). halves: each tile's, by which
+    // it is judged too (none: by its pixels' errors alone).
+    // spread: does a piece of work for each of so many parts, over what threads there are (none: one after another); a row of
+    // tiles is a part, and none looks at what another writes in the same step.
+    using Spread = std::function<void(unsigned, const std::function<void(unsigned)>&)>;
+    size_t update(const float* errors, const Budget* budget = nullptr, const std::vector<U32>* samples = nullptr,
+                  const Spread& spread = {}, const Halves* halves = nullptr) {
         if (budget) samples = budget->samples;
-        for (int ty = 0; ty < tilesY_; ++ty)
-            for (int tx = 0; tx < tilesX_; ++tx) {
-                const size_t t = size_t(ty) * tilesX_ + tx;
-                double sum = 0, most = 0, rendered = 0, lit = 0, squares = 0;
-                int n = 0;
-                bool unknown = false;
-                const std::uint64_t in = t < inside_.size() ? inside_[t] : ~0ull;
-                for (int y = ty * 8; y < std::min(height_, ty * 8 + 8); ++y)
-                    for (int x = tx * 8; x < std::min(width_, tx * 8 + 8); ++x) {
-                        if (!((in >> ((y - ty * 8) * 8 + (x - tx * 8))) & 1ull)) continue;
-                        const size_t i = size_t(y) * size_t(width_) + size_t(x);
-                        const float e = errors[i];
-                        if (e < 0) unknown = true;
-                        else {
-                            const double shown = std::min(double(e), White);
-                            sum += e;
-                            squares += shown * shown;
-                            lit += e > 0 ? 1 : 0;
-                        }
-                        ++n;
-                        if (samples) {
-                            const double s = (*samples)[i];
-                            most = std::max(most, s);
-                            rendered += s > 0 ? 1 : 0;
-                        }
-                    }
-                error_[t] = unknown ? -1.0f : n ? areaError(float(sum), float(n)) : 0.0f;
-                pixels_[t] = rendered;
-                samples_[t] = most;
-                lit_[t] = lit;
-                squares_[t] = squares;
-            }
-        if (samples) seldomLit();
+        const auto rows = [&](const std::function<void(unsigned)>& f) {
+            if (spread) return spread(unsigned(tilesY_), f);
+            for (unsigned ty = 0; ty < unsigned(tilesY_); ++ty) f(ty);
+        };
+        rows([&](unsigned ty) { read(int(ty), errors, samples, halves); });
+        if (samples && halves) rows([&](unsigned ty) { judge(int(ty)); });
         const float target = budget ? std::max(budgetTarget(*budget), budget->floor) : target_;
         for (size_t t = 0; t < ratio_.size(); ++t) ratio_[t] = error_[t] < 0 ? 3.4e38f : error_[t] / target;
         size_t live = 0;
@@ -266,7 +288,7 @@ public:
     U32 generation() const { return generation_; }
     float lastTarget() const { return lastTarget_; }
     // Its state as bytes, and back (a render taken up from a resumable checkpoint, xpu2_session.cc): false where the
-    // bytes are of another image's tiles.
+    // bytes are of another image's tiles. (0.6.5's hold two more counts of each tile, at their end: left unread.)
     std::vector<char> save() const {
         std::vector<char> b;
         auto put = [&](const void* p, size_t n) { b.insert(b.end(), static_cast<const char*>(p), static_cast<const char*>(p) + n); };
@@ -277,7 +299,7 @@ public:
         };
         put(&tilesX_, sizeof tilesX_), put(&tilesY_, sizeof tilesY_), put(&target_, sizeof target_), put(&lastTarget_, sizeof lastTarget_);
         put(&generation_, sizeof generation_);
-        array(alive_), array(dead_), array(ratio_), array(error_), array(pixels_), array(samples_), array(first_), array(was_);
+        array(alive_), array(dead_), array(ratio_), array(error_), array(pixels_), array(samples_);
         return b;
     }
     bool load(const std::vector<char>& b) {
@@ -299,96 +321,69 @@ public:
         U32 generation = 0;
         std::vector<char> alive, dead;
         std::vector<float> ratio, error;
-        std::vector<double> pixels, samples, first, was;
+        std::vector<double> pixels, samples;
         if (!get(&tx, sizeof tx) || !get(&ty, sizeof ty) || !get(&target, sizeof target) || !get(&last, sizeof last) ||
             !get(&generation, sizeof generation) || !array(alive) || !array(dead) || !array(ratio) || !array(error) || !array(pixels) ||
-            !array(samples) || !array(first) || !array(was) || tx != tilesX_ || ty != tilesY_ || alive.size() != alive_.size() ||
-            first.size() != alive_.size() || was.size() != alive_.size())
+            !array(samples) || tx != tilesX_ || ty != tilesY_ || alive.size() != alive_.size())
             return false;
         target_ = target, lastTarget_ = last, generation_ = generation;
         alive_.swap(alive), dead_.swap(dead), ratio_.swap(ratio), error_.swap(error), pixels_.swap(pixels), samples_.swap(samples);
-        first_.swap(first), was_.swap(was);
         return true;
     }
 
 private:
-    // The error of the tiles that seldom see light. Where most of their neighbours see it about as seldom, the pixels'
-    // errors squared, which is what adds up over pixels that have seen nothing yet, are pooled with those neighbours', and
-    // so is the chance that a sample shows a pixel anything. The root of their mean stands for the error, and the fewer
-    // pixels have seen light, the more it counts (the fourth root of their share): as many samples find as much light in a
-    // dim tile as in its brighter neighbour, and it is the tile's light, not its pixels', that a denoiser goes by.
-    // Simulated at 64 samples a pixel (a block's error, the root of its light against the truth's): a hood's edge 0.0111
-    // -> 0.0052, a veil of haze 0.0172 -> 0.0056, a soft shadow 0.0074 -> 0.0037 (every pixel alike, at 71 samples: 0.0044,
-    // 0.0053, 0.0038); evenly noisy pictures as they were, strands and silhouettes within 7 %.
-    //
-    // Where few neighbours do - in a picture's corner the light falls off from tile to tile, so that none sees it as seldom as
-    // the next; a silhouette over black, a hair - a tile that has seen some is judged by the same sum over its own pixels. One
-    // that has seen none is judged as if half a pixel of it had been lit, at the error of its neighbours' lit pixels, but only of
-    // those neighbours whose lit pixels are few and have gone on growing in number since they were first looked at, as light
-    // that comes seldom has them: beside a silhouette they stand, and the black there is done. (The lens's corners at 40
-    // samples, 2026-12-27: tiles stopped at 11 samples beside others at 181, now none. A block's error: a hood's slow edge
-    // 0.0054 -> 0.0047, haze 0.0062 -> 0.0049, a soft shadow 0.0034 -> 0.0029, strands over black 0.0180 -> 0.0156; a
-    // light through a narrow gap 0.0228 -> 0.0291; the rest as they were.)
-    void seldomLit() {
-        const size_t n = error_.size();
-        for (size_t t = 0; t < n; ++t)
-            rate_[t] = (dead_.empty() || !dead_[t]) && error_[t] >= 0 && samples_[t] > 0 && pixels_[t] > 0
-                           ? -std::log(1 - std::min(lit_[t], pixels_[t] - 0.5) / pixels_[t]) / samples_[t] : -1.0;
-        // Whether a tile's lit pixels are what this chance a sample gives it, but for luck.
-        auto fits = [&](size_t t, double rate) {
-            const double share = 1 - std::exp(-rate * samples_[t]), off = lit_[t] - share * pixels_[t];
-            return off * off <= Luck * (share * (1 - share) * pixels_[t] + 1);
-        };
-        // Whether a tile's count of lit pixels has grown since it was first looked at by at least half of what such a chance
-        // would have it grow (looked at but once: not known yet, no).
-        auto grows = [&](size_t t) {
-            if (rate_[t] <= 0 || samples_[t] <= first_[t]) return false;
-            const double then = (1 - std::exp(-rate_[t] * first_[t])) / (1 - std::exp(-rate_[t] * samples_[t]));
-            return lit_[t] - was_[t] >= 0.5 * (1 - then) * lit_[t];
-        };
-        for (size_t t = 0; t < n; ++t)
-            if (rate_[t] >= 0 && first_[t] <= 0) first_[t] = samples_[t], was_[t] = lit_[t];
-        for (int ty = 0; ty < tilesY_; ++ty)
-            for (int tx = 0; tx < tilesX_; ++tx) {
-                const size_t t = size_t(ty) * tilesX_ + tx;
-                if (rate_[t] < 0 || lit_[t] >= Seldom * pixels_[t]) continue;
-                const int x0 = std::max(0, tx - 1), x1 = std::min(tilesX_ - 1, tx + 1);
-                const int y0 = std::max(0, ty - 1), y1 = std::min(tilesY_ - 1, ty + 1);
-                double seen = 0;
-                for (int y = y0; y <= y1; ++y)
-                    for (int x = x0; x <= x1; ++x) seen += lit_[size_t(y) * tilesX_ + x];
-                if (seen <= 0) continue;  // no light about: black, and done
-                int others = 0, alike = 0;
-                double spread = 0, found = 0, tried = 0;
-                for (int y = y0; y <= y1; ++y)
-                    for (int x = x0; x <= x1; ++x) {
-                        const size_t i = size_t(y) * tilesX_ + x;
-                        if (rate_[i] < 0) continue;
-                        const bool same = i == t || fits(t, rate_[i]) || fits(i, rate_[t]);
-                        if (i != t) ++others, alike += same ? 1 : 0;
-                        if (!same) continue;
-                        const double taken = samples_[i] * pixels_[i];
-                        spread += squares_[i] / pixels_[i] * samples_[i];
-                        found += rate_[i] * taken;
-                        tried += taken;
+    // A row of tiles' errors and samples, from their pixels', and how noisy each one's halves say it is: the squares of what they
+    // lie apart over its light, at one sample a pixel (the same after 5 samples and after 71); -1 where that is not known.
+    void read(int ty, const float* errors, const std::vector<U32>* samples, const Halves* halves) {
+        for (int tx = 0; tx < tilesX_; ++tx) {
+            const size_t t = size_t(ty) * tilesX_ + tx;
+            double sum = 0, most = 0, rendered = 0;
+            int n = 0;
+            bool unknown = false;
+            const std::uint64_t in = t < inside_.size() ? inside_[t] : ~0ull;
+            for (int y = ty * 8; y < std::min(height_, ty * 8 + 8); ++y)
+                for (int x = tx * 8; x < std::min(width_, tx * 8 + 8); ++x) {
+                    if (!((in >> ((y - ty * 8) * 8 + (x - tx * 8))) & 1ull)) continue;
+                    const size_t i = size_t(y) * size_t(width_) + size_t(x);
+                    const float e = errors[i];
+                    if (e < 0) unknown = true;
+                    else sum += e;
+                    ++n;
+                    if (samples) {
+                        const double s = (*samples)[i];
+                        most = std::max(most, s);
+                        rendered += s > 0 ? 1 : 0;
                     }
-                double share = lit_[t] / pixels_[t], square = squares_[t] / pixels_[t];
-                if (2 * alike >= others && found > 0) {
-                    share = std::max(1 - std::exp(-found / tried * samples_[t]), share);
-                    square = std::max(spread / (alike + 1) / samples_[t], square);
-                } else if (lit_[t] <= 0) {
-                    double more = 0;
-                    int by = 0;
-                    for (int y = y0; y <= y1; ++y)
-                        for (int x = x0; x <= x1; ++x) {
-                            const size_t i = size_t(y) * tilesX_ + x;
-                            if (lit_[i] < Seldom * pixels_[i] && grows(i)) more += squares_[i] / lit_[i] * samples_[i] / samples_[t], ++by;
-                        }
-                    if (!by) continue;
-                    share = Unseen / pixels_[t], square = share * more / by;
                 }
-                error_[t] = std::max(error_[t], areaError(float(Even * std::sqrt(square / std::sqrt(share)) * pixels_[t]), float(pixels_[t])));
-            }
+            error_[t] = unknown ? -1.0f : n ? areaError(float(sum), float(n)) : 0.0f;
+            pixels_[t] = rendered;
+            samples_[t] = most;
+            const bool known = halves && !unknown && most > 0 && (dead_.empty() || !dead_[t]);
+            noise_[t] = !known ? -1.0 : halves[t].light > 0 ? std::sqrt(most * halves[t].apart / halves[t].light) : 0.0;
+        }
+    }
+    // A row of tiles judged by their halves: a tile's error is no less than what the noise about it, its own and its neighbours'
+    // alike, leaves at its samples. Over 576 pixels it is no longer luck whether one has found the seldom light yet, so tiles that
+    // look alike go on alike, and one that has found none goes on beside those that have. Black beside a silhouette is
+    // asked a ninth of the noisy side's samples; a tile noisier than all about it (a hair, a dot) is judged by its own.
+    //
+    // The coffee maker (12,500 blocks, Halt at Noise 40), the generations replayed on its films of 5 to 71 samples and held
+    // against 256: a block's error (between the roots of its light and the settled one's, times 10,000) in ten parts of the
+    // picture 48 to 122 -> 45 to 56, whatever their light; blocks left at half their like neighbours' samples or fewer 915 -> none;
+    // 27.5 -> 35.0 samples a pixel. (By way of three questions asked of the dark tiles alone - what counts as lit, do the lit pixels
+    // grow in number, who sees light alike - 48 to 87 and 86 blocks at 30.3.) Evenly noisy pictures take the samples they took.
+    void judge(int ty) {
+        for (int tx = 0; tx < tilesX_; ++tx) {
+            const size_t t = size_t(ty) * tilesX_ + tx;
+            if (noise_[t] < 0) continue;
+            double sum = 0;
+            int n = 0;
+            for (int y = std::max(0, ty - 1); y <= std::min(tilesY_ - 1, ty + 1); ++y)
+                for (int x = std::max(0, tx - 1); x <= std::min(tilesX_ - 1, tx + 1); ++x)
+                    if (const double noise = noise_[size_t(y) * tilesX_ + x]; noise >= 0) sum += noise, ++n;
+            const double mean = Even * std::max(sum / n, Own * noise_[t]) / std::sqrt(samples_[t]);
+            error_[t] = std::max(error_[t], areaError(float(mean * pixels_[t]), float(pixels_[t])));
+        }
     }
     // The error the samples still to spend would bring every tile to (Budget): the target whose cost, each tile's
     // pixels times the samples that take its error down to it, n (error / target)^2 less the n it has, at most the
@@ -423,8 +418,7 @@ private:
     std::vector<std::uint64_t> inside_;  // each tile's pixels in the render region (deadForever); empty: all
     std::vector<float> ratio_, error_;
     std::vector<double> pixels_, samples_;  // where the samples are known: each tile's rendered pixels and its samples a pixel
-    std::vector<double> lit_, squares_, rate_;  // seldomLit's: the pixels with an error, their squares, a sample's chance of light
-    std::vector<double> first_, was_;  // and its samples and its lit pixels as it was first looked at
+    std::vector<double> noise_;             // and how noisy its halves say it is (read)
     U32 generation_ = 0;
 };
 

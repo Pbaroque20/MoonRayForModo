@@ -266,7 +266,9 @@ advises cleaning the guides with filters of their own and setting `cleanAux` for
 
 With the switch on, each guide is cleaned first by an `RT` filter of its own, in place, and the beauty's filter is
 told the guides are clean (`cleanAux`). Off, the guides are used as rendered. OptiX has no such mode: with it the switch
-changes nothing.
+changes nothing in `denoise.exe`. The kit itself cleans the albedo guide for OptiX where a picture was taken through a
+`dwVintageCamera`'s traced glass, whose haze makes that guide noisy, and only where it is noisy (`denoising.cleaned_guide`):
+OptiX printed the guide's noise into the picture. The switch turns that off as well.
 
 ### How it was checked
 

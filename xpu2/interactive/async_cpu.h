@@ -1583,25 +1583,13 @@ public:
         addDeep(pixel, r.deep, r.rgb, r.alpha);
         lock.clear(std::memory_order_release);
     }
-    // A copy that is consistent tile by tile, taken while workers keep adding.
-    void snapshot(std::vector<double>& sums, std::vector<double>& odd, std::vector<U32>& counts) {
-        sums.resize(sums_.size());
-        odd.resize(odd_.size());
-        counts.resize(counts_.size());
-        for (U32 tile = 0; tile < locks_.size(); ++tile) {
-            auto& lock = locks_[tile].flag;
-            while (lock.test_and_set(std::memory_order_acquire)) std::this_thread::yield();
-            for (U32 p = 0; p < TilePixels; ++p) {
-                const U32 pixel = tilePixel(tile, p, width_, height_);
-                if (pixel == ~0u) continue;
-                for (int c = 0; c < 4; ++c) {
-                    sums[size_t(pixel) * 4 + c] = sums_[size_t(pixel) * 4 + c];
-                    odd[size_t(pixel) * 4 + c] = odd_[size_t(pixel) * 4 + c];
-                }
-                counts[pixel] = counts_[pixel];
-            }
-            lock.clear(std::memory_order_release);
-        }
+    // A tile held still while f reads the film where it lies (sums, odd, counts).
+    template <class F>
+    void still(U32 tile, F&& f) {
+        auto& lock = locks_[tile].flag;
+        while (lock.test_and_set(std::memory_order_acquire)) std::this_thread::yield();
+        f();
+        lock.clear(std::memory_order_release);
     }
     // The picture so far, RGB: each pixel's mean over its samples here and in a copy of the GPU's film (gpuSums
     // and gpuCounts, or none) and its provisional film (provSums and provCounts, or none), black where none has

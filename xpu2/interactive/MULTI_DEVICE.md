@@ -38,9 +38,10 @@ of the scene and film. Every lane is made and used on the one feeder thread, eac
   previews, the picture, the sample audit and the outputs all read that copy.
 - **Adaptive sampling.** With the errors, each card's film comes back (its sums, odd sums and counts); they add over the
   cards, and each pixel's error is worked out from the sums as one card works out its own (`GpuLane::poolErrors`), so
-  it is the error one card with every sample would have found. The renderer then pools the CPU's as before. Errors are
-  asked for only once no card holds parked samples and each has a launch slot free. (Pooling each card's own error by
-  its count, the first way, was noisier: the full suite's three cards on a test scene came out past the noise.)
+  it is the error one card with every sample would have found. The CPU lane's film joins the cards' in the same way
+  (`Adaptive::judged`; both by `adaptive::jointError`). Errors are asked for only once no card holds parked samples and each
+  has a launch slot free. (Pooling each card's own error by its count, the first way, was noisier: the full suite's three
+  cards on a test scene came out past the noise. The CPU's was pooled so until 2026-12-27, INDEXER.md section 11.)
 - **One card's alone.** The pass chain and partial shading stay with a single card: with followers, a frame takes the
   host's passes and parks samples on a missing tile, paths XPU2 already had.
 - **Shaders.** Compile XPU2 Shaders compiles for each card used, since OptiX's cache holds the programs for each kind of

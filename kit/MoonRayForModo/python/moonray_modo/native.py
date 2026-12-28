@@ -578,7 +578,8 @@ def toon_albedo():
 def denoise_clean_guides():
     """Whether Open Image Denoise cleans the albedo and normal guides first and trusts them (cleanAux), in the
     denoiser of MoonRay's runtime (tools/port_denoise_overrides.py). MoonRay's own uses them as rendered and trusts
-    them less, leaving more of the render's noise on textured, bumpy and see-through surfaces."""
+    them less, leaving more of the render's noise on textured, bumpy and see-through surfaces. For OptiX the kit cleans
+    the albedo of a picture taken through a vintage lens, where it is noisy (denoising.cleaned_guide)."""
     return _switch('denoise_clean_guides', 'MOONRAY_MODO_DENOISE_CLEAN_GUIDES')
 
 

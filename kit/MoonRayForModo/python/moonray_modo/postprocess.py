@@ -5,13 +5,13 @@ import json,shutil
 from pathlib import Path
 from .assets import file_hash
 
-def preserve(output,guides,engine):
+def preserve(output,guides,engine,glass=False):
     output=Path(output);folder=output.with_name(output.name+'.postprocess');folder.mkdir(parents=True,exist_ok=True)
     entries={}
     for key,path in guides.items():
         destination=folder/(key+'.exr');temporary=destination.with_suffix('.tmp');shutil.copyfile(path,str(temporary));temporary.replace(destination)
         entries[key]={'path':str(destination),'sha256':file_hash(destination)}
-    data={'output_sha256':file_hash(output),'engine':engine,'guides':entries}
+    data={'output_sha256':file_hash(output),'engine':engine,'glass':bool(glass),'guides':entries}
     temporary=folder/'manifest.tmp';temporary.write_text(json.dumps(data,indent=2),encoding='utf-8');temporary.replace(folder/'manifest.json')
 
 def recover(output,engine):
@@ -23,6 +23,10 @@ def recover(output,engine):
     for entry in data['guides'].values():
         if file_hash(entry['path'])!=entry['sha256']:raise ValueError('Denoise recovery guide has changed')
     return {k:v['path'] for k,v in data['guides'].items()}
+
+def through_glass(output):
+    """Whether the render was taken through a vintage lens (denoising.through_glass), as preserve was told."""
+    return bool(json.loads((Path(output).with_name(Path(output).name+'.postprocess')/'manifest.json').read_text(encoding='utf-8')).get('glass'))
 
 def release(output):
     """The denoiser's guides kept beside a render (preserve), let go of once its denoised copy is made: they were only for

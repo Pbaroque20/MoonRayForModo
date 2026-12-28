@@ -7,7 +7,8 @@ own.
 MOONRAY_MODO_DENOISE_CLEAN_GUIDES: Open Image Denoise cleans the albedo and normal guides first, each with a filter of
 its own, and is told they are clean (cleanAux), as its documentation advises for the best quality. MoonRay's own hands
 the guides over as rendered and has Open Image Denoise treat them as noisy, so it trusts them less and keeps more of the
-beauty's noise. OptiX has no such mode; with it the switch changes nothing.
+beauty's noise. OptiX has no such mode; with it the switch changes nothing here (the kit cleans the albedo of a picture
+taken through a vintage lens before OptiX is given it: moonray_modo/denoising.py, cleaned_guide).
 
 Tried and left out (16 samples a pixel against 1,024, on the gl-base glass scene and the dragon scene): pulling down
 fireflies before denoising helped only by flattening bright highlights' edges, which would dim a thin rim light as well;

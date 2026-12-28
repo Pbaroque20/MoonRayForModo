@@ -21,6 +21,16 @@ DETAIL={'off':0.0,'some':.25,'more':.5}
 # OptiX 14.6 -> 13.5, spread 6.2 -> 3.6. All of it as rendered brought the noise back (19.5, as the render itself);
 # none of it, the plastic look (16.0). Off by default: flakes several pixels wide the denoiser keeps by itself, and the
 # split costs Open Image Denoise there (5.1 -> 6.1).
+# OptiX takes the albedo guide for what the picture shows and prints the guide's own noise into it. A dwVintageCamera's haze has
+# a pixel show, now and then, the albedo of whatever else is in view: on a black thing that is most of what its guide
+# holds, and the denoised picture came out with grain and faint squares there (the user, 2026-12-27, a coffee maker's black
+# plastic). So through such a lens the guide is denoised by itself first, and used clean where it is noisy: where the two lie
+# further apart, over the light about a pixel (the roots of both squares' means over 9 x 9), than the first of these, and
+# wholly from the second on. On that plastic 0.13 to 0.26, on the clean parts of the picture 0.02 to 0.06, on a bedroom's
+# wood, cloth and carpet, whose fine figure the cleaning blurs, 0.004 to 0.03. The plastic 2.7 -> 1.0 8-bit steps from a
+# 256-sample render's, the rest as it was. Not through other cameras: gravel a pixel wide is told from noise by nothing here.
+# (Open Image Denoise's guides are cleaned within denoise.exe, tools/port_denoise_overrides.py.)
+GUIDE_NOISE=(.04,.10)
 FLAKES_KEPT=.5
 FLAKES_LPE="C<R.'glitter'>.*[<L.>O]"
 def settings(value):
@@ -94,6 +104,12 @@ def keeps_flakes(snapshot):
     except ValueError:return False
     return on and (glittering(snapshot.get('materials')) or glittering(snapshot.get('native_materials')))
 
+def through_glass(snapshot):
+    """Whether the picture is taken through a dwVintageCamera's traced glass, which makes the albedo guide noisy (GUIDE_NOISE)."""
+    from . import entities
+    try:return entities.traced_vintage(snapshot) is not None
+    except (ValueError,KeyError):return False
+
 # How often a safe render saves its picture, in minutes, and what a saved picture is called beside the file it is of.
 SAFE_MINUTES=.05
 def safe_minutes(files,width,height):
@@ -125,15 +141,16 @@ def held_sidecar(path):
     path=Path(path);named=sidecar(path);older=path.with_name(path.stem+'.denoised.exr')
     return older if not named.exists() and older.exists() else named
 
-def jobs(runtime,source,base,engine,guides,detail='some',alpha=False):
+def jobs(runtime,source,base,engine,guides,detail='some',alpha=False,glass=False):
     """The steps of denoising a picture. alpha: the source has its alpha, which the result is given (the denoiser takes
-    colour alone, and a denoised frame came out with no alpha where the render had one)."""
-    steps=denoised_steps(runtime,source,base,engine,guides,detail)
+    colour alone, and a denoised frame came out with no alpha where the render had one). glass: it was taken through a
+    vintage lens (through_glass)."""
+    steps=denoised_steps(runtime,source,base,engine,guides,detail,glass)
     if not alpha:return steps
     done=steps[-1][2];whole=Path(base).with_suffix('.denoised-alpha.exr')
     return steps+[(Path(runtime)/'oiiotool.exe',['--no-autopremult',str(done),'--ch','R,G,B',str(source),'--ch','A','--chappend','-d','float','-o',str(whole)],whole)]
 
-def denoised_steps(runtime,source,base,engine,guides,detail='some'):
+def denoised_steps(runtime,source,base,engine,guides,detail='some',glass=False):
     runtime=Path(runtime);base=Path(base)
     if engine not in ENGINES[1:]: raise ValueError('Choose a denoising engine')
     denoiser=runtime/'denoise.exe';oiio=runtime/'oiiotool.exe'
@@ -144,8 +161,12 @@ def denoised_steps(runtime,source,base,engine,guides,detail='some'):
     # does not hold.
     steps=[(oiio,['--no-autopremult',str(source),'--ch','R,G,B,A=1','--eraseattrib','cryptomatte/.*',
                   '--eraseattrib','MoonRayForModo/cryptomatteCategory','-d','float','-o',str(rgba)],rgba)]
+    albedo=guides['albedo']
+    if glass and engine=='optix':
+        from . import native
+        if native.denoise_clean_guides():steps+=cleaned_guide(denoiser,oiio,base,guides);albedo=str(steps[-1][2])
     def denoise(picture,result):
-        return (denoiser,['-in',str(picture),'-albedo',guides['albedo'],'-normals',guides['normal'],'-mode',engine,'-out',str(result)],result)
+        return (denoiser,['-in',str(picture),'-albedo',albedo,'-normals',guides['normal'],'-mode',engine,'-out',str(result)],result)
     steps+=flake_steps(oiio,rgba,base,guides['flakes'],denoise,filtered) if guides.get('flakes') else [denoise(rgba,filtered)]
     gain=DETAIL.get(detail,0.0)
     # Only where the render made the matte of fur, hair and curves. The guides' own fine detail (each guide against
@@ -163,6 +184,20 @@ def denoised_steps(runtime,source,base,engine,guides,detail='some'):
     steps.append((oiio,['--no-autopremult',str(rgba),'--ch','R,G,B',str(filtered),'--ch','R,G,B','--sub',str(mask),'--mul',
                        str(filtered),'--ch','R,G,B','--add','-d','float','-o',str(output)],output))
     return steps
+
+def cleaned_guide(denoiser,oiio,base,guides):
+    """The albedo guide cleaned where it is noisy (GUIDE_NOISE), as steps; the last one's file is the guide to use. Fur,
+    hair and curves (the matte of them, where the render made it) keep theirs as rendered."""
+    raw,clean,used=[base.with_suffix('.denoise-guide%s.exr'%word) for word in ('','-clean','-used')]
+    low,high=[edge*edge for edge in GUIDE_NOISE];light=['--chsum:weight=.299,.587,.114','--blur:kernel=box','9x9']
+    mask=['raw','clean','--sub','--dup','--mul']+light+['clean']+light+['--dup','--mul','--addc','0.0004','--div','--addc','%.6f'%-low,'--mulc','%.6f'%(1/(high-low)),
+          '--clamp:min=0:max=1','--ch','0,0,0','--chnames','R,G,B']
+    if guides.get('fine'):
+        mask+=[str(guides['fine']),'--ch','0,0,0','--chnames','R,G,B','--mulc','-1','--addc','1','--clamp:min=0:max=1','--mul']
+    return [(oiio,['--no-autopremult',str(guides['albedo']),'--ch','0,1,2,A=1','--chnames','R,G,B,A','-d','float','-o',str(raw)],raw),
+            (denoiser,['-in',str(raw),'-mode','optix','-out',str(clean)],clean),
+            (oiio,['--no-autopremult',str(raw),'--ch','R,G,B','--label','raw',str(clean),'--ch','R,G,B','--label','clean']+mask+['--label','noisy',
+                   'clean','raw','--sub','noisy','--mul','raw','--add','-d','float','-o',str(used)],used)]
 
 def flake_steps(oiio,rgba,base,flakes,denoise,filtered):
     """Keep Metallic Flakes: the picture without its flakes' light (the flakes guide) denoised, that light denoised on
