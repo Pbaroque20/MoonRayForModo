@@ -18,7 +18,11 @@ The plugin includes CPU, XPU and XPU2 rendering, a dockable live preview with a 
 https://github.com/user-attachments/assets/f3b70dc8-7ed7-4852-a1da-95a195f7121a
 <p align="right"><i>Also by Pixelwerk: the Mustangs in flight, an animation rendered in MoonLightIPR</i></p><br>
 
-**Current version: 0.6.5 — pre-production release.**
+**Current version: 0.6.5.1 — pre-production hotfix.**
+
+- **Dark places come out clean in XPU2 renders through a vintage lens:** no more black squares or blotches, and the denoiser leaves no grain on black things
+
+**0.6.5 brought:**
 
 - **Vintage lenses and film:** dwVintageCamera looks through twenty old prime lenses, traced through their glass, and dwVintageFilter develops the picture as film; both have presets and show in every preview
 - **Lock film gate:** the picture takes the shape of the camera's film
@@ -174,7 +178,7 @@ More in [What's new in 0.6](docs/WHATS_NEW_06.md#new-in-063).
 
   Install the new runtime with it.
 
-· [Download 0.6.5: the kit, the Windows runtime and the MoonRay content](https://github.com/Pbaroque20/MoonRayForModo/releases/tag/v0.6.5)
+· [Download 0.6.5.1: the kit, the Windows runtime and the MoonRay content](https://github.com/Pbaroque20/MoonRayForModo/releases/tag/v0.6.5.1)
 
 · [Installation instructions](docs/INSTALLATION.md) 
 
@@ -231,6 +235,13 @@ Work on the next version goes on in the [MoonLightIPR branch](https://github.com
 | **The graph editor**, with a MoonRay material | **Modo's Fur material** rendered by MoonRay |
 | ![The compositor](docs/images/compositor-editor.png) | ![Modern Hall, imported from MoonRay's scene files](docs/images/rdl-modern_hall.jpg) |
 | **The compositor**: the beauty graded, vignetted and sharpened | **An imported MoonRay scene**: its own render (left), after the trip through Modo (right). Modern Hall by NewSee2l035, CC BY |
+
+## New in 0.6.5.1
+
+Install the new kit and runtime together. XPU2's graphics card programs are the same as 0.6.5's: if you compiled them for 0.6.5 there is nothing to compile. Coming from an older version, choose **Compile XPU2 Shaders** once (MoonRay > XPU2).
+
+- **Black squares, blotches and grain in the dark parts of XPU2 renders:** 0.6.5 still left them in some pictures taken through a dwVintageCamera with haze or dust, above all with a high *Halt at Noise*. The lens's haze lays a faint glow over the whole picture, and XPU2 took dark places that had caught little but the glow for finished; the denoiser then kept the marks as if they were part of the scene. XPU2 now measures the noise of dark places as it does that of bright ones and stops when both are equally clean, so such a render takes longer: about a quarter longer in the scene this was found in. The graphics card and the processor, rendering together, now judge the picture by all of their samples. There is nothing to compile.
+- **Grain on black things after the OptiX denoiser:** in pictures XPU2 or MoonRay took through a dwVintageCamera it left faint grain and squares there: the haze made the surface colours the denoiser goes by noisy, and it printed that noise into the picture. They are now cleaned first, where they are noisy (*Denoiser cleans its guides first* in Preferences, on by default). Fine textures stay as they were.
 
 ## New in 0.6.5
 
@@ -1405,7 +1416,7 @@ In each pair, MoonRay's render of the scene from its own files is on the left; o
 - Render outputs: configurable AOVs, Cryptomatte surface categories, buffer switching, deep EXR, texture baking, a compositor over the finished buffers, and denoising (OptiX or Open Image Denoise) that survives a stopped render.
 - Workflow tools: ACES/sRGB/OCIO view transforms and LUTs, animation output and recovery controls, an asset library with MoonRay's example scenes, and RDL scene import.
 
-## Known issues in 0.6.5
+## Known issues in 0.6.5.1
 
 The ones you are most likely to meet:
 

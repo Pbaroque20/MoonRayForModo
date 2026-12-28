@@ -4,6 +4,13 @@
 
 **License change:** from 0.6, MoonRay for Modo, with MoonLightIPR, XPU2, XPU2 Rhea and Rhizome, is under the **Apache License 2.0** (it was MIT), the license MoonRay itself uses. Releases up to 0.5.7.1 stay under MIT. See LICENSE and NOTICE.
 
+## New in 0.6.5.1
+
+Install the new kit and runtime together. XPU2's graphics card programs are the same as 0.6.5's: if you compiled them for 0.6.5 there is nothing to compile. Coming from an older version, choose **Compile XPU2 Shaders** once (MoonRay > XPU2).
+
+- **Black squares, blotches and grain in the dark parts of XPU2 renders:** 0.6.5 still left them in some pictures taken through a dwVintageCamera with haze or dust, above all with a high *Halt at Noise*. The lens's haze lays a faint glow over the whole picture, and XPU2 took dark places that had caught little but the glow for finished; the denoiser then kept the marks as if they were part of the scene. XPU2 now measures the noise of dark places as it does that of bright ones and stops when both are equally clean, so such a render takes longer: about a quarter longer in the scene this was found in. The graphics card and the processor, rendering together, now judge the picture by all of their samples. There is nothing to compile.
+- **Grain on black things after the OptiX denoiser:** in pictures XPU2 or MoonRay took through a dwVintageCamera it left faint grain and squares there: the haze made the surface colours the denoiser goes by noisy, and it printed that noise into the picture. They are now cleaned first, where they are noisy (*Denoiser cleans its guides first* in Preferences, on by default). Fine textures stay as they were.
+
 ## New in 0.6.5
 
 Install the new kit and runtime together. XPU2's graphics card programs changed: choose **Compile XPU2 Shaders** once after updating (MoonRay > XPU2), whichever version you come from. Rhea's look and MoonLightIPR's view through a dwVintageCamera compile small programs of their own by themselves the first time you use them, in half a minute to a minute.
