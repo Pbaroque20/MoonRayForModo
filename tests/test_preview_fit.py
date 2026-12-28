@@ -53,7 +53,11 @@ def panel(chosen, window, following=True, own=(1700, 1100), strip=(0, 0)):
 
 class Fit(unittest.TestCase):
     def setUp(self):
-        sys.modules.setdefault('moonray_modo.preferences', preferences)
+        # In place only while a test runs: left there, it was what another test's window got for its preferences when that
+        # ran later in the same process (test_rhizome_export's four errors of 2026-12-27).
+        if 'moonray_modo.preferences' not in sys.modules:
+            sys.modules['moonray_modo.preferences'] = preferences
+            self.addCleanup(sys.modules.pop, 'moonray_modo.preferences', None)
 
     def test_a_5k_render_is_previewed_at_the_windows_size(self):
         shown = panel(preferences.FIT, Window(1600, 900))
