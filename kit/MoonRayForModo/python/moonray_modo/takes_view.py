@@ -790,7 +790,7 @@ class Board(QtCore.QObject):
         """What the two sides are called."""
         one, other = self.sides()
         begun, going = self.begun, self.panel._rendering
-        now = 'this picture' if begun is None else 'realtime' if begun['following'] else 'draft' if begun['draft'] else 'rendering' if going else 'stopped'
+        now = 'this picture' if begun is None else 'realtime' if begun['following'] else 'draft' if begun['draft'] else 'rendering' if going else 'not kept' if begun.get('gone') else 'stopped'
         return ('render %d' % one.number if one is not None else '', 'render %d' % other.number if other is not None else now)
 
     # ---- shown
@@ -1025,6 +1025,8 @@ class Board(QtCore.QObject):
 
     def remove(self, *gone):
         """Renders taken out of the History, with their pictures. The window's own picture stays in it."""
+        if self.own in gone and self.begun is not None:
+            self.begun['gone'] = True
         self.own, self.a, self.b, self.looked = (None if held in gone else held for held in (self.own, self.a, self.b, self.looked))
         takes.STORE.remove(*gone)
         self.refresh()

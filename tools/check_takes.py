@@ -460,6 +460,7 @@ board.look(first)
 check('it was set as A, being older than the last', board.a, first)
 menu(window, 1, 'Set as A')
 board.remove(third)
+check('the picture that stays, finished and let go of', (board.names()[1], board.own), ('not kept', None))
 takes.STORE.numbers[7] = 2
 click(board.differences.back['b'])
 window._store(render=dict(window.stored.get('render') or {}, sampling_mode=0), samples=4)
