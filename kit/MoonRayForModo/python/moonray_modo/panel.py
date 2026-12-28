@@ -349,6 +349,10 @@ class Panel(Tools, QtWidgets.QWidget):
         # What the first preview asks of the machine, asked now, away from Modo's thread.
         from . import first_start
         first_start.ahead(self.runtime_path())
+        # And whether the last install left a file of another version behind (_watch_files).
+        from . import install_audit
+        # (Asked on a thread: no live_panels there, which tidies the list.)
+        install_audit.begin(self.runtime_path(),busy=lambda:any(panel._rendering and not panel.disposed for panel in list(PANELS)))
 
     # The window's own controls
 
@@ -1717,6 +1721,15 @@ class Panel(Tools, QtWidgets.QWidget):
         if status and status!=self.status.text():
             self.status.setText(status);self.status.setToolTip(status)
 
+    def _watch_files(self):
+        """The kit's files that are not its release's (install_audit), among the notices from when they are found until they
+        are put right. (Nothing is looked at here.)"""
+        from . import install_audit
+        said=install_audit.current() or None
+        if said!=getattr(self,'_files_notice',None):
+            self._files_notice=said
+            self._set_notices(getattr(self,'_notices_given',[]))
+
     def _out_of_commands(self, slot):
         """slot, for a timer, run only once Modo is out of any command (host.command_running): a command that opens a
         dialog or a menu runs Qt's event loop inside itself, where the timers fire, and the scene was read or written
@@ -1746,6 +1759,7 @@ class Panel(Tools, QtWidgets.QWidget):
         if self.disposed:return
         try:self._watch_room()
         except Exception:pass
+        self._watch_files()
         # And the engines Preferences > MoonRay > XPU2 allows.
         self._sync_engines()
         closed,created=self.changes.closed,self.changes.created
@@ -2359,13 +2373,15 @@ class Panel(Tools, QtWidgets.QWidget):
         # scene to MoonRay XPU (_xpu2_fell_back), first, while it has.
         drag=getattr(self,'_drag_notice',None)
         fell=getattr(self,'_fallback_notice',None);first=fell or getattr(self,'_vintage_notice',None)
-        unique=list(dict.fromkeys(str(message) for message in ([first] if first else [])+list(messages)+[added for added in (disk,memory,drag) if added] if message))
+        # Before all of them the files an update left behind (_watch_files): what else goes wrong may be theirs.
+        files=getattr(self,'_files_notice',None)
+        unique=list(dict.fromkeys(str(message) for message in ([files] if files else [])+([first] if first else [])+list(messages)+[added for added in (disk,memory,drag) if added] if message))
         text='\n\n'.join(unique)
         if text!=self.warnings.toPlainText():self.warnings.setPlainText(text)
         self.notice_toggle.setText('Notices (%d)'%len(unique))
         # The button says at a glance that there is something to read: pastel yellow for notices, red where one
         # of them is an error or a render has failed.
-        failed=bool(getattr(self,'_failure',None)) or any(notice_is_error(message) for message in unique)
+        failed=bool(getattr(self,'_failure',None) or files) or any(notice_is_error(message) for message in unique)
         self.notice_toggle.setStyleSheet(NOTICE_STYLE%(('#e9938c','#2a0f0d') if failed else ('#f2e3a3','#2b2610')) if unique or failed else '')
         self.notice_toggle.setToolTip('A render failed, or a notice is an error: open to read it.' if failed else
                                       'The renderer has something to say about the scene: open to read it.' if unique else 'Nothing to report.')

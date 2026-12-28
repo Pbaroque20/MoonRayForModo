@@ -264,6 +264,12 @@ def engines(panel):
             rows.append(('MoonRay kept loaded', 'no: moonray.exe is not the one modo-session.json was written for, so XPU2 is not used'))
     except Exception:
         pass
+    # Whether an update left files of another version behind.
+    try:
+        from . import install_audit
+        rows.append(('Files', install_audit.report(panel.runtime_path())))
+    except Exception:
+        pass
     return rows
 
 

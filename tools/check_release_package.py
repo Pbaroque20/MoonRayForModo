@@ -128,6 +128,11 @@ def main():
         wrong = [name for name, entry in sorted(built.items()) if not (runtime / 'avx2' / name).is_file() or sha256(runtime / 'avx2' / name) != entry['sha256']]
         check('the AVX2 runtime is made whole from the AVX one', made.stdout.strip() == 'True' and not wrong,
               ', '.join(wrong[:5]) or made.stderr.strip()[-300:])
+    # The kit's own check of its installed files (install_audit) finds an install of this release whole.
+    done = subprocess.run([sys.executable, '-c', 'import sys;sys.path.insert(0,sys.argv[1]);from moonray_modo import install_audit;'
+                           'found=install_audit.audit(sys.argv[2],version=sys.argv[3]);print(install_audit.whole(found) and not found["extra"],install_audit.said(found))',
+                           str(kit / 'python'), str(kit), version], capture_output=True, text=True, timeout=600)
+    check('the kit finds every file as released', done.stdout.startswith('True '), done.stdout.strip()[:300] or done.stderr.strip()[-300:])
     if args.no_render:
         print('Packaging checks only; no render or Modo UI tests run. Unpacked in',root)
         if failed:raise SystemExit('%d check(s) failed'%len(failed))

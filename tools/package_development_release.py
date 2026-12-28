@@ -67,6 +67,9 @@ def main():
         for name,entry in manifest.items():
             if digest(directory/name)!=entry['sha256']:raise ValueError('Runtime checksum mismatch: '+str(directory/name))
         manifests[(directory/'build-manifest.json').relative_to(runtime).as_posix()] = manifest
+    # The About window's build number, stamped as the package is made.
+    from build_number import FILE,number
+    count=number()
     build=json.loads(geometry.with_name('build.json').read_text(encoding='utf-8'))
     if not build.get('geometry_only') or digest(geometry)!=build['plugin_sha256']:raise ValueError('Geometry adapter checksum mismatch')
     def package(filename,entries,generated):
@@ -78,7 +81,9 @@ def main():
                 archive.write(path,name);hashes[name]={'sha256':digest(path),'bytes':path.stat().st_size}
             for name,data in sorted(generated.items()):
                 archive.writestr(name,data);hashes[name]={'sha256':hashlib.sha256(data).hexdigest(),'bytes':len(data)}
-            archive.writestr('MoonRayForModo/'+filename.replace('.zip','-manifest.json'),json.dumps({'version':version,'revision':revision,'status':'pre-production','new_tests_run':False,'files':hashes},indent=2))
+            # Installed with the files: the kit compares them with it after an update (install_audit). The build: a kit of a
+            # later one is a development build, and is left alone.
+            archive.writestr('MoonRayForModo/'+filename.replace('.zip','-manifest.json'),json.dumps({'version':version,'build':int(count),'revision':revision,'status':'pre-production','new_tests_run':False,'files':hashes},indent=2))
         temporary.replace(target)
         print(str(target),target.stat().st_size,flush=True)
         return target
@@ -103,9 +108,7 @@ def main():
     # it go with every copy.
     kit[prefix+'bin/SDK-NOTICE.txt']=ROOT/'native-modo/SDK-NOTICE.txt'
     for source,name in [('LICENSE','LICENSE.txt'),('THIRD_PARTY.md','THIRD_PARTY.txt'),('docs/INSTALLATION.md','INSTALLATION.md'),('README.md','README.md')]:kit[prefix+name]=ROOT/source
-    # The About window's build number, stamped as the package is made.
-    from build_number import FILE,number
-    kit_file=package('MoonRayForModo-'+version+'-kit.zip',kit,{prefix+FILE:(number()+'\n').encode('ascii')})
+    kit_file=package('MoonRayForModo-'+version+'-kit.zip',kit,{prefix+FILE:(count+'\n').encode('ascii')})
     rprefix=prefix+'runtime/'
     entries={rprefix+p.relative_to(runtime).as_posix():p for p in runtime.rglob('*') if p.is_file() and p.name!='build-manifest.json'}
     # The AVX2 renderer's files that are the AVX renderer's own, byte for byte (the third-party libraries, the helper
