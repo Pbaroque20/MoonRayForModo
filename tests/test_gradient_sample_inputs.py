@@ -75,6 +75,21 @@ class SampledInputs(unittest.TestCase):
         self.assertIn('RAMP_SAMPLE = 254', source)
         self.assertIn('SAMPLE_BACK_FACING = 11', source)
 
+    def test_moonlightipr_follows_them_where_a_surface_is_asked_whether_it_is_there(self):
+        # A tester's air around a planet (2026-12-28): a gradient over the incidence angle on Dissolve was left out while a
+        # ray was asked whether the surface is there, and the air was solid.
+        kernel = (ROOT / 'moonlightipr/src/device/kernel.cu').read_text(encoding='utf-8')
+        asked = kernel[kernel.index('ML_INLINE void absent('):]
+        asked = asked[:asked.index('// What is there of the surface:')]
+        self.assertIn('optixGetWorldRayDirection() * optixGetRayTmax(), 0.0f, nullptr, true);', asked)
+        layers = kernel[kernel.index('ML_INLINE MappedSlots evalLayers('):kernel.index('ML_INLINE void absent(')]
+        self.assertIn('const bool met = surface || (asked && !mesh.curves);', layers)
+        self.assertIn('if (!met) continue;', layers)
+        self.assertIn('(layer.flags & LAYER_TRIPLANAR) && (layer.flags & LAYER_IMAGE) && met)', layers)
+        # Heights are looked up before any ray is there to go by.
+        heights = kernel[kernel.index('vertexSpacing(mesh, point.primitive));') - 200:]
+        self.assertNotIn('nullptr, true', heights[:heights.index(';')])
+
 
 if __name__ == '__main__':
     unittest.main()

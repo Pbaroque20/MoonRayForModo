@@ -109,6 +109,10 @@ The preview window in Modo 16.1v9 with Bedroom (SlykDrako, CC0), imported from t
 
 The MoonShine graph editor and the Compositor with a small graph each, before and after 0.6.4.2's look was changed.
 
+## Light through Dissolve (`dissolve-light.jpg`)
+
+Three balls one in another, made for this check with pictures of its own: the ground, clouds by a picture on *Dissolve*, and air by a gradient over the incidence angle on *Dissolve*. Rendered by XPU2 as 0.6.5.1 wrote the scene, and as it is written now.
+
 ## Film shapes (`film-gate-shapes.jpg`)
 
 The garden of `experiments/dwVintageCamera/garden.py` through dwVintageCamera's *Twin-Lens Reflex* preset, rendered by MoonRay XPU from one place on three sizes of film, each as wide in pixels as the others and as tall as *Lock film gate* makes it.

@@ -4974,8 +4974,28 @@ ML_INLINE float modoRoughness(unsigned model, float roughness, float& strength) 
 // One of Modo's Sample or Surface Parameters at a hit (a RAMP_SAMPLE row), scaled from the span the gradient was sampled
 // over to 0..1: as measured against Modo's renders (gradients.SAMPLED), 1 less the cosine of the angle to the camera or
 // to the layer's locator, the angle from up in radians, distances in the scene's units, the screen's place 0 to 1.
-ML_INLINE float sampleKey(const DeviceLayer& layer, const Hit* surface) {
-    const float3 p = surface->p, n = surface->ns;
+// Where a ray meets a surface, for the layers that go by it: the point, the smooth normal there and the triangle's own.
+struct Meeting { float3 p, ns, ng; };
+
+// The same while a ray is still asked whether the surface is there (absent): the closest hit's, before there is one.
+ML_INLINE Meeting meetingHere(const DeviceMesh& mesh, unsigned primitive, float2 uv, float3 p) {
+    const uint3 triangle = reinterpret_cast<const uint3*>(mesh.indices)[primitive];
+    const float3* positions = reinterpret_cast<const float3*>(mesh.positions);
+    const float3 ng = cross(positions[triangle.y] - positions[triangle.x], positions[triangle.z] - positions[triangle.x]);
+    float3 ns = ng;
+    if (mesh.normals) {
+        const float3* normals = reinterpret_cast<const float3*>(mesh.normals);
+        ns = normals[triangle.x] * (1.0f - uv.x - uv.y) + normals[triangle.y] * uv.x + normals[triangle.z] * uv.y;
+    }
+    Meeting met;
+    met.p = p;
+    met.ns = normalize(optixTransformNormalFromObjectToWorldSpace(ns));
+    met.ng = normalize(optixTransformNormalFromObjectToWorldSpace(ng));
+    return met;
+}
+
+ML_INLINE float sampleKey(const DeviceLayer& layer, const Meeting& surface) {
+    const float3 p = surface.p, n = surface.ns;
     const float3 toward = make_float3(layer.settings[2], layer.settings[3], layer.settings[4]) - p;
     const float3 along = optixGetWorldRayDirection();
     float v = 0.0f;
@@ -5000,7 +5020,7 @@ ML_INLINE float sampleKey(const DeviceLayer& layer, const Hit* surface) {
     case SAMPLE_DISTANCE_X: v = fabsf(toward.x); break;
     case SAMPLE_DISTANCE_Y: v = fabsf(toward.y); break;
     case SAMPLE_DISTANCE_Z: v = fabsf(toward.z); break;
-    case SAMPLE_BACK_FACING: v = dot(along, surface->ng) > 0.0f ? 1.0f : 0.0f; break;
+    case SAMPLE_BACK_FACING: v = dot(along, surface.ng) > 0.0f ? 1.0f : 0.0f; break;
     case SAMPLE_TEXTURE_LOCAL: {
         // Modo's Texture U or V under a Solid or Planar projection: the point in the texture locator's space along its
         // axis; Planar a half on and wrapped to 0..1.
@@ -5020,7 +5040,15 @@ ML_INLINE float sampleKey(const DeviceLayer& layer, const Hit* surface) {
 
 ML_INLINE MappedSlots evalLayers(const DeviceMaterial& material, const DeviceMesh& mesh, unsigned primitive,
                                  float2 barycentrics, float3* channel, float2 shift, float3 position, float footprint = 0.0f,
-                                 const Hit* surface = nullptr) {
+                                 const Hit* surface = nullptr, bool asked = false) {
+    // Whether a ray meets the surface here, at its closest hit (surface) or while it is asked whether the surface is there
+    // (absent, position the point in the world): what goes by the point and its normal is known then, worked out where a
+    // layer needs it. Heights are looked up before any ray (displacement), and a strand has no triangle.
+    const bool met = surface || (asked && !mesh.curves);
+    const auto meeting = [&]() -> Meeting {
+        if (surface) return {surface->p, surface->ns, surface->ng};
+        return meetingHere(mesh, primitive, barycentrics, position);
+    };
     channel[CHANNEL_COLOR] = vec(material.color);
     channel[CHANNEL_COLOR_AMOUNT] = vec(material.colorAmount);
     channel[CHANNEL_ROUGHNESS] = vec(material.roughness);
@@ -5136,13 +5164,13 @@ ML_INLINE MappedSlots evalLayers(const DeviceMaterial& material, const DeviceMes
                                       layer.settings[3]);
             value = lerp(vec(layer.color2), value, t);
             mask *= layer.alpha2 + (layer.alpha1 - layer.alpha2) * t;
-        } else if ((layer.flags & LAYER_TRIPLANAR) && (layer.flags & LAYER_IMAGE) && surface) {
+        } else if ((layer.flags & LAYER_TRIPLANAR) && (layer.flags & LAYER_IMAGE) && met) {
             // Modo's Triplanar (measured on its renders, tools/fit_surface_triplanar.py; MoonRay's ModoProjectionMap 6):
             // three planar lookups of the image in the locator's space, weighted by the shading normal's facing.
             const float qx = layer.rows[0] * position.x + layer.rows[1] * position.y + layer.rows[2] * position.z + layer.rows[3];
             const float qy = layer.rows[4] * position.x + layer.rows[5] * position.y + layer.rows[6] * position.z + layer.rows[7];
             const float qz = layer.rows[8] * position.x + layer.rows[9] * position.y + layer.rows[10] * position.z + layer.rows[11];
-            const float3 ns = surface->ns;
+            const float3 ns = meeting().ns;
             float3 n = make_float3(layer.rows[0] * ns.x + layer.rows[1] * ns.y + layer.rows[2] * ns.z,
                                    layer.rows[4] * ns.x + layer.rows[5] * ns.y + layer.rows[6] * ns.z,
                                    layer.rows[8] * ns.x + layer.rows[9] * ns.y + layer.rows[10] * ns.z);
@@ -5273,9 +5301,9 @@ ML_INLINE MappedSlots evalLayers(const DeviceMaterial& material, const DeviceMes
             }
             else if (layer.uvSlot == RAMP_CURVATURE) key = curvatureKey(mesh, primitive, layer.settings[0]);
             else if (layer.uvSlot == RAMP_SAMPLE) {
-                // Modo's Sample and Surface Parameters need the hit; elsewhere (displacement, presence) the low end.
-                if (!surface) continue;
-                key = sampleKey(layer, surface);
+                // Modo's Sample and Surface Parameters go by where a ray meets the surface; a displacement leaves them out.
+                if (!met) continue;
+                key = sampleKey(layer, meeting());
             }
             else if (layer.uvSlot >= CHANNEL_COUNT) continue;
             // EasyGrad's brightness as Modo weighs it: Rec. 601 luma on the linear values (Modo's own render,
@@ -5321,7 +5349,7 @@ ML_INLINE void absent(const DeviceMaterial& material, const DeviceMesh& mesh, un
     channel[CHANNEL_DISSOLVE] = vec(material.dissolve);
     channel[CHANNEL_STENCIL] = vec(0.0f);
     if (material.layerCount) evalLayers(material, mesh, primitive, barycentrics, channel, make_float2(0.0f, 0.0f),
-                                        optixGetWorldRayOrigin() + optixGetWorldRayDirection() * optixGetRayTmax());
+                                        optixGetWorldRayOrigin() + optixGetWorldRayDirection() * optixGetRayTmax(), 0.0f, nullptr, true);
     // What is there of the surface: what the dissolve leaves and the stencil leaves of that, as the plugin gives MoonRay
     // its presence (graph.py).
     float kept = (1.0f - clamp(average(channel[CHANNEL_DISSOLVE]), 0.0f, 1.0f)) * (1.0f - clamp(average(channel[CHANNEL_STENCIL]), 0.0f, 1.0f));
