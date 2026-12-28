@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
 """What the preview window remembers on this machine, apart from any scene."""
+import functools
+
 from PySide2 import QtCore, QtWidgets
 from . import native
 
@@ -351,6 +353,29 @@ class Dialog(QtWidgets.QDialog):
                           'tessellated), so that a scene opened again, or the same meshes in another, is ready sooner. At most '
                           '10 GB, the least lately used let go. The status says Caching scene... while it keeps what it makes, and Loading scene '
                           'from cache... while it reads back what it kept.'))
+        # Where the pictures of renders are while Modo runs, how much room they take, and gone at a word (temporary_images).
+        from . import temporary_images
+        where = QtWidgets.QLineEdit(str(temporary_images.folder()))
+        where.setReadOnly(True)
+        where.setCursorPosition(0)
+        where.setToolTip("Where the pictures of your renders are while Modo runs: the last ten of each scene in the History, with all their "
+                         'buffers, at most 4 GB. They are deleted when the scene is closed, or Modo. To keep one for good, look at it and '
+                         "use Save Image... in the picture's right-click menu.")
+        self.images_room = QtWidgets.QLabel()
+        self.images_room.setToolTip('The room they take now, with what earlier sessions left there.')
+        self.erase_images = QtWidgets.QPushButton('Erase Images')
+        self.erase_images.setToolTip('Deletes every render in the History, of all scenes, and the pictures and working files earlier sessions left in the '
+                                     'temporary folder. The picture the preview window shows stays.')
+        self.erase_images.clicked.connect(self._erase_images)
+        images_row = QtWidgets.QHBoxLayout()
+        images_row.addWidget(where, 1)
+        images_row.addWidget(self.images_room)
+        images_row.addWidget(self.erase_images)
+        form.addRow('Temporary images', images_row)
+        self.images_looked = QtCore.QTimer(self)
+        self.images_looked.setInterval(100)
+        self.images_looked.timeout.connect(self._images_seen)
+        self._images('Looking...')
         form.addRow('Realtime preview resolution', combo('preview_fraction', FRACTIONS,
                     "The realtime previews' size as a share of the render's resolution, tall or wide alike: MoonLightIPR, "
                     "MoonRay LS, and RT with MoonRay XPU2 or XPU. Fit to window makes them as large as the preview window "
@@ -520,6 +545,44 @@ class Dialog(QtWidgets.QDialog):
         if left:
             said += '\n%d files in use by a render were left; clear again once it is done.' % left
         QtWidgets.QMessageBox.information(self, 'Clear Cache', said)
+
+    def _images(self, meanwhile, *first):
+        """How much room the temporary images take, looked at on a thread (a busy disk would hold Modo), once these are done: said
+        by _images_seen."""
+        from . import disk_work, temporary_images
+        self.images_room.setText(meanwhile)
+        self.erase_images.setEnabled(False)
+        found = self.images_found = []
+
+        def look():
+            try:
+                for do in first:
+                    do()
+                found.append(temporary_images.room())
+            finally:
+                found.append((0, 0))
+        disk_work.later(look)
+        self.images_looked.start()
+
+    def _images_seen(self):
+        if self.images_found:
+            from . import temporary_images
+            self.images_looked.stop()
+            self.images_room.setText(temporary_images.words(sum(self.images_found[0])))
+            self.erase_images.setEnabled(any(self.images_found[0]))
+
+    def _erase_images(self):
+        """Erase Images: asked first, then the History's renders let go of and what earlier sessions left deleted."""
+        from . import takes, takes_view, temporary_images
+        count, (own, left) = len(takes.STORE.takes), self.images_found[0]
+        said = ['%s in the History: %s.' % ('One render' if count == 1 else '%d renders' % count, temporary_images.words(own))] if count else []
+        said += ['Left by earlier sessions: %s.' % temporary_images.words(left)] if left else []
+        asked = QtWidgets.QMessageBox.question(self, 'Erase Images',
+            'Erase the temporary images of your renders?\n\n%s\n\nErased renders cannot be brought back. The picture the preview window shows stays.'
+            % ('\n'.join(said) or 'There are none but the picture shown.'),
+            QtWidgets.QMessageBox.Yes | QtWidgets.QMessageBox.No, QtWidgets.QMessageBox.No)
+        if asked == QtWidgets.QMessageBox.Yes:
+            self._images('Erasing...', *[functools.partial(thread.join, 60) for thread in takes_view.erase()], temporary_images.erase)
 
     def _rhea_cache_button(self, where):
         """Flush Radiance Cache (in memory) or Clear Radiance Cache (on disk), and said (cache_folder.rhea_flush, rhea_clear)."""

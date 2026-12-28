@@ -1342,6 +1342,19 @@ def _work_out(take, frame, kept, current, processes):
         pass
 
 
+def erase():
+    """Every render of the History let go of, of all scenes, and the pictures of each window but the one it shows (Preview Preferences >
+    Erase Images). Returns the threads that delete them."""
+    from .panel import live_panels
+    panels = live_panels()
+    for panel in panels:
+        panel.takes.remove(*takes.STORE.of(panel.takes.scene))
+    takes.STORE.remove(*list(takes.STORE.takes))
+    for panel in panels:
+        panel.renderer.buffers._prune()
+    return [panel.renderer.buffers.removing for panel in panels if panel.renderer.buffers.removing is not None]
+
+
 _started = []
 
 
