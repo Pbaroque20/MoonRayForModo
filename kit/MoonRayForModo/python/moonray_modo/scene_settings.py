@@ -421,6 +421,8 @@ def put(stored, entry, value):
         value = str(value).strip()
     if len(path) == 1:
         stored[path[0]] = value
+        if path[0] == 'modo_environment':
+            stored.pop('modo_environment_left_out', None)  # the artist's own choice from here on (properties.LEFT_OUT)
         return
     if path in (('denoising', 'smart'), ('denoising', 'safe')):
         from .denoising import one_or_other

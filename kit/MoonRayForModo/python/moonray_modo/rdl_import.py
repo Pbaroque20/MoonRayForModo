@@ -1479,8 +1479,11 @@ def apply(data, alone=True, progress=None):
             stored = dict(properties.scene_settings())
             if stored.get('modo_environment', True) and not any(record['class'] == 'EnvLight' for record in brought):
                 stored['modo_environment'] = False
+                # Said in the preview's Notices too, while it holds (scene_setup.configure).
+                stored[properties.LEFT_OUT] = True
                 properties.write(scene.renderItem, stored)
-                warnings.append("Modo's environment is kept out of MoonRay's picture (MoonRay > Render Settings), as the scene has none of its own.")
+                warnings.append("Modo's environment is kept out of MoonRay's picture, as the scene has none of its own: Use Modo Environments "
+                                '(MoonRay > Render Settings > Lighting) turns it on again.')
         elif brought and lit:
             warnings.append('The lights already in the Modo scene (%s) light the imported scene too.' % ', '.join(item.name for item in lit[:4]))
         scene.select([item for item in created if item.type == 'mesh'])

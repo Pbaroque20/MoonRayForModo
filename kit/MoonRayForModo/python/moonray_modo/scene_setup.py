@@ -108,6 +108,12 @@ def configure(scene, values):
     if values['region_enabled']:
         scene['region'] = values['region']
     if not values['modo_environment']:
+        # The kit's own doing, not the artist's: the MoonRay import, lighting its scene as it was, turns the environment off for
+        # the whole scene, and said so in its report alone. One added later stayed out of the picture without a word.
+        from .properties import environment_left_out
+        if scene.get('environments') and environment_left_out():
+            scene['warnings'].append("Modo's environment is not rendered: the MoonRay import turned it off, as the scene it brought in has "
+                                     'none of its own. Turn on Use Modo Environments (MoonRay > Render Settings > Lighting) to see it.')
         scene['environments']=[]
     for environment in scene.get('environments',[]):
         environment['intensity'] *= values['environment_multiplier']
@@ -126,6 +132,14 @@ def configure(scene, values):
         mesh['subdivision_level'] = values['subdivision_level']
     if values['surface'] == 1:
         scene['warnings'].append('Smooth subdivision rounds all exported meshes, including sharp edges.')
+    # A limit of 1 leaves a subdivision surface uncut, whatever its level says: MoonRay sets its cage's corners on the
+    # surface and joins them by flat sides. A scene brought in from MoonRay may bring such a limit with it.
+    if values['render'].get('enable_max_geometry_resolution') and int(values['render'].get('max_geometry_resolution') or 0) == 1:
+        flat = list(dict.fromkeys(str(mesh.get('name') or 'a mesh') for mesh in scene['meshes'] if mesh.get('subdivision')))
+        if flat:
+            scene['warnings'].append('Subdivision surfaces keep the flat sides of their cage (%s): Limit Geometry Resolution is on, at 1. '
+                                     'Raise the Geometry Resolution Limit, or turn it off (MoonRay > Render Settings).'
+                                     % (', '.join(flat[:3]) + (' and %d more' % (len(flat) - 3) if len(flat) > 3 else '')))
     # A mesh light with no mesh, or a name several meshes share, lights nothing in either engine: say so.
     from . import entities
     entities.mesh_lights(scene,scene['warnings'])

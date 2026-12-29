@@ -27,6 +27,14 @@ SMOOTHED_KEPT=4096
 import threading
 _SMOOTHED_LOCK=threading.Lock()
 
+def estimated_resolution(bend,settings):
+    """The mesh_resolution a cage that bends by bend degrees at most is given for its Target Face Angle, up to its level's.
+    Control-cage bending predicts density, not limit-surface convergence. 2 at least, each edge cut once: at 1 MoonRay
+    does not cut a subdivision surface at all, and a sphere of 24 sides, which bends 15 degrees a face, kept its 24 flat
+    sides at any target of 15 degrees or more."""
+    return min(2**settings['level'],max(2,math.ceil(bend/settings['tessellation_angle'])))
+
+
 def prepare(mesh):
     settings=options.object_values(mesh.get('geometry_settings',{}))
     # Materials that say how their own polygons are smoothed, where the object's overrides do not say so for the whole
@@ -68,9 +76,7 @@ def prepare(mesh):
     made=rows.smooth_normals(mesh['vertices'],mesh['faces'],native_limits,math.cos(math.radians(settings['smoothing_angle'])))
     if made is not None:
         corners,bend=made
-        if angular:
-            estimate=max(1,math.ceil(bend/settings['tessellation_angle']))
-            result['mesh_resolution']=min(2**settings['level'],estimate)
+        if angular:result['mesh_resolution']=estimated_resolution(bend,settings)
         if smooth:
             result['normals']=corners
             if kept is not None:
@@ -97,10 +103,7 @@ def prepare(mesh):
             for vertex in (a,b):
                 adjacency.setdefault((vertex,i),[]).append(j)
                 adjacency.setdefault((vertex,j),[]).append(i)
-    if angular:
-        # Control-cage bending predicts density, not limit-surface convergence.
-        estimate=max(1,math.ceil(bend/settings['tessellation_angle']))
-        result['mesh_resolution']=min(2**settings['level'],estimate)
+    if angular:result['mesh_resolution']=estimated_resolution(bend,settings)
     if smooth:
         cache={};corners=[]
         for fi,face in enumerate(faces):

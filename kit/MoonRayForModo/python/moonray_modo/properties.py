@@ -258,6 +258,17 @@ def selected_geometry():
     return [item for item in modo.Scene().selected if item.type in ('mesh','meshInst','replicator')]
 
 
+# The MoonRay import's mark on the scene's settings, beside modo_environment set to False: the environment turned off by it, not
+# by the artist. Not a setting (scene_settings.DEFAULTS); choosing Use Modo Environments takes it away (scene_settings.put).
+LEFT_OUT = 'modo_environment_left_out'
+
+
+def environment_left_out():
+    """Whether the scene's environment is off because the MoonRay import turned it off (LEFT_OUT)."""
+    stored = scene_settings()
+    return bool(stored.get(LEFT_OUT)) and not stored.get('modo_environment', True)
+
+
 def scene_settings():
     """The Render item's settings: its tag, with its render settings channels over it (render_channels), as they are
     at the current time."""

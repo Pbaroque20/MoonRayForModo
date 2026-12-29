@@ -1998,6 +1998,8 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
         result['meshes'].sort(key=lambda m:(ranks.get(m['identity'],len(ranks)),m['identity']))
     from .entities import class_of as moonray_class, NATIVE_LIGHTS, prototype_light, prototype_light_values
     dome_lights = []
+    # Whether a light that is not among result['lights'] shines (a MoonRay light, a Dome Light): for the notice below.
+    shining = False
     told=len(warnings)
     for item in scene.items('light'):
         if not render_visible(item):
@@ -2007,6 +2009,8 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
         # as its geometry shines from its Prototype, read here as a Modo Mesh Light (entities.prototype_light).
         prototyped = prototype_light(item)
         if moonray_class(item) in NATIVE_LIGHTS and not prototyped:
+            # (A portal gives no light of its own: it shows the environment's the way in.)
+            shining = shining or (moonray_class(item) != 'PortalLight' and bool(channel(item, 'mr_on', True)))
             continue
         if item.type == 'domeLight':
             # A Modo Dome Light (not a MoonRay one, read with the MoonRay items): an environment light of its colour and
@@ -2015,6 +2019,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
             # fixed"). A picture on its light material is not used yet: said.
             made = dome_light(item, warnings)
             dome_lights.extend(made if isinstance(made, list) else [made])
+            shining = shining or any(dome_lights)
             continue
         types = {'sunLight': 'DistantLight', 'pointLight': 'SphereLight', 'areaLight': 'RectLight', 'spotLight': 'SpotLight',
                  # A Mesh Light shines from its Prototype mesh's shape (mesh_light_shape), as MoonRay's MeshLight.
@@ -2096,7 +2101,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
     # leaves such a scene dark unless Global Illumination is on.
     lit=[environment for environment in result['environments'] if environment.get('indirect',True)
          and not environment.get('dark') and not (environment.get('layers') and all(layer.get('dark') for layer in environment['layers']))]
-    if not result['lights'] and lit and list(scene.items('light')):
+    if not result['lights'] and not shining and lit and list(scene.items('light')):
         warnings.append('No lights are visible. The scene is lit by the environment (%s); turn its eye off, or set Environment lights the scene to Follow Modo in the MoonRay preferences, for no light at all.'
                         % ', '.join(environment['name'] for environment in lit))
     said_again+=warnings[told:]
