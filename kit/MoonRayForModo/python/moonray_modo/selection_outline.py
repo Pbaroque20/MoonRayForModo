@@ -174,14 +174,20 @@ def picture(scene, mesh, number=0, size=(640, 360)):
     beside a render; too heavy for Python, it had no outline, and nothing said so (the user, 2026-12-29)."""
     made = pixels(scene, mesh, number, size)
     if made is not None:
-        if not len(made):
-            return None
-        from PySide2 import QtGui
-        w, h = int(size[0]), int(size[1])
-        # (Its own copy: a QImage only points at the pixels it is given.)
-        return QtGui.QImage(bytes(made), w, h, 4 * w, QtGui.QImage.Format_ARGB32_Premultiplied).copy()
+        return image_of(made, int(size[0]), int(size[1])) if len(made) else None
     found = screen_mesh(scene, mesh, number, size)
     return outline_image(found[1], size, points=found[0]) if found else None
+
+
+def image_of(pixels, w, h):
+    """A picture of its own of these pixels, 32 bits each (premultiplied ARGB). A QImage only points at what it is made of and keeps
+    no hold of it: the bytes need a name until the copy is made. Without one a large picture was copied from memory already given
+    back, which ends Modo."""
+    from PySide2 import QtGui
+    held = bytes(pixels)
+    made = QtGui.QImage(held, w, h, 4 * w, QtGui.QImage.Format_ARGB32_Premultiplied).copy()
+    del held
+    return made
 
 
 def outline_image(polygons, size, width=WIDTH, colour=ORANGE, points=None):

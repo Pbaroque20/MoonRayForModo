@@ -4,6 +4,7 @@
 the user, 2026-12-18: "an orange 2 pixel outline fades in and out that borders the mesh"). The drawing itself (Qt) was
 pictured offscreen with Modo's own Qt; here, that the mesh lands in the picture where its pixels are (the inverse of
 the pick's ray), the fade, and the wiring."""
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -90,6 +91,16 @@ class Fade(unittest.TestCase):
     def test_two_pixels_in_modos_orange(self):
         self.assertEqual(so.WIDTH, 2)
         self.assertEqual(so.ORANGE, (244, 156, 28))
+
+
+class Held(unittest.TestCase):
+    def test_no_picture_is_made_of_bytes_nobody_holds(self):
+        # A QImage only points at its pixels. Made of bytes without a name it reads memory already given back: with a large picture
+        # that ended Modo (2026-12-29). Drawn by tools/check_takes.py, with Qt.
+        loose = re.compile(r"QImage\(\s*(?:bytes\(|bytearray\(|b'|[\w.\[\]()]*\.(?:tobytes|read|read_bytes|join|getvalue)\()")
+        self.assertTrue(loose.search('QtGui.QImage(bytes(made), w, h)') and loose.search('QImage(numbers.tobytes(), w, h)'))
+        for path in sorted((ROOT / 'kit/MoonRayForModo').rglob('*.py')):
+            self.assertIsNone(loose.search(path.read_text(encoding='utf-8')), path.name)
 
 
 class Wired(unittest.TestCase):
