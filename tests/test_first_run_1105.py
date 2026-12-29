@@ -2,14 +2,18 @@
 # Copyright 2026 Raphael Tobar
 """A scene's first realtime run (2026-11-05): environment images shrunk straight from the file, side by side, grey
 ones read as grey; textures' own UVs worked out for whole meshes, and meshes of several UV maps split by map."""
+import struct
 import sys
+import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 KIT = ROOT / 'kit/MoonRayForModo/python'
 sys.path.insert(0, str(KIT))
-from moonray_modo import environment_layers, textures  # noqa: E402
+from moonray_modo import environment_layers, pfm_files, textures  # noqa: E402
 
 
 class EnvironmentImages(unittest.TestCase):
@@ -24,10 +28,35 @@ class EnvironmentImages(unittest.TestCase):
     def test_shrunk_straight_and_side_by_side(self):
         source = (KIT / 'moonray_modo/environment_layers.py').read_text(encoding='utf-8')
         self.assertIn("source=str(textures.asset_path(layer['path']))", source)
-        self.assertIn("args=[source]+grey+colour+['--resize'", source)
         # Through an uncompressed TIFF made a PFM (pfm_files), not oiiotool's own PFM writer.
         self.assertIn("through_tiff(lambda tiff:run(args+['-d','float','--compression','none','-o',str(tiff)]),target)", source)
         self.assertIn('ThreadPoolExecutor(max_workers=min(4, len(images)))', source)
+
+    def test_no_copy_of_full_size_is_made_first(self):
+        # Whatever is asked of an image, with an alpha or without: each call that makes pixels reads the file itself and shrinks it.
+        calls, spec = [], '<ImageSpec version="30"><nchannels>%d</nchannels><alpha_channel>%d</alpha_channel></ImageSpec>'
+
+        def run(command, **more):
+            calls.append([str(part) for part in command[1:]])
+            return SimpleNamespace(returncode=0, stdout=(spec % shape).encode())
+
+        def through_tiff(make, target):
+            make(Path('made.tif'))
+            target.write_bytes(b'PF\n4 2\n-1.0\n' + struct.pack('<24f', *[.5] * 24))
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(environment_layers.subprocess, 'run', run), \
+                mock.patch.object(pfm_files, 'through_tiff', through_tiff), mock.patch.object(environment_layers.native, 'tool', Path), \
+                mock.patch.object(environment_layers.native, 'environment', lambda runtime: {}):
+            picture = Path(folder) / 'sky.png'
+            picture.write_bytes(b'a picture')
+            for shape in ((4, 3), (3, -1), (2, 1), (1, -1)):
+                for channel in ('use', 'ignore', 'only', 'red'):
+                    with self.subTest(channels=shape[0], alpha=shape[1], channel=channel):
+                        calls.clear()
+                        environment_layers.image_pixels({'path': str(picture), 'srgb': True, 'image_channel': channel}, Path(folder), 4, 2)
+                        made = [call for call in calls if '--info:format=xml' not in call]
+                        self.assertTrue(made or channel == 'only' and shape[1] < 0)
+                        for call in made:
+                            self.assertEqual(([Path(part).name for part in call].count('sky.png'), '--resize' in call, '4x2!' in call), (1, True, True), call)
 
     def test_grey_images_read_as_grey(self):
         xml = '<ImageSpec version="30"><nchannels>1</nchannels><alpha_channel>-1</alpha_channel></ImageSpec>'
