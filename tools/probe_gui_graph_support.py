@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
 """Isolated GUI test: the MoonShine graph editor's View > Show Support For. A graph with a node MoonLightIPR does not draw
-(AxisAngleMap) and one XPU2 hands to MoonRay (ProjectTriplanarMap) is opened in a temporary editor; for each engine the
+(AxisAngleMap) and one XPU2 hands to MoonRay (ProjectCameraMap) is opened in a temporary editor; for each engine the
 marks are counted on the canvas and a picture of it saved; the graph must be the same throughout. report.json and
 support_<engine>.png in MOONRAY_PROBE_OUT (else test-results/graph-support)."""
 import copy
@@ -43,7 +43,7 @@ def run():
     step('material made')
     graph = nodes.new()
     graph['nodes']['turn'] = {'type': 'AxisAngleMap', 'parameters': {}, 'inputs': {}, 'position': [-300, 0]}
-    graph['nodes']['tri'] = {'type': 'ProjectTriplanarMap', 'parameters': {}, 'inputs': {}, 'position': [-300, 200]}
+    graph['nodes']['tri'] = {'type': 'ProjectCameraMap', 'parameters': {}, 'inputs': {}, 'position': [-300, 200]}
     graph['nodes']['surface']['inputs']['albedo'] = 'tri'
     before = json.dumps(graph, sort_keys=True)
     old_read = properties.read

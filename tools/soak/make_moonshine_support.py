@@ -16,6 +16,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
+from moonray_modo.map_library import SECOND_VERSIONS  # noqa: E402
 TRACE = ROOT / 'test-results/soak/trace/moonshine.json'
 OUT = ROOT / 'kit/MoonRayForModo/python/moonray_modo/moonshine_support.json'
 ENGINES = ('moonray', 'xpu2', 'moonlightipr')
@@ -30,6 +32,8 @@ def states(entry):
             continue
         if engine == 'xpu2' and 'XPU2 lacks ' in result:
             lacks = result.split('XPU2 lacks ', 1)[1].rstrip(')')
+            if lacks in SECOND_VERSIONS:
+                continue        # (traced before the kit wrote it as the version XPU2 has)
             out[engine] = ('falls back', 'XPU2 has no %s: the frame is drawn by MoonRay' % lacks)
         else:
             out[engine] = ('not shown', '')

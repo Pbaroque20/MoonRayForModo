@@ -204,7 +204,9 @@ maps ImageNormalMap, ProjectPlanarNormalMap, ProjectTriplanarNormalMap_v2, Proje
 SwitchNormalMap and RgbToNormalMap; and the kit's ModoTextureMap, ModoNormalMap and ModoProceduralMap (Modo's procedural textures
 through the object, by `native-port/maps/ModoProcedural/modo_patterns.h`, which MoonRay's map and MoonLightIPR's kernel share;
 world and texture spaces, the object space refused, which the kit does not write). Projections read P and N
-(reference space, ref_P and ref_N, is refused); textures must be complete stored mip pyramids.
+(reference space, ref_P and ref_N, is refused); textures must be complete stored mip pyramids. The first ProjectTriplanarMap and
+ProjectTriplanarNormalMap give what their second versions give but in reference space, and the kit writes them as those
+(`map_library.written`); the first ProjectCameraMap is another map, and is refused.
 
 Texture lookups follow XPU's: MoonRay's vector shading reads textures through `CPP_oiioTexture` and
 `CPP_oiioUdimTexture` (`BasicTexture.cc`, `UdimTexture.cc`), which pass OIIO `dsdx, dsdy, dtdx, dtdy` where it takes

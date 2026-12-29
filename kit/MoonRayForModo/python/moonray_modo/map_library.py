@@ -31,8 +31,21 @@ def binding(ref,kind):
         'Vec3f':'Vec3(1,1,1)','Vec4f':'Vec4(1,1,1,1)'}
     return 'bind(%s, %s)'%(ref,units.get(kind,'1'))
 
+# Nodes written as their second version, which does the same with the same settings: the sources of the two differ in how
+# they are told to work from reference positions, and XPU2 has the second alone. A scene with one of the first went to
+# MoonRay XPU whole (a tester's, 2026-12-29).
+SECOND_VERSIONS={'ProjectTriplanarMap':'ProjectTriplanarMap_v2','ProjectTriplanarNormalMap':'ProjectTriplanarNormalMap_v2'}
+
+def written(kind,parameters):
+    """(the class a node of MoonRay's is written as, its settings there). From reference positions, which XPU2 follows in
+    neither version, a node stays what it is."""
+    if kind not in SECOND_VERSIONS or parameters.get('use_reference_space'):return kind,parameters
+    # (The first's Debug Mode is read by nothing.)
+    return SECOND_VERSIONS[kind],{key:value for key,value in parameters.items() if key not in ('use_reference_space','debug_mode')}
+
 def emit(kind,path,parameters,inputs,definition):
     from .textures import prepare,color_rule,register,missing,note_missing
+    kind,parameters=written(kind,parameters)
     schema=catalog()[kind]['attributes'];attributes={}
     for key,value in parameters.items():
         if key in inputs:continue

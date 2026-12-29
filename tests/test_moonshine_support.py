@@ -41,6 +41,15 @@ class Support(unittest.TestCase):
         self.assertEqual(table['nodes']['OpenVdbMap']['xpu2'][0], 'falls back')
         self.assertNotIn('modo_environment', table['nodes'])
 
+    def test_nodes_written_as_the_version_xpu2_has_are_not_marked(self):
+        entries = [{'key': 'source ProjectTriplanarMap', 'reached': {'moonray': True, 'xpu2': False, 'moonlightipr': False},
+                    'result': 'only moonray (XPU2 lacks ProjectTriplanarMap)'}]
+        self.assertEqual(list(make_moonshine_support.build(entries)['nodes']['ProjectTriplanarMap']), ['moonlightipr'])
+        self.assertEqual(moonshine_support.node('ProjectTriplanarMap', 'xpu2'), ('', ''))
+        self.assertEqual(moonshine_support.node('ProjectTriplanarNormalMap', 'xpu2'), ('', ''))
+        # What works another way from its second version is still MoonRay's.
+        self.assertEqual(moonshine_support.node('ProjectCameraMap', 'xpu2')[0], 'falls back')
+
     def test_words(self):
         self.assertIn('does not draw this input', moonshine_support.words('not shown', '', 'moonlightipr', 'input'))
         self.assertIn('MoonRay', moonshine_support.words('falls back', '', 'xpu2', 'node'))

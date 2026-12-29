@@ -2108,10 +2108,6 @@
    "moonlightipr": [
     "not shown",
     ""
-   ],
-   "xpu2": [
-    "falls back",
-    "XPU2 has no ProjectTriplanarMap: the frame is drawn by MoonRay"
    ]
   },
   "ProjectTriplanarMap_v2": {
@@ -2124,10 +2120,6 @@
    "moonlightipr": [
     "not shown",
     ""
-   ],
-   "xpu2": [
-    "falls back",
-    "XPU2 has no ProjectTriplanarNormalMap: the frame is drawn by MoonRay"
    ]
   },
   "ProjectTriplanarNormalMap_v2": {
