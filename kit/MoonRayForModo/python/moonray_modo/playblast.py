@@ -11,7 +11,7 @@ import re
 import tempfile
 from PySide2 import QtCore, QtGui, QtWidgets
 import lx
-from . import animation
+from . import animation, editor_style
 
 SAMPLES = 32
 
@@ -424,16 +424,13 @@ class PlayblastDialog(QtWidgets.QDialog):
     def __init__(self, settings, width, widest, denoised, parent=None, motion=False):
         super().__init__(parent)
         self.motion = motion
-        self.setWindowTitle('MoonLightIPR Playblast')
-        self.resize(520, 300)
-        form = QtWidgets.QFormLayout(self)
-        row = QtWidgets.QHBoxLayout()
+        editor_style.window(self, 'MoonLightIPR Playblast', (560, 300))
+        body, foot = editor_style.laid(self)
+        form = editor_style.form(body)
         self.folder = QtWidgets.QLineEdit(str(settings.value('output/playblast', '') or Path(tempfile.gettempdir()).resolve()/'MoonLightIPR-Playblast'))
         browse = QtWidgets.QPushButton('Browse…')
         browse.clicked.connect(self.browse)
-        row.addWidget(self.folder, 1)
-        row.addWidget(browse)
-        form.addRow('Output folder', row)
+        form.addRow('Output folder', editor_style.row((self.folder, 1), browse))
         self.prefix = QtWidgets.QLineEdit('playblast')
         form.addRow('File prefix', self.prefix)
         first, last, fps = scene_range()
@@ -445,24 +442,18 @@ class PlayblastDialog(QtWidgets.QDialog):
         self.width.setToolTip("How wide each frame is rendered, in pixels, up to the camera's own width. Its height follows the camera's shape.")
         self.samples = QtWidgets.QSpinBox(); self.samples.setRange(1, 4096); self.samples.setValue(int(settings.value('output/playblast_samples', SAMPLES) or SAMPLES))
         self.samples.setToolTip('How many times MoonLightIPR samples each pixel of a frame. Fewer is quicker and grainier.')
-        form.addRow('First frame', self.first)
-        form.addRow('Last frame', self.last)
-        form.addRow('Frame step', self.step)
+        form.addRow('Frames', editor_style.row((self.first, 1), 'to', (self.last, 1), 'every', (self.step, 1)))
         form.addRow('Frames per second', self.fps)
         form.addRow('Width', self.width)
         form.addRow('Samples a frame', self.samples)
         self.play = QtWidgets.QCheckBox('Play it when it is done')
         self.play.setChecked(True)
-        form.addRow(self.play)
+        form.addRow('', self.play)
         self.denoised = denoised
-        self.summary = QtWidgets.QLabel()
-        self.summary.setWordWrap(True)
-        form.addRow(self.summary)
-        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
-        buttons.button(QtWidgets.QDialogButtonBox.Ok).setText('Playblast')
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        form.addRow(buttons)
+        self.summary = editor_style.words(QtWidgets.QLabel())
+        body.addWidget(self.summary)
+        body.addStretch(1)
+        editor_style.answers(self, foot, 'Playblast')
         for control in (self.first, self.last, self.step):
             control.valueChanged.connect(self.update_summary)
         self.prefix.textChanged.connect(self.update_summary)
@@ -494,7 +485,7 @@ class Player(QtWidgets.QDialog):
 
     def __init__(self, files, fps, parent=None):
         super().__init__(parent)
-        self.setWindowTitle('MoonLightIPR Playblast')
+        editor_style.window(self, 'MoonLightIPR Playblast')
         self.files = list(files)
         self.frames = {}
         self.picture = QtWidgets.QLabel()
@@ -507,13 +498,11 @@ class Player(QtWidgets.QDialog):
         self.slider.setRange(0, max(0, len(self.files)-1))
         self.slider.valueChanged.connect(self.show_frame)
         self.name = QtWidgets.QLabel()
-        row = QtWidgets.QHBoxLayout()
-        row.addWidget(self.toggle)
-        row.addWidget(self.slider, 1)
-        row.addWidget(self.name)
-        layout = QtWidgets.QVBoxLayout(self)
+        layout, foot = editor_style.laid(self, (0, 0, 0, 0))
         layout.addWidget(self.picture, 1)
-        layout.addLayout(row)
+        foot.addWidget(self.toggle)
+        foot.addWidget(self.slider, 1)
+        foot.addWidget(self.name)
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(max(1, round(1000/max(.001, float(fps)))))
         self.timer.timeout.connect(self.advance)

@@ -471,7 +471,7 @@ def open_failed(item,exc,parent=None):
         for line in [said]+trace.rstrip().splitlines():lx.out('MoonRay: '+line)
     except Exception:pass
     try:
-        box=QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning,'MoonShine Graph',said,QtWidgets.QMessageBox.Ok,parent or _modo_window())
+        box=editor_style.box('Warning','MoonShine Graph',said,QtWidgets.QMessageBox.Ok,parent or _modo_window())
         box.setInformativeText('The details are in the Event Log.');box.setDetailedText(trace);box.exec_()
     except Exception:pass
     return said

@@ -642,7 +642,7 @@ class ImportMaterialX(lxu.command.BasicCommand):
 
     def basic_Execute(self, msg, flags):
         import modo
-        from moonray_modo import materials
+        from moonray_modo import editor_style, materials
         path = self.dyna_String(0) if self.dyna_IsSet(0) else None
         if not path:
             try:
@@ -655,7 +655,7 @@ class ImportMaterialX(lxu.command.BasicCommand):
             materials.import_materialx(str(path))
         except ValueError as exc:
             # What the file uses that cannot be followed, in the importer's own words.
-            modo.dialogs.alert('Import MaterialX Material', 'This MaterialX file could not be imported.' + chr(10) * 2 + str(exc), dtype='warning')
+            editor_style.say('Import MaterialX Material', 'This MaterialX file could not be imported.' + chr(10) * 2 + str(exc), 'Warning')
 
 
 lx.bless(ImportMaterialX, 'moonray.material.importMaterialX')
@@ -680,7 +680,7 @@ class LoadMaterialX(Followed, lxu.command.BasicCommand):
         return len(self.chosen()) == 1
 
     def basic_Execute(self, msg, flags):
-        from moonray_modo import materials
+        from moonray_modo import editor_style, materials
         items = self.chosen()
         if len(items) != 1:
             return
@@ -695,7 +695,7 @@ class LoadMaterialX(Followed, lxu.command.BasicCommand):
         try:
             materials.load_materialx(items[0], str(path))
         except ValueError as exc:
-            modo.dialogs.alert('Load MaterialX File', 'This MaterialX file could not be loaded.' + chr(10) * 2 + str(exc), dtype='warning')
+            editor_style.say('Load MaterialX File', 'This MaterialX file could not be loaded.' + chr(10) * 2 + str(exc), 'Warning')
 
 
 lx.bless(LoadMaterialX, 'moonray.material.loadMaterialX')
@@ -883,20 +883,20 @@ class ResetPreview(lxu.command.BasicCommand):
     def basic_Execute(self,msg,flags):
         if lx.service.Platform().IsHeadless():
             lx.throw(lx.symbol.e_CMD_DISABLED)
-        import modo
-        asked=modo.dialogs.yesNo('Reset Preview Window',
+        from moonray_modo import editor_style
+        asked=editor_style.ask('Reset Preview Window',
             'Close the MoonRay Preview window and put its settings back to their defaults (engine, runtime, realtime, '
             'display and cache folder among them)? They are saved to a backup file first. A MoonRay view docked in a '
-            'Modo layout takes the defaults when Modo starts again.')
-        if asked!='yes':return
+            'Modo layout takes the defaults when Modo starts again.','Reset',careful=True)
+        if not asked:return
         try:lx.eval('layout.createOrClose MoonRayForModoWindow MoonRayForModoLayout false')
         except RuntimeError:pass
         from moonray_modo.preview_reset import reset
         path,count=reset()
         lx.eval('moonray.open')
-        modo.dialogs.alert('Reset Preview Window',
+        editor_style.say('Reset Preview Window',
             ('The preview window opened with its defaults. Its %d settings were saved to %s.'%(count,path)) if path else
-            'The preview window opened with its defaults (it had no settings saved).','info')
+            'The preview window opened with its defaults (it had no settings saved).')
 
 lx.bless(ResetPreview,'moonray.preview.reset')
 
@@ -961,14 +961,14 @@ def cache_command(programs):
                        'MoonLightIPR compiles its programs again when it next starts (a few minutes).')
             else:
                 what+='\n\nThe compiled GPU programs are kept: nothing has to be compiled again.'
-            # Qt's own box, its text wrapped at a fixed width: Modo's dialogs grew as wide as the longest line.
+            # Qt's own box, which wraps a long text by itself: Modo's dialogs grew as wide as the longest line. (With its label
+            # given a width Qt found the box narrow enough and wrapped nothing: the text was cut off at the right.)
             from PySide2 import QtWidgets
+            from moonray_modo import editor_style
             def box(text,question):
-                shown=QtWidgets.QMessageBox(QtWidgets.QMessageBox.Question if question else QtWidgets.QMessageBox.Information,title,text)
-                shown.setStandardButtons(QtWidgets.QMessageBox.Yes|QtWidgets.QMessageBox.No if question else QtWidgets.QMessageBox.Ok)
+                shown=editor_style.box('Question' if question else 'Information',title,text,
+                                       QtWidgets.QMessageBox.Yes|QtWidgets.QMessageBox.No if question else QtWidgets.QMessageBox.Ok)
                 if question:shown.setDefaultButton(QtWidgets.QMessageBox.No)
-                label=shown.findChild(QtWidgets.QLabel,'qt_msgbox_label')
-                if label is not None:label.setWordWrap(True);label.setFixedWidth(420)
                 return shown.exec_()
             if box(what+'\n\nClear them now?',True)!=QtWidgets.QMessageBox.Yes:return
             removed,freed,left=cache_folder.clear(programs=programs)

@@ -4,7 +4,7 @@
 import threading
 from pathlib import Path
 from PySide2 import QtCore,QtGui,QtWidgets
-from . import __version__, build_number, MOONRAY_RELEASE, MOONRAY_VERSION
+from . import editor_style, __version__, build_number, MOONRAY_RELEASE, MOONRAY_VERSION
 
 
 def _to_recycle_bin(path):
@@ -19,11 +19,10 @@ def check_files(parent=None):
     from . import install_audit
     from .preferences import Preferences
     chosen=Preferences().get('runtime')
-    dialog=QtWidgets.QDialog(parent);dialog.setWindowTitle('Check Installed Files');dialog.resize(640,360)
-    form=QtWidgets.QVBoxLayout(dialog)
-    words=QtWidgets.QPlainTextEdit();words.setReadOnly(True)
-    words.setPlainText('Comparing every file of the installed kit with the list it came with. This can take a minute or two.')
-    bar=QtWidgets.QProgressBar();bar.setRange(0,0)
+    dialog=editor_style.window(QtWidgets.QDialog(parent),'Check Installed Files',(640,360))
+    form,foot=editor_style.laid(dialog)
+    words=editor_style.log('Comparing every file of the installed kit with the list it came with. This can take a minute or two.')
+    bar=QtWidgets.QProgressBar();bar.setRange(0,0);bar.setTextVisible(False)
     copy=QtWidgets.QPushButton('Copy');copy.setToolTip('Copies what was found, to paste it into a message or a report.')
     copy.clicked.connect(lambda checked=False:QtWidgets.QApplication.clipboard().setText(words.toPlainText()))
     folder=QtWidgets.QPushButton('Open Kit Folder');folder.setToolTip('Shows the folder the kit is installed in.')
@@ -34,9 +33,9 @@ def check_files(parent=None):
     # (Enter closes the window and does nothing else.)
     for button in (remove,copy,folder):button.setAutoDefault(False)
     close.setDefault(True)
-    row=QtWidgets.QHBoxLayout();row.addWidget(bar,1)
-    for button in (remove,copy,folder,close):row.addWidget(button)
-    form.addWidget(words,1);form.addLayout(row)
+    form.addWidget(words,1);form.addWidget(bar)
+    for button in (remove,copy,folder):foot.addWidget(button)
+    foot.addStretch(1);foot.addWidget(close)
     state={'done':0,'all':0,'said':None,'left':False,'found':None}
     def each(done,count):state.update(done=done,all=count)
     def look():
@@ -75,8 +74,8 @@ def check_files(parent=None):
 
 def show(parent=None):
     root=Path(__file__).resolve().parents[2]
-    dialog=QtWidgets.QDialog(parent);dialog.setWindowTitle('About MoonRay for Modo');dialog.resize(760,590)
-    layout=QtWidgets.QVBoxLayout(dialog);layout.setContentsMargins(0,0,0,0);layout.setSpacing(0)
+    dialog=editor_style.window(QtWidgets.QDialog(parent),'About MoonRay for Modo',(760,590))
+    layout,row=editor_style.laid(dialog,(0,0,0,0),0)
     artwork=QtWidgets.QLabel();artwork.setAlignment(QtCore.Qt.AlignCenter);artwork.setStyleSheet('background:black;')
     pixmap=QtGui.QPixmap(str(root/'assets/about-moonray.png'))
     if not pixmap.isNull():
@@ -84,21 +83,22 @@ def show(parent=None):
         # The picture keeps its own height, so that a taller window goes to the credits below it.
         artwork.setFixedHeight(artwork.pixmap().height())
     layout.addWidget(artwork)
-    credits=QtWidgets.QLabel('MoonRay for Modo\nDeveloped by Raphael Tobar w/ AI-Assistance\nVersion '+__version__+' · Build '+build_number()+' — Pre-production release\n\nApache License 2.0 · Copyright © 2026 Raphael Tobar\nMoonRay renderer: OpenMoonRay '+MOONRAY_RELEASE+' (MoonRay '+MOONRAY_VERSION+'), compiled for Windows\nMoonRay license: Apache License 2.0 · DreamWorks Animation / OpenMoonRay\nMoonLightIPR GPU preview: created by Raphael Tobar · Apache License 2.0 · not affiliated with DreamWorks Animation\nXPU2: Asynchronous Monte Carlo Path Tracer designed by Raphael Tobar · Apache License 2.0 · not affiliated with or endorsed by DreamWorks Animation\nXPU2 Rhea: Surface Radiance Cache Projector designed by Raphael Tobar · Apache License 2.0 · not affiliated with or endorsed by DreamWorks Animation\nRhizome: Decentralized Rendering designed by Raphael Tobar · Apache License 2.0 · not affiliated with or endorsed by DreamWorks Animation\nModo 16.1v9 · Windows x64 · CPU / AVX + NVIDIA XPU and XPU2 · 32 GB of RAM recommended for XPU2\n\nIndependent integration. MaterialX translation is a supported subset.\nRendering and compatibility validation are ongoing.')
+    named=QtWidgets.QLabel('MoonRay for Modo');named.setObjectName('title');named.setStyleSheet('font-size:15px;padding:16px 20px 2px 18px;');layout.addWidget(named)
+    credits=QtWidgets.QLabel('Developed by Raphael Tobar w/ AI-Assistance\nVersion '+__version__+' · Build '+build_number()+' — Pre-production release\n\nApache License 2.0 · Copyright © 2026 Raphael Tobar\nMoonRay renderer: OpenMoonRay '+MOONRAY_RELEASE+' (MoonRay '+MOONRAY_VERSION+'), compiled for Windows\nMoonRay license: Apache License 2.0 · DreamWorks Animation / OpenMoonRay\nMoonLightIPR GPU preview: created by Raphael Tobar · Apache License 2.0 · not affiliated with DreamWorks Animation\nXPU2: Asynchronous Monte Carlo Path Tracer designed by Raphael Tobar · Apache License 2.0 · not affiliated with or endorsed by DreamWorks Animation\nXPU2 Rhea: Surface Radiance Cache Projector designed by Raphael Tobar · Apache License 2.0 · not affiliated with or endorsed by DreamWorks Animation\nRhizome: Decentralized Rendering designed by Raphael Tobar · Apache License 2.0 · not affiliated with or endorsed by DreamWorks Animation\nModo 16.1v9 · Windows x64 · CPU / AVX + NVIDIA XPU and XPU2 · 32 GB of RAM recommended for XPU2\n\nIndependent integration. MaterialX translation is a supported subset.\nRendering and compatibility validation are ongoing.')
     credits.setWordWrap(True);credits.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
-    credits.setStyleSheet('background:#000000;color:#ffffff;padding:20px;font-size:13px;')
+    credits.setStyleSheet('padding:0px 20px 18px 20px;')
     # A wrapped label does not tell the layout how tall its lines make it: without this its last lines were cut off
     # once a credit wrapped.
     credits.ensurePolished();credits.setMinimumHeight(credits.heightForWidth(760))
     layout.addWidget(credits)
-    buttons=QtWidgets.QWidget();buttons.setStyleSheet('background:#000000;color:white;');row=QtWidgets.QHBoxLayout(buttons)
+    layout.addStretch(1)
     def license_text(filename,title):
-        child=QtWidgets.QDialog(dialog);child.setWindowTitle(title);child.resize(680,500)
-        form=QtWidgets.QVBoxLayout(child);text=QtWidgets.QPlainTextEdit();text.setReadOnly(True)
-        text.setPlainText((root/filename).read_text(encoding='utf-8'));form.addWidget(text);child.exec_()
+        child=editor_style.window(QtWidgets.QDialog(dialog),title,(680,500))
+        form,foot=editor_style.laid(child);form.addWidget(editor_style.log((root/filename).read_text(encoding='utf-8')))
+        editor_style.closing(child,foot);child.exec_()
     for title,filename in [('License','LICENSE.txt'),('Third-party notices','THIRD_PARTY.txt')]:
         button=QtWidgets.QPushButton(title);button.clicked.connect(lambda checked=False,f=filename,t=title:license_text(f,t));row.addWidget(button)
     check=QtWidgets.QPushButton('Check Installed Files...');check.setToolTip('Compares every file of the kit with its release and names those that are stale, missing or left over from an older version.')
     check.clicked.connect(lambda checked=False:check_files(dialog));row.addWidget(check)
-    row.addStretch();close=QtWidgets.QPushButton('Close');close.clicked.connect(dialog.accept);row.addWidget(close);layout.addWidget(buttons)
+    editor_style.closing(dialog,row)
     dialog.exec_()

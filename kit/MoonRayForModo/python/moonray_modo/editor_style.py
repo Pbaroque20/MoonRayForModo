@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
-"""How the MoonShine graph editor and the Compositor look: their colours, in one place, and the style sheet both windows wear
-(dress). Modo's own sheet gives every field and list a pale grey-blue ground with black text, whatever a widget's palette
+"""How the kit's windows look: the MoonShine graph editor and the Compositor (dress), and the dialogs, questions and progress bars that
+the MoonRay menu and those windows open (window, and box, prompt and progress for Qt's own): their colours, in one place, and the style
+sheet they wear. Modo's own sheet gives every field and list a pale grey-blue ground with black text, whatever a widget's palette
 says; one set on a window of ours is nearer its widgets than Modo's, and Qt takes the nearer one's word.
 
 Nothing here needs Qt to be read: tests/test_editor_style.py measures how well each text stands out from what it is on.
-tools/check_editor_look.py draws both windows without Modo."""
+tools/check_editor_look.py draws both editors without Modo, tools/check_dialog_look.py the dialogs."""
 from pathlib import Path
 
 IMAGES = Path(__file__).resolve().parents[2] / 'assets' / 'ui'
@@ -32,6 +33,10 @@ TEXT_OFF = '#747b85'        # what cannot be used now
 ACCENT = '#f5a623'          # what is selected or on
 CHOSEN = '#4b4230'          # the ground of a chosen line
 ON_LIGHT = '#15171a'        # text on the accent, and on a light colour
+DONE = '#7d5a20'            # how far a bar has come, with its words on it
+
+# ---- what became of something, in words
+GOOD, WAITING, BAD = '#89ce94', '#e8c26a', '#f08a75'
 
 # ---- a value's state (parameter_state)
 EDITED = '#6fd3ea'          # changed from what it starts as
@@ -105,18 +110,44 @@ QToolButton#menu { padding-right: 20px; }
 QToolButton#browse { background-color: %(BUTTON)s; border-color: %(EDGE)s; padding: 1px 6px; margin: 2px 0px; }
 QToolButton#browse:hover { background-color: %(HELD)s; }
 QToolButton#heading { color: %(TEXT)s; background-color: %(BAND)s; border: none; border-radius: 3px; padding: 0px 5px; margin: 4px 0px 2px 0px; font-weight: bold; }
-QToolButton::menu-indicator { image: url("%(IMAGES)s/chevron-down.svg"); subcontrol-origin: padding; subcontrol-position: center right; right: 7px; width: 9px; height: 9px; }
+QToolButton::menu-indicator, QPushButton::menu-indicator { image: url("%(IMAGES)s/chevron-down.svg"); subcontrol-origin: padding; subcontrol-position: center right; right: 7px; width: 9px; height: 9px; }
 
 QPushButton { color: %(TEXT)s; background-color: %(BUTTON)s; border: 1px solid %(EDGE)s; border-radius: 4px; padding: 4px 14px; }
 QPushButton:hover { background-color: %(HELD)s; }
 QPushButton:pressed, QPushButton:focus:pressed { color: %(ON_LIGHT)s; background-color: %(ACCENT)s; }
 QPushButton:disabled { color: %(TEXT_OFF)s; background-color: %(PANEL)s; }
 
+QPushButton#menu { padding-right: 24px; }
+/* The answer that Enter gives. */
+QMessageBox QPushButton:default, QInputDialog QPushButton:default { border-color: %(ACCENT)s; }
+QPushButton#lead:enabled { color: %(ON_LIGHT)s; background-color: %(ACCENT)s; border-color: %(ACCENT)s; }
+QPushButton#lead:hover { background-color: #ffb84d; }
+QPushButton#lead:pressed { background-color: #d98f16; }
+
 QCheckBox { background: transparent; spacing: 6px; }
 QCheckBox::indicator { width: 14px; height: 14px; background-color: %(FIELD)s; border: 1px solid %(EDGE)s; border-radius: 3px; image: none; }
 QCheckBox::indicator:hover { background-color: %(FIELD)s; border-color: #626a75; }
 QCheckBox::indicator:checked { background-color: %(ACCENT)s; border-color: %(ACCENT)s; image: url("%(IMAGES)s/tick.svg"); }
 QCheckBox::indicator:disabled { background-color: %(PANEL)s; border-color: %(BUTTON)s; }
+
+QRadioButton { background: transparent; spacing: 6px; }
+QRadioButton::indicator, QRadioButton::indicator:unchecked {
+    width: 14px; height: 14px; background-color: %(FIELD)s; border: 1px solid %(EDGE)s; border-radius: 8px; image: none; }
+QRadioButton::indicator:hover { border-color: #626a75; }
+QRadioButton::indicator:checked { border-color: %(ACCENT)s; background-color: qradialgradient(cx:0.5, cy:0.5, radius:0.5, fx:0.5, fy:0.5,
+    stop:0 %(ON_LIGHT)s, stop:0.38 %(ON_LIGHT)s, stop:0.5 %(ACCENT)s, stop:1 %(ACCENT)s); }
+QRadioButton::indicator:disabled { background-color: %(PANEL)s; border-color: %(BUTTON)s; }
+
+QProgressBar { color: %(TEXT)s; background-color: %(FIELD)s; border: 1px solid %(EDGE)s; border-radius: 4px; padding: 0px; min-height: 18px; text-align: center; }
+QProgressBar::chunk { background-color: %(DONE)s; border-radius: 3px; margin: 0px; }
+
+QTabWidget::pane { position: static; top: 0px; border-image: none; border: none; border-top: 1px solid %(LINE)s; padding: 0px; margin: 0px; }
+QTabWidget::tab-bar { left: 0px; }
+QTabBar { background: transparent; }
+QTabBar::tab, QTabBar::tab:selected { border-image: none; background: transparent; border: none; border-bottom: 2px solid transparent; padding: 6px 12px; min-width: 24px; }
+QTabBar::tab { color: %(TEXT_DIM)s; }
+QTabBar::tab:hover { color: %(TEXT)s; }
+QTabBar::tab:selected { color: %(TEXT)s; border-bottom-color: %(ACCENT)s; }
 
 QSlider { background: transparent; }
 QSlider:horizontal { height: 16px; }
@@ -136,9 +167,15 @@ QTableView::item { padding: 0px 4px; background-color: none; }
 QTableView::item:hover { color: %(TEXT)s; background-color: none; }
 QTableView::item:selected { color: %(TEXT)s; background-color: %(CHOSEN)s; }
 QTableView QAbstractSpinBox, QTableView QComboBox, QTableView QLineEdit { margin: 2px 0px; }
+QTreeView::indicator, QListView::indicator, QTableView::indicator {
+    width: 14px; height: 14px; background-color: %(FIELD)s; border: 1px solid #626a75; border-radius: 3px; image: none; }
+QTreeView::indicator:checked, QListView::indicator:checked, QTableView::indicator:checked {
+    background-color: %(ACCENT)s; border-color: %(ACCENT)s; image: url("%(IMAGES)s/tick.svg"); }
 
 QHeaderView { background-color: %(PANEL)s; border: none; }
 QHeaderView::section { color: %(TEXT_DIM)s; background-color: %(BAND)s; border: none; border-right: 1px solid %(PANEL)s; padding: 4px 6px; }
+
+QTableCornerButton::section { background-color: %(BAND)s; border: none; }
 
 QScrollBar:vertical { width: 10px; background: transparent; border: none; margin: 0px; }
 QScrollBar:horizontal { height: 10px; background: transparent; border: none; margin: 0px; }
@@ -160,7 +197,22 @@ QToolTip { color: %(TEXT)s; background-color: %(BUTTON)s; border: 1px solid %(LI
 QFrame#popup, QDialog#MoonRayColourPopup { border: 1px solid %(EDGE)s; }
 QRubberBand { background-color: %(ACCENT)s; border: 1px solid %(ACCENT)s; }
 '''
-_made = []
+# What a dialog has besides: its lists stand by themselves, in a field of their own, and it says things in words.
+_WINDOW = '''
+QTreeView, QListView, QTableView { background: %(FIELD)s; background-color: %(FIELD)s; alternate-background-color: #212429; border: 1px solid %(EDGE)s; border-radius: 4px; }
+QListView::item { padding: 3px 6px; }
+QTreeView::item { padding: 3px 2px; }
+QTabWidget QWidget#page { background: transparent; }
+QScrollArea, QScrollArea > QWidget > QWidget#page { background: transparent; }
+QLabel#note { color: %(TEXT_DIM)s; }
+QLabel#section { color: %(TEXT)s; background-color: %(BAND)s; border-radius: 3px; padding: 4px 7px; font-weight: bold; }
+QLabel#notice { color: #e9dcb4; background-color: #3a3426; border: 1px solid #5d512f; border-radius: 4px; padding: 7px 9px; }
+QLabel#wrong { color: %(BAD)s; }
+QLabel#good { color: %(GOOD)s; }
+QPlainTextEdit#log { background-color: %(CANVAS)s; }
+QMessageBox QLabel#qt_msgbox_label { color: %(TEXT)s; }
+'''
+_made = {}
 
 
 def even_zoom(zoom, settle=round):
@@ -170,12 +222,12 @@ def even_zoom(zoom, settle=round):
     return settle(round(zoom * steps, 6)) / float(steps) or zoom
 
 
-def sheet():
-    """The style sheet, with the colours above and the images it names by their paths."""
-    if not _made:
+def sheet(dialog=False):
+    """The style sheet, with the colours above and the images it names by their paths: an editor's, or a dialog's."""
+    if dialog not in _made:
         named = {name: value for name, value in globals().items() if isinstance(value, str) and value.startswith('#')}
-        _made.append(_SHEET % dict(named, IMAGES=IMAGES.as_posix()))
-    return _made[0]
+        _made[dialog] = (_SHEET + (_WINDOW if dialog else '')) % dict(named, IMAGES=IMAGES.as_posix())
+    return _made[dialog]
 
 
 def dress(widget):
@@ -184,6 +236,253 @@ def dress(widget):
     # (A plain widget made in Python draws no ground of its own unless told to.)
     widget.setAttribute(QtCore.Qt.WA_StyledBackground)
     widget.setStyleSheet(sheet())
+
+
+_FILTER = []
+
+
+def _filter():
+    """The class that lays a dialog's lists out again each time it is shown. One filled before it stood in the dialog has the lines as far
+    apart as Modo's sheet has them, and Qt does not look again."""
+    if not _FILTER:
+        from PySide2 import QtCore, QtWidgets
+
+        class Shown(QtCore.QObject):
+            def eventFilter(self, shown, event):
+                if event.type() == QtCore.QEvent.Show:
+                    for view in shown.findChildren(QtWidgets.QAbstractItemView):
+                        view.ensurePolished()
+                        view.doItemsLayout()
+                return False
+        _FILTER.append(Shown)
+    return _FILTER[0]
+
+
+def window(widget, title=None, size=None):
+    """Give a dialog of the kit's this look, and all that is made in it or opened from it."""
+    from PySide2 import QtCore
+    widget.setAttribute(QtCore.Qt.WA_StyledBackground)
+    widget.setStyleSheet(sheet(True))
+    widget.installEventFilter(_filter()(widget))
+    if title is not None:
+        widget.setWindowTitle(title)
+    if size is not None:
+        widget.resize(*size)
+    return widget
+
+
+def laid(widget, margins=(12, 12, 12, 12), spacing=8):
+    """A dialog laid out as the editors are: the layout of its body, and the row of its foot, under a line, for its buttons."""
+    from PySide2 import QtWidgets
+    outer = QtWidgets.QVBoxLayout(widget)
+    outer.setContentsMargins(0, 0, 0, 0)
+    outer.setSpacing(0)
+    body = QtWidgets.QVBoxLayout()
+    body.setContentsMargins(*margins)
+    body.setSpacing(spacing)
+    outer.addLayout(body, 1)
+    held, foot = part('foot', (12, 8, 12, 8), 6)
+    outer.addWidget(held)
+    return body, foot
+
+
+def page(margins=(12, 12, 12, 12), spacing=8):
+    """A page of a dialog's that scrolls where the window is too low for it: (the scroll area, the layout of what is on it)."""
+    from PySide2 import QtWidgets
+    held, area = QtWidgets.QWidget(), QtWidgets.QScrollArea()
+    held.setObjectName('page')
+    body = QtWidgets.QVBoxLayout(held)
+    body.setContentsMargins(*margins)
+    body.setSpacing(spacing)
+    area.setWidgetResizable(True)
+    area.setWidget(held)
+    return area, body
+
+
+def form(layout=None):
+    """Rows of a name and its field, in a dialog."""
+    from PySide2 import QtCore, QtWidgets
+    made = QtWidgets.QFormLayout()
+    made.setContentsMargins(0, 0, 0, 0)
+    made.setHorizontalSpacing(14)
+    made.setVerticalSpacing(7)
+    made.setLabelAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
+    made.setFieldGrowthPolicy(QtWidgets.QFormLayout.AllNonFixedFieldsGrow)
+    if layout is not None:
+        layout.addLayout(made)
+    return made
+
+
+def even(*forms):
+    """The names in forms that stand under one another made as wide as the widest, so that all their fields start in one line."""
+    from PySide2 import QtWidgets
+    form, names = QtWidgets.QFormLayout, []
+    for made in forms:
+        held = [made.itemAt(at, form.LabelRole) for at in range(made.rowCount())]
+        here = [item.widget() for item in held if item is not None and item.widget() is not None]
+        if not here and made.rowCount() and made.itemAt(0, form.SpanningRole) is None:
+            # (A form of boxes to tick alone has no names, and no column for them: an empty one keeps it.)
+            here = [QtWidgets.QLabel()]
+            made.setWidget(0, form.LabelRole, here[0])
+        names += here
+    wide = max((name.sizeHint().width() for name in names), default=0)
+    for name in names:
+        name.setMinimumWidth(wide)
+
+
+def row(*parts):
+    """A line of widgets side by side, for a form or a body: a word is a label, a number a stretch of that share."""
+    from PySide2 import QtWidgets
+    made = QtWidgets.QHBoxLayout()
+    made.setContentsMargins(0, 0, 0, 0)
+    made.setSpacing(6)
+    for held in parts:
+        if isinstance(held, int):
+            made.addStretch(held)
+        elif isinstance(held, tuple):
+            made.addWidget(*held)
+        else:
+            made.addWidget(QtWidgets.QLabel(held) if isinstance(held, str) else held)
+    return made
+
+
+def words(text, kind='note'):
+    """Words of a dialog's: 'note', what it is for or how something is used; 'section', the name of a group of its rows; 'notice',
+    what is to be read before going on; 'good', 'wrong' or neither, 'said', what became of something. With a label in the place of the
+    text, what that label's words are from now on."""
+    from PySide2 import QtWidgets
+    label = text if isinstance(text, QtWidgets.QLabel) else QtWidgets.QLabel(text)
+    if label.objectName() != kind:
+        label.setObjectName(kind)
+        label.style().unpolish(label)
+        label.style().polish(label)
+    if kind != 'section':
+        label.setWordWrap(True)
+    return label
+
+
+def leaf(margins=(12, 12, 12, 12), spacing=10):
+    """A page of a dialog's that is as high as the window, for one with a list or a log on it that takes what room there is: (the
+    page, the layout of what is on it)."""
+    from PySide2 import QtWidgets
+    held = QtWidgets.QWidget()
+    held.setObjectName('page')
+    body = QtWidgets.QVBoxLayout(held)
+    body.setContentsMargins(*margins)
+    body.setSpacing(spacing)
+    return held, body
+
+
+def table(held):
+    """A table whose rows are things: chosen by the row, the names over its columns at the left, no numbers before the rows."""
+    from PySide2 import QtCore, QtWidgets
+    held.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+    held.verticalHeader().setVisible(False)
+    held.horizontalHeader().setDefaultAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
+    held.horizontalHeader().setHighlightSections(False)
+    return held
+
+
+def log(text=''):
+    """A field of lines that are read, not written: a report or a renderer's log."""
+    from PySide2 import QtWidgets
+    held = QtWidgets.QPlainTextEdit(text)
+    held.setObjectName('log')
+    held.setReadOnly(True)
+    return held
+
+
+def closing(dialog, foot):
+    """Close, at the right of the foot of a dialog that asks nothing."""
+    from PySide2 import QtWidgets
+    button = QtWidgets.QPushButton('Close')
+    button.clicked.connect(dialog.accept)
+    foot.addStretch(1)
+    foot.addWidget(button)
+    return button
+
+
+def lead(button):
+    """The button a dialog is there for: OK, Save, Render."""
+    button.setObjectName('lead')
+    return button
+
+
+def answers(dialog, foot, called=None, accept=None):
+    """A dialog's own two buttons at the right of its foot, as QDialogButtonBox has them: OK, called what it does, and Cancel.
+    accept: what OK does, where that is not the dialog's own."""
+    from PySide2 import QtWidgets
+    made = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
+    if called:
+        made.button(QtWidgets.QDialogButtonBox.Ok).setText(called)
+    lead(made.button(QtWidgets.QDialogButtonBox.Ok))
+    made.accepted.connect(accept or dialog.accept)
+    made.rejected.connect(dialog.reject)
+    foot.addWidget(made, 1)
+    return made
+
+
+def box(icon, title, text, buttons=None, parent=None):
+    """A question or a notice of Qt's in this look, for one opened from Modo or from the preview window: a QMessageBox, to be given
+    more and executed. icon: 'Question', 'Information', 'Warning' or 'Critical'. (One whose parent wears the look has it by that.)"""
+    from PySide2 import QtWidgets
+    made = QtWidgets.QMessageBox(getattr(QtWidgets.QMessageBox, icon), title, text, QtWidgets.QMessageBox.NoButton if buttons is None else buttons, parent)
+    return window(made)
+
+
+def _shown():
+    """Whether there are windows at all: not in Modo's command line."""
+    try:
+        from PySide2 import QtWidgets
+    except ImportError:
+        return False
+    return QtWidgets.QApplication.instance() is not None
+
+
+def say(title, text, icon='Information', parent=None):
+    """Something said, with OK under it. Modo's command line has no window: there it goes into the log."""
+    if not _shown():
+        import lx
+        lx.out('MoonRay: %s: %s' % (title, text))
+        return
+    from PySide2 import QtWidgets
+    made = box(icon, title, text, QtWidgets.QMessageBox.Ok, parent)
+    made.exec_()
+    made.deleteLater()
+
+
+def ask(title, text, yes='Yes', no='Cancel', icon='Question', parent=None, careful=False):
+    """Whether the first of two answers was chosen, each called what it does. careful: Enter gives the second, for what cannot be
+    taken back. Modo's command line has nobody to ask: no."""
+    if not _shown():
+        return False
+    from PySide2 import QtWidgets
+    made = box(icon, title, text, None, parent)
+    chosen = made.addButton(yes, QtWidgets.QMessageBox.AcceptRole)
+    kept = made.addButton(no, QtWidgets.QMessageBox.RejectRole)
+    made.setDefaultButton(kept if careful else chosen)
+    made.exec_()
+    answer = made.clickedButton() is chosen
+    made.deleteLater()
+    return answer
+
+
+def prompt(title, label, text='', parent=None):
+    """A line of text asked for in this look: (the text, whether it was given), as QInputDialog.getText answers."""
+    from PySide2 import QtWidgets
+    asked = window(QtWidgets.QInputDialog(parent), title)
+    asked.setLabelText(label)
+    asked.setTextValue(text)
+    given = asked.exec_() == QtWidgets.QDialog.Accepted
+    return asked.textValue(), given
+
+
+def progress(title, label, cancel='Cancel', most=0, parent=None):
+    """A progress bar of Qt's in this look (a QProgressDialog), not shown yet."""
+    from PySide2 import QtWidgets
+    made = window(QtWidgets.QProgressDialog(label, cancel, 0, most, parent), title)
+    made.setMinimumWidth(460)
+    return made
 
 
 def roomy(choices):

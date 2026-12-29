@@ -31,6 +31,13 @@ def paths(value):
         for key in ('cookie_file','filter_vdb'):visit(settings.get(key,''))
     return sorted(found)
 
+# Files a scene names that are no pictures: a colour configuration or LUT, volumes, models, light profiles, tables.
+NO_IMAGE=('.ocio','.cube','.vdb','.abc','.rdla','.rdlb','.lxo','.usd','.usda','.usdc','.obj','.fbx','.ies','.csv','.json')
+
+def images(scene):
+    """The pictures among the files a scene names."""
+    return [name for name in paths(scene) if Path(name).suffix.lower() not in NO_IMAGE]
+
 def inventory(scene):
     from .textures import source_tiles
     result=[]

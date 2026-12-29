@@ -7,7 +7,7 @@ Render settings live on the scene's Render item and are edited in its MoonRay pr
 preferences.py; output renders, exports and the scene dialogs are in panel_tools.py.
 """
 from PySide2 import QtCore, QtGui, QtWidgets
-from . import host, options, properties, scene_settings
+from . import editor_style, host, options, properties, scene_settings
 import functools
 import html
 import math
@@ -51,8 +51,6 @@ CHOSEN_ENGINE = [None]
 # The Denoisers of Render Settings by name, for what Safe Denoising says it denoises with (denoising.ENGINES).
 DENOISER_NAMES = {'optix': 'OptiX', 'oidn_cpu': 'Open Image Denoise'}
 # Always offered in the buffer list; choosing one adds the output to the scene if it lacks it.
-# Modo's own style draws menu entries hard against the edge.
-MENU_STYLE = 'QMenu::item { padding: 5px 24px 5px 24px; } QMenu::separator { height: 1px; margin: 4px 10px; }'
 CRYPTOMATTES = (('object', 'Cryptomatte: Objects'), ('material', 'Cryptomatte: Materials'))
 NO_COMPOSITE = "Open the scene's compositor (Options > Compositor) and build a non-default node network."
 
@@ -572,7 +570,7 @@ class Panel(Tools, QtWidgets.QWidget):
         return holder
 
     def _options_menu(self):
-        menu=self.options_menu=QtWidgets.QMenu(self);menu.setStyleSheet(MENU_STYLE)
+        menu=self.options_menu=QtWidgets.QMenu(self);editor_style.dress(menu)
         def checkable(target,label):
             # Made here and then added: in Modo's Qt the action a menu makes for a label cannot
             # be used afterwards (it reports as deleted), which stopped IPR from starting.
@@ -604,7 +602,7 @@ class Panel(Tools, QtWidgets.QWidget):
         self.rt_navigation.setChecked(bool(self.preferences.get('rt_camera_navigation')))
         self.rt_navigation.toggled.connect(lambda on:self.preferences.set('rt_camera_navigation',bool(on)))
         from .clay import CHOICES
-        clay=self.clay_menu=QtWidgets.QMenu('Preview Material',self);clay.setStyleSheet(MENU_STYLE);menu.addMenu(clay);self.clay_group=QtWidgets.QActionGroup(self)
+        clay=self.clay_menu=QtWidgets.QMenu('Preview Material',self);editor_style.dress(clay);menu.addMenu(clay);self.clay_group=QtWidgets.QActionGroup(self)
         for label,key in CHOICES:
             action=checkable(clay,label.replace(' — ',': '));action.setData(key)
             action.setChecked(key==self.preferences.get('clay'));self.clay_group.addAction(action)
@@ -643,7 +641,8 @@ class Panel(Tools, QtWidgets.QWidget):
         return menu
 
     def _image_menu(self,point=None):
-        menu=QtWidgets.QMenu(self);menu.setStyleSheet(MENU_STYLE)
+        # (What opens from it, Solo, Smart Render and Safe Denoising, has its look from it.)
+        menu=QtWidgets.QMenu(self);editor_style.dress(menu)
         # The compositor in probe mode: a note of the values at the pixel under the pointer, which follows the graph and
         # the render.
         from . import compositor_editor
@@ -664,7 +663,7 @@ class Panel(Tools, QtWidgets.QWidget):
         menu.addAction('Actual Size',self.preview.actual_size)
         menu.addSeparator()
         # Smart Render, chosen here as in the scene's render settings.
-        smart=QtWidgets.QMenu('Smart Render',menu);smart.setStyleSheet(MENU_STYLE);smart.setToolTipsVisible(True)
+        smart=QtWidgets.QMenu('Smart Render',menu);smart.setToolTipsVisible(True)
         try:level=self._settings_values()['denoising'].get('smart','off')
         except Exception:level='off'
         from .smart_render import CHOICES as SMART_CHOICES
@@ -686,7 +685,7 @@ class Panel(Tools, QtWidgets.QWidget):
         # method would be driven by render settings"); with that Off, On is greyed, saying so. The foot of the picture
         # says when it is on. (The menu and its actions are made first and then added: what a menu makes for a label
         # cannot be used afterwards in Modo's Qt.)
-        safe=QtWidgets.QMenu('Safe Denoising',menu);safe.setStyleSheet(MENU_STYLE);safe.setToolTipsVisible(True)
+        safe=QtWidgets.QMenu('Safe Denoising',menu);safe.setToolTipsVisible(True)
         try:chosen=self._settings_values()['denoising']
         except Exception:chosen={}
         denoiser=chosen.get('engine','off')
@@ -1205,7 +1204,7 @@ class Panel(Tools, QtWidgets.QWidget):
         added: what a menu makes for a label cannot be used afterwards in Modo's Qt.)"""
         from . import solo
         state=solo.current()
-        menu=QtWidgets.QMenu('Solo: '+state['label'] if state else 'Solo',parent);menu.setStyleSheet(MENU_STYLE);menu.setToolTipsVisible(True)
+        menu=QtWidgets.QMenu('Solo: '+state['label'] if state else 'Solo',parent);menu.setToolTipsVisible(True)
         for label,call,tip in (('Solo Selected Meshes',self._solo_meshes,'Preview only the selected meshes; the rest of the scene is left out of the preview.'),
                                ('Solo Selected Material',self._solo_material,'Preview only the meshes that wear the selected material.'),
                                ('Stop Solo',self._solo_stop,'Preview the whole scene again.')):
@@ -4506,9 +4505,7 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _render_afresh(self):
         """Let go of the stopped render and render the scene from the start, once the user has said so."""
-        asked=QtWidgets.QMessageBox.question(self,'Restart Render','Are you sure you want to restart render? Current progress will be lost.',
-                                             QtWidgets.QMessageBox.Yes|QtWidgets.QMessageBox.Cancel,QtWidgets.QMessageBox.Cancel)
-        if asked!=QtWidgets.QMessageBox.Yes:return
+        if not editor_style.ask('Restart Render','Are you sure you want to restart render? Current progress will be lost.','Restart','Cancel',parent=self,careful=True):return
         self._continuable=None
         self._set_rendering(self._rendering)
         self.start_render()

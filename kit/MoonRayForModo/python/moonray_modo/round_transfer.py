@@ -173,11 +173,11 @@ def dialog():
         return []
     if QtWidgets.QApplication.instance() is None:
         return []
+    from . import editor_style
     try:
         rows = run(SURVEY)
     except RuntimeError as exc:
-        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning, TITLE, 'The scene could not be read: %s.' % exc,
-                                    QtWidgets.QMessageBox.Ok, None)
+        box = editor_style.box('Warning', TITLE, 'The scene could not be read: %s.' % exc, QtWidgets.QMessageBox.Ok)
         box.exec_()
         box.deleteLater()
         return []
@@ -190,10 +190,9 @@ def dialog():
              if rounding else "None of the scene's %d meshes wears a material with a Rounded Edge Width." % len(rows))
     tab = ('%d %s rounded edges on %s MoonRay tab.' % (len(tabbed), 'has' if len(tabbed) == 1 else 'have', 'its' if len(tabbed) == 1 else 'their')
            if tabbed else 'No mesh has rounded edges on its MoonRay tab.')
-    box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Question, TITLE,
-                                "Modo's Rounded Edge Width, Angle and Same Surface Only are set on materials; MoonRay rounds an "
-                                "object's edges from its MoonRay tab (Rounded Edges) alone.",
-                                QtWidgets.QMessageBox.NoButton, None)
+    box = editor_style.box('Question', TITLE,
+                           "Modo's Rounded Edge Width, Angle and Same Surface Only are set on materials; MoonRay rounds an "
+                           "object's edges from its MoonRay tab (Rounded Edges) alone.")
     box.setInformativeText(found + ' ' + tab + '\n\nTransfer writes each mesh\'s materials\' values to its MoonRay tab (the widest, '
                            'where its materials differ). Remove takes the rounded edges off the MoonRay tab. Modo\'s materials are '
                            'left as they are. Ctrl+Z undoes either.')

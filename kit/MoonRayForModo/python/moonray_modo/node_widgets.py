@@ -793,8 +793,9 @@ class MatrixDialog(QtWidgets.QDialog):
     """A transform as a move, a turn and a size. result() gives its sixteen numbers."""
     def __init__(self,title,held,parent=None):
         super().__init__(parent)
-        self.setWindowTitle(title)
-        grid=QtWidgets.QGridLayout(self);self.spins=[]
+        editor_style.window(self,title)
+        body,foot=editor_style.laid(self)
+        grid=QtWidgets.QGridLayout();body.addLayout(grid);self.spins=[]
         for column,name in enumerate('XYZ'):
             head=QtWidgets.QLabel(name);head.setAlignment(QtCore.Qt.AlignCenter);grid.addWidget(head,0,column+1)
         for row,(name,values,step,tip) in enumerate((('Move',held[0],.1,'Where the projection sits'),('Turn',held[1],5.0,'Degrees about each axis, X first, then Y, then Z'),
@@ -806,9 +807,7 @@ class MatrixDialog(QtWidgets.QDialog):
                 grid.addWidget(spin,row+1,column+1);line.append(spin)
             self.spins.append(line)
         reset=QtWidgets.QPushButton('Reset');reset.setAutoDefault(False);reset.clicked.connect(self.reset)
-        buttons=QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok|QtWidgets.QDialogButtonBox.Cancel)
-        buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject)
-        grid.addWidget(reset,4,0);grid.addWidget(buttons,4,1,1,3)
+        foot.addWidget(reset);editor_style.answers(self,foot)
     def reset(self):
         for line,rest in zip(self.spins,(0.0,0.0,1.0)):
             for spin in line:spin.setValue(rest)

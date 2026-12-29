@@ -8,6 +8,7 @@ import copy
 from pathlib import Path
 from PySide2 import QtWidgets
 import modo
+from . import editor_style
 from .host import channel
 from .textures import source_tiles,resolve_scene_source
 
@@ -60,11 +61,13 @@ def show():
     scene=modo.Scene()
     clips=missing_clips(scene)
     graphs=missing_graph_images(scene)
-    if not clips and not graphs:QtWidgets.QMessageBox.information(None,'Relink images','No missing images were found.');return
-    dialog=QtWidgets.QDialog();dialog.setWindowTitle('Relink missing images');dialog.resize(950,460);layout=QtWidgets.QVBoxLayout(dialog)
+    if not clips and not graphs:editor_style.box('Information','Relink images','No missing images were found.',QtWidgets.QMessageBox.Ok).exec_();return
+    dialog=editor_style.window(QtWidgets.QDialog(),'Relink missing images',(950,460));layout,foot=editor_style.laid(dialog)
+    layout.addWidget(editor_style.words('Only rows with a replacement are changed. A MoonRay graph\'s image is offered the file rendering already finds for it; '
+                                        'check it before applying. Use <UDIM> in a replacement path to relink a tile set. This operation can be undone in Modo.'))
     rows=[('clip',clip,path,'') for clip,path in clips]
     rows+=[('graph',(material,key,node,parameter),old,new) for material,key,node,parameter,old,new,how in graphs]
-    table=QtWidgets.QTableWidget(len(rows),3);table.setHorizontalHeaderLabels(['Image','Missing path','Replacement'])
+    table=QtWidgets.QTableWidget(len(rows),3);table.setHorizontalHeaderLabels(['Image','Missing path','Replacement']);editor_style.table(table);table.setColumnWidth(0,240)
     table.horizontalHeader().setSectionResizeMode(1,QtWidgets.QHeaderView.Stretch);table.horizontalHeader().setSectionResizeMode(2,QtWidgets.QHeaderView.Stretch);layout.addWidget(table)
     for row,(kind,owner,path,offered) in enumerate(rows):
         if kind=='clip':where=owner.name
@@ -82,10 +85,7 @@ def show():
         if row<0:return
         path,_=QtWidgets.QFileDialog.getOpenFileName(dialog,'Replacement texture','','Images (*.*)')
         if path:table.item(row,2).setText(path)
-    button=QtWidgets.QPushButton('Choose replacement for selected image…');button.clicked.connect(choose);layout.addWidget(button)
-    note=QtWidgets.QLabel('Only rows with a replacement are changed. A MoonRay graph\'s image is offered the file rendering already finds for it; '
-                          'check it before applying. Use <UDIM> in a replacement path to relink a tile set. This operation can be undone in Modo.');note.setWordWrap(True);layout.addWidget(note)
-    buttons=QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Apply|QtWidgets.QDialogButtonBox.Cancel);layout.addWidget(buttons);buttons.rejected.connect(dialog.reject)
+    button=QtWidgets.QPushButton('Choose replacement for selected image…');button.clicked.connect(choose);foot.addWidget(button)
     def apply():
         chosen=[(rows[row],table.item(row,2).text().strip()) for row in range(len(rows)) if table.item(row,2).text().strip()]
         missing=[path for _,path in chosen if not source_tiles(path)]
@@ -100,7 +100,7 @@ def show():
             raise
         apply_graph_images(graph_changes)
         dialog.accept()
-    buttons.button(QtWidgets.QDialogButtonBox.Apply).clicked.connect(apply);dialog.exec_()
+    editor_style.answers(dialog,foot,'Apply',apply);dialog.exec_()
 
 
 def properties_read(material):

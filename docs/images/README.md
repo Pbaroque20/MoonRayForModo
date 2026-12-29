@@ -109,6 +109,10 @@ The preview window in Modo 16.1v9 with Bedroom (SlykDrako, CC0), imported from t
 
 The MoonShine graph editor and the Compositor with a small graph each, before and after 0.6.4.2's look was changed.
 
+## The windows' look (`dialogs-look.png`)
+
+*Render Animation* as 0.6.5.3 draws it and as it is now, drawn by `tools/check_dialog_look.py` with Modo's own style (the folder is made up).
+
 ## Light through Dissolve (`dissolve-light.jpg`)
 
 Three balls one in another, made for this check with pictures of its own: the ground, clouds by a picture on *Dissolve*, and air by a gradient over the incidence angle on *Dissolve*. Rendered by XPU2 as 0.6.5.1 wrote the scene, and as it is written now.

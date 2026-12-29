@@ -6,41 +6,35 @@ import html
 import time
 from pathlib import Path
 from PySide2 import QtCore, QtGui, QtWidgets
-from . import terminal
+from . import editor_style, terminal
 
-COLOURS = {'command': '#7cc4ff', 'note': '#8a8a8a', 'status': '#9fd8d0', 'end': '#7fd67f', 'stop': '#e0b060', 'fail': '#ff7b72', 'out': '#d4d4d4'}
+COLOURS = {'command': editor_style.WIRED, 'note': editor_style.TEXT_DIM, 'status': '#9fd8d0', 'end': editor_style.GOOD, 'stop': editor_style.WAITING,
+           'fail': editor_style.BAD, 'out': editor_style.TEXT_PORT}
 ALL = 'All programs'
 
 
 class TerminalWindow(QtWidgets.QDialog):
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setWindowTitle('MoonRay Terminal')
+        editor_style.window(self, 'MoonRay Terminal', (940, 520))
         self.setWindowFlags(self.windowFlags() | QtCore.Qt.WindowMinMaxButtonsHint)
         self.setModal(False)
-        self.resize(940, 520)
         self.last = 0
-        layout = QtWidgets.QVBoxLayout(self)
-        row = QtWidgets.QHBoxLayout()
-        layout.addLayout(row)
-        self.program = QtWidgets.QComboBox()
+        layout, footer = editor_style.laid(self)
+        self.program = editor_style.roomy(QtWidgets.QComboBox())
         self.program.addItem(ALL)
         self.program.setToolTip('Show one program only')
-        row.addWidget(self.program)
         self.search = QtWidgets.QLineEdit()
         self.search.setPlaceholderText('Filter lines')
         self.search.setClearButtonEnabled(True)
-        row.addWidget(self.search, 1)
         self.packets = QtWidgets.QCheckBox('Progress packets')
         self.packets.setToolTip("Show the lines MoonRay prints for the plugin to read (buckets and progress), which start with @@")
-        row.addWidget(self.packets)
         self.times = QtWidgets.QCheckBox('Times')
         self.times.setChecked(True)
-        row.addWidget(self.times)
         self.follow = QtWidgets.QCheckBox('Follow')
         self.follow.setChecked(True)
         self.follow.setToolTip('Keep the newest line in view')
-        row.addWidget(self.follow)
+        layout.addLayout(editor_style.row(self.program, (self.search, 1), self.packets, self.times, self.follow))
         self.text = QtWidgets.QPlainTextEdit()
         self.text.setReadOnly(True)
         self.text.setMaximumBlockCount(terminal.LIMIT)
@@ -49,27 +43,24 @@ class TerminalWindow(QtWidgets.QDialog):
         font.setFamily('Consolas')
         font.setPointSize(9)
         self.text.setFont(font)
-        self.text.setStyleSheet('QPlainTextEdit{background:#0c0c0c;color:#d4d4d4;border:none;}')
+        self.text.setStyleSheet('QPlainTextEdit{background:%s;color:%s;border:none;}' % (editor_style.CANVAS, editor_style.TEXT_PORT))
         # The prompt under the lines: "ready" and a blinking underline while nothing runs, as a terminal waits.
         self.prompt = QtWidgets.QLabel()
         self.prompt.setFont(font)
         self.prompt.setTextFormat(QtCore.Qt.RichText)
-        self.prompt.setStyleSheet('QLabel{background:#0c0c0c;color:#d4d4d4;border:none;padding:2px 4px 6px 4px;}')
+        self.prompt.setStyleSheet('QLabel{background:%s;color:%s;border:none;padding:2px 4px 6px 4px;}' % (editor_style.CANVAS, editor_style.TEXT_PORT))
         self.prompt.setFixedHeight(QtGui.QFontMetrics(font).height() + 10)
         self.blink = True
         screen = QtWidgets.QFrame()
         screen.setObjectName('screen')
-        screen.setStyleSheet('QFrame#screen{background:#0c0c0c;border:1px solid #333;}')
+        screen.setStyleSheet('QFrame#screen{background:%s;border:1px solid %s;}' % (editor_style.CANVAS, editor_style.EDGE))
         stacked = QtWidgets.QVBoxLayout(screen)
         stacked.setContentsMargins(1, 1, 1, 1)
         stacked.setSpacing(0)
         stacked.addWidget(self.text, 1)
         stacked.addWidget(self.prompt)
         layout.addWidget(screen, 1)
-        footer = QtWidgets.QHBoxLayout()
-        layout.addLayout(footer)
-        self.count = QtWidgets.QLabel()
-        self.count.setStyleSheet('color:#8a8a8a;')
+        self.count = editor_style.words(QtWidgets.QLabel())
         footer.addWidget(self.count, 1)
         for label, action in (('Clear', self.clear), ('Copy', self.copy), ('Save...', self.save), ('Close', self.close)):
             button = QtWidgets.QPushButton(label)
@@ -112,7 +103,7 @@ class TerminalWindow(QtWidgets.QDialog):
 
     def _html(self, entry):
         serial, moment, kind, source, line = entry
-        stamp = '<span style="color:#6a6a6a">%s </span>' % time.strftime('%H:%M:%S', time.localtime(moment)) if self.times.isChecked() else ''
+        stamp = '<span style="color:%s">%s </span>' % (editor_style.TEXT_OFF, time.strftime('%H:%M:%S', time.localtime(moment))) if self.times.isChecked() else ''
         tag = '<span style="color:#b48ead">[%s] </span>' % html.escape(source)
         mark = {'command': '&gt; ', 'end': '&#9632; ', 'stop': '&#9632; ', 'fail': '&#9632; '}.get(kind, '')
         weight = 'font-weight:bold;' if kind == 'command' else ''
@@ -170,7 +161,7 @@ class TerminalWindow(QtWidgets.QDialog):
         if terminal.busy():
             self.prompt.setText('')
         else:
-            self.prompt.setText('ready<span style="color:#d4d4d4">%s</span>' % ('_' if self.blink else '&nbsp;'))
+            self.prompt.setText('ready<span style="color:%s">%s</span>' % (editor_style.TEXT_PORT, '_' if self.blink else '&nbsp;'))
 
     def rebuild(self):
         self.text.clear()

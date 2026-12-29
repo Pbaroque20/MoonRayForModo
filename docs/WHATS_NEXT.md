@@ -7,6 +7,13 @@
   ![The top of the MoonRay tab, with the Reset Render Settings button above the Camera and XPU Sampling groups](images/reset-render-settings.png)
   <p align="right"><i>The button is greyed while there is nothing to reset.</i></p>
 
+- **One look for every window:** the windows opened from the MoonRay menu, their questions and progress bars, and the preview's *Options* and right-click menus now look like the MoonShine and Compositor editors. Long windows are sorted under headings, and the main button is the orange one.
+
+  ![The Render Animation window in 0.6.5.3 and now](images/dialogs-look.png)
+  <p align="right"><i>Render Animation, before and after.</i></p>
+
+- **Fixed:** the question that *Clear Caches* asks was cut off at the right.
+- **Fixed:** the *MoonLightIPR Texture Manager* listed the color management's configuration file as one of the scene's textures.
 - **Fixed:** a render goes on when you maximize the preview's viewport and when you put it back. Modo makes the viewport anew each time, and the kit used to start over with an empty preview.
 - **Fixed:** clicking an object in the preview answers at once in heavy scenes. The first click near a mesh of millions of polygons could take many seconds, and such a mesh got no orange outline.
 - **Fixed:** XPU2 renders materials with a *ProjectTriplanarMap* or a *ProjectTriplanarNormalMap*. It used to leave the whole scene to MoonRay XPU, and asked for the nodes' newer versions. The graph keeps the nodes it has.

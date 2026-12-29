@@ -19,7 +19,7 @@ _qt.QtCore = types.SimpleNamespace()
 _qt.QtWidgets = types.SimpleNamespace(QDialog=object)
 with mock.patch.dict(sys.modules, {'PySide2': _qt, 'modo': types.ModuleType('modo')}):
     import importlib.util
-    _spec = importlib.util.spec_from_file_location('production_dialog_under_test',
+    _spec = importlib.util.spec_from_file_location('moonray_modo.production_dialog_under_test',
                                                    ROOT / 'kit/MoonRayForModo/python/moonray_modo/production_dialog.py')
     production_dialog = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(production_dialog)

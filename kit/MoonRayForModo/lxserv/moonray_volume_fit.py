@@ -38,11 +38,11 @@ class Fit(lxu.command.BasicCommand):
 
     def basic_Execute(self, msg, flags):
         import modo
-        from moonray_modo import entities, host
+        from moonray_modo import editor_style, entities, host
         from moonray_modo.camera_navigation import keys_everything, place, write
         view = host.rendered_view(modo.Scene())
         if view is None:
-            modo.dialogs.alert(TITLE, 'The scene needs a perspective or orthographic render camera to fit to.', 'warning')
+            editor_style.say(TITLE, 'The scene needs a perspective or orthographic render camera to fit to.', 'Warning')
             return
         prefix = entities.CHANNEL_PREFIX
         for item in curtains():

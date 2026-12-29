@@ -129,7 +129,7 @@ def lens_modifiers():
 
 
 def register():
-    from moonray_modo import entities
+    from moonray_modo import editor_style,entities
 
     def vector(add,default):
         # One number serves when every component starts the same, which is nearly always.
@@ -373,7 +373,7 @@ def register():
         import math,modo
         prefix=entities.CHANNEL_PREFIX;suns=sun_lights(scene)
         if not suns:
-            if modo.dialogs.yesNo(title,'Its bows and rings need a sun, and the scene has no directional light. Add one as the sun?')!='yes':
+            if not editor_style.ask(title,'Its bows and rings need a sun, and the scene has no directional light. Add one as the sun?','Add a Sun','No'):
                 return
             taken={other.name for other in scene.items()};label,count='Sun',1
             while label in taken:
@@ -386,8 +386,8 @@ def register():
             modo.LocatorSuperType(sun).rotation.set((math.radians(-30.0),0.0,0.0))
             suns=[sun.name]
         if len(suns)>1:
-            modo.dialogs.alert(title,'The scene has %d directional lights: choose the one that is the sun under %s > Sun (%s).'
-                               %(len(suns),title.split()[0],', '.join(suns)),'info')
+            editor_style.say(title,'The scene has %d directional lights: choose the one that is the sun under %s > Sun (%s).'
+                             %(len(suns),title.split()[0],', '.join(suns)))
             return
         item.channel(prefix+'modo_sun').set(suns[0])
         camera=scene.renderCamera
@@ -782,8 +782,7 @@ def register():
                         for item in items:cloud_file(item,value)
                         return
                 else:
-                    from PySide2 import QtWidgets
-                    typed,accepted=QtWidgets.QInputDialog.getText(None,'New '+label,'Letters, numbers and underscores:')
+                    typed,accepted=editor_style.prompt('New '+label,'Letters, numbers and underscores:')
                     value=''.join(c for c in str(typed).strip().replace(' ','_') if c.isalnum() or c=='_')
                     if not accepted or not value:return
                 if mode=='clip' and value:add_image(value)
@@ -1331,7 +1330,7 @@ def register():
             # The kit's own items (Ocean Plane, Backplate) are each part of a Source Override: offered only while it is on.
             refused=entities.override_off(name)
             if refused:
-                modo.dialogs.alert(entities.display(name),refused,'warning')
+                editor_style.say(entities.display(name),refused,'Warning')
                 return
             scene=modo.Scene()
             item=entities.make_item(scene,name,entities.display(name))

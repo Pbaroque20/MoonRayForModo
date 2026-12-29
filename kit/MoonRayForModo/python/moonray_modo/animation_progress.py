@@ -188,6 +188,7 @@ def _window_class():
     if _CLASS:
         return _CLASS[0]
     from PySide2 import QtCore, QtGui, QtWidgets
+    from . import editor_style
 
     class Window(QtWidgets.QDialog):
         def __init__(self, sequence):
@@ -197,35 +198,31 @@ def _window_class():
             # which close and reject call to hide the dialog. Named so, a True put in its place, the window never closed,
             # by Cancel nor OK nor its frame (the user, 2026-12-21: "OK does not close the window").
             self.sequence, self.over = sequence, False
-            self.setWindowTitle('Render Animation')
+            editor_style.window(self, 'Render Animation')
             self.setModal(False)
-            self.setMinimumWidth(460)
-            layout = QtWidgets.QVBoxLayout(self)
+            self.setMinimumWidth(480)
+            layout, buttons = editor_style.laid(self)
             self.heading = QtWidgets.QLabel()
-            font = self.heading.font()
-            font.setBold(True)
-            font.setPointSizeF(font.pointSizeF() * 1.15)
-            self.heading.setFont(font)
+            self.heading.setObjectName('title')
             layout.addWidget(self.heading)
             self.bar = QtWidgets.QProgressBar()
             self.bar.setRange(0, 1000)
             self.bar.setTextVisible(False)
             layout.addWidget(self.bar)
-            self.now = QtWidgets.QLabel()
-            self.now.setStyleSheet('color: palette(mid);')
+            self.now = editor_style.words(QtWidgets.QLabel())
+            self.now.setWordWrap(False)
             layout.addWidget(self.now)
             self.times = QtWidgets.QLabel()
             layout.addWidget(self.times)
-            where = QtWidgets.QHBoxLayout()
-            self.folder = QtWidgets.QLabel()
+            self.folder = editor_style.words(QtWidgets.QLabel())
+            self.folder.setWordWrap(False)
             self.folder.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
-            where.addWidget(self.folder, 1)
+            layout.addWidget(self.folder)
+            layout.addStretch(1)
             opened = QtWidgets.QPushButton('Open Folder')
             opened.setToolTip('Show the folder the frames are written to')
             opened.clicked.connect(self.open_folder)
-            where.addWidget(opened)
-            layout.addLayout(where)
-            buttons = QtWidgets.QHBoxLayout()
+            buttons.addWidget(opened)
             buttons.addStretch(1)
             self.after = QtWidgets.QPushButton('Stop After This Frame')
             self.after.setCheckable(True)
@@ -236,7 +233,6 @@ def _window_class():
             self.cancel.setToolTip('Stop the animation now. The frames finished are kept; Render missing frames takes it up from there.')
             self.cancel.clicked.connect(self.ask_cancel)
             buttons.addWidget(self.cancel)
-            layout.addLayout(buttons)
             # The elapsed time moves on between frames too.
             self.tick = QtCore.QTimer(self)
             self.tick.setInterval(1000)
@@ -290,7 +286,7 @@ def _window_class():
             self.heading.setText(heading)
             self.bar.setValue(1000)
             self.now.setText(line)
-            self.now.setStyleSheet('')
+            editor_style.words(self.now, 'good')
             self.times.setText(held.took())
             self.after.setEnabled(False)
             self.cancel.setText('OK')
@@ -306,7 +302,7 @@ def _window_class():
             self.heading.setText(heading)
             self.bar.setValue(int(round(1000 * min(1.0, held.done / max(1, held.total)))))
             self.now.setText(line)
-            self.now.setStyleSheet('')
+            editor_style.words(self.now, 'said')
             self.times.setText(held.took())
             self.after.setEnabled(False)
             self.cancel.setText('Close')
@@ -317,8 +313,7 @@ def _window_class():
             self.tick.stop()
             self.heading.setText('Animation stopped')
             self.now.setText(str(message)[:300])
-            self.now.setWordWrap(True)
-            self.now.setStyleSheet('')
+            editor_style.words(self.now, 'wrong')
             self.after.setEnabled(False)
             self.cancel.setText('Close')
 

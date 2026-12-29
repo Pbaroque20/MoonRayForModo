@@ -10,6 +10,8 @@ import tempfile
 from pathlib import Path
 from PySide2 import QtCore, QtGui, QtWidgets
 
+from . import editor_style
+
 # What the viewer shows: what Qt reads, and what the image tool makes a picture of first.
 READ = ('.png', '.jpg', '.jpeg', '.tif', '.tiff', '.bmp', '.tga')
 LINEAR = ('.exr', '.hdr', '.tx')
@@ -50,10 +52,9 @@ class ImageViewer(QtWidgets.QDialog):
     def __init__(self, paths, index=0, parent=None):
         super().__init__(parent)
         self.paths, self.index = list(paths), index
-        self.resize(1000, 700)
-        layout = QtWidgets.QVBoxLayout(self)
-        layout.setContentsMargins(6, 6, 6, 6)
-        bar = QtWidgets.QHBoxLayout()
+        editor_style.window(self, size=(1000, 700))
+        layout, foot = editor_style.laid(self, (0, 0, 0, 0), 0)
+        held, bar = editor_style.part('bar')
         self.previous = QtWidgets.QPushButton('< Previous')
         self.next = QtWidgets.QPushButton('Next >')
         fit = QtWidgets.QPushButton('Fit')
@@ -71,13 +72,13 @@ class ImageViewer(QtWidgets.QDialog):
         bar.addWidget(fit)
         bar.addWidget(actual)
         bar.addWidget(reveal)
-        layout.addLayout(bar)
+        layout.addWidget(held)
         from .viewer import SoftwarePreview
         self.view = SoftwarePreview()
         layout.addWidget(self.view, 1)
-        self.about = QtWidgets.QLabel()
+        self.about = editor_style.words(QtWidgets.QLabel())
         self.about.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
-        layout.addWidget(self.about)
+        foot.addWidget(self.about, 1)
         self.previous.clicked.connect(lambda: self.step(-1))
         self.next.clicked.connect(lambda: self.step(1))
         fit.clicked.connect(self.view.fit)
