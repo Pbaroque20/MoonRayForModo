@@ -425,6 +425,73 @@ def write_render_channels(item, values):
     return bool(changes)
 
 
+def _set_render_channels(item):
+    """[(channel's name, its value when not set, whether it is text)] of the Render item's render settings channels that are not at
+    their defaults now, have keys or are linked to another channel. (A text channel starts empty, whatever its setting's
+    default.)"""
+    import lx
+    from . import render_channels
+    if not has_render_channels(item):
+        return []
+    internal, marks = item.internalItem, render_channels.defaults()
+    scene = lx.object.Scene(internal.Context())
+    read = lx.object.ChannelRead(scene.Channels(None, lx.service.Selection().GetTime()))
+    edited = lx.object.ChannelRead(scene.Channels(lx.symbol.s_ACTIONLAYER_EDIT, 0.0))
+    links = lx.object.ChannelGraph(scene.GraphLookup(lx.symbol.sGRAPH_CHANLINKS))
+
+    def driven(index):
+        if links.RevCount(internal, index):
+            return True
+        try:
+            return edited.Envelope(internal, index) is not None
+        except (LookupError, RuntimeError):
+            return False
+    found = []
+    for key, (kind, index) in _render_indices(internal).items():
+        name = render_channels.PREFIX + key
+        if kind == 'string':
+            if read.String(internal, index) or driven(index):
+                found.append((name, '', True))
+        elif kind == 'color':
+            found += [(name + '.' + part, float(mark), False) for part, at, mark in zip('RGB', index, marks[key])
+                      if not render_channels.same(read.Double(internal, at), mark) or driven(at)]
+        elif driven(index) or not render_channels.same(read.Double(internal, index) if kind == 'float' else read.Integer(internal, index), marks[key]):
+            found.append((name, marks[key], False))
+    return found
+
+
+def can_reset(item):
+    """Whether reset_render_settings has anything to do."""
+    from . import scene_settings
+    stored = read(item)
+    return scene_settings.reset(stored) != stored or bool(_set_render_channels(item))
+
+
+def reset_render_settings(item):
+    """Every setting the Render item's MoonRay form shows back to its default, as in a new scene (scene_settings.reset): those of
+    its tag and its channels, with the keys on these and the links that drive them. With a render pass active, that pass's
+    values and the scene's; the other passes keep theirs. Run inside a command, whose step it is."""
+    import lx
+    from . import scene_settings
+    stored = read(item)
+    for name, value, text in _set_render_channels(item):
+        channel = item.channel(name)
+        if channel.revCount:
+            channel.disconnectInput()
+        if not text:
+            try:
+                # Modo's Remove All: the value and the keys. (Refused where only a link was in the way.)
+                lx.eval('!channel.clear channel:{%s:%s}' % (item.id, name))
+                continue
+            except RuntimeError:
+                pass
+        lx.eval('!item.channel {%s} %s item:{%s}' % (name, _argument(value), item.id))
+    CHANGED[0] += 1
+    kept = scene_settings.reset(stored)
+    if kept != stored:
+        write(item, kept)
+
+
 def encode(values):
     return base64.urlsafe_b64encode(json.dumps(values).encode('utf-8')).decode('ascii')
 

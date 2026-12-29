@@ -47,6 +47,8 @@ atom(form, 'FilterCommand', 'item.withTypeIsSelected {polyRender}')
 atom(form, 'FilterCommandPriorityInfluencesTabChoice', 1)
 atom(form, 'Group', 'itemprops')
 ET.SubElement(ET.SubElement(form, 'hash', type='InCategory', key='itemprops:general#head'), 'atom', type='Ordinal').text = '40'
+# Before the groups, so that it is found: everything back to its default (moonray.render.reset).
+control(form, 'moonray.render.reset', *scene_settings.RESET)
 count = 0
 numbered = 0
 for group, collapsed, entries in scene_settings.GROUPS:
@@ -79,6 +81,11 @@ for group, collapsed, entries in scene_settings.GROUPS:
 # The render settings channels' names and tips in Modo's Channels viewport (moonray_modo/render_channels.py).
 from moonray_modo import render_channels  # noqa: E402
 helps = ET.SubElement(config, 'atom', type='CommandHelp')
+# The reset's name in Modo's list of what can be undone.
+command = ET.SubElement(helps, 'hash', type='Command', key='moonray.render.reset@en_US')
+atom(command, 'UserName', scene_settings.RESET[0])
+atom(command, 'ButtonName', scene_settings.RESET[0])
+atom(command, 'Tooltip', scene_settings.RESET[1])
 package = ET.SubElement(helps, 'hash', type='Item', key=render_channels.PACKAGE + '@en_US')
 atom(package, 'UserName', 'MoonRay Render Settings')
 tips = render_channels.tips()
