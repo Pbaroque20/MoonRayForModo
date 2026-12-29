@@ -4112,6 +4112,24 @@ private:
         for (int k = 0; k < S; ++k) {
             px[k] = std::fmod(0.5 + 0.7548776662466927 * (k + 1), 1.0), py[k] = std::fmod(0.5 + 0.5698402909980532 * (k + 1), 1.0);
         }
+        // The pixels about each of these places, the nearest first, by what their distance alone costs (below): the rest are not
+        // looked at once a nearer one costs less than they do for lying there. The nine next to it, then the sixteen around
+        // those, looked at where none of the nine shows the ray's surface (a railing between the pixels' middles): a ray that
+        // finds none is shaded on the processor, at the price of a thousand found.
+        struct Beside {
+            float far;
+            int dx, dy;
+        } beside[16][25];
+        for (int k = 0; k < S; ++k) {
+            int put[2] = {0, 9};
+            for (int dy = -2; dy <= 2; ++dy)
+                for (int dx = -2; dx <= 2; ++dx) {
+                    const double ax = dx + 0.5 - px[k], ay = dy + 0.5 - py[k];
+                    beside[k][put[std::max(std::abs(dx), std::abs(dy)) > 1]++] = {float(0.1 * (ax * ax + ay * ay)), dx, dy};
+                }
+            const auto nearer = [](const Beside& a, const Beside& b) { return a.far < b.far; };
+            std::sort(beside[k], beside[k] + 9, nearer), std::sort(beside[k] + 9, beside[k] + 25, nearer);
+        }
         auto rayAt = [&](unsigned x, size_t y, int k, surface::Ray& r) {
             r = surface::Ray{};
             if (!nv.ray(x + px[k], y + py[k], r)) nv.ray(x + 0.5, y + 0.5, r);
@@ -4164,21 +4182,22 @@ private:
                         }
                     }
                     // The pixel about it that shows the same surface: its object, at its depth, facing its way, near.
-                    double least = 1e30;
+                    constexpr float Most = 4.0f;
+                    const float deep = s.obj ? float(1.0 / (op.jump * std::max(1e-12f, s.w))) : 0.0f;
+                    float least = Most;
                     size_t from = 0;
-                    for (int dy = -1; dy <= 1; ++dy)
-                        for (int dx = -1; dx <= 1; ++dx) {
-                            const int xx = int(x) + dx, yy = int(y) + dy;
-                            if (xx < 0 || yy < 0 || xx >= int(w) || yy >= int(h)) continue;
-                            const size_t j = size_t(yy) * w + size_t(xx);
-                            const Shown& o = shown_[j];
-                            if (o.obj != s.obj) continue;
-                            const double ax = xx + 0.5 - (x + px[k]), ay = yy + 0.5 - (double(y) + py[k]);
-                            double cost = 0.1 * (ax * ax + ay * ay);
-                            if (s.obj) cost += std::fabs(double(o.w) - s.w) / (op.jump * std::max(1e-12f, s.w)) + 4.0 * (1.0 - o.along(s));
-                            if (cost < least) least = cost, from = j;
-                        }
-                    if (least < 4.0) {
+                    for (int c = 0; c < 25; ++c) {
+                        const Beside& b = beside[k][c];
+                        if (least < Most && (c == 9 || b.far >= least)) break;
+                        const int xx = int(x) + b.dx, yy = int(y) + b.dy;
+                        if (xx < 0 || yy < 0 || xx >= int(w) || yy >= int(h)) continue;
+                        const size_t j = size_t(yy) * w + size_t(xx);
+                        const Shown& o = shown_[j];
+                        if (o.obj != s.obj) continue;
+                        const float cost = s.obj ? b.far + std::fabs(o.w - s.w) * deep + 4.0f * (1.0f - o.along(s)) : b.far;
+                        if (cost < least) least = cost, from = j;
+                    }
+                    if (least < Most) {
                         for (int ch = 0; ch < 3; ++ch) sum[ch] += color[from * 3 + ch];
                         continue;
                     }
