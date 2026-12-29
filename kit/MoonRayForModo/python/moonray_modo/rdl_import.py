@@ -1059,7 +1059,7 @@ def apply(data, alone=True, progress=None):
     progress(done, total, what) is told how far the meshes have come, in polygons, and returns False to stop."""
     import lx
     import modo
-    from . import entities, materials, options, primitive_attributes, properties, shader_library
+    from . import entities, materials, options, primitive_attributes, properties, scene_settings, shader_library, takes
     scene = modo.Scene()
     created, warnings, tags, made = [], list(data['warnings']), {}, {}
     # The MoonRay items made, by name: the lights among them are what light and shadow sets name.
@@ -1452,6 +1452,7 @@ def apply(data, alone=True, progress=None):
         settings = data['settings']
         if settings:
             stored = dict(properties.scene_settings())
+            before = scene_settings.complete(stored)
             if 'resolution' in settings:
                 scene.renderItem.channel('resX').set(settings['resolution'][0])
                 scene.renderItem.channel('resY').set(settings['resolution'][1])
@@ -1468,6 +1469,11 @@ def apply(data, alone=True, progress=None):
                 names = {entry.get('name', '').casefold() for entry in held}
                 stored['custom_aovs'] = held + [entry for entry in settings['custom_aovs'] if entry['name'].casefold() not in names]
             properties.write(scene.renderItem, stored)
+            # They hold for all that is in the Modo scene and all that comes: a sphere added after an import kept flat sides by a
+            # limit that came with it (a tester's, 2026-12-28).
+            taken = takes.said(before, scene_settings.complete(stored), ' before')
+            if taken:
+                warnings.append("Render Settings are the imported scene's now, for everything in this Modo scene: %s." % taken)
         brought = [record for record in data['entities'] if entities.catalog()[record['class']]['category'] == 'light']
         mine = {item.id for item in created}
         lit = [item for item in scene.items('light') if item.id not in mine and item.channel('render').get() != 'off']

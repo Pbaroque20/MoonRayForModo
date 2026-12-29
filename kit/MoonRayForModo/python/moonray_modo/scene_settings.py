@@ -215,7 +215,7 @@ GROUPS = [
         render_field('max_volume_depth', 'Volume', 'How many times light bounces inside fog, smoke and clouds. 1 is quick; more brightens thick clouds'),
         render_field('max_hair_depth', 'Hair', 'Bounces from hair to hair. More brightens light hair'),
         render_field('disable_optimized_hair_sampling', 'Sample Hair Lobes Separately', 'Each part of a hair material (its highlights, its colour and what passes through) is sampled on its own, so that light path expressions can pick them out one by one. Slower'),
-        render_field('max_presence_depth', 'Presence', 'How many see-through surfaces a ray passes before it stops'),
+        render_field('max_presence_depth', 'Presence', 'How many see-through surfaces a ray passes; at 0 they are all solid'),
         render_field('max_subsurface_per_path', 'Subsurface', 'How many times one path may go beneath a surface'),
     ]),
     ('Volumes', True, [

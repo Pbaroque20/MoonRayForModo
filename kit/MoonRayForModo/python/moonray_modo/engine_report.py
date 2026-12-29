@@ -376,6 +376,14 @@ def _megabytes(count):
     return '%.1f GB' % (count / float(1 << 30)) if count >= 1 << 30 else '%.1f MB' % (count / float(1 << 20))
 
 
+def changed_settings(stored):
+    """The Render Settings of a scene that are not as the kit ships them, each with the kit's own value behind it, for a report.
+    Two of a tester's reports (2026-12-28: clouds and air that were solid, spheres with the flat sides of their cage) came of
+    two settings, at 0 and at 1, and nothing in a report said how they stood."""
+    from . import render_channels, scene_settings, takes
+    return takes.said(render_channels.fixed_complete(), scene_settings.complete(stored)) or 'all as the kit ships them'
+
+
 def scene_summary():
     """The scene in numbers, as (label, value) pairs for a report's Scene section: what makes it heavy or unusual (its
     meshes and polygons, materials, texture maps and their files on disk, lights, volumes, the picture's size), no
@@ -412,6 +420,11 @@ def scene_summary():
         return '%d (%s polygons, %s vertices), %d mesh instances, %d replicators' % (
             kinds.get('mesh', 0), format(polygons, ','), format(vertices, ','), kinds.get('meshInst', 0), kinds.get('replicator', 0))
     tried('Meshes', meshes)
+
+    def settings():
+        from . import properties
+        return changed_settings(properties.scene_settings())
+    tried('Render Settings changed', settings)
     tried('Materials', lambda: '%d Modo materials, %d others (MoonRay, MaterialX)' % (
         kinds.get('advancedMaterial', 0), sum(n for kind, n in kinds.items() if kind.startswith('material.'))))
 

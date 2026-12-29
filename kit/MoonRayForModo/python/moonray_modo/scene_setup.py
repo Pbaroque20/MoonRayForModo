@@ -140,6 +140,15 @@ def configure(scene, values):
             scene['warnings'].append('Subdivision surfaces keep the flat sides of their cage (%s): Limit Geometry Resolution is on, at 1. '
                                      'Raise the Geometry Resolution Limit, or turn it off (MoonRay > Render Settings).'
                                      % (', '.join(flat[:3]) + (' and %d more' % (len(flat) - 3) if len(flat) > 3 else '')))
+    # No bounce left for see-through surfaces: MoonRay takes each as wholly there, whatever cuts it out. A tester's planets
+    # (2026-12-28) had their clouds and air solid so, and looked for the cause among their textures.
+    if int(values['render'].get('max_presence_depth', 16)) == 0:
+        from .presence_shadows import cuts_out
+        solid = [str(tag) for tag, material in (scene.get('materials') or {}).items() if cuts_out(material)]
+        if solid:
+            scene['warnings'].append('See-through surfaces are solid (%s): Presence is at 0 in Render Settings > Bounces, which lets no ray '
+                                     'pass one. Raise it to see through them (16 unless changed).'
+                                     % (', '.join(solid[:3]) + (' and %d more' % (len(solid) - 3) if len(solid) > 3 else '')))
     # A mesh light with no mesh, or a name several meshes share, lights nothing in either engine: say so.
     from . import entities
     entities.mesh_lights(scene,scene['warnings'])

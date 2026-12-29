@@ -278,23 +278,31 @@ def rows(one, other):
     return settings, results
 
 
+def changes(before, after, engines=()):
+    """(group, setting) of the settings compared that two scenes' settings, complete, do not share."""
+    from . import scene_settings
+    return [(group, entry) for group, entry in fields(engines) if not same(scene_settings.get(before, entry), scene_settings.get(after, entry))]
+
+
+def said(before, after, then=''):
+    """The settings that two scenes' settings do not share, in words: 'Bounces: Presence 0 (16), ...', the value in before (and the word
+    then) behind each; '' where they are the same. A file chosen is said to be, not which."""
+    return ', '.join('%s chosen' % label(group, entry) if entry['kind'] in ('file', 'text') else
+                     '%s %s (%s%s)' % (label(group, entry), words(after, entry), words(before, entry), then) for group, entry in changes(before, after))
+
+
 def put_back(stored, take):
     """A scene's stored settings with those of a take in their place, but for what its engine has nothing of: (what to store
     {name: value}, [(label, now, then)]), both empty where the scene has them all already."""
     from . import scene_settings
     held = scene_settings._clone(stored)
     before = scene_settings.complete(stored)
-    entries = fields((take.engine,))
     # Twice: one setting may put another out as it goes on (Smart Render and Safe Denoising).
     for _ in range(2):
-        now = scene_settings.complete(held)
-        for group, entry in entries:
-            value = scene_settings.get(take.settings, entry)
-            if not same(scene_settings.get(now, entry), value):
-                scene_settings.put(held, entry, value)
+        for _, entry in changes(scene_settings.complete(held), take.settings, (take.engine,)):
+            scene_settings.put(held, entry, scene_settings.get(take.settings, entry))
     after = scene_settings.complete(held)
-    changed = [(label(group, entry), words(before, entry), words(after, entry)) for group, entry in entries
-               if not same(scene_settings.get(before, entry), scene_settings.get(after, entry))]
+    changed = [(label(group, entry), words(before, entry), words(after, entry)) for group, entry in changes(before, after, (take.engine,))]
     return ({name: value for name, value in held.items() if name not in stored or stored[name] != value} if changed else {}), changed
 
 

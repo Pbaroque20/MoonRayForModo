@@ -12,7 +12,7 @@ from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
-from moonray_modo import geometry, options, scene_settings, scene_setup  # noqa: E402
+from moonray_modo import geometry, options, scene_settings, scene_setup, takes  # noqa: E402
 
 
 def sphere(sides=24, rings=12):
@@ -26,9 +26,10 @@ def sphere(sides=24, rings=12):
     return points, faces
 
 
-def configured(meshes, stored):
+def configured(meshes, stored, materials=None):
     """A scene of these meshes made ready with these settings (scene_setup.configure): the scene."""
-    scene = {'meshes': meshes, 'lights': [], 'environments': [{'name': 'Environment', 'intensity': 1.0}], 'warnings': [], 'entities': [], 'materials': {}}
+    scene = {'meshes': meshes, 'lights': [], 'environments': [{'name': 'Environment', 'intensity': 1.0}], 'warnings': [], 'entities': [],
+             'materials': materials or {}}
     properties = types.ModuleType('moonray_modo.properties')
     source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/properties.py').read_text(encoding='utf-8')
     cut = source[source.index("LEFT_OUT = "):source.index('def scene_settings():')]
@@ -71,6 +72,30 @@ class FlatSides(unittest.TestCase):
         self.assertTrue([w for w in many if 'Ball 0, Ball 1, Ball 2 and 4 more' in w])
 
 
+class SolidForWantOfBounces(unittest.TestCase):
+    """A tester's planets: clouds and air solid, with the scene's Presence at 0 (Render Settings > Bounces), where MoonRay takes
+    every see-through surface as wholly there."""
+    CLOUDS = {'node_graph': {'nodes': {'surface': {'type': 'DwaBaseMaterial', 'inputs': {'presence': 'mask'}}, 'mask': {'type': 'ImageMap'}}}}
+    WORDS = 'See-through surfaces are solid'
+
+    def said(self, depth, materials):
+        held = dict(options.render_values({}), max_presence_depth=depth)
+        return [w for w in configured([], {'render': held}, materials)['warnings'] if self.WORDS in w]
+
+    def test_it_is_said_with_the_materials_names(self):
+        said = self.said(0, {'Clouds': self.CLOUDS, 'Ground': {'roughness': 0.5}})
+        self.assertEqual(len(said), 1)
+        self.assertIn('Clouds', said[0])
+        self.assertNotIn('Ground', said[0])
+        many = self.said(0, {'Clouds %d' % i: self.CLOUDS for i in range(5)})
+        self.assertIn('Clouds 0, Clouds 1, Clouds 2 and 2 more', many[0])
+
+    def test_not_where_a_ray_may_pass_or_nothing_is_see_through(self):
+        for depth in (1, 16):
+            self.assertEqual(self.said(depth, {'Clouds': self.CLOUDS}), [])
+        self.assertEqual(self.said(0, {'Ground': {'roughness': 0.5}}), [])
+
+
 class EnvironmentLeftOutByAnImport(unittest.TestCase):
     MARK = 'modo_environment_left_out'
 
@@ -99,6 +124,16 @@ class EnvironmentLeftOutByAnImport(unittest.TestCase):
         text = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/rdl_import.py').read_text(encoding='utf-8')
         off = text.index("stored['modo_environment'] = False")
         self.assertIn('stored[properties.LEFT_OUT] = True', text[off:off + 260])
+
+
+class SettingsAnImportBrings(unittest.TestCase):
+    def test_what_it_changes_is_said_with_what_was(self):
+        before = scene_settings.complete({})
+        brought = dict(options.render_values({}), max_presence_depth=0, enable_max_geometry_resolution=1, max_geometry_resolution=1)
+        after = scene_settings.complete({'render': brought})
+        self.assertEqual(takes.said(before, after, ' before'), 'Bounces: Presence 0 (16 before), Limit Geometry Resolution On (Off before), '
+                                                               'Geometry Resolution Limit 1 (1024 before)')
+        self.assertEqual(takes.said(before, before, ' before'), '')
 
 
 class LightsOfMoonRaysOwn(unittest.TestCase):

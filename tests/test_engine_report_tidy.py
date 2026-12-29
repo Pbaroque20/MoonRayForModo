@@ -14,7 +14,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
 for _name in ('lx', 'modo'):
     sys.modules.setdefault(_name, types.ModuleType(_name))
-from moonray_modo import engine_report as er  # noqa: E402
+from moonray_modo import engine_report as er, options  # noqa: E402
 
 STATS = ['GPU: Info: Pipeline statistics', '\tmodule(s) : 1', '\tentry function(s) : 12', '\ttrace call(s) : 2']
 
@@ -43,6 +43,29 @@ class Picture(unittest.TestCase):
     def test_the_render_items_where_the_camera_has_none_or_cannot_be_asked(self):
         self.assertEqual(self.said(self.camera((1920, 1080))), '1920 x 1080, frames 1 to 120')
         self.assertEqual(self.said(types.SimpleNamespace()), '1920 x 1080, frames 1 to 120')
+
+
+class ChangedSettings(unittest.TestCase):
+    """What a scene's Render Settings hold that the kit does not ship: a tester's clouds were solid and their spheres flat-sided
+    (2026-12-28) by two of them, and the report said nothing of it."""
+
+    def test_a_scene_left_as_it_comes(self):
+        self.assertEqual(er.changed_settings({}), 'all as the kit ships them')
+
+    def test_each_one_changed_with_what_it_was(self):
+        stored = {'surface': 1, 'subdivision_level': 4, 'render': dict(options.render_values({}), max_presence_depth=0, enable_max_geometry_resolution=1,
+                                                                     max_geometry_resolution=1, pixel_filter_width=0.1)}
+        said = er.changed_settings(stored)
+        for one in ('Bounces: Presence 0 (16)', 'Limit Geometry Resolution On (Off)', 'Geometry Resolution Limit 1 (1024)', 'Pixel Filter Width 0.1 (3)',
+                    'Surfaces Smooth subdivision (As modeled)', 'Subdivision Level 4 (3)'):
+            self.assertIn(one, said)
+        self.assertEqual(said.count('('), 6, said)
+
+    def test_no_file_is_named(self):
+        said = er.changed_settings({'background': {'mode': 'image', 'image': 'C:/Users/somebody/Pictures/studio.exr'}})
+        self.assertNotIn('studio', said)
+        self.assertNotIn('somebody', said)
+        self.assertIn('chosen', said)
 
 
 class Tidy(unittest.TestCase):
