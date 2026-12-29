@@ -4,6 +4,17 @@
 
 **License change:** from 0.6, MoonRay for Modo, with MoonLightIPR, XPU2, XPU2 Rhea and Rhizome, is under the **Apache License 2.0** (it was MIT), the license MoonRay itself uses. Releases up to 0.5.7.1 stay under MIT. See LICENSE and NOTICE.
 
+## New in 0.6.5.3
+
+Install the new kit and runtime together. Coming from 0.6.5.2 there is nothing to compile. Coming from 0.6.5 or 0.6.5.1 your graphics driver prepares Rhea's light and MoonLightIPR by itself, about a minute for each the first time you use it. Coming from an older version, choose **Compile XPU2 Shaders** once (MoonRay > XPU2).
+
+- **Scenes keep their environment where Octane or Cycles is installed too:** the kit could read the other renderer's settings in place of its own, and then did so in every new scene until Modo was restarted. Scenes came out black, clouds solid and subdivided spheres flat-sided. They render right again as soon as you open them. If you changed a Render Setting while this happened and saved the scene, look at these six, which may have stayed at an odd value (the kit's own in brackets): *Material Samples* 16 (2), MoonLightIPR's *Render Samples* 1 (300), the volumes' *Quality* 1 (0.5), *Pixel Filter Width* 0.1 (3), *Geometry Resolution Limit* 1 (1024) and *Subdivision Level* 1 (3). Scenes you packaged for a render or exported meanwhile have to be written again.
+- **Pictures with an alpha channel look as they do in Modo:** an EXR environment with odd values in its alpha came out black. Where the alpha hides nothing, the environment is now used at its full size, so the background is sharper too. On materials, see-through parts of EXR textures were too bright, those of PNG and TGA ones too dark, and leaves and decals had a dark rim. MoonLightIPR left the alpha of EXR textures out, and took the colour of an *Image* node that was set to one channel or to the alpha. Pictures with see-through parts are converted once more as you open a scene, all others stay as they are.
+- **Read a diagnostic image where you point:** with one of *Diagnostics*' images in the preview window, the mouse becomes a crosshair, and a note beside it says what is there: the noise and the samples, how much of the light a lamp or a bounce gives, or what a limit cuts off.
+
+  ![Two diagnostic images of a coffee maker in the preview window, each with a crosshair and a note beside it: "Noise 16, 19 samples a pixel" in the noise, and "Left Light: 79 % of the light that falls here" in the light of a lamp.](images/diagnostics-note.jpg)
+  <p align="right"><i>The noise, and the light of one lamp, where the mouse points</i></p>
+
 ## New in 0.6.5.2
 
 Install the new kit and runtime together. Coming from 0.6.5 or 0.6.5.1 there is nothing to compile: your graphics driver prepares Rhea's light and MoonLightIPR by itself, about a minute for each the first time you use it. Coming from an older version, choose **Compile XPU2 Shaders** once (MoonRay > XPU2).
