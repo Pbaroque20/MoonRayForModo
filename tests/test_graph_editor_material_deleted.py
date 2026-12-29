@@ -7,6 +7,7 @@ closing (scene_watch) but not for its own material going, so its preview and tim
 scene_watch now tells ITEM_LISTENERS of each item about to be deleted, and the editor lets go of its material (stops
 the preview, writes nothing, closes; docked, the dock shows its placeholder) when that item, or a group holding it, is
 deleted. tools/probe_gui_graph_material_deleted.py checks it in a test Modo."""
+import importlib
 import pathlib
 import sys
 import types
@@ -49,7 +50,10 @@ class ItemRemovals(unittest.TestCase):
         self.saved = {name: sys.modules.get(name) for name in ('lx', 'lxifc', 'moonray_modo.scene_watch')}
         sys.modules['lx'], sys.modules['lxifc'] = _stub_lx()
         sys.modules.pop('moonray_modo.scene_watch', None)
-        from moonray_modo import scene_watch
+        import moonray_modo
+        # The package's own name for the module is taken back too (test_scene_sessions).
+        self.package, self.attribute = moonray_modo, moonray_modo.__dict__.get('scene_watch')
+        scene_watch = importlib.import_module('moonray_modo.scene_watch')
         self.watch = scene_watch
         scene_watch._held.update(listener=object(), com=object())     # no Modo to add a listener to
 
@@ -59,6 +63,10 @@ class ItemRemovals(unittest.TestCase):
                 sys.modules.pop(name, None)
             else:
                 sys.modules[name] = module
+        if self.attribute is None:
+            self.package.__dict__.pop('scene_watch', None)
+        else:
+            self.package.scene_watch = self.attribute
 
     def test_told_ident_and_scene_before_it_goes(self):
         heard = []

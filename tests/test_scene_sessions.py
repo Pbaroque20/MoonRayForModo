@@ -12,6 +12,7 @@ it's too verbose"), and told the window. Neither of its sessions starts while th
 tools/probe_cl_scene_switch.py looked at what Modo says as scenes change; tools/probe_gui_scene_sessions.py checks it in
 a test Modo."""
 import ast
+import importlib
 import pathlib
 import sys
 import types
@@ -60,8 +61,8 @@ class Identity(unittest.TestCase):
         # The package's own name for the module is taken back too: left, a later "from moonray_modo import scene_watch"
         # found this one, with its stand-in lx.
         self.package, self.attribute = moonray_modo, moonray_modo.__dict__.get('scene_watch')
-        from moonray_modo import scene_watch
-        self.watch = scene_watch
+        # (Imported by its name: a from-import gives the package's own where another test left one.)
+        self.watch = scene_watch = importlib.import_module('moonray_modo.scene_watch')
         scene_watch._held.update(listener=object(), com=object())     # no Modo to add a listener to
 
     def tearDown(self):

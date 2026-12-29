@@ -6,6 +6,7 @@ mesh's Render was switched to Yes and back. Found in a test Modo (tools/probe_gu
 hides the items in the viewport and Modo's render cache leaves them out (one surface of three cubes), but no channel
 and no polygon changes, so the scene listener heard nothing and the reading kept from while they were hidden was taken
 again."""
+import importlib
 import pathlib
 import sys
 import threading
@@ -27,15 +28,29 @@ def stubs():
 
 class HideCommands(unittest.TestCase):
     def setUp(self):
+        import moonray_modo
+        self.saved = {name: sys.modules.get(name) for name in ('lx', 'lxifc', 'moonray_modo.changes')}
+        self.package, self.attribute = moonray_modo, moonray_modo.__dict__.get('changes')
         for name, module in stubs().items():
             sys.modules.setdefault(name, module)
         lxifc = sys.modules['lxifc']
         for kind in ('SceneItemListener', 'CmdSysListener'):
             if not hasattr(lxifc, kind):
                 setattr(lxifc, kind, type(kind, (), {}))
+        # (Imported anew by its name: the package may still hold one from another test, which geometry_cache would not find.)
         sys.modules.pop('moonray_modo.changes', None)
-        from moonray_modo import changes
-        self.changes = changes
+        self.changes = importlib.import_module('moonray_modo.changes')
+
+    def tearDown(self):
+        for name, module in self.saved.items():
+            if module is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = module
+        if self.attribute is None:
+            self.package.__dict__.pop('changes', None)
+        else:
+            self.package.changes = self.attribute
 
     def test_the_commands_heard(self):
         self.assertEqual(self.changes.HIDE_COMMANDS, ('hide.sel', 'hide.selLink', 'hide.unsel', 'hide.invert', 'unhide', 'item.unhide',
@@ -82,9 +97,6 @@ class HideCommands(unittest.TestCase):
         # Hiding is not saved with a scene: opened again it shows everything, and what was kept from before is right for it.
         from unittest import mock
         from moonray_modo import cache_folder, geometry_cache, scene_reading
-        held = sys.modules.get('moonray_modo.changes')
-        sys.modules['moonray_modo.changes'] = self.changes
-        self.addCleanup(lambda: sys.modules.pop('moonray_modo.changes') if held is None else sys.modules.update({'moonray_modo.changes': held}))
         kept, done = [], threading.Event()
         with mock.patch.object(cache_folder, 'keep', lambda *held: kept.append(held)), \
                 mock.patch.object(scene_reading, 'noted', lambda *held: done.set()):

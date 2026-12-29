@@ -118,6 +118,16 @@ class Changes(lxifc.SceneItemListener):
     # Called at the first edit Modo tells of since the panel last looked (_hear): panel._edit_heard.
     heard=None
     _told=False
+    # How often the whole scene was said to have changed (full): a scene that could not be read is one to be read whole already,
+    # and is read again once it was edited since (panel._read_again).
+    edits=0
+    _full=False
+    @property
+    def full(self):return self._full
+    @full.setter
+    def full(self,value):
+        self._full=value
+        if value:self.edits+=1
     def __init__(self):
         self.full=True;self.items=set();self.service=lx.service.Listener();self.registered=False
         _LIVE.add(self);watch_hiding()

@@ -1767,6 +1767,7 @@ class Panel(Tools, QtWidgets.QWidget):
         self._watch_files()
         # And the engines Preferences > MoonRay > XPU2 allows.
         self._sync_engines()
+        self._read_again()
         closed,created=self.changes.closed,self.changes.created
         self.changes.closed=self.changes.created=False
         # Closed, the scene rendered is told by another being open in its place, or by a new one made for it when it
@@ -2417,7 +2418,7 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _follow(self,following):
         """Start or stop following the scene's edits."""
-        self._following=bool(following);self._fit_kept=None;self._fit_again=self._fit_dragged=False
+        self._following=bool(following);self._fit_kept=None;self._fit_again=self._fit_dragged=False;self._unread=None
         self.refine_timer.stop();self.preview_timer.stop();self.timer.stop()
         self._pending_preview=False;self.release_timer.stop()
         self.preview.set_show_buckets(self.show_buckets.isChecked() and not self._following)
@@ -3562,6 +3563,8 @@ class Panel(Tools, QtWidgets.QWidget):
             self._pending_preview=True;self.release_timer.start();return
         if self._output_busy():
             self.status.setText('Output render is running. Press Stop before starting a preview.');return
+        import time
+        began=time.perf_counter()
         try:
             scene=self._unchanged_scene()
             if scene is None:
@@ -3576,7 +3579,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 self._last_time=lx.service.Selection().GetTime();self._settled()
             self._submit(scene)
         except Exception as exc:
-            self._failed(str(exc))
+            self._reading_failed(exc,began)
 
     def _capture_key(self):
         """What, beside the scene's own contents, a reading of the scene depends on (the engine at KEY_ENGINE)."""
@@ -4449,7 +4452,7 @@ class Panel(Tools, QtWidgets.QWidget):
                     # (Something moved as MoonRay's own realtime follows it: its picture is shown though a newer step was sent.)
                     self._submit(dict(scene,_xpu2_drag=True) if vdrag and not xdrag else scene,digest=digest)
         except Exception as exc:
-            self.changes.invalidate();self._failed(str(exc))
+            self.changes.invalidate();self._reading_failed(exc,began)
         finally:
             # A fitted preview's size, taken anew with this edit or not (_fit_moved): a drag's first step sent has it for the drag.
             if held and getattr(self,'_fit_again',False) is None:self._fit_dragged=True
@@ -4567,6 +4570,30 @@ class Panel(Tools, QtWidgets.QWidget):
         if self._smart_on() and self.buffer.currentData()=='beauty' and self._buffer_picked!='beauty':
             self.buffer.setCurrentIndex(self.buffer.findData('denoised_beauty'))
         self.status.setText('Stopped. The picture as it stood is kept and denoised.' if standing else 'Stopped. The last finished pass is kept and denoised.')
+
+    def _reading_failed(self,exc,began):
+        """The scene could not be read, or not be sent: said as any failure is. RT, where it is on, stays on, and goes on once the
+        scene was edited (_read_again): what stood in the way may be mended with that. It stayed lit before with nothing followed
+        any more, the Render button greyed for it, until it was switched off and on."""
+        import time
+        self._failed(str(exc))
+        if not self.ipr_mode.isChecked():return
+        self.changes.consume();self.changes.invalidate()
+        # (rest: how long the scene is to have been left alone first. A heavy one that still cannot be read holds Modo each time.)
+        self._unread={'told':(self.changes.edits,0),'at':None,'rest':min(10.0,2*(time.perf_counter()-began))}
+
+    def _read_again(self):
+        """RT on over a scene that could not be read (_reading_failed), edited since: followed again, and read whole."""
+        unread=getattr(self,'_unread',None)
+        if unread is None or self._following or not self.ipr_mode.isChecked() or self.preview_lock.isChecked() or self._output_busy():return
+        import time
+        told=(self.changes.edits,len(self.changes.items))
+        if told!=unread['told']:unread.update(told=told,at=time.perf_counter())
+        if unread['at'] is None or time.perf_counter()-unread['at']<unread['rest']:return
+        from .interaction import dragging
+        if dragging():return
+        self._failure=None;self.last_digest=None
+        self._follow(True)
 
     def _failed(self, message):
         # Where a drive it writes to is nearly full, the room left is said first: a full drive fails a render with words
