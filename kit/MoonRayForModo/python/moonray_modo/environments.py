@@ -126,7 +126,9 @@ def read_environment(scene, environment, warnings, lights=True, read=None, child
                 # Kept only where they change something: neutral ones would send a plain HDRI to the layered path.
                 corrections=capture(layer,channel)
                 if corrections!={'gamma':1.0,'brightness':1.0,'contrast':1.0}:entry['corrections']=corrections
-                entry['image_channel']=channel(layer,'rgba','use') if channel(layer,'swizzling',0) else channel(layer,'alpha','use')
+                # The clip's own Alpha off: its alpha is not used, as on materials (shader_tree_clips).
+                from .shader_tree_clips import layer_channel
+                entry['image_channel']=layer_channel(clip,channel,channel(layer,'rgba','use') if channel(layer,'swizzling',0) else channel(layer,'alpha','use'))
                 entry['flips']=[bool(channel(layer,c+'Inv',0)) for c in ('red','green','blue')]
                 if channel(locator,'randOffset','none')!='none':
                     raise ValueError('environment random offsets are unsupported')
@@ -439,7 +441,9 @@ def _guarded(make, environment, what):
 def emit(environments, lines):
     from .rdla import string,number,vector,matrix
     from .working_space import color as working_color,texture as working_texture
+    from .environment_layers import whole
     for index,environment in enumerate(environments):
+        environment=whole(environment)
         attributes={'intensity':number(environment['intensity']),'label':string('modo_environment'),
                     'visible_in_camera':'1' if environment.get('camera',True) else '0'}
         for lobe,visible in [('diffuse_reflection','indirect'),('diffuse_transmission','indirect'),

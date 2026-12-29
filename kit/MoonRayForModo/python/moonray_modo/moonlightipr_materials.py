@@ -248,6 +248,16 @@ def fitted(width, height, side=MAX_TEXTURE_SIDE):
 RAMP_STEPS = 257
 # Float images: kept as floats, negative values and all (an Ocean node's tile, PFM, holds heights below 0).
 HDR_SUFFIXES = ('.exr', '.hdr', '.tx', '.pfm')
+# What an image with an alpha is read for (Compiler.texture): FILLED or PLAIN, as in textures.py, or ALONE, its alpha itself, as greys, which
+# a float image comes without (three floats a pixel).
+FILLED, PLAIN, ALONE = 'filled', 'plain', 'alone'
+
+
+def least(picture, byte):
+    """The least of one of the four bytes a pixel has (blue, green, red, alpha) in a Targa of the packer's."""
+    data = picture.read_bytes()
+    start, count = 18 + data[0], int.from_bytes(data[12:14], 'little') * int.from_bytes(data[14:16], 'little')
+    return min(data[start + byte:start + 4 * count:4], default=0)
 SPACE_ALIASES = {'(default)': '', '(none)': 'raw', 'Linear': 'linear', 'lin_rec709': 'linear', 'srgb_texture': 'sRGB'}
 
 
@@ -772,6 +782,10 @@ def graph_image(node, graph=None, decoded=False):
                  'tile_v': GRAPH_WRAP.get(values.get('vaddressmode', 'periodic'), 'repeat')}
         if values.get('invert'):
             layer['invert'] = True
+        channel = int(values.get('channel', 0) or 0)
+        if 1 <= channel <= 4:
+            layer['image_channel'] = ('red', 'green', 'blue', 'only')[channel - 1]
+        layer['alpha_covers'] = graph is not None and str(node['parameters']['file']) in nodes.covers(graph)
         # What the node gives where its picture is not on this machine (the pack, _missing_picture).
         fallback = values.get('default', [0.0, 0.0, 0.0])
         fallback = [float(v) for v in fallback] if isinstance(fallback, (list, tuple)) else [float(fallback)]
@@ -977,8 +991,10 @@ def graph_expression(graph, identity, effect):
         if kind == 'swizzle' and 'in' in node.get('inputs', {}):
             inner = leaf(node['inputs']['in'])
             channels = str(node.get('parameters', {}).get('channels', 'rgb'))
-            if inner is None or inner[0] is None or len(channels) != 1 or channels not in 'rgbxyz' or inner[0].get('image_channel'):
+            if inner is None or inner[0] is None or len(channels) != 1 or channels not in 'rgbxyz':
                 return None
+            if inner[0].get('image_channel'):
+                return inner  # one channel of its image already: all three are alike
             return (dict(inner[0], image_channel=('red', 'green', 'blue')['rgbxyz'.index(channels) % 3]), inner[1], inner[2])
         if kind in ('multiply', 'add', 'subtract'):
             for varying, steady, flipped in (('in1', 'in2', False), ('in2', 'in1', True)):
@@ -1952,24 +1968,37 @@ class Compiler:
             note_slot(None, count=len(self.textures))
         return index
 
-    def texture(self, layer, source=None, wrap=None):
-        """Convert an image once to a file the session reads directly; return its index."""
+    def alpha_beside(self, path):
+        """Whether an image has an alpha that has to come beside it (ALONE): a float image's."""
+        from . import textures
+        from .environment_layers import has_alpha
+        first = next(iter(textures.source_tiles(path).values()), None)
+        return first is not None and first.suffix.lower() in HDR_SUFFIXES and has_alpha(first)
+
+    def texture(self, layer, source=None, wrap=None, alpha=''):
+        """Convert an image once to a file the session reads directly; return its index. alpha: FILLED, PLAIN or ALONE; ''
+        for a caller that reads its colours alone, whatever its alpha."""
         source = Path(source or layer['path'])
         stat = source.stat()
         # Colour corrections made as it is converted (picture_ops: a light's picture as MoonRay corrects it), kept in
         # floats so that a gain over 1 is not cut off.
         ops = list(layer.get('picture_ops') or [])
-        hdr = source.suffix.lower() in HDR_SUFFIXES or bool(ops)
+        hdr = (source.suffix.lower() in HDR_SUFFIXES or bool(ops)) and alpha != ALONE
         # A normal or bump map takes the Texture Manager's default for those (moonlightipr_textures.RELIEF_EFFECTS).
         from .moonlightipr_textures import RELIEF_EFFECTS
         relief = layer.get('effect') in RELIEF_EFFECTS
         side = self.side_for(source, relief)
-        space, ocio = color_space(source, layer.get('color_space', ''), layer.get('srgb'))
+        space, ocio = color_space(source, layer.get('color_space', ''), layer.get('srgb')) if alpha != ALONE else ('raw', None)
+        if alpha != ALONE:
+            from .textures import has_alpha
+            alpha = alpha if alpha and not hdr and not ocio and has_alpha(source) else ''
         # A Render's full-size images are named anew ('full-rows'): those made before pfm_files had their bands out of
         # order wherever they were larger than one block of oiiotool's rows. Realtime's, made smaller, were right.
         held = (str(source.resolve()), stat.st_size, stat.st_mtime_ns, side or 'full-rows', 'moonlightipr-v4', ocio and (space, ocio))
-        digest = hashlib.sha256(repr(held + ((tuple(ops),) if ops else ())).encode()).hexdigest()
-        target = cache_folder() / (digest + ('.pfm' if hdr else '.tga'))
+        def named(alpha=''):
+            digest = hashlib.sha256(repr(held + ((tuple(ops),) if ops else ()) + ((alpha,) if alpha else ())).encode()).hexdigest()
+            return cache_folder() / (digest + ('.pfm' if hdr else '.tga'))
+        target = named(alpha)
         if not ocio and not ops and self.plain_pfm(source, side):
             # Already what the session reads (an Ocean tile, a new one each frame): no conversion, which ran oiiotool
             # twice for each image of each frame of a playblast.
@@ -1978,6 +2007,7 @@ class Compiler:
             # Alongside the scene's other textures, while the scene is packed (moonlightipr_scene.pack).
             from . import conversions
             conversions.run(str(target), (lambda: self.convert_space(source, target, hdr, space, ocio, side)) if ocio
+                            else (lambda: self.convert_clear(source, named(), target, side, alpha)) if alpha
                             else (lambda: self.convert(source, target, hdr, side=side, ops=ops)))
         if self.side:
             from .moonlightipr_textures import note_used
@@ -2037,10 +2067,32 @@ class Compiler:
             raise ValueError('Texture conversion failed for %s: %s' % (name, why or result.stdout[-600:]))
         return result.stdout
 
-    def convert(self, source, target, hdr, resample=None, encode=False, side=None, ops=()):
+    def convert_clear(self, source, usual, target, side, alpha):
+        """Write source as its alpha asks (FILLED, PLAIN, ALONE), where some of it is clear. usual: the picture as it is made for
+        any other, taken where nothing is, as in most images, with what the session keeps beside it (its .mlt): one made by 0.6.5.2
+        or before is not made again."""
+        from .textures import _same
+        if alpha == ALONE:
+            self.convert(source, target, False, side=side, alpha=alpha)
+            if least(target, 0) == 255:
+                staged = target.with_name(target.stem + '-' + uuid.uuid4().hex + '.tga')
+                staged.write_bytes(struct.pack('<3B9x2H2B', 0, 0, 2, 4, 4, 32, 0x28) + b'\xff' * 64)
+                staged.replace(target)
+            return
+        if not usual.is_file() or not usual.stat().st_size:
+            self.convert(source, usual, False, side=side)
+        if least(usual, 3) < 255:
+            self.convert(source, target, False, side=side, alpha=alpha)
+            return
+        for end in ('.mlt', ''):
+            held = usual.with_name(usual.name + end)
+            if held.is_file():
+                _same(held, target.with_name(target.name + end))
+
+    def convert(self, source, target, hdr, resample=None, encode=False, side=None, ops=(), alpha=''):
         """Write source as a Targa, or a PFM when hdr; resample replaces the default size limit.
 
-        encode stores linear pixels sRGB encoded. ops: oiiotool steps on its colours first (picture_ops).
+        encode stores linear pixels sRGB encoded. ops: oiiotool steps on its colours first (picture_ops). alpha: as texture has it.
         """
         found = re.search(r'(\d+)\s*x\s*(\d+),\s*(\d+)\s+channel', self.run(['--info', str(source)], source.name))
         if not found:
@@ -2048,10 +2100,12 @@ class Compiler:
         width, height, channels = (int(v) for v in found.groups())
         # Grey and grey-alpha images spread to RGB; a missing alpha is opaque.
         order = {1: '0,0,0,=1.0', 2: '0,0,0,1', 3: '0,1,2,=1.0'}.get(channels, '0,1,2,3')
-        args = [str(source), '--ch', order.rsplit(',', 1)[0] if hdr else order]
-        if not hdr and channels in (2, 4):
+        if alpha == ALONE:
+            order = ','.join([order.rsplit(',', 1)[1]] * 3 + ['=1.0'])
+        args = (['--no-autopremult'] if alpha == PLAIN else []) + [str(source), '--ch', order.rsplit(',', 1)[0] if hdr else order]
+        if not hdr and channels in (2, 4) and alpha != ALONE:
             # The session blends with alpha itself, so colours must not arrive already multiplied by it.
-            args += ['--unpremult', '--attrib', 'oiio:UnassociatedAlpha', '1']
+            args += ([] if alpha else ['--unpremult']) + ['--attrib', 'oiio:UnassociatedAlpha', '1']
         if ops:
             args += list(ops)
         if encode:
@@ -2066,6 +2120,9 @@ class Compiler:
                 # An HDR image's very bright spots ring below zero as it is shrunk (an 8K HDRI's sun left -889 about it):
                 # no light, nor colour, is below none (environment_layers.CLAMPED).
                 args += ['--clamp:min=0']
+        if alpha == FILLED:
+            from .textures import FILL
+            args += ['--unpremult'] + list(FILL) + ['--attrib', 'oiio:UnassociatedAlpha', '1']
         target.parent.mkdir(parents=True, exist_ok=True)
         staged = target.with_name(target.stem + '-' + uuid.uuid4().hex + target.suffix)
         try:
@@ -2120,14 +2177,14 @@ class Compiler:
                     staged.unlink()
         return self.record(target, TEXTURE_FLOAT | WRAP['edge'] << TEXTURE_WRAP_U_SHIFT | WRAP['edge'] << TEXTURE_WRAP_V_SHIFT)
 
-    def udim(self, layer):
-        """One texture per tile; return where the run starts in the tile list."""
+    def udim(self, layer, alpha=''):
+        """One texture per tile; return where the run starts in the tile list. alpha: as texture has it."""
         from . import textures
         tiles = textures.source_tiles(layer['path'])
         if not tiles:
             raise ValueError('no UDIM tiles found for ' + Path(layer['path']).name)
         # Tile 1001 is the unit square at the origin; each tile is looked up within itself.
-        indices = {number - 1001: self.texture(layer, path, wrap='edge') for number, path in tiles.items() if number >= 1001}
+        indices = {number - 1001: self.texture(layer, path, wrap='edge', alpha=alpha) for number, path in tiles.items() if number >= 1001}
         key = tuple(sorted(indices.items()))
         if key not in self.tile_runs:
             self.tile_runs[key] = len(self.tiles)
@@ -2311,6 +2368,24 @@ class Compiler:
             register = pending.pop(identity, None)
             return 0 if register is None else LAYER_MASKED | register << LAYER_MASK_SHIFT
 
+        def covered(picture, flags, slot, extra):
+            """The flags of an image's row whose alpha comes as a picture of its own (ALONE): masked by it, read into a register just
+            before as the image itself is read; and by the row's own mask, where it has one."""
+            place = flags & (LAYER_UDIM | LAYER_ROTATED | LAYER_TRIPLANAR | LAYER_SOLID)
+            if flags & LAYER_MASKED:
+                # A register starts open at every row: one less what both let through, then one less that.
+                register = flags >> LAYER_MASK_SHIFT & MASK_REGISTERS - 1
+                own = LAYER_MASKED | register << LAYER_MASK_SHIFT
+                self.layer(LAYER_MASK_BASE + register, 0, place | own | LAYER_INVERT, picture, slot, **extra)
+                self.layer(LAYER_MASK_BASE + register, 0, own)
+                return flags
+            free = [r for r in range(MASK_REGISTERS) if r not in pending.values()]
+            if not free:
+                self.note('more than %d layer masks waiting at once' % MASK_REGISTERS, name)
+                return flags
+            self.layer(LAYER_MASK_BASE + free[0], 0, place, picture, slot, **extra)
+            return flags | LAYER_MASKED | free[0] << LAYER_MASK_SHIFT
+
         def enter(groups):
             """Close and open groups until the current path is the row's, as compositing.Groups does."""
             common = 0
@@ -2402,7 +2477,7 @@ class Compiler:
                 # Only normal maps are combined this way; elsewhere the plugin rejects it.
                 mode = BLEND_REORIENTED_NORMAL if effect == 'normal' else 0
             flags, texture, slot, value = (LAYER_INVERT if layer.get('invert') else 0), -1, 0, (0, 0, 0)
-            extra = {}
+            extra, covering = {}, None
             if effect != 'layerMask':
                 flags |= masked(layer.get('identity'))
 
@@ -2518,10 +2593,17 @@ class Compiler:
                 tile_u = layer.get('tile_u', 'repeat' if layer.get('repeat', True) else 'edge')
                 tile_v = layer.get('tile_v', tile_u)
                 tiled = '<UDIM>' in layer['path']
+                source_channel = layer.get('image_channel', 'use' if layer.get('use_alpha') else 'ignore')
                 try:
                     if tiled and (tile_u, tile_v) != ('repeat', 'repeat'):
                         raise ValueError('UDIM tiles need Repeat on both axes')
-                    texture = self.udim(layer) if tiled else self.texture(layer)
+                    read = self.udim if tiled else self.texture
+                    beside = source_channel in ('use', 'only') and self.alpha_beside(layer['path'])
+                    if source_channel == 'only' and beside:
+                        texture, source_channel = read(layer, alpha=ALONE), 'ignore'
+                    else:
+                        texture = read(layer, alpha=FILLED if layer.get('alpha_covers', source_channel in ('use', 'only')) else PLAIN)
+                        covering = read(layer, alpha=ALONE) if beside else None
                 except (OSError, ValueError, subprocess.SubprocessError) as exc:
                     self.note('a texture that could not be read (%s)' % exc, name)
                     abandon()
@@ -2534,7 +2616,6 @@ class Compiler:
                     continue
                 if tiled:
                     flags |= LAYER_UDIM
-                source_channel = layer.get('image_channel', 'use' if layer.get('use_alpha') else 'ignore')
                 flags |= {'use': LAYER_ALPHA_MASK, 'only': LAYER_ALPHA_ONLY, 'red': 1 << LAYER_PICK_SHIFT,
                           'green': 2 << LAYER_PICK_SHIFT, 'blue': 3 << LAYER_PICK_SHIFT}.get(source_channel, 0)
                 for key, flag in (('flip_red', LAYER_FLIP_RED), ('flip_green', LAYER_FLIP_GREEN), ('flip_blue', LAYER_FLIP_BLUE)):
@@ -2584,6 +2665,8 @@ class Compiler:
                 put(effect, channel, blend, mode, flags, [v * share for v in triple(value)], layer.get('opacity', 1), constant=True)
                 continue
             foldable.discard(effect)
+            if covering is not None:
+                flags = covered(covering, flags, slot, extra)
             self.layer(channel, mode, flags, texture, slot, value, layer.get('opacity', 1),
                        share * span * contrast * brightness, share * (low + span * .5 * (1 - contrast) * brightness), gamma=float(corrections.get('gamma', 1)),
                        bias=float(layer.get('bias', .5)), gain_curve=float(layer.get('gain', .5)), **extra)

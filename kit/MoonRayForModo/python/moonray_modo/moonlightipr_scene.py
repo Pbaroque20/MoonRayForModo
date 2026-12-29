@@ -239,7 +239,8 @@ def environment_section(scene, environment, warnings, runtime):
     rows = {name: [[max(0.0, float(environment)) if name != 'background' else 0.0] * 3 for _ in range(ENVIRONMENT_ROWS)]
             for name in ENVIRONMENT_PARTS}
     images = {name: None for name in ENVIRONMENT_PARTS}
-    for item in scene.get('environments', []):
+    from .environment_layers import whole
+    for item in map(whole, scene.get('environments', [])):
         intensity = float(item['intensity'])
         # Each environment is seen by the rays Modo's Visible to ... switches let see it, as MoonRay's EnvLight is by its
         # visible_* attributes (environments.emit): diffuse light (Indirect), the camera, reflections and refractions.

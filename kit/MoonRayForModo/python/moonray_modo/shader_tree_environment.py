@@ -421,10 +421,16 @@ def layer_values(item):
         clip = linked(item, 'videoStill')
         values['file'] = str(channel(clip, 'filename', '') or '')
         values['color_space'] = str(channel(clip, 'colorspace', '(default)') or '(default)')
+        # The clip's own Alpha off: the node's says so, as it keeps no clip (environments.read_environment).
+        from .shader_tree_clips import alpha_ignored, layer_channel
+        used = 'rgba' if values.get('swizzling') else 'alpha'
+        values[used] = layer_channel(clip, channel, values.get(used) or 'use')
         values.update(locator_values(linked(item, 'txtrLocator')))
         # Read with the image its node names (or the one a stand-in clip is for): that record, as it is.
         held = item._source if type(item).__name__ == '_Layer' else None  # shader_tree_scene._Layer
         record = dict(held) if held else {'filename': values['file'], 'colorspace': values['color_space'], 'clip': clip.name}
+        if not held and alpha_ignored(clip, channel):
+            record['alpha_mode'] = 0
         return node, values, record
     if node == PROCEDURAL:
         values = {param: typed(PROCEDURAL, param, color(item, modo, default(PROCEDURAL, param)) if param in COLOURS else channel(item, modo, None))

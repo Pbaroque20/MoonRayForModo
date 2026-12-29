@@ -867,9 +867,27 @@ def converted_transmission(material,root,kind,refs):
     return root and kind=='DwaBaseMaterial' and 'transmission' not in refs and bool(graph.get('shader_tree_transfer'))
 
 
+# The inputs that say how much there is of something: an image's alpha wired there is its own coverage, wired anywhere else a map
+# like another (a roughness packed into it).
+COVERAGE=('mask','opacity','mix','presence')
+
+
+def covers(graph):
+    """The images whose alpha is wired to a coverage in a graph, whatever nodes are between: {file}."""
+    nodes,found,seen=graph['nodes'],set(),set()
+    pending=[source for node in nodes.values() for key,source in (node.get('inputs') or {}).items() if key in COVERAGE]
+    while pending:
+        key=pending.pop()
+        if key in seen or key not in nodes:continue
+        seen.add(key);node=nodes[key]
+        if node.get('type')=='image' and (node.get('parameters') or {}).get('channel')==4:found.add(str(node['parameters'].get('file','')))
+        pending.extend((node.get('inputs') or {}).values())
+    return found
+
+
 def emit(material,name,index,lines,library,output="root",validated=True):
     from .rdla import string,number,vector
-    from .textures import prepare,missing,note_missing,native_gamma,COLOURS
+    from .textures import prepare,missing,multiplied,note_missing,native_gamma,COLOURS,FILLED,PLAIN
     g=validate(material['node_graph']) if validated else effective(material['node_graph']);cache={}
     # MoonRay's own: an ocean split by how finely MoonRay dices it (split_ocean); MoonLightIPR keeps the tile whole.
     if validated:g=fade_ocean(split_ocean(g,output))
@@ -881,6 +899,7 @@ def emit(material,name,index,lines,library,output="root",validated=True):
         key=pending.pop()
         if key in bumped or key not in g['nodes']:continue
         bumped.add(key);pending.extend((g['nodes'][key].get('inputs') or {}).values())
+    covering=covers(g)
     def definition(kind,path,attributes):
         lines.append('%s(%s) {'%(kind,string(path)))
         lines.extend('  [%s] = %s,'%(string(key),value) for key,value in attributes.items())
@@ -961,13 +980,16 @@ def emit(material,name,index,lines,library,output="root",validated=True):
                     if 'constant' in (u,v):coverage=definition('ModoTextureMap',path+'/coverage',dict(wrap,mode='6'))
                     uv=definition('ModoTextureMap',path+'/wrapped',dict(wrap,mode='5'))
                 # An 8-bit sRGB image kept 8-bit is turned linear by MoonRay as it reads it (textures.native_gamma).
+                channel=params.get('channel',0)
+                covers_itself=str(params.get('file','')) in covering
                 prepared_image=prepare(filename,params.get('srgb',True),color_space=params.get('color_space',''),
-                                       native8=COLOURS if identity in bumped or output=='displacement' else True)
+                                       native8=COLOURS if identity in bumped or output=='displacement' else True,
+                                       alpha=FILLED if covers_itself else PLAIN)
                 attributes={'texture':string(prepared_image),'gamma':native_gamma(prepared_image),'texture_coordinates':'2','input_texture_coordinates':binding(uv,'Vec3f'),'wrap_around':'true' if (u,v)==('periodic','periodic') else 'false'}
                 rgb=definition('ImageMap',path+'/rgb',attributes)
                 alpha=definition('ImageMap',path+'/alpha',dict(attributes,alpha_only='true'))
-                ref=definition('ModoTextureMap',path,{'background':binding(rgb,'Rgb'),'foreground':binding(alpha,'Rgb'),'blend':'5'})
-                channel=params.get('channel',0)
+                # Divided by the alpha where its colours come multiplied by it (textures.multiplied).
+                ref=definition('ModoTextureMap',path,{'background':binding(rgb,'Rgb'),'foreground':binding(alpha,'Rgb') if covers_itself and multiplied(filename,prepared_image) else 'Rgb(1, 1, 1)','blend':'5'})
                 if not 0<=channel<=4: raise ValueError('Image channel must be 0 (RGB), 1-3 (RGB components), or 4 (alpha)')
                 if channel==4: ref=alpha
                 elif channel: ref=definition('ModoTextureMap',path+'/component',{'mode':'7','foreground':binding(ref,'Rgb'),'component':str(channel-1)})

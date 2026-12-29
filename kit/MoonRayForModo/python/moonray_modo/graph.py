@@ -329,8 +329,12 @@ def layer_over(layer,effect,solid,current,node,rgb,material=None,glass=False,abs
             mask=node('ModoTextureMap',{'background':rgb(layer.get('alpha1',1)),'foreground':rgb(layer.get('alpha2',1)),'opacity':foreground})
         foreground=node('ModoTextureMap',{'background':rgb(layer['color1']),'foreground':rgb(layer['color2']),'opacity':foreground})
     else:
+        source_channel = layer.get('image_channel','use' if layer.get('use_alpha') else 'ignore')
+        if source_channel not in ('use','ignore','only','red','green','blue'):
+            raise ValueError('Unsupported image channel: '+str(source_channel))
         prepared = textures.prepare(layer['path'],layer.get('srgb',False),color_space=layer.get('color_space',''),
-                                    native8=textures.COLOURS if effect in textures.HEIGHTS else True)
+                                    native8=textures.COLOURS if effect in textures.HEIGHTS else True,
+                                    alpha=textures.FILLED if source_channel in ('use','only') else textures.PLAIN)
         tile_modes = {'repeat':0, 'edge':1, 'mirror':2, 'reset':3}
         tile_u = layer.get('tile_u', 'repeat' if layer.get('repeat',True) else 'edge')
         tile_v = layer.get('tile_v', tile_u)
@@ -357,9 +361,6 @@ def layer_over(layer,effect,solid,current,node,rgb,material=None,glass=False,abs
         alpha = node('ImageMap',dict(attributes,alpha_only='true'))
         if layer.get('procedural_alpha'):
             mask=node('ImageMap',dict(attributes,gamma='0',texture=string(textures.prepare(layer['procedural_alpha'],False,color_space='raw'))))
-        source_channel = layer.get('image_channel','use' if layer.get('use_alpha') else 'ignore')
-        if source_channel not in ('use','ignore','only','red','green','blue'):
-            raise ValueError('Unsupported image channel: '+str(source_channel))
         if source_channel == 'use':
             mask = alpha
         if coverage:
@@ -368,9 +369,9 @@ def layer_over(layer,effect,solid,current,node,rgb,material=None,glass=False,abs
             foreground = alpha
         else:
             foreground = node('ImageMap',attributes)
-            # The sampled RGB is associated. Recover RGB before channel
-            # extraction/inversion, then apply alpha once in layer blending.
-            foreground = node('ModoTextureMap',{'background':foreground,'foreground':alpha,'blend':'5'})
+            # Colours that come multiplied by the alpha (textures.multiplied) are divided by it here, and the alpha then
+            # applied once, as the layer is blended.
+            foreground = node('ModoTextureMap',{'background':foreground,'foreground':alpha if source_channel=='use' and textures.multiplied(layer['path'],prepared) else rgb(1),'blend':'5'})
             flips = [bool(layer.get('flip_'+c)) for c in ('red','green','blue')]
             if any(flips):
                 foreground = node('ModoTextureMap',{'background':foreground,

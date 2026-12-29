@@ -234,6 +234,21 @@ class Moves(Harness):
         self.assertEqual(node[transfer.NODE_KEY]['source']['filename'], str(self.hdr))
         self.assertTrue(all(transfer.ours(i, n) for i, n in graph['nodes'].items() if i != 'environment'))
 
+    def test_a_picture_whose_clip_has_its_alpha_off(self):
+        # Modo leaves the alpha out then, whatever the layer's Alpha says (its renderer, 2026-12-29).
+        sky(self.scene)
+        card = Path(self.folder.name) / 'card.exr'
+        card.write_bytes(b'an image')
+        _, _, clip = image(self.scene, 'card', card)
+        with mock.patch('moonray_modo.environment_layers.has_alpha', return_value=True):
+            for mode, sent in ((1, ('stack', 'use')), (2, ('stack', 'use')), (0, ('image', 'ignore'))):
+                clip.channels['alphaMode'] = mode
+                before = self.collected()
+                self.assertEqual((before[0]['kind'], before[0].get('layers', before)[0]['image_channel']), sent)
+            self.run_command()
+            self.assertEqual(plain(self.collected()), plain(before))
+        self.assertEqual(self.graph()['nodes']['st_card_image'][transfer.NODE_KEY]['source']['alpha_mode'], 0)
+
     def test_a_gradient_an_image_by_a_blend_a_colour_and_a_grid_render_the_same(self):
         sky(self.scene)
         image(self.scene, 'hdri', self.hdr, opacity=.6, blend='multiply')

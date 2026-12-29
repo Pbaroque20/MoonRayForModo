@@ -20,8 +20,10 @@ from pathlib import Path
 
 from .cache_folder import root as cache_root
 
-# Raised when the way the file is laid out changes (the file's name in the cache).
-FORM = 'modo-layout-v1'
+# Raised when the way the file is laid out changes (the file's name in the cache). HDR ones keep the first: what changed on
+# 2026-12-29 (the colours as the file holds them, whatever its alpha) are formats OIIO multiplies by their alpha (a PNG).
+FORM = 'modo-layout-v2'
+FORM_HDR = 'modo-layout-v1'
 
 
 def oiiotool_arguments(width):
@@ -33,12 +35,13 @@ def oiiotool_arguments(width):
 def image(path):
     """The engines' copy of an environment image (path, Modo's layout), made once with the runtime's oiiotool and kept
     in the texture cache, named by the image's path, size and time: an HDR one (.hdr, .exr, .tx) as a float EXR, any
-    other as a PNG of its own depth, so that how its colours are read does not change."""
+    other as a PNG of its own depth, so that how its colours are read does not change. Without its alpha, which nothing
+    uses here (an image that has one to use is laid with the layers under it), its colours as the file holds them."""
     from . import native
     path = Path(path).resolve()
     stat = path.stat()
-    key = hashlib.sha256(repr((str(path), stat.st_size, stat.st_mtime_ns, FORM)).encode('utf-8')).hexdigest()
     hdr = path.suffix.lower() in ('.exr', '.hdr', '.tx')
+    key = hashlib.sha256(repr((str(path), stat.st_size, stat.st_mtime_ns, FORM_HDR if hdr else FORM)).encode('utf-8')).hexdigest()
     folder = cache_root() / 'Textures'
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / (key + ('.exr' if hdr else '.png'))
@@ -50,13 +53,16 @@ def image(path):
     info = subprocess.run([str(tool), '--info', str(path)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                           timeout=600, creationflags=flags)
     import re
-    found = re.search(r':\s*(\d+)\s*x\s*(\d+)', info.stdout or '')
+    found = re.search(r':\s*(\d+)\s*x\s*(\d+)(?:,\s*(\d+) channel)?', info.stdout or '')
     if info.returncode or not found:
         raise ValueError('Could not read the environment image %s: %s' % (path.name, (info.stdout or '')[-400:]))
     staged = folder / (key + '-' + uuid.uuid4().hex + target.suffix)
+    channels = int(found.group(3) or 3)
+    colours = [] if channels in (1, 3) else ['--ch', '0' if channels == 2 else '0,1,2']
     try:
         # (A .tx's first subimage, its full size, alone.)
-        result = subprocess.run([str(tool), str(path)] + oiiotool_arguments(int(found.group(1))) + (['-d', 'float'] if hdr else [])
+        result = subprocess.run([str(tool), '--no-autopremult', str(path)] + colours + oiiotool_arguments(int(found.group(1)))
+                                + (['-d', 'float'] if hdr else [])
                                 + ['-o', str(staged)], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=600,
                                 creationflags=flags)
         if result.returncode or not staged.is_file():

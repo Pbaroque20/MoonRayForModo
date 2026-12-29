@@ -238,7 +238,7 @@ class Ready(unittest.TestCase):
         with textures.asked() as found:
             given = textures.prepare(self.image, srgb=True)
         textures.prepare(self.image)
-        self.assertEqual(found, [((self.image, True, True, '', False, False), given)])
+        self.assertEqual(found, [((self.image, True, True, '', False, False, ''), given)])
 
 
 class Small(unittest.TestCase):

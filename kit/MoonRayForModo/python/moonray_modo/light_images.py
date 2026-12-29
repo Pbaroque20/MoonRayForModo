@@ -31,7 +31,7 @@ import math
 import struct
 from pathlib import Path
 
-VERSION = 'light-images-v4'
+VERSION = 'light-images-v5'
 EFFECT = 'lightColor'
 # The kinds whose image is one colour (the light's middle), and the one whose picture is laid across it.
 ONE_COLOUR = ('SpotLight', 'SphereLight', 'DistantLight')
@@ -184,7 +184,9 @@ def mirrored(layer):
     grey = environment_layers.channel_count(run(['--info:format=xml', '-v', str(source)])) < 3
     staged = folder / (target.stem + '-staged.exr')
     try:
-        run([str(source)] + (['--ch', '0,0,0', '--chnames', 'R,G,B'] if grey else ['--ch', 'R,G,B']) + colour + ['--flop', '-d', 'float', '-o', str(staged)])
+        # Its colours as the file holds them, whatever its alpha (environment_layers.image_pixels).
+        run(['--no-autopremult', str(source)] + (['--ch', '0,0,0', '--chnames', 'R,G,B'] if grey else ['--ch', 'R,G,B']) + colour
+            + ['--flop', '-d', 'float', '-o', str(staged)])
         staged.replace(target)
     finally:
         if staged.exists():

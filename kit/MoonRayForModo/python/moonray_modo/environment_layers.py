@@ -91,6 +91,69 @@ def has_alpha(path):
         return True
 
 
+# An alpha from here on hides nothing (a hair under 1: numbers shrunk or written with fewer digits).
+SOLID = .9999
+# What whole() found of an image, by its path, time and size as the scene was read with them: its file laid out, or False.
+_WHOLE = {}
+
+
+def least(said):
+    """The least value of a one-channel image, from what oiiotool's --printstats says: 1 for the largest a file of whole
+    numbers holds."""
+    import re
+    found = re.search(r'Stats Min:\s*(\S+)\s*\((?:of\s+(\d+)|\w+)\)', said)
+    if not found:
+        raise ValueError('Cannot read the image\'s statistics')
+    return float(found.group(1)) / float(found.group(2) or 1)
+
+
+def solid(layer):
+    """Whether an image layer's alpha leaves nothing of the image out: 1 or more in every pixel. The whole file is read
+    for it (4 s for an 8K EXR), once: kept for the file as it stands. Not on Modo's thread."""
+    from . import cache_folder
+    key = ('solid', 1, str(layer['path']), layer.get('size'), layer.get('mtime'))
+    held = cache_folder.kept('Alpha', key)
+    if isinstance(held, bool):
+        return held
+    tool = native.tool('oiiotool.exe')
+    def ask(*args):
+        result = subprocess.run([str(tool)] + list(args), env=native.environment(tool.parent), stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, timeout=120, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        said = result.stdout.decode(errors='replace')
+        if result.returncode:
+            raise ValueError('Image conversion failed: ' + said[-600:])
+        return said
+    index = alpha_index(ask('--info:format=xml', '-v', str(layer['path'])))
+    held = index < 0 or least(ask('--no-autopremult', str(layer['path']), '--ch', str(index), '--printstats')) >= SOLID
+    cache_folder.keep('Alpha', key, held)
+    return held
+
+
+def whole(environment):
+    """A layered environment as it is sent: where all it shows is an image whose alpha leaves nothing out, that image as a
+    plain one's entry (environment_layout.laid_out), whole and at its own size as an HDRI without an alpha is, rather than
+    baked at a smaller one with the layers it hides. Any other as it is. (A tester's 8K HDRI holds 200.1 in the alpha of
+    each pixel: its maker's exposure was multiplied into all four channels.)"""
+    from .environments import covers
+    layers = environment.get('layers') or []
+    if environment.get('kind') != 'stack' or not layers or layers[0].get('image_channel') != 'use':
+        return environment
+    top = dict(layers[0], image_channel='ignore')
+    if (not covers(top) or '<UDIM>' in str(top['path']) or top.get('transformed') or top.get('corrections') or any(top.get('flips') or [])
+            or any(layer.get('groups') or layer.get('effect') != 'envColor' for layer in layers)):
+        return environment
+    key = (top['path'], top.get('size'), top.get('mtime'))
+    held = _WHOLE.get(key)
+    if held is None or held and not Path(held['path']).is_file():
+        from .environment_layout import laid_out
+        try:
+            made = laid_out(top) if solid(top) else {}
+        except (OSError, ValueError, subprocess.SubprocessError):
+            made = {}
+        held = _WHOLE[key] = {name: made[name] for name in ('path', 'mtime', 'size', 'laid_out_from')} if made.get('laid_out_from') else False
+    return dict(top, **held) if held else environment
+
+
 # Shrunk with oiiotool's sharp filter, a picture's very bright spots ring: an 8K HDRI's sun (16,000) left light of -756 about
 # it in the map, which MoonRay sampled as black and white speckles, XPU2 darker and MoonLightIPR brighter (a Modo Dome
 # Light's HDRI, the lights suite, 2026-12-15). No light is below none: clamped as it is shrunk.
@@ -98,19 +161,25 @@ CLAMPED = ['--clamp:min=0']
 
 
 def image_pixels(layer, folder, width, height):
+    """(colours, alpha) of a layer's image at this size, linear; alpha None where it hides nothing or is not used.
+
+    The colours are the file's own numbers whatever its alpha, as Modo takes them (its renderer, 2026-12-29: EXR, TIFF,
+    PNG and TGA alike): used, a pixel shows its colour times its alpha over what is under it. Until then they were
+    divided by the alpha, for a format that is said to hold them multiplied by it: an EXR's of 0.5 came out twice as
+    bright, and an HDRI with 200.1 in every pixel black. An alpha over 1 is taken as 1. (Modo does not hold it: it shows
+    200.1 times such a picture less 199.1 times what is under it.)"""
     converter=native.tool('oiiotool.exe');runtime=converter.parent
     # Shrunk straight from the image, its colours taken to linear as prepare takes them (textures.color_conversion):
     # made into a full-size float texture first, a car's three 8k HDRs took 85 s of a first preview, only to be shrunk.
     # A set of UDIM tiles is made into one texture first, as before.
-    colour=[]
-    if '<UDIM>' in str(layer['path']):
+    colour=[];tiles='<UDIM>' in str(layer['path'])
+    if tiles:
         source=textures.prepare(layer['path'],layer.get('srgb',False),mipmaps=False,color_space=layer.get('color_space',''),light=True)
         from . import conversions
         conversions.finished(source)  # read below, as the scene is written
     else:
         source=str(textures.asset_path(layer['path']))
         _,colour,_=textures.color_conversion(layer['path'],layer.get('srgb',False),layer.get('color_space',''))
-        if colour:colour=['--unpremult']+colour+['--premult']
     def run(args):
         result=subprocess.run([str(converter)]+args,env=native.environment(runtime),stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,timeout=120,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
@@ -137,12 +206,23 @@ def image_pixels(layer, folder, width, height):
     # A grey image (one channel, or grey and alpha) read as that channel in red, green and blue. Asked for R, G and B
     # it had none of, it came out black ('R=0' is oiiotool's for a channel of zeros, not a copy of channel 0).
     grey=['--ch','0,0,0','--chnames','R,G,B'] if channel_count(info)<3 else []
-    alpha=None
-    if channel in ('use','only'):
-        index=alpha_index(info)
-        if index>=0:
-            alpha=read([source,'--ch',','.join([str(index)]*3),'--resize','%dx%d!'%(width,height)]+CLAMPED)[::3]
-    args=[source]+grey+colour+['--resize','%dx%d!'%(width,height)]+CLAMPED+['--unpremult','--ch','R,G,B']
+    size=['--resize','%dx%d!'%(width,height)]
+    # As the file holds them: OIIO multiplies a PNG's colours by its alpha as it reads it. (A set of tiles made into one
+    # texture above has been through that: divided again, as before.)
+    straight=[source] if tiles else ['--no-autopremult',source]
+    alpha=None;index=alpha_index(info) if channel in ('use','only') else -1
+    if index>=0:
+        held=['--clamp:min=0:max=1'] if channel=='use' else CLAMPED
+        alpha=read(straight+['--ch',','.join([str(index)]*3)]+held+size+held)[::3]
+        if channel=='use' and min(alpha)>=SOLID:alpha=None
+    if tiles:
+        args=straight+grey+size+CLAMPED+['--unpremult','--ch','R,G,B']
+    elif channel=='use' and alpha is not None:
+        # Each pixel counts by its alpha as the image is shrunk, as in Modo: the colour of a clear one is not seen.
+        with_alpha=['--ch',('0,0,0,%d' if grey else 'R,G,B,%d')%index,'--chnames','R,G,B,A']
+        args=straight+with_alpha+colour+['--clamp:clampalpha=1','--premult']+size+CLAMPED+['--unpremult','--ch','R,G,B']
+    else:
+        args=straight+grey+colour+size+CLAMPED+['--ch','R,G,B']
     if channel=='only':
         if alpha is None:alpha=(1.0,)*(width*height)
         # Alpha is linear data; never apply an input color transform to it.
@@ -402,7 +482,9 @@ def texture(environment, width=512, height=256, renderer=True):
     # A stack with a layer laid by one of Modo's other projections is named by their arithmetic's version too.
     from .environment_projections import VERSION
     projected = VERSION + '|' if any(layer.get('projection') for layer in environment['layers']) else ''
-    digest = hashlib.sha256(('stack-v11-clamped|%s%dx%d|'%(projected,width,height)+json.dumps([environment,textures._policy.get()],sort_keys=True)).encode()).hexdigest()
+    # One with an image is named anew since 2026-12-29: those made before had its colours divided by its alpha (image_pixels).
+    made = 'stack-v12-straight' if any(layer['kind']=='image' for layer in environment['layers']) else 'stack-v11-clamped'
+    digest = hashlib.sha256(('%s|%s%dx%d|'%(made,projected,width,height)+json.dumps([environment,textures._policy.get()],sort_keys=True)).encode()).hexdigest()
     folder = cache_root() / 'Environments'
     folder.mkdir(parents=True,exist_ok=True)
     target = folder/(digest+'.pfm')

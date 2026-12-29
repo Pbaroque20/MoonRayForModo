@@ -7,8 +7,10 @@ import re
 import shutil
 import os
 from pathlib import Path
+import struct
 import subprocess
 import tempfile
+import threading
 import uuid
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -132,12 +134,24 @@ def color_rule(source):
     key=str(asset_path(source)).casefold()
     return next((r["space"] for r in _policy.get().get("rules",[]) if str(asset_path(r["path"])).casefold()==key),"")
 
-def prepare(source,srgb=False,mipmaps=True,color_space="",light=False,native8=False):
+# How an image's colours come where it has an alpha (prepare's alpha): as the file has them, as Modo takes them (its own renderer,
+# 2026-12-29). PLAIN, for a layer that ignores the alpha, under clear pixels too: the alpha may hold something else. FILLED, for one
+# that uses it, under clear pixels those beside them (FILL): nothing of what lies there, nor any dark, gets into a cut-out's edge.
+FILLED, PLAIN = 'filled', 'plain'
+# oiiotool's steps for that: an image's colours spread over its fully clear pixels alone, its alpha beside them again. (A faint
+# one's own colour stays: a soft shadow beside a white letter came out grey where the filling went by the alpha itself.)
+FILL = ('--label', 'whole', '--ch', '3', '--mulc', '65535', '--clamp:max=1', '--label', 'there',
+        'whole', '--ch', '0,1,2', 'there', '--chappend', '--chnames', 'R,G,B,A', '--premult', '--fillholes', '--ch', '0,1,2',
+        'whole', '--ch', '3', '--chappend', '--chnames', 'R,G,B,A')
+
+
+def prepare(source,srgb=False,mipmaps=True,color_space="",light=False,native8=False,alpha=''):
     """The texture MoonRay reads made from an image. native8: the caller writes the Image Map's gamma from the result
-    (native_gamma), so an 8-bit image may be kept 8-bit (eight_bit_textures); COLOURS: only where it is an sRGB one."""
-    found=register(_ready(source,srgb,mipmaps,color_space,light,native8) or _prepare(source,srgb,mipmaps,color_space,light,native8))
+    (native_gamma), so an 8-bit image may be kept 8-bit (eight_bit_textures); COLOURS: only where it is an sRGB one. alpha:
+    FILLED or PLAIN; '' as the converter makes it, for a caller that asks for neither."""
+    found=register(_ready(source,srgb,mipmaps,color_space,light,native8,alpha) or _prepare(source,srgb,mipmaps,color_space,light,native8,alpha))
     noted=_asked.get()
-    if noted is not None:noted.append(((source,srgb,mipmaps,color_space,light,native8),found))
+    if noted is not None:noted.append(((source,srgb,mipmaps,color_space,light,native8,alpha),found))
     return found
 
 
@@ -154,20 +168,20 @@ def _made(texture):
         return False
 
 
-def _ready(source, srgb, mipmaps, color_space, light, native8):
+def _ready(source, srgb, mipmaps, color_space, light, native8, alpha=''):
     """The texture an image was made into before, where the image is the same file still and the texture is there; None
     where it is to be looked for (_prepare), as a UDIM set always is."""
     if '<UDIM>' in str(source):
         return None
     try:
         space, _, transform = color_conversion(source, srgb, color_space)
-        asked = (str(source), transform, mipmaps, light, native8 if native8 and native.eight_bit_textures() else False, str(cache_root()))
+        asked = (str(source), transform, mipmaps, light, native8 if native8 and native.eight_bit_textures() else False, alpha, str(cache_root()))
         image = os.stat(str(source))
         stamp = image.st_size, image.st_mtime_ns
         held = _READY.get(asked)
         if held is not None and held[0] == stamp and _made(held[1]):
             return held[1]
-        found = _prepare(source, srgb, mipmaps, color_space, light, native8)
+        found = _prepare(source, srgb, mipmaps, color_space, light, native8, alpha)
     except (OSError, AttributeError):
         return None
     if len(_READY) >= 4096:
@@ -200,11 +214,93 @@ def native_gamma(prepared):
     return '1' if SRGB8 in str(prepared) else '0'
 
 
+def multiplied(source, prepared):
+    """Whether the texture made of an image for a layer that uses its alpha (FILLED) holds the colours multiplied by it, in linear light,
+    for the material to divide by it again. Not one kept sRGB, whose colours are the file's own; nor an EXR's, held as the file has them,
+    as Modo takes them: divided too, half-clear ones came out twice as bright."""
+    return Path(str(source)).suffix.lower() != '.exr' and SRGB8 not in str(prepared)
+
+
 def _png_depth(source):
     """The bits a sample of a PNG has, from its header; None where it is no PNG."""
     with open(str(source), 'rb') as file:
         head = file.read(26)
     return head[24] if len(head) == 26 and head[:8] == b'\x89PNG\r\n\x1a\n' and head[12:16] == b'IHDR' else None
+
+
+def _png_alpha(source):
+    """Whether a PNG has an alpha: its kind says so, or a list of its clear colours before the picture (tRNS)."""
+    with open(str(source), 'rb') as file:
+        if file.read(8) != b'\x89PNG\r\n\x1a\n':
+            return False
+        while True:
+            size, name = struct.unpack('>I4s', file.read(8))
+            if name == b'IHDR' and file.read(size)[9] in (4, 6) or name == b'tRNS':
+                return True
+            if name in (b'IDAT', b'IEND'):
+                return False
+            file.seek(4 if name == b'IHDR' else size + 4, 1)
+
+
+_ALPHA = {}
+
+
+def has_alpha(source):
+    """Whether an image file has an alpha its colours could be multiplied by; False where it cannot be told, and for a kind that has
+    none or is taken as the file has it."""
+    source = Path(source)
+    if source.suffix.lower() in ('.jpg', '.jpeg', '.exr', '.hdr', '.pfm', '.tx', '.dds'):
+        return False
+    try:
+        stat = source.stat()
+        key = (str(source), stat.st_size, stat.st_mtime_ns)
+        if key not in _ALPHA:
+            found = re.search(r'(\d+) channel', _told(source)) if source.suffix.lower() != '.png' else None
+            _ALPHA[key] = found.group(1) not in '13' if found else source.suffix.lower() == '.png' and _png_alpha(source)
+        return _ALPHA[key]
+    except (OSError, struct.error, IndexError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+_TOLD = {}
+
+
+def _told(source):
+    """What oiiotool says of an image file, its size, its channels and their kind: once while the file is the same (kept in the
+    Scene cache too, as environment_layers.has_alpha's answer: a scene's Targas and TIFFs were asked for at every start of Modo)."""
+    from . import cache_folder
+    stat = source.stat()
+    key = (str(source), stat.st_size, stat.st_mtime_ns)
+    if key not in _TOLD:
+        held = cache_folder.kept('Alpha', ('told', 1) + key)
+        if isinstance(held, str):
+            _TOLD[key] = held
+            return held
+        tool = native.tool('oiiotool.exe')
+        result = subprocess.run([str(tool), '--info', str(source)], env=native.environment(tool.parent), stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, timeout=60, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        # (After its path, which may say anything.)
+        _TOLD[key] = result.stdout.split(' : ', 1)[-1] if result.returncode == 0 else ''
+        if result.returncode == 0:
+            cache_folder.keep('Alpha', ('told', 1) + key, _TOLD[key])
+    return _TOLD[key]
+
+
+def opaque(texture):
+    """Whether nothing is clear in a texture the converter made: the alpha of the average it notes of its picture is whole, or it has
+    none. Read from the file itself, a TIFF, as a scene may have hundreds."""
+    try:
+        with open(str(texture), 'rb') as file:
+            order, _, place = struct.unpack('<2sHI', file.read(8))
+            file.seek(place)
+            count, = struct.unpack('<H', file.read(2))
+            tags = {tag: (size, at) for tag, _, size, at in struct.iter_unpack('<HHII', file.read(12 * count))}
+            size, at = tags[270]
+            file.seek(at)
+            average = re.search(rb'AverageColor=([-+.,\deinf]+)', file.read(size)).group(1).split(b',')
+    except (OSError, struct.error, KeyError, AttributeError):
+        return False
+    return order == b'II' and (len(average) not in (2, 4) or float(average[-1]) >= 1)
 
 
 def eight_bit(source):
@@ -232,13 +328,8 @@ def eight_bit(source):
         if depth:
             _EIGHT_BIT[key] = depth <= 8
             return _EIGHT_BIT[key]
-    found = False
     try:
-        tool = native.tool('oiiotool.exe')
-        result = subprocess.run([str(tool), '--info', str(source)], env=native.environment(tool.parent), stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, timeout=60, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        words = result.stdout.replace(',', ' ').split()
-        found = result.returncode == 0 and 'uint8' in words
+        found = 'uint8' in _told(source).replace(',', ' ').split()
     except (OSError, ValueError, subprocess.SubprocessError):
         found = False
     _EIGHT_BIT[key] = found
@@ -423,7 +514,45 @@ def color_conversion(source, srgb=False, color_space=""):
     return space,args,transform_key
 
 
-def _prepare(source, srgb=False, mipmaps=True, color_space="", light=False, native8=False):
+def _way(source, alpha, kept):
+    """How an image is made otherwise than the converter makes it by itself, FILLED or PLAIN; '' not at all. (It multiplies the
+    colours by the alpha as they stand: in linear light where it turns them linear, which the material divides again, but not
+    where they are kept sRGB: half-clear pixels were less than half as bright as in Modo, and every edge had a dark rim.)"""
+    return alpha if alpha and (alpha == PLAIN or kept == SRGB8) and has_alpha(source) else ''
+
+
+# One picture at a time is made so (_by_alpha): an 8K one takes gigabytes.
+_FILLING = threading.Lock()
+
+
+def _by_alpha(tool, source, target, way, runtime):
+    """An image for the converter to take as it is: its colours as the file has them (PLAIN), FILLED where it is clear."""
+    # (A grey one's as three channels alike, and none past the alpha.)
+    channels = re.search(r'(\d+) channel', _told(source))
+    order = {'2': '0,0,0,1', '4': ''}.get(channels.group(1) if channels else '4', '0,1,2,3')
+    args = [str(tool), '--no-autopremult', str(source)] + (['--ch', order, '--chnames', 'R,G,B,A'] if order else [])
+    if way == FILLED:
+        args += list(FILL) + ['-d', 'uint8']
+    staged = target.with_name(uuid.uuid4().hex + '.tif')
+    with _FILLING:
+        _convert(args + ['--eraseattrib', 'oiio:UnassociatedAlpha', '--compression', 'none', '-o', str(staged)], staged, target, source, runtime)
+
+
+def _same(held, target):
+    """A texture under another name too: one file, where the disk can."""
+    staged = target.with_name(target.name + '.' + uuid.uuid4().hex + '.tmp')
+    try:
+        try:
+            os.link(str(held), str(staged))
+        except OSError:
+            shutil.copyfile(str(held), str(staged))
+        staged.replace(target)
+    finally:
+        if staged.exists():
+            staged.unlink()
+
+
+def _prepare(source, srgb=False, mipmaps=True, color_space="", light=False, native8=False, alpha=''):
     space,colour_args,transform_key=color_conversion(source,srgb,color_space)
     if '<UDIM>' in str(source):
         tiles = source_tiles(source)
@@ -433,9 +562,10 @@ def _prepare(source, srgb=False, mipmaps=True, color_space="", light=False, nati
         # A set kept 8-bit only where every tile is (MoonRay's gamma is the Image Map's, for the whole set).
         ways = {_kept_eight_bit(p, space, native8, light, mipmaps) for p in tiles.values()}
         kept = ways.pop() if len(ways) == 1 else ''
-        digest = hashlib.sha256(repr((signature,transform_key,mipmaps)).encode()).hexdigest()
+        way = next(filter(None, (_way(p, alpha, kept) for p in tiles.values())), '')
+        digest = hashlib.sha256((repr((signature,transform_key,mipmaps)) + way).encode()).hexdigest()
         cache = cache_root() / 'Textures' / (digest + kept)
-        if kept == DATA8:
+        if kept == DATA8 and not way:
             # Made 32-bit float before (0.6.5.1 and older): the same values, taken as they are.
             older = cache.with_name(digest)
             if all(_made(older / ('tile.%d.tx' % tile)) for tile in tiles):
@@ -446,13 +576,7 @@ def _prepare(source, srgb=False, mipmaps=True, color_space="", light=False, nati
             target = cache / ('tile.%d.tx' % tile)
             if not target.is_file():
                 def tile_work(path=path, target=target):
-                    prepared = prepare(path, srgb, mipmaps, space, native8=bool(kept))
-                    staged = target.with_name(target.name+'.'+uuid.uuid4().hex+'.tmp')
-                    try:
-                        shutil.copyfile(prepared, staged)
-                        staged.replace(target)
-                    finally:
-                        if staged.exists(): staged.unlink()
+                    _same(prepare(path, srgb, mipmaps, space, native8=bool(kept), alpha=alpha), target)
                 conversions.run(str(target), tile_work)
         return str(cache/'tile.<UDIM>.tx')
 
@@ -470,21 +594,42 @@ def _prepare(source, srgb=False, mipmaps=True, color_space="", light=False, nati
         key_data += '|no-mips'
     if light:
         key_data += '|light'
-    key = hashlib.sha256(key_data.encode('utf-8')).hexdigest()
     cache = cache_root() / 'Textures'
     cache.mkdir(parents=True, exist_ok=True)
-    target = cache / (key + kept + '.tx')
-    if target.is_file() and target.stat().st_size:
-        return str(target)
-    if kept == DATA8 and _made(cache / (older + '.tx')):
+    def named(way=''):
+        return cache / (hashlib.sha256((key_data + ('|' + way if way else '')).encode('utf-8')).hexdigest() + kept + '.tx')
+    way = _way(source, alpha, kept)
+    target = usual = named()
+    if kept == DATA8 and not _made(usual) and _made(cache / (older + '.tx')):
         # Made 32-bit float before (0.6.5.1 and older): the same values, taken as they are; nobody waits for them again.
-        return str(cache / (older + '.tx'))
+        target = usual = cache / (older + '.tx')
+    if way:
+        target = named(way)
+    if _made(target):
+        return str(target)
     # Where the runtime's maketx is (native.tool: the chosen runtime, then the kit's), its folder the runtime it runs in.
     converter = native.tool('maketx.exe')
     runtime = converter.parent
+    tool = native.tool('oiiotool.exe') if way else None
+    def make(target, args, picture):
+        staged = cache / (target.name.split('.')[0] + '-' + uuid.uuid4().hex + '.tx')
+        _convert(args + ['-o', str(staged), str(picture)], staged, target, source, runtime)
     def convert():
-        staged = cache / (key + '-' + uuid.uuid4().hex + '.tx')
-        _convert(args + ['-o', str(staged), str(source)], staged, target, source, runtime)
+        # As the converter makes it by itself: right too where nothing of the image is clear, as in most. One made before this
+        # was told apart (0.6.5.2 and older) is then taken, and nobody waits for it again.
+        if not _made(usual):
+            make(usual, args, source)
+        if not way:
+            return
+        if opaque(usual):
+            return _same(usual, target)
+        middle = cache / (uuid.uuid4().hex + '.tif')
+        try:
+            _by_alpha(tool, source, middle, way, runtime)
+            make(target, [arg for arg in args if arg != '--unpremult'], middle)
+        finally:
+            if middle.exists():
+                middle.unlink()
     # A grey image (red, green and blue alike throughout) as one channel: renderers read it grey in all three as before, and
     # XPU2 holds a third of it. Not an image that lights the scene (light): MoonRay's lights read its first channel into red
     # alone (Distribution.cc's flip into three channels), and a grey environment lit a tester's scene red.

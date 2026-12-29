@@ -162,7 +162,7 @@ class EightBit(unittest.TestCase):
         """How each image was asked for as a material was written: {its file's name: native8}."""
         found = {}
 
-        def prepare(source, srgb, mipmaps, color_space, light, native8):
+        def prepare(source, srgb, mipmaps, color_space, light, native8, alpha):
             found[pathlib.Path(source).name] = native8
             return str(source)
         with mock.patch.object(textures, '_prepare', prepare), mock.patch.object(textures, 'missing', lambda source: False), \
