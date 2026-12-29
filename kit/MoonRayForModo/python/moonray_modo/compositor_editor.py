@@ -753,8 +753,8 @@ class Editor(QtWidgets.QDialog):
 
     def update_probe(self):
         """The tooltip at the pointer: what each node makes at the pixel under it."""
-        if not self.probing or self.probe_point is None:
-            return
+        if not self.probing or self.probe_point is None or self.panel.preview.compare.diagnostic is not None:
+            return  # (A picture of the Diagnostics has its own note: viewer.tell.)
         x, y = self.probe_point
         sampled = self.sampled_at(x, y)
         self.probed = sampled or {}

@@ -453,6 +453,17 @@ def small(what, place=0):
     return [held for held in board.differences.thumbnails if held.image.key[0] == what][place]
 
 
+def hover(point):
+    """The pointer moved over the picture, with no button down."""
+    mouse(window.preview, QtCore.QEvent.MouseMove, point, QtCore.Qt.NoButton, QtCore.Qt.NoButton)
+
+
+def tip():
+    """The note beside the pointer: its words and where it is; ('', None) where there is none."""
+    held = [widget for widget in app.topLevelWidgets() if widget.objectName() == 'qtooltip_label' and widget.isVisible()]
+    return (held[0].text(), held[0].pos()) if held else ('', None)
+
+
 def large():
     """What of them is in the window: its title, '' for none."""
     window.settled()
@@ -482,12 +493,50 @@ check('a click shows it in the window', (large(), small('noise', 1).shown, small
 check('where the render was', (window.preview.looked().width(), window.preview.looked().height(), window.preview.pixel_at(QtCore.QPoint(int(window.preview.width() / 2), int(window.preview.height() / 2)))),
       (WIDTH, HEIGHT, (WIDTH // 2, HEIGHT // 2)))
 check('and says what is under the pointer', window.preview.compare.told(3, 3).startswith('Noise ') and window.preview.compare.told(3, 3).endswith(' samples a pixel'), True)
+# The pointer is a cross over it, and what it says of the place goes with the pointer in a note, as the Focus tool's distance.
+view, cross = window.preview, QtCore.Qt.CrossCursor
+frame = view.image_rect()
+place = QtCore.QPoint(int(frame.left() + .2 * frame.width()), int(frame.top() + .2 * frame.height()))
+check('the pointer is a cross over it', view.cursor().shape(), cross)
+hover(place)
+check('a note says what is there', tip()[0], view.compare.told(*view.pixel_at(place)))
+tipped, stood = tip()
+beside = place + QtCore.QPoint(1, 1)
+hover(beside)
+check('and goes with the pointer where the words are the same', (tip()[0], tip()[1] - stood), (tipped, QtCore.QPoint(1, 1)))
+wait(lambda: False, .5)
+check('and stays while the pointer does', tip()[0], tipped)
+hover(QtCore.QPoint(int(frame.left() + .8 * frame.width()), int(frame.top() + .7 * frame.height())))
+check('elsewhere it says what is there', tip()[0] == view.compare.told(int(.8 * WIDTH), int(.7 * HEIGHT)) != '', True)
+view.aiming = True
+view.rest()
+check('the Focus tool has its own', (view.cursor().shape(), wait(lambda: not tip()[0])), (cross, True))
+hover(place)
+check('while it is on', tip()[0], '')
+view.aiming = False
+view.rest()
+hover(place)
+mouse(view, QtCore.QEvent.MouseButtonPress, place, QtCore.Qt.MiddleButton, QtCore.Qt.MiddleButton)
+mouse(view, QtCore.QEvent.MouseMove, beside, QtCore.Qt.NoButton, QtCore.Qt.MiddleButton)
+check('none while the picture is moved', (view.cursor().shape(), wait(lambda: not tip()[0])), (QtCore.Qt.ClosedHandCursor, True))
+mouse(view, QtCore.QEvent.MouseButtonRelease, beside, QtCore.Qt.MiddleButton, QtCore.Qt.NoButton)
+check('a cross again after it', view.cursor().shape(), cross)
+view.fit()
+hover(place)
+app.sendEvent(view, QtCore.QEvent(QtCore.QEvent.Leave))
+check('nor once the pointer has left', wait(lambda: not tip()[0]), True)
+hover(place)
 check('it is saved as large as the render', (board.flat().width(), board.flat().height()), (WIDTH, HEIGHT))
 window.grab().save(str(folder / 'noise.png'))
 click(small('noise'))
 check('another one in its place', (large(), small('noise', 1).shown, small('noise').shown), ('Render 1: noise', False, True))
+hover(place)
+check('its note too', tip()[0], view.compare.told(*view.pixel_at(place)))
 click(small('noise'))
 check('clicked again it is off', (large(), board.imaged, board.looked, small('noise').shown, window.preview.compare.mode), ('', None, first, False, 'one'))
+check('and so are the cross and the note', (view.cursor().shape(), wait(lambda: not tip()[0])), (QtCore.Qt.ArrowCursor, True))
+hover(place)
+check('with none over a render', tip()[0], '')
 click(small('noise'))
 large()
 window.takes.settings_button.click()

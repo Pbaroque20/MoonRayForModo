@@ -99,7 +99,7 @@ class Compare:
         """a, b: pictures (QImage), or None: nothing to show as A, the window's own as B. names: what each is called on the
         picture, '' for no word of it. diagnostic: the picture of that mode."""
         self.mode = mode if mode in MODES else None
-        self.diagnostic = diagnostic if self.mode == 'diagnostic' else None
+        before, self.diagnostic = self.diagnostic, diagnostic if self.mode == 'diagnostic' else None
         self.a, self.b, self.names = (a, b, tuple(names)) if self.mode else (None, None, ('', ''))
         kept = {image.cacheKey() for image in (self.a, self.b) if image is not None}
         self._looks = {key: held for key, held in self._looks.items() if key in kept}
@@ -109,6 +109,8 @@ class Compare:
             self.dragging = ''
             self._hint('')
         self.under = 'a' if self.mode == 'a' else 'b'
+        if before is not None or self.diagnostic is not None:
+            self.view.rest()
         self.view.update()
 
     def set_gain(self, gain):

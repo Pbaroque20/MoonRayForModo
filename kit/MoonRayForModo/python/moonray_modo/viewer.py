@@ -58,6 +58,10 @@ class _PreviewBody:
         # whether a drag of the left button draws a new one, in place of moving the picture.
         self.region = None
         self.region_tool = False
+        # Set by the panel while its Focus tool is on: a click is meant for one point, so the pointer is a cross (rest).
+        self.aiming = False
+        # Where the pointer is while the note of a picture of the Diagnostics is beside it (tell); None: no note.
+        self._told_at = None
         # The region's outline is dotted and its dots move round it, as a selection's do, for as long as there is a
         # region: it says a part of the picture is marked, whether or not anything has been rendered of it.
         self._ants = 0
@@ -639,7 +643,34 @@ class _PreviewBody:
         anchor = QtCore.QPointF(event.pos()) - QtCore.QPointF(self.width() / 2, self.height() / 2)
         self.pan = anchor - (anchor - self.pan) * (self.zoom / old)
         self.update()
+        if self._told_at is not None:
+            self.tell(event.pos())
         event.accept()
+
+    def rest(self):
+        """The pointer as it is while nothing is dragged: a cross where the point under it matters, with the Focus tool (aiming) and
+        over a picture of the Diagnostics, whose note goes with it (tell); else the usual one."""
+        if self._drag is not None or self._drawing is not None:
+            return
+        if self.aiming or self.compare.diagnostic is not None:
+            self.setCursor(QtCore.Qt.CrossCursor)
+        else:
+            self.unsetCursor()
+        if self._told_at is not None:
+            self.tell(self._told_at)
+
+    def tell(self, point):
+        """What a picture of the Diagnostics says of the place under the pointer, in a note beside it, as the Focus tool's distance;
+        point None: no longer."""
+        found = self.pixel_at(point) if point is not None and self.compare.diagnostic is not None and not self.aiming else None
+        words = self.compare.told(*found) if found is not None else None
+        if words:
+            # (Qt leaves a note where it is while its words stay the same and its place is inside the part of the window it is said
+            # to be for: given one outside the window, it goes with the pointer.)
+            QtWidgets.QToolTip.showText(self.mapToGlobal(point + QtCore.QPoint(18, 18)), words, self, QtCore.QRect(-9, -9, 1, 1))
+        elif self._told_at is not None:
+            QtWidgets.QToolTip.hideText()
+        self._told_at = point if words else None
 
     def mousePressEvent(self, event):
         if self.looked().isNull() and not self.buckets and event.button()==QtCore.Qt.LeftButton:
@@ -669,6 +700,7 @@ class _PreviewBody:
         held = self.compare.move(event)
         found = self.pixel_at(event.pos())
         self.hovered.emit(*(found or (-1, -1)))
+        self.tell(event.pos() if event.buttons() == QtCore.Qt.NoButton else None)
         if held:
             return
         if self._drag is not None:
@@ -685,7 +717,7 @@ class _PreviewBody:
             # The rectangle ends where the button came up.
             area, drawn = self.image_rect(), QtCore.QRectF(QtCore.QPointF(self._drawing[0]), QtCore.QPointF(event.pos())).normalized()
             self._drawing = None
-            self.unsetCursor()
+            self.rest()
             kept = drawn.intersected(area)
             # A click, or a rectangle too small to be meant, is no region.
             if area.width() > 0 and kept.width() >= 4 and kept.height() >= 4:
@@ -702,7 +734,7 @@ class _PreviewBody:
                 self.clicked.emit(found[0], found[1], int(event.modifiers()))
         self._press = None
         self._drag = None
-        self.unsetCursor()
+        self.rest()
 
     def set_overlay(self, image):
         """Lay a picture over the render, at its size, or take it away with None."""
@@ -711,12 +743,13 @@ class _PreviewBody:
 
     def leaveEvent(self, event):
         self.hovered.emit(-1, -1)
+        self.tell(None)
 
     def mouseDoubleClickEvent(self, event):
         if self.region_tool and event.button() == QtCore.Qt.LeftButton:
             return
         self._drag = None
-        self.unsetCursor()
+        self.rest()
         self.fit()
 
 

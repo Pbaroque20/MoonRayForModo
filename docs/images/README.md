@@ -113,8 +113,8 @@ The MoonShine graph editor and the Compositor with a small graph each, before an
 
 Three balls one in another, made for this check with pictures of its own: the ground, clouds by a picture on *Dissolve*, and air by a gradient over the incidence angle on *Dissolve*. Rendered by XPU2 as 0.6.5.1 wrote the scene, and as it is written now.
 
-## Diagnostics (`diagnostics-light.jpg`, `diagnostics-set.png`)
-The preview window in Modo with a coffee maker lit by three area lights (named for these pictures), rendered by XPU2 at 640 x 800 with 16 generation samples. The first has *Measure Light* done and the left light's picture clicked, with *Geometry* folded. The second is the panel's top after *Set All*, and after *Re-render with Recommended* (32 samples). As the window drew them, cut to size.
+## Diagnostics (`diagnostics-light.jpg`, `diagnostics-set.png`, `diagnostics-note.jpg`)
+The preview window in Modo with a coffee maker lit by three area lights (named for these pictures), rendered by XPU2 at 640 x 800 with 16 generation samples. The first has *Measure Light* done and the left light's picture clicked, with *Geometry* folded. The second is the panel's top after *Set All*, and after *Re-render with Recommended* (32 samples). As the window drew them, cut to size. The third is the same scene with its noise and the left light's picture clicked; the notes are Modo's own where they stood beside the mouse, the crosshairs are drawn in, as a window's picture holds neither.
 
 ## Installed files (`check-installed-files.png`)
 

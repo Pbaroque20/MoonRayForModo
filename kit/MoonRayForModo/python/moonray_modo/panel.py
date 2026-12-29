@@ -790,13 +790,12 @@ class Panel(Tools, QtWidgets.QWidget):
         return found
 
     def _focus_armed(self,armed):
+        self.preview.aiming=bool(armed);self.preview.rest()
         if armed:
-            self.preview.setCursor(QtCore.Qt.CrossCursor)
             # The pointer followed without a button held, for the distance under it (_focus_hover).
             self._focus_tracking=self.preview.hasMouseTracking();self.preview.setMouseTracking(True)
             self.status.setText('Click the point to focus on: the distance under the pointer shows as it moves.')
         else:
-            self.preview.unsetCursor()
             self.focus_hover_timer.stop();QtWidgets.QToolTip.hideText()
             self.preview.setMouseTracking(bool(getattr(self,'_focus_tracking',False)))
 
@@ -3372,7 +3371,8 @@ class Panel(Tools, QtWidgets.QWidget):
         """The name of the matte under the pointer, said by it. The compositor's probe, where it is on, says more."""
         from . import compositor_editor
         editor=compositor_editor._open.get('editor')
-        if self._crypto_point is None or (editor is not None and getattr(editor,'probing',False)):return
+        # (Nor over a picture of the Diagnostics, which has its own note: viewer.tell.)
+        if self._crypto_point is None or self.preview.compare.diagnostic is not None or (editor is not None and getattr(editor,'probing',False)):return
         shown=self._crypto_buffer()
         if shown is None:return
         key,category,frame=shown
