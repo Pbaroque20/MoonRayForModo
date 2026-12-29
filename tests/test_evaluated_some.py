@@ -13,6 +13,12 @@ sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
 from moonray_modo import evaluated
 
 
+def of(data, item):
+    """The one prototype of an item, whatever its number (surface_list.in_order numbers them anew)."""
+    found, = [held for held in data['prototypes'].values() if held['item'] == item]
+    return found
+
+
 def reading(prototypes):
     return {'surfaces': [{'id': int(key), 'source_id': int(key)} for key in prototypes], 'prototypes': prototypes}
 
@@ -54,8 +60,8 @@ class Some(unittest.TestCase):
         evaluated._bridge = Adapter(reading({'7': edited, '8': {'kept': 1, 'item': 'chair', 'material': 'cloth', 'part': ''}}), None)
         data = evaluated.capture(0.0, only={'table'}, before=before)
         self.assertEqual(evaluated._bridge.calls, [('some', 'table')])
-        self.assertIs(data['prototypes']['8'], chair)
-        self.assertTrue(data['prototypes']['7']['new'])
+        self.assertIs(of(data, 'chair'), chair)
+        self.assertTrue(of(data, 'table')['new'])
 
     def test_a_surface_not_there_to_take_reads_the_cache_whole(self):
         before = reading({'1': {'item': 'table', 'material': 'wood', 'part': '', 'segments': [], 'features': []}})
@@ -63,8 +69,7 @@ class Some(unittest.TestCase):
         evaluated._bridge = Adapter(reading({'5': {'kept': 1, 'item': 'lamp', 'material': 'metal', 'part': ''}}), whole)
         data = evaluated.capture(0.0, only={'table'}, before=before)
         self.assertEqual(evaluated._bridge.calls, [('some', 'table'), 'whole'])
-        self.assertEqual(data['prototypes']['5']['item'], 'lamp')
-        self.assertNotIn('kept', data['prototypes']['5'])
+        self.assertNotIn('kept', of(data, 'lamp'))
 
 
 if __name__ == '__main__':

@@ -126,6 +126,55 @@ class ImportedStreamingMeshes(AlembicMeshes):
         self.assertTrue(any('is not there' in w for w in warnings))
 
 
+class LostCurves(unittest.TestCase):
+    """Alembic curves that render and whose file is not there: Modo gives up on the scene over them, and the kit says why."""
+
+    def lost(self, *paths, parent=True, renders=True):
+        from unittest import mock
+        from moonray_modo import evaluated
+        group = Item('import', 'groupLocator') if parent else None
+        files = [Item('File %d' % i, 'AlembicFile', group, filePath=path) for i, path in enumerate(paths)]
+        curves = Item('Hair', 'AlembicCurves', group)
+        scene = types.SimpleNamespace(items=lambda kind, superType=True: {'AlembicCurves': [curves], 'AlembicFile': files}.get(kind, []))
+        with mock.patch.dict(sys.modules, {'moonray_modo.host': types.SimpleNamespace(render_visible=lambda item: renders)}):
+            return evaluated.lost_curves(scene)
+
+    def test_without_their_file(self):
+        self.assertEqual(self.lost('C:/nowhere/Hair.abc'), [('Hair', str(Path('C:/nowhere/Hair.abc')))])
+        self.assertEqual(self.lost('C:/nowhere/Hair.abc', parent=False), [('Hair', str(Path('C:/nowhere/Hair.abc')))])
+        self.assertEqual(self.lost(''), [('Hair', '')])
+        self.assertEqual(self.lost(), [('Hair', '')])
+
+    def test_with_it_or_not_rendered(self):
+        there = str(Path(__file__).resolve()).replace('\\', '/')
+        self.assertEqual(self.lost(there), [])
+        self.assertEqual(self.lost('C:/nowhere/Hair.abc', there), [])      # which of two it reads is not told
+        self.assertEqual(self.lost('C:/nowhere/Hair.abc', renders=False), [])
+
+    def read(self, answer, lost=()):
+        """What the reading says where the adapter answers so."""
+        from unittest import mock
+        from moonray_modo import evaluated
+
+        def call(*given):
+            return answer
+        bridge = types.SimpleNamespace(MR_geometry_snapshot_merged=call, MR_geometry_snapshot_binary=call, MR_geometry_snapshot_file=call)
+        with mock.patch.dict(sys.modules, {'modo': types.SimpleNamespace(Scene=lambda: None)}), \
+                mock.patch.object(evaluated, 'lost_curves', lambda scene: list(lost)), \
+                mock.patch.object(evaluated, '_load', lambda path=None: bridge), mock.patch.object(evaluated, '_bridge', bridge), \
+                self.assertRaises(ValueError) as raised:
+            evaluated._render_cache(0, None, True, None, None, False, {})
+        return str(raised.exception)
+
+    def test_what_is_said_where_modo_gave_up(self):
+        gave_up = b'Create render cache: Modo gave up on something in the scene'
+        self.assertIn('Hair have no file to be read from (C:/nowhere/Hair.abc is not there)', self.read(gave_up, [('Hair', 'C:/nowhere/Hair.abc')]))
+        self.assertIn('Hair have no file to be read from. Put', self.read(gave_up, [('Hair', '')]))
+        self.assertIn('gave up on an item of this scene', self.read(gave_up))
+        # Anything else that went wrong is told as it is, whatever curves there are.
+        self.assertEqual(self.read(b'Surface count failed (0x80000001)', [('Hair', '')]), 'Modo evaluated geometry: Surface count failed (0x80000001)')
+
+
 class ImportedTimes(unittest.TestCase):
     """How a mesh from Modo's own Alembic import (File > Import) is found again in its file and timed."""
 

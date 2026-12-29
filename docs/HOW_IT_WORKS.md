@@ -157,6 +157,7 @@ work in C++ inside Modo's process.
 | Meshes | `MR_mesh_file`, `MR_triangulate`, `MR_vertex_maps`, `MR_subdivision_creases`, `MR_smooth_normals` | A whole mesh in one call: points, polygons, UV and weight maps, creases, normals. A 139,000-polygon mesh went from 4.8 s to 1.4 s. |
 | Whole scenes | `MR_scene_meshes`, `MR_mesh_digests` | All of a scene's meshes at once, on all of the processor's threads: cut into triangles as Modo's renderer cuts them, or fingerprinted, to know which changed. |
 | Evaluated geometry | `MR_geometry_snapshot_binary` and the other `MR_geometry_*` | Modo's render cache, the geometry as Modo's own renderer sees it after deformers, replicators, Scene Proxies and displacement: a small JSON naming the surfaces, and their numbers as binary rows the JSON points into. |
+| A list of surfaces | `MR_surface_list` | Which surfaces a scene has and how each is shaded, worked out without the render cache where every mesh was read straight |
 | Shading | `MR_shader_stacks`, `MR_procedural_bake` | The Shader Tree's layers for each surface, and Modo's procedural textures baked where MoonRay has no counterpart. |
 | Environments | `MR_environment_layers`, `MR_environment_blend`, `MR_environment_projected` | Gradients, physical skies, procedurals and images in any projection, laid out as the latitude-longitude picture MoonRay lights with. |
 | Displacement | `MR_smooth_split*` | A displaced cage split onto Modo's Smooth Positions surface. |
@@ -186,7 +187,8 @@ MoonRay; the renderer's build (section 1) is separate.
 ### Living in Modo's process
 
 - **Two loads, one module.** Modo loads `bin/MoonRayGeometry.lx` at start-up like any plugin and calls its
-  `initialize()`, which does nothing: the load itself is what connects the SDK's wrappers to Modo's global services.
+  `initialize()`, which adds one command of its own (below): the load itself is what connects the SDK's wrappers to Modo's
+  global services.
   When the kit's Python then opens the same path with `ctypes.CDLL`, Windows returns the module already in memory, so
   every export finds Modo's services ready. Loaded by Python alone, outside Modo's plugin loader, they would not be there.
 - **Modo's objects cross as addresses.** Python passes an SDK object it already holds (a mesh, an item, a scene) as the
@@ -200,6 +202,14 @@ MoonRay; the renderer's build (section 1) is separate.
   (`MR_gather`, `MR_finite`, `MR_uv_transform`) touch nothing of Modo's.
 - **Python's lock.** `ctypes.CDLL` lets go of Python's global lock during each call, so a long native step (a big mesh,
   a render cache) does not stop the kit's Python threads.
+- **What Modo gives up on.** Where something fails deep inside Modo, its code jumps (C's `longjmp`) to where it last said it
+  would take such failures up, over every frame between, C++'s and Python's alike. Modo says so around every command it
+  runs; asked by the kit's Python instead, with Python's lock let go, the jump went over Python too, which then found
+  itself without its lock and ended Modo. One item its render cache cannot be made over was enough, as Alembic curves whose
+  file is gone. So the adapter makes its calls into Modo that evaluate a scene within a command, `moonray.adapter.call`
+  (`guard.h`): quiet and internal, it stands in no history and leaves Undo and Redo as they are. The jump ends there, and
+  the reading fails with a message (`evaluated.given_up`). While a mouse button is held, or where Modo runs no command, the
+  call is made as it is.
 - **Quitting.** `cleanup()`, which Modo calls as it unloads plugins, releases anything still held from Modo (the live
   render cache, below) while Modo's services still stand.
 
@@ -286,20 +296,37 @@ or a mix of morphs, is left to the cache), and asks the cache only for what it a
   Render item's Adaptive Subdivision on (it is off in a new scene) the renderer cuts subdivision surfaces by their size in
   the view, and meshes with any are left to the render cache. A spaceship that is one mesh of 3.6 million polygons is read in
   23 s since these two, where it took 44, and in 3 where it took 19 once it is edited.
-- **The render cache lists the surfaces** (`MR_geometry_snapshot_but`): where they stand, whether they are seen, under
-  which Shader Tree layers, with which UV maps. A mesh has a surface for each material, part and selection set a group
-  mask names (`scene_meshes.splitting`). One the cache lists otherwise than it was read, by its tags or by its box, or
-  under a displacement layer, is loaded from the cache instead, so what the kit does not foresee costs time and not a
-  wrong picture. Meshes a displacement layer may reach, going by the masks it is in and the tags they bear, are left to
-  the cache from the start. A layer that is off, or in a mask that is, displaces nothing.
+- **The surfaces are listed without the cache too** (`MR_surface_list` in `surface_list.cpp`, `surface_list.py`): where they
+  stand, under which Shader Tree layers, with which UV maps. Modo evaluates all of a scene's geometry once more to make its
+  cache, 7 of the 9 s of Sponza's first reading, and the list is all that was left to ask it for. The rules are the cache's
+  own, as it was found to list (`tools/probe_cl_surface_list.py` holds the one against the other, field by field). A mesh has
+  a surface for each material, part and selection set a group mask names (`scene_meshes.splitting`); a mask for several items
+  goes by the first of them. A mesh's surfaces come by their tags, where Modo has them by where the names of their materials
+  lie in its memory, another order each time it is started.
+- **What renders is what Modo's own renderer shows** (`host.render_visible`, lights included): an item's own *Render* where it
+  says something, for that item alone and not for what is under it; else what a Group it is in says there, the first in the
+  Groups list where several do, and a Group in a Group as the one it is in; else the item's own *Visible*, and at Default
+  whether anything above it is set to *No (Hide Children)*. A Group's *Visible* is for the viewports. Held against Modo's
+  pictures in 728 cases by `tools/probe_cl_rendered.py`. Polygons that are hidden (*Hide*, which marks them) or render hidden
+  (*Render Hide Selected*, a tag saved with the scene) are left out of a mesh read straight, as the cache leaves them out, and
+  change nothing beside them (`hidden.h`).
+- **What the list does not cover is left to the cache** (`MR_geometry_snapshot_but`): replicators, Scene Proxies, fur, meshes
+  not read straight, an item of a kind not known to make no surface, a scene in which one of Modo's Hide commands was run
+  (they change no channel, `changes.hiding`). A mesh the cache lists otherwise than it was read, by its tags or by its box, or
+  under a displacement layer, is loaded from it instead, so what the kit does not foresee there costs time and not a wrong
+  picture. Meshes a displacement layer may reach, going by the masks it is in and the tags they bear, are left to the cache
+  from the start. A layer that is off, or in a mask that is, displaces nothing.
 - **An edited mesh** is read the same way. Where its surfaces are those it had, and every mesh and instance was found to
-  stand with its item, no render cache is made at all: the items say where each stands now. A replicator's copies stand on
-  a mesh's points and with no item, so a scene with a replicator asks the cache for its places again.
+  stand with its item, nothing is listed at all: the items say where each stands now. Else the list is made anew with the
+  other meshes kept, and it names those of them that have to be read again as well: where a mask was made for a tag of
+  theirs, or a texture asks for a UV map they came without. A replicator's copies stand on a mesh's points and with no item,
+  so a scene with a replicator asks the cache for its places again.
 
 Reading on many threads asks more of Modo than its render cache does. No scene is known to end Modo by it, but one that
 did would do so each time it is opened. So a file says that a reading is under way (`unfinished.py`); where Modo is gone
 before it ends, that scene is read by the render cache alone from then on, and after a second such scene every scene is,
-until the adapter is another. Report a Problem says so. `MOONRAY_MODO_STRAIGHT_MESHES=0` reads every scene so, `1` none.
+until the adapter is another. Report a Problem says so. `MOONRAY_MODO_STRAIGHT_MESHES=0` reads every scene so, `1` none;
+`MOONRAY_MODO_SURFACE_LIST=0` has the cache list the surfaces always.
 
 ### Motion blur: moments between the shutter's ends
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Raphael Tobar
 // Read-only evaluated geometry export. All host calls run on Modo's main thread.
+#include "guard.h"
 #include <lx_action.hpp>
 #include <lx_item.hpp>
 #include <lx_locator.hpp>
@@ -389,10 +390,10 @@ extern "C" __declspec(dllexport) const char* MR_geometry_cache_timing(double tim
         auto since=[&](){return std::chrono::duration<double>(std::chrono::steady_clock::now()-began).count();};
         CLxLoc_RenderCacheService service;
         void* object=nullptr;
-        check(service.CreateRenderCache(&object,flags),"Create render cache");
+        check(modo::tried([&]{return service.CreateRenderCache(&object,flags);},"Create render cache"),"Create render cache");
         CLxLoc_RenderCache cache;cache.take(object);
         const double made=since();
-        const LxResult updated=cache.Update(time,force);
+        const LxResult updated=modo::tried([&]{return cache.Update(time,force);},"Evaluate render cache");
         const double evaluated=since();
         int count=0;cache.GeoSurfaceCount(&count);
         for(int i=0;i<count;++i){
@@ -569,12 +570,14 @@ static void write_snapshot(std::ostream& out,double time,int displaced) {
             unsigned flags=LXfRENDERCACHE_TRACK_CURRENT_SCENE|LXfRENDERCACHE_TURN_OFF_AUTO_UPDATES|
                            LXfRENDERCACHE_FORCE_FULL_UPDATE;
             if(displaced) flags|=LXfRENDERCACHE_GEOCACHE_DISPLACE;
-            check(service.CreateRenderCache(&object,flags),"Create render cache");
+            check(modo::tried([&]{return service.CreateRenderCache(&object,flags);},"Create render cache"),"Create render cache");
             made.take(object);
-            check(made.Update(time,forcedEvaluation?1:0),"Evaluate render cache");
+            check(modo::tried([&]{return made.Update(time,forcedEvaluation?1:0);},"Evaluate render cache"),"Evaluate render cache");
         }
         CLxLoc_RenderCache& cache=*chosen;
         const double evaluated=since();
+        // (A surface may be evaluated as late as it is read.)
+        modo::within([&] {
         int count=0;check(cache.GeoSurfaceCount(&count),"Surface count");
         std::map<int,CLxLoc_GeoCacheSurface> sources;
         std::map<int,std::string> sourceItems;
@@ -645,6 +648,7 @@ static void write_snapshot(std::ostream& out,double time,int displaced) {
         out<<"},\"not_as_read\":{";first=true;
         for(const auto& other:others) {if(!first)out<<',';first=false;text(out,other.first.c_str());out<<':';text(out,other.second.c_str());}
         out<<"},\"timing\":["<<evaluated<<','<<listed-evaluated<<','<<since()-listed<<"],\"handing\":["<<spentLoading<<','<<spentFetching<<','<<spentWriting<<"],\"skipped\":"<<skippedSegments<<",\"skipped_where\":["<<skippedWhere.str()<<"]}";
+        },"Read render cache");
 }
 
 extern "C" __declspec(dllexport) const char* MR_geometry_snapshot(double time,int displaced) {
@@ -752,7 +756,7 @@ extern "C" __declspec(dllexport) const char* MR_geometry_live_start(int displace
         void* object=nullptr;
         unsigned flags=LXfRENDERCACHE_TRACK_CURRENT_SCENE;
         if(displaced) flags|=LXfRENDERCACHE_GEOCACHE_DISPLACE;
-        check(service.CreateRenderCache(&object,flags),"Create live render cache");
+        check(modo::tried([&]{return service.CreateRenderCache(&object,flags);},"Create live render cache"),"Create live render cache");
         live.cache.take(object);
         if(!listeners) {
             listeners=new CLxPolymorph<Listener>;

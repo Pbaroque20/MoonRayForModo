@@ -694,39 +694,42 @@ def placed_at_time(data, time):
     return moved
 
 
-def capture(time, path=None, displaced=True, only=None, before=None, kept=True, direct=True, read=None, stands=False):
-    """Modo's render cache read: every surface, and each surface's segments. only (item identifiers) and before (the
-    reading before): the segments of those items' surfaces alone, the others' taken from before by their item and tags;
-    read whole where any is not there to take, or the adapter cannot. read (scene_meshes.read): meshes read straight from
-    themselves, whose segments are not asked of Modo either where it lists their surfaces just so. A whole reading takes,
-    where it can, the reading kept on disk by the Scene cache for the meshes whose fingerprints are as they were
-    (geometry_cache), and keeps itself for the next; kept=False reads whole from Modo. stands: every surface of before
-    was found to stand where its item does (incremental.standing), so that the items tell where each stands now."""
-    if only is None and before is None and kept:
-        return _capture_kept(time, path, displaced)
+def lost_curves(scene):
+    """The scene's Alembic curves that render without their file: [(name, the path that is not there, '' for none)]. Modo cannot
+    make its render cache over such an item, and until the adapter caught what it does then (native-modo/guard.h) a scene
+    brought from another computer without its .abc took Modo with it as the preview started."""
+    from .extra_geometry import alembic_path
+    from .host import render_visible
+    lost = []
+    try:
+        for item in scene.items('AlembicCurves', superType=False):
+            beside = item.parent.children() if item.parent else scene.items('AlembicFile', superType=False)
+            paths = [alembic_path(each.channel('filePath').get()) for each in beside if each.type == 'AlembicFile']
+            if not any(each.is_file() for each in paths) and render_visible(item):
+                lost.append((item.name, str(paths[0]) if paths and str(paths[0]) != '.' else ''))
+    except (AttributeError, LookupError, RuntimeError, TypeError, ValueError):  # no Alembic loader in this Modo, or not to be told
+        pass
+    return lost
+
+
+def given_up():
+    """What to say where Modo gave up on something in the scene as it evaluated it: why, as far as it can be told."""
+    try:
+        import modo
+        lost = lost_curves(modo.Scene())
+    except (AttributeError, ImportError, LookupError, RuntimeError):
+        lost = ()
+    if lost:
+        name, file = lost[0]
+        return ('Modo cannot evaluate this scene: the Alembic curves %s have no file to be read from%s. Put the file back, set the '
+                'item not to render, or delete it.' % (name, ' (%s is not there)' % file if file else ''))
+    return 'Modo gave up on an item of this scene as it evaluated the geometry. Hide or delete what was added last to find which.'
+
+
+def _render_cache(time,path,displaced,only,before,partial,read):
+    """Modo's render cache made and read: (the reading; of read (capture), the meshes the adapter could be told of; whether it
+    names what it was told of in place of giving it: 'kept')."""
     from . import geometry_cache, scene_meshes
-    read = dict(read or {})
-    if only and before and before.get('prototypes') and direct:
-        # Edited meshes read directly where they can be (geometry_cache.bypass), the others left to the render cache.
-        # Where every one could and the items tell where each surface stands (geometry_cache.placed), none is made; else
-        # it lists them anew: an edited mesh may have a replicator's copies on its points, and what was moved since
-        # before was read is not in its places.
-        try:
-            made, left, others = geometry_cache.bypass(set(only) - {NO_ITEM}, before, time, displaced)
-            if made is not None and not left and stands and geometry_cache.placed(made, time):
-                return made
-        except Exception as exc:
-            geometry_cache.LAST['straight_error'] = str(exc)[:200]
-            made, left, others = None, set(only), {}
-        read.update(others)
-        if made is not None:
-            only, before = left or {NO_ITEM}, made
-    partial = bool(only and before and before.get('prototypes') and all('item' in held for held in before['prototypes'].values()))
-    if partial:
-        # An item two of whose surfaces bear the same tags (a mesh and the fur on it) is read again: which of the two is
-        # which nothing here tells.
-        counted = Counter((held['item'],) + scene_meshes.tags(held) for held in before['prototypes'].values())
-        only = set(only) | {key[0] for key, count in counted.items() if count > 1}
     bridge=_load(path)
     with tempfile.TemporaryDirectory(prefix='MoonRay-geometry-') as folder, _Catching(bridge):
         output=Path(folder)/'geometry.json'
@@ -776,17 +779,62 @@ def capture(time, path=None, displaced=True, only=None, before=None, kept=True, 
         elif live is None:
             error=_bridge.MR_geometry_snapshot_file(moment,int(displaced),str(output).encode('utf-8'))
         if error:
-            raise ValueError('Modo evaluated geometry: '+error.decode('utf-8',errors='replace'))
+            text=error.decode('utf-8',errors='replace')
+            raise ValueError(given_up() if 'Modo gave up' in text else 'Modo evaluated geometry: '+text)
         # A polygon tag in Windows' own code page read as such (geometry_cache.adapter_text).
         data=json.loads(geometry_cache.adapter_text(output.read_bytes()))
         if rows is not None:_unpack(data,memoryview(held.read_bytes()))
+    return data,read,some is not None or but is not None
+
+
+def capture(time, path=None, displaced=True, only=None, before=None, kept=True, direct=True, read=None, stands=False):
+    """Modo's render cache read: every surface, and each surface's segments. only (item identifiers) and before (the
+    reading before): the segments of those items' surfaces alone, the others' taken from before by their item and tags;
+    read whole where any is not there to take, or the adapter cannot. read (scene_meshes.read): meshes read straight from
+    themselves, whose segments are not asked of Modo either where it lists their surfaces just so. A whole reading takes,
+    where it can, the reading kept on disk by the Scene cache for the meshes whose fingerprints are as they were
+    (geometry_cache), and keeps itself for the next; kept=False reads whole from Modo. stands: every surface of before
+    was found to stand where its item does (incremental.standing), so that the items tell where each stands now."""
+    if only is None and before is None and kept:
+        return _capture_kept(time, path, displaced)
+    from . import geometry_cache, scene_meshes
+    read = dict(read or {})
+    if only and before and before.get('prototypes') and direct:
+        # Edited meshes read directly where they can be (geometry_cache.bypass), the others left to the render cache.
+        # Where every one could and the items tell where each surface stands (geometry_cache.placed), none is made; else
+        # it lists them anew: an edited mesh may have a replicator's copies on its points, and what was moved since
+        # before was read is not in its places.
+        try:
+            made, left, others = geometry_cache.bypass(set(only) - {NO_ITEM}, before, time, displaced)
+            if made is not None and not left and stands and geometry_cache.placed(made, time):
+                return made
+        except Exception as exc:
+            geometry_cache.LAST['straight_error'] = str(exc)[:200]
+            made, left, others = None, set(only), {}
+        read.update(others)
+        if made is not None:
+            only, before = left or {NO_ITEM}, made
+    partial = bool(only and before and before.get('prototypes') and all('item' in held for held in before['prototypes'].values()))
+    if partial:
+        # An item two of whose surfaces bear the same tags (a mesh and the fur on it) is read again: which of the two is
+        # which nothing here tells.
+        counted = Counter((held['item'],) + scene_meshes.tags(held) for held in before['prototypes'].values())
+        only = set(only) | {key[0] for key, count in counted.items() if count > 1}
+    from . import surface_list
+    # Which surfaces there are: worked out from the scene where that can be done (surface_list), else asked of Modo's render
+    # cache, which evaluates all of the scene's geometry for it.
+    data=surface_list.given(read,before if partial else None,set(only) if partial else (),time,displaced) if read or partial else None
+    joined=data is not None
+    if data is None:
+        data,read,joined=_render_cache(time,path,displaced,only,before,partial,read)
     if 'error' in data:
         raise ValueError('Modo evaluated geometry: ' + data['error'])
+    surface_list.in_order(data)
     # Where the surfaces stand at time, not as the render camera's shutter opens (placed_at_time).
     try:placed_at_time(data,time)
     except Exception:pass
     others=data.pop('not_as_read',None) or {}
-    if some is not None or but is not None:
+    if joined:
         earlier={(held.get('item'),)+scene_meshes.tags(held):held for held in ((before or {}).get('prototypes') or {}).values()}
         for key,held in list(data.get('prototypes',{}).items()):
             if not held.get('kept'):continue
@@ -912,6 +960,7 @@ def _capture_kept(time, path, displaced):
             # they have.
             read.update(_straight(geometry_cache, (left & set(prints)) - set(read), time, displaced))
             data = capture(time, path, displaced, only=left or {NO_ITEM}, before=made or held[1], kept=False, direct=False, read=read)
+            report['render_cache'] = report.get('listed') is not True
         else:
             data = made
         report['direct_meshes'] = len(data.get(geometry_cache.DIRECT) or ())
@@ -926,6 +975,7 @@ def _capture_kept(time, path, displaced):
         report.setdefault('refused', 'none kept' if held_key is not None else 'no key')
         read = _straight(geometry_cache, None if prints is None else set(prints), time, displaced)
         data = capture(time, path, displaced, kept=False, read=read)
+        report['render_cache'] = report.get('listed') is not True
         report['direct_meshes'] = len(data.get(geometry_cache.DIRECT) or ())
         stood_now = _standing(geometry_cache, data, time)
     geometry_cache.keep(held_key, prints, data, stood_now)

@@ -50,6 +50,7 @@
 #include "crew.h"
 #include "hidden.h"
 #include "run_mark.h"
+#include "guard.h"
 
 // A surface of a mesh read. runs, in turn: its points (three floats), its triangles' corners among them (three whole numbers),
 // a normal for each corner (three floats), and for each of the mesh's UV maps its value at each corner (two floats).
@@ -995,6 +996,16 @@ extern "C" __declspec(dllexport) const SceneMeshes* MR_scene_meshes(void* const*
         catch (...) { made->why[at] = "Unknown mesh error"; }
         if (!made->why[at].empty()) made->held[at].reset();
     };
+    // Each of these by Modo's main thread, which Modo may leave altogether over one of them (guard.h): that one is told so, and
+    // the rest go on.
+    const auto asking = [&](const std::vector<int>& which, const std::function<void(int)>& work) {
+        for (std::size_t next = 0; next < which.size(); ++next) {
+            if (modo::came_back([&] { for (; next < which.size(); ++next) work(which[next]); })) return;
+            const auto at = std::size_t(which[next]);
+            made->why[at] = "Modo gave up on it";
+            made->held[at].release();       // left in the middle of its own work: not to be touched again
+        }
+    };
     std::vector<std::pair<std::size_t, int>> sizes;
     for (int i = 0; i < count; ++i) {
         try {
@@ -1019,7 +1030,9 @@ extern "C" __declspec(dllexport) const SceneMeshes* MR_scene_meshes(void* const*
         if (all && each.first >= HEAVY && each.first * all->count() > total) heavy.insert(each.second);
     }
     step(0);
-    for (int i : order) trying(i, [&](Mesh& mesh) { mesh.prepare(items ? static_cast<ILxUnknownID>(items[i]) : nullptr, static_cast<ILxUnknownID>(channels)); });
+    asking(order, [&](int i) {
+        trying(i, [&](Mesh& mesh) { mesh.prepare(items ? static_cast<ILxUnknownID>(items[i]) : nullptr, static_cast<ILxUnknownID>(channels)); });
+    });
     step(1);
     // All of them read before any is sampled: Modo is asked by the threads or by this one, never by both.
     // One that is much of the scene is asked by one thread for its normals, beside the others' reading, and is then read by all.
@@ -1035,11 +1048,11 @@ extern "C" __declspec(dllexport) const SceneMeshes* MR_scene_meshes(void* const*
     bool over = false;
     const std::function<void(unsigned)> finishing = [&](unsigned who) {
         if (!who) {
-            for (int i : sampling) {
+            asking(sampling, [&](int i) {
                 trying(i, [&](Mesh& mesh) { mesh.sample(items ? static_cast<ILxUnknownID>(items[i]) : nullptr, static_cast<ILxUnknownID>(channels)); });
                 { std::lock_guard<std::mutex> held(lock); ready.push_back(i); }
                 more.notify_one();
-            }
+            });
             { std::lock_guard<std::mutex> held(lock); over = true; }
             more.notify_all();
             step(3);

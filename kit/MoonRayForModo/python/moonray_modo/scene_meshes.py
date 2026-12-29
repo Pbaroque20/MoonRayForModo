@@ -68,10 +68,20 @@ def _spelled(tag):
     return found
 
 
-def _within(mask):
+def _source(item):
+    """The mesh an instance is a copy of, by way of others; any other item as it is."""
+    met = set()
+    while item.type == 'meshInst' and item.id not in met:
+        met.add(item.id)
+        item = (list(item.itemGraph('source').forward()) + [item])[0]
+    return item
+
+
+def _within(mask, first=False):
     """A group mask and those it is in, from the innermost out: the meshes they can all be for (None: any mesh; a mask for a
     group of items counts as for every mesh), and the polygon tags they ask for, each as (tag, its kind's letter or None);
-    '' for one that asks for none."""
+    '' for one that asks for none. first: as Modo's render cache has a mask for several items, for the first of them alone, and
+    one for a copy (an instance) for the mesh it is of."""
     from .mask_types import mask_items, tag_kind
     meshes, tags = None, []
     while mask is not None and mask.type == 'mask':
@@ -79,6 +89,8 @@ def _within(mask):
         kind = tag_kind(mask.channel('ptyp').get()) or 'material'
         tags.append(('' if tag == '(all)' else tag, {'material': 'M', 'part': 'P', 'selection set': 'S', 'pick': 'S'}.get(kind)))
         linked = mask_items(mask)
+        if first:
+            linked = [_source(item) for item in linked[:1]]
         if linked and all(item.type == 'mesh' for item in linked):
             named = {item.id for item in linked}
             meshes = named if meshes is None else meshes & named
@@ -95,7 +107,7 @@ def splitting(scene):
     everyone, alone = set(), {}
     for mask in scene.items('mask'):
         try:
-            meshes, tags = _within(mask)
+            meshes, tags = _within(mask, first=True)
         except (AttributeError, LookupError, RuntimeError, TypeError):
             continue
         tag, letter = tags[0]

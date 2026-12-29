@@ -21,8 +21,8 @@ from moonray_modo import evaluated, geometry_cache, scene_meshes, scene_reading,
 from moonray_modo.rows import Faces, Rows  # noqa: E402
 
 
-def item(identity, kind='mesh'):
-    return types.SimpleNamespace(id=identity, type=kind)
+def item(identity, kind='mesh', of=()):
+    return types.SimpleNamespace(id=identity, type=kind, itemGraph=lambda name: types.SimpleNamespace(forward=lambda: list(of)))
 
 
 class Mask:
@@ -73,13 +73,18 @@ class Splitting(unittest.TestCase):
     def test_a_mask_of_no_tag(self):
         self.assertEqual(self.ask(Mask('(all)'), Mask(''), Mask(None)), (set(), {}))
 
-    def test_one_for_some_meshes_splits_those_alone(self):
+    def test_one_for_some_meshes_splits_the_first_alone(self):
         everyone, alone = self.ask(Mask('paint', only=[item('a'), item('b')]), Mask('glass', only=[item('a')]))
-        self.assertEqual((everyone, alone), (set(), {'a': {b'Mpaint', b'Mglass'}, 'b': {b'Mpaint'}}))
+        self.assertEqual((everyone, alone), (set(), {'a': {b'Mpaint', b'Mglass'}}))
 
     def test_one_for_a_group_counts_for_every_mesh(self):
-        self.assertEqual(self.ask(Mask('paint', only=[item('g', 'groupLocator')]), Mask('glass', only=[item('a'), item('g', 'group')])),
+        self.assertEqual(self.ask(Mask('paint', only=[item('g', 'groupLocator')]), Mask('glass', only=[item('g', 'group'), item('a')])),
                          ({b'Mpaint', b'Mglass'}, {}))
+
+    def test_one_for_a_copy_splits_the_mesh_it_is_of(self):
+        copy = item('copy', 'meshInst', [item('a')])
+        self.assertEqual(self.ask(Mask('paint', only=[copy, item('b')]), Mask('glass', only=[item('copy of it', 'meshInst', [copy])])),
+                         (set(), {'a': {b'Mpaint', b'Mglass'}}))
 
     def test_in_a_mask_for_other_meshes(self):
         outer = Mask('', only=[item('b')])
@@ -287,9 +292,12 @@ class Capture(unittest.TestCase):
         return {'item': name, 'material': material, 'part': '', 'pick': '', 'features': features(*maps), **({'kept': kept} if kept else {'segments': [{'whose': 'its own'}]})}
 
     @staticmethod
-    def whose(data, key):
-        segment, = data['prototypes'][key]['segments']
-        return segment['whose']
+    def of(data, name):
+        """The prototypes of an item, whatever their numbers (surface_list.in_order)."""
+        return [held for held in data['prototypes'].values() if held['item'] == name]
+
+    def whose(self, data, name):
+        return [segment['whose'] for held in self.of(data, name) for segment in held['segments']]
 
     def test_read_ones_filled_and_the_others_loaded(self):
         read = {'car': mesh(surface(1.0, (b'paint', b'', b''), uvs=('Texture',)), maps=('Texture',)), 'fur': mesh(surface(2.0))}
@@ -299,8 +307,8 @@ class Capture(unittest.TestCase):
         with mock.patch.object(geometry_cache, 'displacing', return_value=set()):
             data = evaluated.capture(0.0, kept=False, read=read)
         self.assertIn(b'car\tpaint\t\t\t1 2 3 4 5 6', evaluated._bridge.told[0])
-        self.assertIs(data['prototypes']['1']['segments'][0]['vertices'], read['car'].surfaces['paint', '', ''].points)
-        self.assertEqual([self.whose(data, key) for key in '23'], ['its own', 'its own'])
+        self.assertIs(self.of(data, 'car')[0]['segments'][0]['vertices'], read['car'].surfaces['paint', '', ''].points)
+        self.assertEqual([self.whose(data, name) for name in ('fur', 'smoke')], [['its own'], ['its own']])
         # For a later edit: the car's surfaces are its mesh's own, the furry one's are not.
         self.assertEqual(data[geometry_cache.DIRECT], {'car': {'maps': ['Texture']}})
         self.assertEqual(geometry_cache.LAST['not_as_read'], {'fur': 'two surfaces alike'})
@@ -314,8 +322,8 @@ class Capture(unittest.TestCase):
         with mock.patch.object(geometry_cache, 'displacing', return_value=set()):
             data = evaluated.capture(0.0, only={'car'}, before=before, kept=False, direct=False, read=read)
         self.assertEqual(evaluated._bridge.told[0].split(b'\n')[0], b'wheel')
-        self.assertIs(data['prototypes']['1'], wheel)
-        self.assertEqual(data['prototypes']['2']['segments'][0]['vertices'].digest, 'run:3:p1')
+        self.assertIs(self.of(data, 'wheel')[0], wheel)
+        self.assertEqual(self.of(data, 'car')[0]['segments'][0]['vertices'].digest, 'run:3:p1')
         self.assertEqual(data[geometry_cache.DIRECT], {'wheel': {'maps': []}, 'car': {'maps': []}})
 
     def test_two_surfaces_of_an_item_with_the_same_tags_are_read_again(self):
@@ -325,7 +333,7 @@ class Capture(unittest.TestCase):
         evaluated._bridge = Adapter({'surfaces': [], 'prototypes': {'1': dict(skin), '2': dict(hair), '3': self.stub('car', 0)}, 'not_as_read': {}})
         data = evaluated.capture(0.0, only={'car'}, before=before, kept=False, direct=False)
         self.assertEqual(evaluated._bridge.calls, [b'bear\ncar'])
-        self.assertEqual([self.whose(data, key) for key in '12'], ['skin', 'hair'])
+        self.assertEqual(self.whose(data, 'bear'), ['skin', 'hair'])
 
     def test_an_edited_mesh_with_and_without_the_render_cache(self):
         before = {'surfaces': [{'source_id': 1}], 'prototypes': {'1': self.stub('car', 0)}, geometry_cache.DIRECT: {'car': {'maps': []}}}
@@ -348,7 +356,7 @@ class Capture(unittest.TestCase):
         evaluated._bridge = Adapter(None, whole)
         del evaluated._bridge.MR_geometry_snapshot_but
         data = evaluated.capture(0.0, kept=False, read={'car': mesh(surface(1.0))})
-        self.assertEqual((evaluated._bridge.calls, self.whose(data, '1')), (['whole'], 'its own'))
+        self.assertEqual((evaluated._bridge.calls, self.whose(data, 'car')), (['whole'], ['its own']))
 
     def test_no_reading_fails_on_its_account(self):
         with mock.patch.object(geometry_cache, 'straight', side_effect=RuntimeError('no accessor')):
