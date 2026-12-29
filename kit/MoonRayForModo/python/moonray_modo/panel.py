@@ -1113,6 +1113,9 @@ class Panel(Tools, QtWidgets.QWidget):
                     lx.eval('select.item {%s} remove'%material)
                 self.status.setText('Deselected %s.'%item.name)
                 return
+            # A click with Camera Navigation on: the mesh outlined in orange for a moment, before Modo is busy with the
+            # selection (in a heavy scene it may show it a second later).
+            outlined=self._outline_selected(scene,mesh,number) if clicked else ''
             if mode!='add':lx.eval('select.drop item')
             # (The material first: Modo shows the properties of what was selected last, the mesh.)
             wearing=''
@@ -1122,30 +1125,26 @@ class Panel(Tools, QtWidgets.QWidget):
                     wearing=' and its material '+modo.Scene().item(material).name
                 except (RuntimeError,LookupError):pass
             lx.eval('select.item {%s} add'%identity)
-            self.status.setText('Selected %s%s.'%(item.name,wearing))
-            # A click with Camera Navigation on: the mesh outlined in orange for a moment (_outline_selected), drawn once
-            # Modo has shown the selection.
-            if clicked:QtCore.QTimer.singleShot(0,lambda:self._outline_selected(scene,mesh,number))
+            self.status.setText('Selected %s%s.%s'%(item.name,wearing,outlined))
         except Exception as exc:
             self.status.setText('Cannot select the mesh: '+str(exc))
 
     def _outline_selected(self,scene,mesh,number):
-        """The orange outline around the mesh a click selected (selection_outline), over the picture for a moment, fading
-        in and out (the user, 2026-12-18). Where it cannot be drawn (a mesh too heavy to carry into the picture face by
-        face), the selection stands without it."""
+        """The orange outline around the mesh a click selects (selection_outline), over the picture for a moment, fading
+        in and out (the user, 2026-12-18). Where it cannot be drawn the selection stands without it: what to say of that,
+        else nothing."""
         try:
             from . import selection_outline
             rect=self.preview.image_rect()
-            if rect.isEmpty():return
+            if rect.isEmpty():return ''
             size=(max(1,int(round(rect.width()))),max(1,int(round(rect.height()))))
-            found=selection_outline.screen_mesh(scene,mesh,number,size)
-            if not found:return
-            points,faces=found
-            image=selection_outline.outline_image(faces,size,points=points)
+            image=selection_outline.picture(scene,mesh,number,size)
+            if image is None:return ''
             if getattr(self,'_outline',None) is None:self._outline=selection_outline.overlay_class()(self.preview)
             self._outline.show_outline(image,rect)
+            return ''
         except Exception as exc:
-            self.status.setText(self.status.text()+' (no outline: %s)'%exc)
+            return ' (no outline: %s)'%exc
 
     def volume_at(self,point):
         """Select in Modo the VDB volume under a point of the image, where it is thick (volume_pick): the kit's VDB item,

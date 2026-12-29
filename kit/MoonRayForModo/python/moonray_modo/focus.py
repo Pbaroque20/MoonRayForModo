@@ -3,10 +3,13 @@
 """Find how far from the camera the surface under a point of the preview is.
 
 The material there as well (hit), to select it in Modo. Works on a captured scene, the same one the preview was rendered from, so it sees instances
-and evaluated geometry as rendered. Pure Python: one ray against every triangle, with a box
-test per mesh placement first.
+and evaluated geometry as rendered. One ray against every triangle its way leads near: by the geometry adapter
+(native-modo/pick.cpp, _by_adapter), on all of the machine's threads; without it here, a box test per mesh placement first.
 """
+import ctypes
 import math
+from array import array
+from itertools import chain
 
 IDENTITY = [1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0, 0, 0, 0, 0, 1.0]
 # Faces are tested in runs of this many near one another, each run's box first (_chunks_of): a ray then meets few
@@ -21,7 +24,19 @@ GROUP = 32
 # scene at each edit and each step of a camera's move, and a mesh moved keeps its points and faces), and let go when a
 # scene no longer has it. Worked out again for every new scene, every mesh's runs first, a click after a camera move
 # went through every face of the scene before its ray (2.9 s on the user's 405,000-face scene, 2026-12-18).
-_HELD = {'scene': None, 'boxes': {}, 'chunks': {}}
+_HELD = {'scene': None, 'boxes': {}, 'chunks': {}, 'runs': {}, 'placed': {}, 'table': None}
+
+
+class _Mesh(ctypes.Structure):
+    """native-modo/pick.cpp's Mesh: change both together."""
+    _fields_ = [(name, ctypes.c_void_p) for name in ('points', 'corners', 'counts', 'gone', 'placements')] + [
+        (name, ctypes.c_longlong) for name in ('point_count', 'corner_count', 'face_count', 'placement_count')] + [
+        ('low', ctypes.c_double * 3), ('high', ctypes.c_double * 3), ('after', ctypes.c_double)]
+
+
+class _Hit(ctypes.Structure):
+    """native-modo/pick.cpp's Hit: change both together."""
+    _fields_ = [('depth', ctypes.c_double)] + [(name, ctypes.c_longlong) for name in ('mesh', 'placement', 'face')]
 
 
 def _plain(sequence):
@@ -53,8 +68,91 @@ def _keep_for(scene):
     meshes = scene.get('meshes') or []
     points = {id(m.get('vertices')) for m in meshes}
     both = {(id(m.get('vertices')), id(m.get('faces'))) for m in meshes}
+    placed = {id(m.get('instances')) for m in meshes if 'instances' in m}
     _HELD['boxes'] = {k: v for k, v in _HELD['boxes'].items() if k in points}
     _HELD['chunks'] = {k: v for k, v in _HELD['chunks'].items() if k in both}
+    _HELD['runs'] = {k: v for k, v in _HELD['runs'].items() if k in both}
+    _HELD['placed'] = {k: v for k, v in _HELD['placed'].items() if k in placed}
+    _HELD['table'] = None
+
+
+def runs_of(vertices, faces):
+    """A mesh's points and faces as the geometry adapter takes them: (three numbers a point, each face's points in turn, how
+    many each has), arrays of 32-bit numbers. Those a mesh read by the adapter is made of, else made from its lists."""
+    from . import rows
+    points, corners, counts = rows.numbers(vertices, 3), rows.corners(faces), rows.counts(faces)
+    if points is None:
+        points = array('f', chain.from_iterable(vertices))
+    if corners is None or counts is None or corners.itemsize != 4 or counts.itemsize != 4:
+        corners, counts = array('i', chain.from_iterable(faces)), array('i', map(len, faces))
+    return points, corners, counts
+
+
+def _table(scene):
+    """The scene's meshes as the adapter's search takes them: (the table, the mesh each row is of). Kept while the scene is
+    asked of, and what a row is made of while the scenes asked of keep that reading of the mesh (_keep_for)."""
+    if _HELD['table'] is not None:
+        return _HELD['table']
+    from . import rows
+    found, table = [], []
+    for mesh in scene.get('meshes') or []:
+        vertices, faces = mesh.get('vertices'), mesh.get('faces')
+        if not vertices or not faces:
+            continue
+        key = (id(vertices), id(faces))
+        held = _HELD['runs'].get(key)
+        if held is None or held[0] is not vertices or held[1] is not faces:
+            runs = runs_of(vertices, faces)
+            box = rows.bounds(rows.Rows(runs[0], 3, None)) or _box_of(vertices)
+            held = _HELD['runs'][key] = (vertices, faces, runs, box)
+        points, corners, counts = held[2]
+        if 'instances' in mesh:
+            placed = _HELD['placed'].get(id(mesh['instances']))
+            if placed is None or placed[0] is not mesh['instances']:
+                placed = _HELD['placed'][id(mesh['instances'])] = (mesh['instances'], array('d', chain.from_iterable(mesh['instances'])))
+            placements = placed[1]
+        else:
+            placements = array('d', mesh.get('matrix', IDENTITY))
+        found.append((mesh, placements))
+        table.append(_Mesh(rows._address(points), rows._address(corners), rows._address(counts), None, rows._address(placements) if len(placements) else None,
+                           len(points) // 3, len(corners), len(counts), len(placements) // 16,
+                           (ctypes.c_double * 3)(*held[3][0]), (ctypes.c_double * 3)(*held[3][1]), 0.0))
+    _HELD['table'] = ((_Mesh * len(table))(*table), found)
+    return _HELD['table']
+
+
+def _by_adapter(scene, eye, direction, kept):
+    """The nearest surface a ray meets, by the geometry adapter (MR_pick): (its depth, the mesh, the index of its face, the
+    index of its placement), () for none, or None where the adapter cannot say. In Python the first click near a mesh put
+    all of its faces in order: 15 s for a hull of 2.5 million, Modo held meanwhile (the user, 2026-12-29); 0.03 s so."""
+    from . import rows
+    native = rows._native()
+    search = getattr(native, 'MR_pick', None) if native is not None else None
+    if search is None:
+        return None
+    if search.argtypes is None:
+        search.argtypes = [ctypes.c_void_p, ctypes.c_longlong, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+        search.restype = ctypes.c_int
+    try:
+        table, meshes = _table(scene)
+    except (TypeError, ValueError, OverflowError):
+        return None    # a mesh that is not the lists it should be: here, as before
+    start, along, found = (ctypes.c_double * 3)(*eye), (ctypes.c_double * 3)(*direction), _Hit()
+    passed = set()
+    try:
+        while True:
+            said = search(ctypes.addressof(table), len(table), ctypes.addressof(start), ctypes.addressof(along), 0, ctypes.addressof(found))
+            if said <= 0:
+                return () if said == 0 else None
+            mesh = meshes[found.mesh][0]
+            if kept is None or kept(mesh, found.depth):
+                return found.depth, mesh, found.face, found.placement
+            # Not there (a Render Boolean's cutter took it away): the mesh is looked at beyond it.
+            table[found.mesh].after = found.depth
+            passed.add(found.mesh)
+    finally:
+        for index in passed:
+            table[index].after = 0.0
 
 
 def ray(camera, width, height, u, v):
@@ -249,7 +347,8 @@ def worn(scene, mesh, face=None):
     the items of all it wears."""
     tags, held = mesh.get('face_materials') or [], scene.get('materials') or {}
     if face is None:
-        items = {material_item(held.get(tag) or held.get('')) for tag in (set(tags) or {mesh.get('material', '')})}
+        from .face_tags import worn as tags_of
+        items = {material_item(held.get(tag) or held.get('')) for tag in tags_of(mesh)}
         return items - {None}
     tag = tags[face] if face < len(tags) else mesh.get('material', '')
     return tag, material_item(held.get(tag) or held.get(''))
@@ -277,6 +376,9 @@ def hit(scene, u, v, placed=False):
     if _HELD['scene'] is not scene:
         _keep_for(scene)
     kept = _boolean_filter(scene, eye, direction)
+    found = _by_adapter(scene, eye, direction, kept)
+    if found is not None:
+        return (found if placed else found[:3]) if found else None
     # Every placement of every mesh whose box the ray enters, nearest first, and in each its groups and runs nearest
     # first: a surface met ends the look at anything whose box starts beyond it. In the scene's order a part far behind
     # was searched before the one in front (41,000 faces tried a ray on the user's scene, 2026-12-18).

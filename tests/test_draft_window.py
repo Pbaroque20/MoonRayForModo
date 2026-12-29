@@ -111,7 +111,7 @@ class Clicked(unittest.TestCase):
                 return SimpleNamespace(id=identity, name=identity.capitalize())
         rect = SimpleNamespace(left=lambda: 0, top=lambda: 0, width=lambda: 200, height=lambda: 100, isEmpty=lambda: False, contains=lambda p: True)
         window = SimpleNamespace(preview=SimpleNamespace(image_rect=lambda: rect), status=SimpleNamespace(setText=said.append),
-                                 _picked_scene=lambda: scene, _outline_selected=lambda *a: None)
+                                 _picked_scene=lambda: scene, _outline_selected=lambda *a: '')
         modo = types.ModuleType('modo')
         modo.Scene = Scene
         names = {'lx': SimpleNamespace(eval=run), 'QtCore': SimpleNamespace(QPointF=lambda p: p, QTimer=SimpleNamespace(singleShot=lambda *a: None))}

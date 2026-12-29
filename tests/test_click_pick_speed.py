@@ -96,7 +96,8 @@ class Picks(unittest.TestCase):
             if best is None:
                 self.assertIsNone(found)
                 continue
-            self.assertAlmostEqual(found[0], best[0], places=9)
+            # (Points are 32-bit numbers, as Modo has them.)
+            self.assertAlmostEqual(found[0], best[0], places=6)
             self.assertEqual((found[1]['identity'], found[2], found[3]), best[1:])
 
     def test_a_mesh_kept_as_rows_is_read_as_its_lists(self):

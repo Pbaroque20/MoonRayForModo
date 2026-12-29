@@ -81,6 +81,12 @@ class Fade(unittest.TestCase):
         self.assertAlmostEqual(so.opacity_at(so.FADE_IN + so.HOLD + so.FADE_OUT / 2), 0.5)
         self.assertEqual(so.opacity_at(so.FADE_IN + so.HOLD + so.FADE_OUT + 0.1), 0.0)
 
+    def test_it_waits_while_modo_is_busy(self):
+        # Modo took 2 s to show a selection: the outline goes on from where it was, not to its end.
+        shown = so.later(so.later(so.FADE_IN / 2, 0.016), 2.0)
+        self.assertAlmostEqual(shown, so.FADE_IN / 2 + 0.016 + so.STEP)
+        self.assertGreater(so.opacity_at(shown), 0.5)
+
     def test_two_pixels_in_modos_orange(self):
         self.assertEqual(so.WIDTH, 2)
         self.assertEqual(so.ORANGE, (244, 156, 28))
@@ -89,10 +95,10 @@ class Fade(unittest.TestCase):
 class Wired(unittest.TestCase):
     def test_a_click_with_navigation_outlines_what_it_selects(self):
         panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
-        # Drawn once Modo has shown the selection (a timer's next turn), from the points made once for Qt.
-        self.assertIn('if clicked:QtCore.QTimer.singleShot(0,lambda:self._outline_selected(scene,mesh,number))', panel)
-        self.assertIn('found=selection_outline.screen_mesh(scene,mesh,number,size)', panel)
-        self.assertIn('image=selection_outline.outline_image(faces,size,points=points)', panel)
+        # Before Modo is told of the selection, which may take it a second to show in a heavy scene.
+        outlined = panel.index("outlined=self._outline_selected(scene,mesh,number) if clicked else ''")
+        self.assertLess(outlined, panel.index("lx.eval('select.item {%s} add'%identity)", outlined))
+        self.assertIn('image=selection_outline.picture(scene,mesh,number,size)', panel)
         self.assertIn("self._outline=selection_outline.overlay_class()(self.preview)", panel)
         self.assertIn('self._outline.show_outline(image,rect)', panel)
 

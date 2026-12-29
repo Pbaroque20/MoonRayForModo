@@ -60,7 +60,7 @@ class FastRays(unittest.TestCase):
             if best is None:
                 self.assertIsNone(found)
             else:
-                self.assertAlmostEqual(found[0], best[0], places=9)
+                self.assertAlmostEqual(found[0], best[0], places=6)    # (points are 32-bit numbers, as Modo has them)
                 self.assertEqual(found[2], best[1])
 
     def test_the_runs_outlive_a_new_scene_made_around_the_same_mesh(self):

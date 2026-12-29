@@ -29,6 +29,10 @@ meshes' polygons and its Shader Tree, where all of its meshes were read straight
 `tools/probe_cl_surface_list.py` holds its list against the cache's in Modo, field by field, for scenes on disk and for ones it
 makes itself (`PROBE_MADE=1`) of what is awkward. `hidden.h` tells the polygons Modo leaves out of a render.
 
+`pick.cpp` answers a click in the preview: the nearest surface under the pointer (`MR_pick`) and the outline of its mesh
+(`MR_outline`), every triangle tried on all of the machine's threads, nothing worked out beforehand and nothing kept. A hull of
+2.5 million polygons: 0.03 s and 0.1 s beside a render, where Python took 15 s for its first click and drew no outline.
+
 `guard.cpp` makes the calls that evaluate a scene within a quiet command of the adapter's own, `moonray.adapter.call`: Modo leaves
 such a call by a long jump where something in the scene cannot be evaluated, and takes it up around a command. Without it the
 jump went over Python as well, and Modo ended ([How it works](../docs/HOW_IT_WORKS.md), "What Modo gives up on"). What stands
