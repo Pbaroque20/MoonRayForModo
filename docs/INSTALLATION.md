@@ -21,6 +21,16 @@ These instructions are for **0.6.5.3**, **Modo 16.1v9**, and **Windows x64**. Th
 
 Do not install the runtime ZIP alone: the kit ZIP contains the Modo integration and geometry adapter. Keep the runtime files, shaders, and licenses together. Do not install or copy the Modo SDK.
 
+## Updating from 0.6.5.2
+
+0.6.5.3 changes the kit alone. Its runtime and content are those of 0.6.5.2, so there is no need to download them again:
+
+1. Save your scene and close all Modo instances.
+2. Download **MoonRayForModo-0.6.5.3-kit.zip** and extract it.
+3. Copy its `MoonRayForModo` folder into `%APPDATA%\Luxology\Kits`, and let Windows replace the files that are there.
+
+Coming from any older version, install the kit and the runtime as above.
+
 ## Compiling XPU2 shaders without opening Modo
 
 XPU2's shaders can be compiled with Modo closed, which leaves the compile the most memory. They go into the same shader

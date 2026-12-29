@@ -1,10 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
 """What a release package ships beside the kit's tracked files (tools/package_development_release.py takes the kit's bin
-files one by one), and the one third-party text it carries (THIRD_PARTY.md, shipped as the kit's THIRD_PARTY.txt)."""
+files one by one), the one third-party text it carries (THIRD_PARTY.md, shipped as the kit's THIRD_PARTY.txt), and that a
+release whose kit takes an older one's runtime for its own holds that very runtime."""
+import json
 import pathlib
 import subprocess
+import sys
+import tempfile
 import unittest
+import zipfile
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -30,6 +35,26 @@ class ReleasePackaging(unittest.TestCase):
         check = read('tools/check_release_package.py')
         for name in ('bin/modo_procedural_preview.dll', 'bin/SDK-NOTICE.txt'):
             self.assertIn("'%s'" % name, check)
+
+    def test_a_release_said_to_hold_an_older_ones_runtime(self):
+        sys.path.insert(0, str(ROOT / 'tools'))
+        self.addCleanup(sys.path.remove, str(ROOT / 'tools'))
+        import package_development_release as packager
+        files = {'MoonRayForModo/runtime/moonray.exe': {'sha256': 'a' * 64, 'bytes': 3}, 'MoonRayForModo/runtime/LICENSE': {'sha256': 'b' * 64, 'bytes': 1}}
+        with tempfile.TemporaryDirectory() as held:
+            def packed(version, files):
+                path = pathlib.Path(held) / ('%s-%d.zip' % (version, len(list(pathlib.Path(held).iterdir()))))
+                with zipfile.ZipFile(path, 'w') as archive:
+                    archive.writestr('MoonRayForModo/MoonRayForModo-%s-windows-runtime-manifest.json' % version, json.dumps({'version': version, 'files': files}))
+                return path
+            before = packed('0.9.1', files)
+            packager.check_same_runtime(packed('0.9.2', files), '0.9.2', before, '0.9.1')
+            for other in (dict(files, **{'MoonRayForModo/runtime/moonray.exe': {'sha256': 'c' * 64, 'bytes': 3}}),
+                          dict(files, **{'MoonRayForModo/runtime/new.dll': {'sha256': 'd' * 64, 'bytes': 3}}), dict(list(files.items())[:1])):
+                with self.assertRaisesRegex(ValueError, 'the runtime of 0.9.2 is that of 0.9.1, but 1 files differ'):
+                    packager.check_same_runtime(packed('0.9.2', other), '0.9.2', before, '0.9.1')
+        # Asked for each release that is packed.
+        self.assertIn('older=SAME_RUNTIME.get(version)', read('tools/package_development_release.py'))
 
     def test_one_third_party_text(self):
         # The package's THIRD_PARTY.txt is THIRD_PARTY.md, and an install copies the kit's own THIRD_PARTY.txt. The two had

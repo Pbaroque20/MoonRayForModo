@@ -33,6 +33,17 @@ def shared_with_avx(runtime):
             if digest(twin)==sha:shared[name]=sha
     return shared
 
+def runtime_list(archive,version):
+    """The files of a packed Windows runtime, as the list packed with them names them."""
+    with zipfile.ZipFile(archive) as held:
+        return json.loads(held.read('MoonRayForModo/MoonRayForModo-'+version+'-windows-runtime-manifest.json'))['files']
+
+def check_same_runtime(archive,version,older_archive,older):
+    """A release whose kit takes an older one's runtime for its own (install_audit.SAME_RUNTIME) holds the very same."""
+    now,then=runtime_list(archive,version),runtime_list(older_archive,older)
+    other=sorted(name for name in set(now)|set(then) if now.get(name)!=then.get(name))
+    if other:raise ValueError('install_audit.SAME_RUNTIME says the runtime of %s is that of %s, but %d files differ: %s'%(version,older,len(other),', '.join(other[:5])))
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--kit-only',action='store_true',help='Repackage the kit while retaining the already packaged runtime archive')
@@ -145,6 +156,11 @@ def main():
     if args.kit_only:
         if not runtime_file.is_file():raise ValueError('Package the runtime before using --kit-only')
     else:runtime_file=package(runtime_file.name,entries,generated)
+    import sys
+    sys.path.insert(0,str(ROOT/'kit/MoonRayForModo/python'))
+    from moonray_modo.install_audit import SAME_RUNTIME
+    older=SAME_RUNTIME.get(version)
+    if older:check_same_runtime(runtime_file,version,ROOT/'dist'/('release-'+older)/('MoonRayForModo-'+older+'-windows-runtime.zip'),older)
     instructions=destination/'INSTALLATION.md';instructions.write_bytes((ROOT/'docs/INSTALLATION.md').read_bytes())
     (destination/'SHA256SUMS.txt').write_text(''.join(digest(p)+'  '+p.name+'\n' for p in (kit_file,runtime_file,instructions)),encoding='utf-8')
     print('Package hashes written; no render or host tests run.',flush=True)

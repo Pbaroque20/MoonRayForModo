@@ -197,6 +197,36 @@ class WhichListTests(Installed):
         self.assertIn('its Windows runtime is of 0.9.1', install_audit.notice(found))
         self.assertIn('install the Windows runtime of 0.9.2 too', install_audit.notice(found))
 
+    def test_a_release_that_changed_the_kit_alone(self):
+        # Installed over the version before without its runtime, which is the same: whole, and gone through like any other.
+        (self.root / ('MoonRayForModo-%s-windows-runtime-manifest.json' % NOW)).unlink()
+        self.listed('kit', dict(KIT, **{'lxserv/older.py': 'gone since'}), version=BEFORE)
+        self.listed('windows-runtime', RUNTIME, version=BEFORE)
+        with mock.patch.dict(install_audit.SAME_RUNTIME, {NOW: BEFORE}, clear=True):
+            found = self.audit()
+            self.assertTrue(install_audit.whole(found))
+            self.assertEqual((found['runtime'], found['extra'], found['checked']), ('', [], len(KIT) + len(RUNTIME) - 1))
+            self.assertEqual(install_audit.notice(found), '')
+            # A file of the runtime that is not as it should be is still said, and what the kit has no more use for.
+            self.put({'runtime/moonray.exe': 'of another version', 'lxserv/older.py': 'gone since', 'runtime/older.dll': 'left'})
+            found = self.audit()
+            self.assertEqual((found['different'], found['from'], found['extra']), (['runtime/moonray.exe'], {'lxserv/older.py': BEFORE}, ['lxserv/older.py', 'runtime/older.dll']))
+            self.assertIn('1 file is of another version (runtime/moonray.exe)', install_audit.notice(found))
+
+    def test_only_the_version_named_is_the_same(self):
+        (self.root / ('MoonRayForModo-%s-windows-runtime-manifest.json' % NOW)).unlink()
+        with mock.patch.dict(install_audit.SAME_RUNTIME, {NOW: BEFORE}, clear=True):
+            self.listed('windows-runtime', RUNTIME, version='0.9.0')
+            self.assertEqual(self.audit()['runtime'], '0.9.0')
+            # Beside a newer one it is the newer that was installed last.
+            self.listed('windows-runtime', RUNTIME, version=BEFORE)
+            self.assertEqual(self.audit()['runtime'], '')
+            self.listed('windows-runtime', RUNTIME, version='0.10')
+            self.assertEqual(self.audit()['runtime'], '0.10')
+        with mock.patch.dict(install_audit.SAME_RUNTIME, clear=True):
+            (self.root / 'MoonRayForModo-0.10-windows-runtime-manifest.json').unlink()
+            self.assertEqual(self.audit()['runtime'], BEFORE)
+
     def test_a_runtime_without_a_list_is_not_judged(self):
         (self.root / ('MoonRayForModo-%s-windows-runtime-manifest.json' % NOW)).unlink()
         self.put({'runtime/moonray.exe': 'built here'})
@@ -328,6 +358,15 @@ class ElsewhereTests(Installed):
         said = install_audit.notice(found)
         self.assertIn('is of 0.9.1', said)
         self.assertIn("Choose the runtime folder inside the kit's own folder", said)
+
+    def test_the_same_runtime_of_the_version_before_elsewhere(self):
+        elsewhere = self.here / 'other' / 'MoonRayForModo'
+        self.put(RUNTIME, elsewhere)
+        self.listed('windows-runtime', RUNTIME, version=BEFORE, root=elsewhere)
+        with mock.patch.dict(install_audit.SAME_RUNTIME, {NOW: BEFORE}, clear=True):
+            found = self.audit(chosen=str(elsewhere / 'runtime'))
+        self.assertTrue(install_audit.whole(found))
+        self.assertEqual(install_audit.notice(found), '')
 
     def test_a_runtime_of_this_version_elsewhere_is_gone_through_there(self):
         self.put(RUNTIME, self.other)

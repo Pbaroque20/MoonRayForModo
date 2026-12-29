@@ -51,6 +51,10 @@ RETIRED = tuple('python/moonray_modo/%s.py' % name for name in (
 # How long after the preview opens the files' contents are read, and how long a render may hold that up (seconds).
 SETTLED = 20.0
 HELD_UP = 300.0
+# Releases that changed the kit alone: their Windows runtime is, file for file, that of the version named here, and whoever has
+# that one installs the new kit and nothing else (the user, 2026-12-29: "on the tester's end, they only need to update the kit?").
+# tools/package_development_release.py packs no other runtime with a release that is in it.
+SAME_RUNTIME = {'0.6.5.3': '0.6.5.2'}
 BLOCK = 1 << 20
 # What kept_answers knows a clean answer by.
 ANSWER = 'installed files'
@@ -107,11 +111,15 @@ def released(root, version=None):
 
 
 def of_runtime(folder, version):
-    """The list of the Windows runtime installed in a folder: this version's, else the newest there; None where there is none."""
+    """The list of the Windows runtime installed in a folder: this version's, else the newest there; None where there is none. The
+    one of an older version that is this version's too (SAME_RUNTIME) is given as this version's."""
     there = {held: path for (part, held), path in lists(folder).items() if part == WINDOWS}
     if not there:
         return None
-    return read(there[version] if version in there else there[max(there, key=lambda held: tuple(map(int, held.split('.'))))])
+    listed = read(there[version] if version in there else there[max(there, key=lambda held: tuple(map(int, held.split('.'))))])
+    if listed and listed['version'] == SAME_RUNTIME.get(version):
+        listed['version'] = version
+    return listed
 
 
 def runtime_in_use(root, chosen=''):
