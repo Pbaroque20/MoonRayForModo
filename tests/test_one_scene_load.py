@@ -72,6 +72,43 @@ class AsOpened(unittest.TestCase):
                 getattr(self.told, 'sil_' + name)('item')
                 self.assertFalse(self.watch.as_opened())
 
+    def own_step(self):
+        """The Render item given the kit's settings channels: Modo tells of each of them and counts two changes."""
+        with self.watch.own_step():
+            self.told.sil_ItemPreChange('polyRender006')
+            self.told.sil_ChannelValue('edit', 'polyRender006', 3)
+            self.count += 2
+
+    def test_a_step_of_the_kits_own_is_no_edit(self):
+        for asked in (False, True):
+            with self.subTest(asked_before=asked):
+                self.open()
+                if asked:
+                    self.assertTrue(self.watch.as_opened())
+                self.own_step()
+                self.assertTrue(self.watch.as_opened())
+                self.told.sil_ChannelValue('edit', 'item', 3)
+                self.assertFalse(self.watch.as_opened())
+
+    def test_a_step_of_the_kits_own_hides_no_edit(self):
+        self.open()
+        self.told.sil_ChannelValue('edit', 'item', 3)
+        self.own_step()
+        self.assertFalse(self.watch.as_opened())
+        # Counted by Modo and told to no listener, before the step.
+        self.open()
+        self.assertTrue(self.watch.as_opened())
+        self.count += 1
+        self.own_step()
+        self.assertFalse(self.watch.as_opened())
+
+    def test_a_step_that_fails_leaves_the_scene_as_opened(self):
+        self.open()
+        with self.assertRaises(RuntimeError):
+            with self.watch.own_step():
+                raise RuntimeError('refused')
+        self.assertTrue(self.watch.as_opened())
+
     def test_an_edit_before_anyone_asked_ends_it_too(self):
         self.open()
         self.told.sil_ChannelValue('edit', 'item', 3)

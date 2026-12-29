@@ -13,7 +13,10 @@ close (watch_items).
 identity() tells one scene from every other this Modo has had, open or closed (the user, 2026-12-22: "if a scene is
 different but shares the same name, the scene loaded in the session should have a unique identifier").
 
-as_opened() tells whether the scene stands as Modo opened it, where Modo's own count of changes says otherwise."""
+as_opened() tells whether the scene stands as Modo opened it, where Modo's own count of changes says otherwise. A step of
+the kit's own in it (own_step) is no edit."""
+import contextlib
+
 import lx
 import lxifc
 
@@ -174,6 +177,32 @@ def as_opened():
         return bool(_opened) and _opened['changes'] == _changes()
     except Exception:
         return False
+
+
+@contextlib.contextmanager
+def own_step():
+    """While the kit does a step of its own in a scene just opened (its Render item given the render settings channels,
+    lxserv/moonray_render_settings.py): what Modo tells of it is no edit, and the changes it counts for it are noted once it
+    is done. Taken for an edit, it had every scene never saved with those channels read anew each time it was opened (17 s for
+    one of 3.3 million faces), whatever reading of it was kept. A scene edited before it stays edited."""
+    held = {}
+    try:
+        if _opened and (_opened['changes'] is None or _opened['changes'] == _changes()):
+            held = dict(_opened)
+    except Exception:
+        pass
+    try:
+        yield
+    finally:
+        try:
+            import modo
+            if held and key(modo.Scene().scene) == held['key']:
+                if held['changes'] is not None:
+                    held['changes'] = _changes()
+                _opened.clear()
+                _opened.update(held)
+        except Exception:
+            _opened.clear()
 
 
 def identity(scene=None):

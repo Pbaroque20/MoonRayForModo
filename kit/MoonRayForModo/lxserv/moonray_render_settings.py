@@ -244,7 +244,10 @@ def channels():
         try:
             import modo
             render=modo.Scene().renderItem
-            if render is not None and not properties.has_render_channels(render):lx.eval('!moonray.render.toChannels')
+            if render is not None and not properties.has_render_channels(render):
+                # No edit of the scene: a reading of it kept before is still its own (scene_reading.key).
+                from moonray_modo import scene_watch
+                with scene_watch.own_step():lx.eval('!moonray.render.toChannels')
         except Exception as exc:
             try:lx.out('MoonRay: the render settings could not be made channels: %s'%exc)
             except Exception:pass
