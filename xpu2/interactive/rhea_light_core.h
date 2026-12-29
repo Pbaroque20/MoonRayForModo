@@ -129,6 +129,9 @@ struct Settings {
     float strength = 1, glint = 0.08f, plainFrom = 0.35f;
     int bounces = 1, panes = 5, lobes = 6, spread = 4, wide = 4, guessRays = 32;
     int first = 1, glints = 1;
+    float glintLeast = 0.01f;          // lamps that together would add less than this much of a point's light to its highlights
+                                       // are passed over, and one small against a reflection is looked for along its middle
+                                       // alone (0: every lamp, with a ray's every direction)
     unsigned lights = 0, lamps = 0, skiesLit = 0;  // the scene's lights; those of them that are no environment, and that are
     float flat = 0;                    // an orthographic view's lifted depth (rhea::View::wOf): 1 less the depth by this; 0: one by it
 };
@@ -183,6 +186,7 @@ RHEA_IN void publish(unsigned* p, unsigned v) { __atomic_store_n(p, v, __ATOMIC_
 // --- Small helpers --------------------------------------------------------------------------------------------------------
 constexpr float Far = 3.4e38f, PiF = 3.14159265358979f, Golden = 2.39996322972865f;
 RHEA_IN float lum(const float* c) { return 0.2126f * c[0] + 0.7152f * c[1] + 0.0722f * c[2]; }
+RHEA_IN float lum3(const V3& a, const V3& b) { return 0.2126f * a.x * b.x + 0.7152f * a.y * b.y + 0.0722f * a.z * b.z; }
 RHEA_IN float clampTo(float v, float a, float b) { return v < a ? a : v > b ? b : v; }
 RHEA_IN int clampTo(int v, int a, int b) { return v < a ? a : v > b ? b : v; }
 RHEA_IN float atLeast(float v, float a) { return v > a ? v : a; }
@@ -223,6 +227,29 @@ struct Matter {
     bool under = false;  // light goes in and comes out beside (skin): with no diffuse colour, the store has its colour as seen
 };
 RHEA_IN void clear(Matter& m) { m = Matter{}; }  // (inside a template g++ 15 fails at it)
+// A lobe asked in a direction, for a direction, and for how much it gives back in all. One of plain facets, or a plain diffuse
+// one, with no coat, film or flakes about it, answers by its own function here: the general ones take any lobe there is, on the
+// card each is a call into another module, and a point under twenty lamps made two hundred of them. The same numbers.
+RHEA_IN bool plainFacets(const sh::Lobe& l) { return l.kind == sh::KindGGX || l.kind == sh::KindCookTorrance; }
+RHEA_IN sh::Color lobeAsked(const sh::Bsdf& b, unsigned record, const sh::Slice& s, const V3& wi, float& pdf) {
+    const sh::Lobe& l = b.records[record];
+    if (l.kind == sh::KindGGX) return sh::evalGGX(b, l, s, wi, pdf);
+    if (l.kind == sh::KindCookTorrance) return sh::evalBeckmann(b, l, s, wi, pdf);
+    return sh::lobeEval(b, record, s, wi, pdf);
+}
+RHEA_IN sh::Color lobeWay(const sh::Bsdf& b, unsigned record, const sh::Slice& s, float r1, float r2, V3& wi, float& pdf) {
+    const sh::Lobe& l = b.records[record];
+    if (l.kind == sh::KindGGX) return sh::sampleGGX(b, l, s, r1, r2, wi, pdf);
+    if (l.kind == sh::KindCookTorrance) return sh::sampleBeckmann(b, l, s, r1, r2, wi, pdf);
+    return sh::lobeSample(b, record, s, r1, r2, wi, pdf);
+}
+RHEA_IN sh::Color lobeWhole(const sh::Bsdf& b, unsigned record, const sh::Slice& s) {
+    const sh::Lobe& l = b.records[record];
+    const bool diffuse = l.kind == sh::KindLambert || l.kind == sh::KindOrenNayar || l.kind == sh::KindFlatDiffuse;
+    if (!diffuse && !plainFacets(l)) return sh::lobeAlbedo(b, record, s);
+    const sh::Color c = sh::scaleAndFresnel(b, l, atLeast(along(l.frame.z, s.wo), 0.0f));
+    return diffuse ? c * l.diffuse.albedo : c;
+}
 // How much of the light about its mirror direction a reflection gives back: its samples' own weight, four about its middle.
 // (lobeAlbedo is MoonRay's figure to choose samples by. It sees a metal under a clear coat as steeply as the coat itself,
 // where the coat bends the view, and a rough surface as if it were smooth: from the side a blue metallic paint gave back
@@ -235,7 +262,7 @@ RHEA_CALL sh::Color givenBack(const sh::Bsdf& bsdf, unsigned record, const sh::S
     const sh::Lobe& l = sh::baseLobe(bsdf, record);
     const bool smoothed = l.kind == sh::KindCookTorrance || l.kind == sh::KindGGX || l.kind == sh::KindAnisoCookTorrance;
     const bool facets = smoothed || l.kind == sh::KindBerryCookTorrance || l.kind == sh::KindGlitterGGX;
-    if (!facets && l.kind != sh::KindMirrorReflection) return sh::lobeAlbedo(bsdf, record, slice);
+    if (!facets && l.kind != sh::KindMirrorReflection) return lobeWhole(bsdf, record, slice);
     // (The first samples are its light scattered more than once: past them.)
     const float past = smoothed ? sh::ctCompensationWeight(l.ct) : 0.0f, at = past + (1.0f - past) * 0.48f;
     const int count = facets ? 4 : 1;
@@ -245,7 +272,7 @@ RHEA_CALL sh::Color givenBack(const sh::Bsdf& bsdf, unsigned record, const sh::S
     for (int k = 0; k < count; ++k) {
         V3 wi{0, 0, 0};
         float pdf = 0;
-        const sh::Color f = sh::lobeSample(bsdf, record, slice, at, 0.125f + 0.25f * float(k), wi, pdf);
+        const sh::Color f = lobeWay(bsdf, record, slice, at, 0.125f + 0.25f * float(k), wi, pdf);
         if (!(pdf > 0) || !finite(pdf) || !sh::finite3(f)) continue;
         sum = sum + f * (1.0f / pdf), middle = plus(middle, wi), ways[met++] = wi;
     }
@@ -324,7 +351,7 @@ RHEA_IN void matterFrom(const sh::Bsdf& bsdf, const shade::State& st, float pres
         float u = 0, v = 0;
         sh::lobeRoughness(bsdf, record, u, v);
         float rough = 0.5f * (clampTo(u, 0.0f, 1.0f) + clampTo(v, 0.0f, 1.0f));
-        const sh::Color a = mirrors ? givenBack(bsdf, record, slice, rough) : sh::lobeAlbedo(bsdf, record, slice);
+        const sh::Color a = mirrors ? givenBack(bsdf, record, slice, rough) : lobeWhole(bsdf, record, slice);
         if (!sh::finite3(a)) continue;
         const float k[3] = {atLeast(a.x, 0.0f), atLeast(a.y, 0.0f), atLeast(a.z, 0.0f)};
         if (lobe.type & sh::Diffuse) {
@@ -723,18 +750,67 @@ struct Glinting {
     } dirs[16];
     unsigned lobe = 0, light = 0, set = 0;
     int made = -1;  // the lobe's directions (-1: not taken yet)
+    bool in = false;  // the lobe is one to look at
     bool wide = false, on = false;
+    float whole = 0;            // how much the lobe gives back in all
+    float least = 0, left = 0;  // what may be passed over of the point's light, and what was
 };
+// How a lamp lies in a lobe of plain facets.
+struct Lamp {
+    V3 to{0, 0, 0};      // the way to its middle, and how far off its surface stands there
+    float distance = 0;
+    float open = 0;      // the solid angle it is seen under
+    float most = Far;    // what it could add at the most (Far: not told)
+    // It is so small against the lobe that a direction over the lobe as good as never finds it: its own middle is then all
+    // there is to look at.
+    bool small = false;
+};
+// most: the lobe's answer where its facets would stand nearest to the lobe's own middle, were the lamp's nearest edge met,
+// none of them in another's shadow, their Fresnel at its height. More than what is seen wherever the lamp is; far off the
+// middle, where most lamps are, not by much. Not told of a lamp the surface's own horizon cuts: what shows of it may lie nearer
+// to the lobe's middle than its own middle does.
+RHEA_IN void lampIn(const sh::Lobe& lobe, const shade::State& st, float whole, const lights::Light& L, Lamp& lamp) {
+    lamp = Lamp{};
+    if (!plainFacets(lobe) || L.image || L.sidedness != lights::Regular) return;
+    float half;  // half the angle it is seen under
+    if (L.type == lights::Distant) {
+        lamp.to = scaled(L.direction, -1.0f), lamp.distance = lights::DistantDistance;
+        half = sqrtf(2.0f * L.versineThetaMax), lamp.open = 2.0f * PiF * L.versineThetaMax;
+    } else if (L.type == lights::Sphere) {
+        const V3 to = plus(L.position, scaled(st.P, -1.0f));
+        const float d2 = along(to, to);
+        if (!(d2 > 16.0f * L.radiusSq)) return;
+        const float d = sqrtf(d2), sine = L.radiusSq / d2;
+        lamp.to = scaled(to, 1.0f / d), lamp.distance = d - L.radius;
+        half = L.radius / d, lamp.open = 2.0f * PiF * sine / (1.0f + sqrtf(1.0f - sine));
+    } else
+        return;
+    if (!(half < 0.25f)) return;
+    lamp.small = lamp.open > 0 && half < 0.1f * lobe.ct.roughness;
+    const float no = along(lobe.frame.z, st.wo), ni = along(lobe.frame.z, lamp.to);
+    V3 m;
+    if (!(no > 0.0f) || ni <= -half) {
+        lamp.most = 0.0f;
+    } else if (ni >= half && surface::normalize(plus(lamp.to, st.wo), m)) {
+        const float mi = atLeast(along(m, lamp.to), 0.05f), c = clampTo(along(m, lobe.frame.z), 1e-3f, 1.0f), turn = 0.6f * half / mi;
+        const float t = sqrtf(1.0f - c * c) / c, near = t > turn ? (t - turn) / (1.0f + t * turn) : 0.0f, t2 = near * near;
+        const float a2 = lobe.ct.roughness * lobe.ct.roughness, d4 = 0.25f * a2 * (1.0f + t2) * (1.0f + t2) / (PiF * (a2 + t2) * (a2 + t2));
+        const float rise = 1.0f - clampTo(mi - half, 0.0f, 1.0f), r2 = rise * rise, fresnel = whole + atLeast(1.0f - whole, 0.0f) * r2 * r2 * rise;
+        // (Half as much again: a Beckmann lobe's shoulder is that much above the other's. And what its facets scatter among
+        // themselves.)
+        lamp.most = lum3(L.radiance, L.fallback) * lamp.open * (1.5f * d4 * fresnel / atLeast(no, 1e-3f) + 0.64f * sh::ctCompensationWeight(lobe.ct));
+    }
+}
 template <class B>
 RHEA_CALL bool nextGlint(B& backend, const Settings& s, const shade::State& st, const resume::Hit& hit, unsigned phase, int more, bool noBroad, Glinting& g,
                          Shadow& j) {
     const sh::Bsdf& bsdf = backend.bsdf();
     const sh::Slice slice{st.Ng, st.wo, sh::AllLobeTypes, false, true, st.entering};
     const int over = clampTo(s.lobes * more, 1, 16);
-    for (; g.lobe < bsdf.topCount; ++g.lobe, g.light = 0, g.made = -1) {
+    for (; g.lobe < bsdf.topCount; ++g.lobe, g.light = 0, g.made = -1, g.in = false) {
         const unsigned record = bsdf.top[g.lobe];
-        if (g.made < 0) {
-            const sh::Lobe& lobe = sh::topLobe(bsdf, g.lobe);
+        const sh::Lobe& lobe = sh::topLobe(bsdf, g.lobe);
+        if (!g.in) {
             if (!(lobe.type & sh::Glossy) || !(lobe.type & sh::Reflection)) continue;
             float u = 0, v = 0;
             sh::lobeRoughness(bsdf, record, u, v);
@@ -742,29 +818,47 @@ RHEA_CALL bool nextGlint(B& backend, const Settings& s, const shade::State& st, 
             if (!(rough > s.glint)) continue;
             g.wide = rough > BroadFrom;
             if (g.wide && noBroad) continue;
-            const sh::Color much = sh::lobeAlbedo(bsdf, record, slice);
-            if (!(0.2126f * much.x + 0.7152f * much.y + 0.0722f * much.z > 0.004f)) continue;
-            g.made = 0;
-            for (int k = 0; k < over; ++k) {
-                Glinting::Dir& w = g.dirs[g.made];
-                const bool phased = s.wide > 0 && g.wide;
-                const float at = phased ? float(k) * 16.0f + float(phase) : float(k);
-                const float r1 = (at + 0.5f) / (phased ? 16.0f * float(over) : float(over)), r2 = fmodf(0.5f + 0.6180339887f * at, 1.0f);
-                sh::lobeSample(bsdf, record, slice, r1, r2, w.wi, w.pdf);
-                if (!(w.pdf > 0) || !finite(w.pdf)) continue;
-                const sh::Color f = sh::lobeEval(bsdf, record, slice, w.wi, w.pdf);
-                if (!(w.pdf > 0) || !sh::finite3(f)) continue;
-                w.f[0] = f.x, w.f[1] = f.y, w.f[2] = f.z;
-                ++g.made;
-            }
+            const sh::Color much = lobeWhole(bsdf, record, slice);
+            g.whole = 0.2126f * much.x + 0.7152f * much.y + 0.0722f * much.z;
+            if (!(g.whole > 0.004f)) continue;
+            g.in = true;
         }
         while (g.light < s.lights) {
             const unsigned i = g.light++;
             const lights::Light& L = backend.light(i);
             if (L.type == lights::Env || !backend.inSet(g.set, i)) continue;
+            Lamp lamp;
+            if (s.glintLeast > 0) lampIn(lobe, st, g.whole, L, lamp);
+            if (g.left + lamp.most <= g.least) {
+                g.left += lamp.most;
+                continue;
+            }
+            if (!lamp.small && g.made < 0) {  // the lobe's directions, once a lamp asks for them
+                g.made = 0;
+                for (int k = 0; k < over; ++k) {
+                    Glinting::Dir& w = g.dirs[g.made];
+                    const bool phased = s.wide > 0 && g.wide;
+                    const float at = phased ? float(k) * 16.0f + float(phase) : float(k);
+                    const float r1 = (at + 0.5f) / (phased ? 16.0f * float(over) : float(over)), r2 = fmodf(0.5f + 0.6180339887f * at, 1.0f);
+                    lobeWay(bsdf, record, slice, r1, r2, w.wi, w.pdf);
+                    if (!(w.pdf > 0) || !finite(w.pdf)) continue;
+                    const sh::Color f = lobeAsked(bsdf, record, slice, w.wi, w.pdf);
+                    if (!(w.pdf > 0) || !sh::finite3(f)) continue;
+                    w.f[0] = f.x, w.f[1] = f.y, w.f[2] = f.z;
+                    ++g.made;
+                }
+            }
             float best = 0, distance = 0;
             j.light[0] = j.light[1] = j.light[2] = 0;
-            for (int k = -1; k < g.made; ++k) {  // the lamp's own middle first, then the lobe's directions
+            if (lamp.small) {
+                float pdf = 0;
+                const sh::Color c = lobeAsked(bsdf, record, slice, lamp.to, pdf);
+                if (!(along(st.N, lamp.to) > 1e-4f) || !sh::finite3(c)) continue;
+                j.light[0] = L.radiance.x * L.fallback.x * c.x * lamp.open, j.light[1] = L.radiance.y * L.fallback.y * c.y * lamp.open;
+                j.light[2] = L.radiance.z * L.fallback.z * c.z * lamp.open;
+                best = lum(j.light), j.to = lamp.to, distance = lamp.distance;
+            }
+            for (int k = -1; !lamp.small && k < g.made; ++k) {  // the lamp's own middle first, then the lobe's directions
                 V3 wi{0, 0, 0};
                 float f[3], weight = 0, pdfL = 0;
                 lights::Hit lh{};
@@ -778,7 +872,7 @@ RHEA_CALL bool nextGlint(B& backend, const Settings& s, const shade::State& st, 
                 const V3 li = lights::eval(L, st.P, wi, lh, pdfL);
                 if (k < 0) {
                     float pdf = 0;
-                    const sh::Color c = sh::lobeEval(bsdf, record, slice, wi, pdf);
+                    const sh::Color c = lobeAsked(bsdf, record, slice, wi, pdf);
                     if (!(pdfL > 0) || !sh::finite3(c)) continue;
                     f[0] = c.x, f[1] = c.y, f[2] = c.z, weight = 1.0f / (pdfL + float(over) * atLeast(pdf, 0.0f));
                 } else
@@ -1111,7 +1205,10 @@ RHEA_IN void take(B& backend, const Settings& s, Point& p, const surface::Ray& r
             }
             // The lamps in its broad reflections, from the lobes its material was just read into (what follows shades others).
             glints.on = s.lamps && s.glints && m.shaded && ((lum(m.mirror[0].k) > 0.004f && m.mirror[0].rough > s.glint) || (broad > 0.004f && !beside));
-            if (glints.on) glints.set = backend.lightSet(hit.geom);
+            if (glints.on) {
+                glints.set = backend.lightSet(hit.geom);
+                if (known) glints.least = s.glintLeast * (0.2126f * look.rgb[0] * m.diffuse[0] + 0.7152f * look.rgb[1] * m.diffuse[1] + 0.0722f * look.rgb[2] * m.diffuse[2]);
+            }
         } else if (m.diffused) {
             known = cellsAt(s, hit.point, hit.normal, p.now.way, wide, obj, light, &told);
             guess = (!known || told < 0.999f) && s.guessRays > 0 && !strandsAt(s, hit.geom);

@@ -1711,6 +1711,9 @@ public:
         // mirror direction alone, there or not (lightsAlong).
         double lightGlint = 0.08;
         bool lightGlints = true;
+        // Lamps that together would add less than this much of a point's light to its highlights are passed over, and one small
+        // against a reflection is looked for along its middle alone (the card's launch; 0: every lamp, every direction).
+        double lightGlintLeast = 0.01;
         // The materials with nothing to read at a hit looked up by the angle they are seen at (by_angle.h).
         bool lightAngles = true;
         // Edges by object and crease (DESIGN.md 38; XPU2_SESSION_RHEA_OBJECT_EDGES): grid corners of different objects, or
@@ -4453,7 +4456,7 @@ private:
         }
         s.strength = float(std::clamp(op.lightStrength, 0.0, 1.0)), s.glint = float(op.lightGlint), s.plainFrom = float(op.lightPlain);
         s.bounces = op.lightBounces, s.panes = op.lightPanes, s.lobes = op.lightLobes, s.spread = op.lightSpread, s.wide = op.lightWide;
-        s.guessRays = op.lightGuess, s.first = op.lightFirst ? 1 : 0, s.glints = op.lightGlints ? 1 : 0;
+        s.guessRays = op.lightGuess, s.first = op.lightFirst ? 1 : 0, s.glints = op.lightGlints ? 1 : 0, s.glintLeast = float(op.lightGlintLeast);
         for (const auto& l : plan.lights) ++(l.type == xpu2::interactive::lights::Env ? s.skiesLit : s.lamps);
         s.lights = unsigned(plan.lights.size());
         s.plains = unsigned(plan.meshes.size()), job_.plainMade = plainMade_;
