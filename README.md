@@ -18,7 +18,16 @@ The plugin includes CPU, XPU and XPU2 rendering, a dockable live preview with a 
 https://github.com/user-attachments/assets/f3b70dc8-7ed7-4852-a1da-95a195f7121a
 <p align="right"><i>Also by Pixelwerk: the Mustangs in flight, an animation rendered in MoonLightIPR</i></p><br>
 
-**Current version: 0.6.5.1 — pre-production hotfix.**
+**Current version: 0.6.5.2 — pre-production update.**
+
+- **Diagnostics shows where a picture's light comes from:** what each bounce and each lamp gives and what a limit cuts off, as pictures in the preview window too; set what you want and render once
+- **Heavy scenes open and move faster:** Sponza's first preview comes 16 seconds after you press RT where it took 27, an edited mesh shows sooner, and Rhea follows the camera faster among many lamps
+- **Light passes through clouds and air:** a texture on Dissolve no longer keeps the light from what is behind it
+- **What you hide or switch off is out of the picture** as in Modo's own renderer: Groups, parents, hidden polygons
+- **The kit checks its own files** after an update, says which are old or missing, and clears out what older versions left
+- **Editing a heavy mesh no longer fills the memory,** and a scene Modo cannot evaluate no longer closes it
+
+**0.6.5.1 brought:**
 
 - **Dark places come out clean in XPU2 renders through a vintage lens:** no more black squares or blotches, and the denoiser leaves no grain on black things
 
@@ -178,7 +187,7 @@ More in [What's new in 0.6](docs/WHATS_NEW_06.md#new-in-063).
 
   Install the new runtime with it.
 
-· [Download 0.6.5.1: the kit, the Windows runtime and the MoonRay content](https://github.com/Pbaroque20/MoonRayForModo/releases/tag/v0.6.5.1)
+· [Download 0.6.5.2: the kit, the Windows runtime and the MoonRay content](https://github.com/Pbaroque20/MoonRayForModo/releases/tag/v0.6.5.2)
 
 · [Installation instructions](docs/INSTALLATION.md) 
 
@@ -212,7 +221,7 @@ Work on the next version goes on in the [MoonLightIPR branch](https://github.com
 - **XPU2 Rhea** (new in 0.5.6): the realtime part of MoonRay XPU2, made to keep XPU2 smooth in any dense scene. Rhea keeps the light XPU2 renders on the scene's surfaces and projects it into each new view, so a camera move starts at once from a biased render and becomes XPU2's unbiased one as its samples come in, without avoiding MoonRay's expensive shaders. Its look since 0.6.4.2, Live materials, draws textures, metal, reflections and glass anew for every view. With XPU2 RT follows drags (Preview Preferences), every step of a viewport camera drag shows a picture. *XPU2 Rhea: a surface radiance cache projector designed by Raphael Tobar. Not affiliated with or endorsed by DreamWorks Animation.*
 - **Backplate and shadow catchers** (new in 0.5.6.1): an HDRI and the photo shot with it, in one item. The HDRI lights the scene, the photo is seen behind it, in reflections and through glass, and the ground catches the scene's shadows; any mesh can be a shadow catcher. MoonRay, XPU2 and MoonLightIPR alike.
 - **dwVintageCamera and dwVintageFilter** (new in 0.6.5): twenty vintage prime lenses traced through their glass, and film stocks with grain and halation, each with presets. MoonRay, XPU2 and MoonLightIPR show the same picture, with RT on too.
-- **History and Diagnostics** (new in 0.6.5): the last ten renders of a scene kept to compare two at a time, with their settings, time and noise, and settings recommended for a clean picture.
+- **History and Diagnostics** (new in 0.6.5): the last ten renders of a scene kept to compare two at a time, with their settings, time and noise, and settings recommended for a clean picture. New in 0.6.5.2: where the light comes from, bounce by bounce and lamp by lamp, and what holds it back, shown in the picture.
 - **Rhizome: rendering across machines** (MoonRay > Rhizome: Decentralized Rendering): a frame or a range rendered by XPU2 on every machine running a Rhizome node, machine to machine with no render server, and the picture comes out as one machine would render it. The same window starts a node, shows the machines at work and approves new ones. Two ways to set it up: Option 1, the kit installed on every machine; Option 2, head to headless nodes that need only the runtime folder ([Installation](docs/INSTALLATION.md#rendering-across-machines-with-rhizome)). Windows only. Confirmed by a user on 13 November 2026 between two computers: their main workstation (Ryzen 9 7950X, NVIDIA RTX 5090) and an AMD Ryzen Threadripper 1950X with an NVIDIA GTX 1080 Ti. That 1080 Ti is older than XPU2's GPU programs support, so the second machine renders its share on its processor (expected by design; not yet checked in that test's logs).
 - **MoonLightIPR**: the plugin's own GPU preview engine (NVIDIA), which shows an approximation of MoonRay's picture moments after each edit. Since 0.5.4 it also makes final renders with the Render button, with its own AOVs and denoised beauty.
 - **Smart Render** (XPU Only): MoonRay stops by itself once the picture is clean enough for the denoiser, and denoises it.
@@ -235,6 +244,58 @@ Work on the next version goes on in the [MoonLightIPR branch](https://github.com
 | **The graph editor**, with a MoonRay material | **Modo's Fur material** rendered by MoonRay |
 | ![The compositor](docs/images/compositor-editor.png) | ![Modern Hall, imported from MoonRay's scene files](docs/images/rdl-modern_hall.jpg) |
 | **The compositor**: the beauty graded, vignetted and sharpened | **An imported MoonRay scene**: its own render (left), after the trip through Modo (right). Modern Hall by NewSee2l035, CC BY |
+
+## New in 0.6.5.2
+
+Install the new kit and runtime together. Coming from 0.6.5 or 0.6.5.1 there is nothing to compile: your graphics driver prepares Rhea's light by itself the first time you use it, for about a minute. Coming from an older version, choose **Compile XPU2 Shaders** once (MoonRay > XPU2).
+
+#### Diagnostics
+
+- **Diagnostics shows where a picture's light comes from, and what holds it back:** it has two panes now. *Samples & Bounces* lists each bounce limit beside the kit's default. *Scene* has the geometry with its heaviest objects, the lights, and the fog, clouds and VDB files. What spoils a picture stands in red, such as *Presence* at 0, which makes clouds solid. *Measure Light* tells the rest with two or three small renders, about a second each: how much of the light each kind of bounce and each lamp gives, and how much a limit cuts off, with the setting that brings it back. For renders by XPU2 and MoonRay.
+- **See it in the picture:** *Diagnostics* has small pictures of where the noise is, where bounces bring light, where a limit cuts it off, and where each light falls. Click one and it fills the preview window, in the render's own place; click it again and the render is back. They are temporary: none is saved, and none is made while *Diagnostics* is closed.
+
+  ![The preview window with the Diagnostics at its right. Under Lights stand three small pictures with their shares, and the one that is clicked fills the window: a coffee maker in shades of blue, brightest where the light from the left falls.](docs/images/diagnostics-light.jpg)
+  <p align="right"><i>Where the light from the left falls, and how much each of the three gives</i></p>
+
+- **Set what you want, then render once:** each recommendation has a *Set* button in place of *Try It*, and *Set All* marks them all. Nothing changes in your scene until *Re-render with Recommended* puts it all in, in one step, and renders. *Revert Changes* puts those settings back as they were; what you changed by hand meanwhile stays.
+
+  ![The top of the Diagnostics twice. Before: a recommendation framed in orange, its Set button lit, and Re-render with Recommended ready to press. After: what the new render took and how clean it is, beside the first.](docs/images/diagnostics-set.png)
+  <p align="right"><i>Set, and what came of it after the re-render</i></p>
+
+#### Faster
+
+- **Heavy scenes open sooner:** in scenes that render *Modo evaluated geometry*, Modo had to prepare the whole scene a second time only to list its surfaces. The kit lists them itself now, and lays the meshes down for the renderer on several processor cores. Sponza, never opened before but for its textures, shows its first preview 16 seconds after you press RT, where it took 27. With RT on, a mesh you edit there shows after one to three seconds, where it took four.
+- **Rhea follows the camera faster, most of all among many lamps:** a step of a drag through Sponza, a hall with 21 lamps and 3.3 million faces, takes 128 ms where it took 157, and one round the AC Cobra 48 where it took 52 (an RTX 3090 with a six-core processor of 2013). Rhea's light cache fills sooner too: all of that view of Sponza in 27 seconds after a drag, where it took 77. After the update your graphics driver prepares Rhea's light once more, for about a minute.
+- **XPU2 RT clears up sooner where there are several lamps:** the same cleanness in two fifths of the time in Sponza, and in two thirds of it around a coffee maker lit by three. Finished renders ask the lamps for as much as before.
+- **A scene opened again shows its first preview sooner:** the kit keeps its reading of a scene's geometry, but a scene not saved since the kit's render settings became channels was read anew at every opening. Sponza's first picture comes after 7 seconds where it took 12.
+- **Editing a heavy mesh no longer fills the memory:** the kit held on to every earlier version of it until Modo was closed. With RT on, 14 edits of a mesh of 250,000 polygons took 650 MB; now they take 80, and it stays there. An earlier version goes as soon as nothing uses it, and so does a scene you have closed.
+
+#### What renders
+
+- **Light passes through textures on Dissolve:** a planet under its clouds and air was black. With a texture on *Dissolve* (a cloud picture, a gradient at a planet's rim), what lies behind the see-through parts was shown, but no light reached it. Light now passes wherever a texture on *Dissolve* takes a surface away, in every engine, in previews and in final renders. *Automatic Presence Shadows* (Preferences > MoonRay > Renderer) had looked for *Stencil* textures and a plain *Dissolve Amount* alone; it now sees these too, as well as the Presence of a MoonRay material and every material stacked in the Shader Tree.
+
+  ![A planet with clouds and air: black before, its lands and clouds in sunlight now](docs/images/dissolve-light.jpg)
+  <p align="right"><i>Clouds by a picture on Dissolve, air by a gradient on Dissolve: 0.6.5.1 and now. XPU2.</i></p>
+
+- **See-through gradients in MoonLightIPR:** it showed such air solid. A gradient on *Dissolve* that goes by the angle you look from (*Incidence Angle* and the other sampled inputs), or by distance or slope, is now followed there too, and so is a picture on *Dissolve* laid on by *Triplanar*.
+- **Render and Visible as in Modo's own renderer:** the item list's *Render* and *Visible* settings now mean what they do in Modo's own renderer, for objects and lights alike. A Group set to *Render: No* hides what is in it, where the kit had rendered it all the same. An object under a parent set to *Render: No* still renders, as in Modo; *Visible: No (Hide Children)* on the parent is what hides it.
+- **Hidden polygons stay hidden:** in scenes that render *Modo evaluated geometry*, polygons you hide stay out of the picture, as in Modo's own renderer, and a running preview follows *Hide Unselected* in the item list, *Render Hide Selected* and *Render Unhide* as well.
+- **No flat sides from a wide target angle:** *Estimate subdivision density from angle* (an object's MoonRay tab) could leave a subdivided object with the flat sides of its cage, where its *Target face angle* was as wide as the bend between them. It now always cuts each side at least once.
+
+#### The kit and its messages
+
+- **The kit checks its own install:** an update cannot write over a file that is still in use, and what stays behind is of the version before, which can spoil renders in ways that are hard to trace. After each update the kit now compares its files with the release's own list, by itself and beside your work, and says in *Notices* which are old or missing and what to do. *Report a Problem* says the result too.
+- **Check the kit's files yourself, and clear out old ones:** *Installed Files*, a new section on the MoonRay page of Modo's Preferences (*System > Preferences*), says what the last check found, and *Check Installed Files...* goes through all of them while you wait (it is in the About window too). It names each file that is stale or missing, and those an older version left behind: an update takes nothing away, and Modo loads every form and command it still finds in the kit's folder. *Remove Leftovers...* moves those to the Recycle Bin. A file the kit does not know may be your own, and is left alone.
+
+  ![The Check Installed Files window: six files left over from an older version, and one that may be the artist's own](docs/images/check-installed-files.png)
+  <p align="right"><i>What an older version left behind, and a script of the artist's own.</i></p>
+
+- **Notices say why clouds turn solid, and why a subdivided object keeps flat sides:** *Presence* at 0 (*Render Settings > Bounces*) makes every see-through surface solid, and *Limit Geometry Resolution* with its limit at 1 leaves subdivision surfaces uncut, whatever their level. Each is now named in *Notices*, with what it holds back.
+- **Notices say when an import left your environment out:** *Light it only as the RDL scene is lit*, on by default in the MoonRay import, turns Modo's environment off for the whole scene, so that it looks as it did where it came from. That was said once, in the import's own report, and an environment added later stayed out of the picture without a word. *Notices* now says so for as long as it holds, and where to turn it on again (*Use Modo Environments*, in Render Settings > Lighting).
+- **The MoonRay import says which Render Settings it changes:** an imported scene brings its own, and they hold for the whole Modo scene, objects you add later included. Its report now lists each one with the value it had before.
+- **Report a Problem lists the Render Settings you changed**, each with the kit's own value beside it.
+- **Modo no longer closes over a scene it cannot evaluate:** it closed by itself when a preview read a scene whose Alembic curves had lost their file, as after a move to another computer. The kit now names the item and the missing file instead. With RT on, the preview comes back by itself once you delete the item, or at your next edit after the file is back. (After any scene it could not read, RT stayed on but followed nothing until you switched it off and on.)
+- **No false notice about lights:** *Notices* said that no lights were visible in a scene lit by MoonRay's own lights or by a Dome Light.
 
 ## New in 0.6.5.1
 
@@ -1416,7 +1477,7 @@ In each pair, MoonRay's render of the scene from its own files is on the left; o
 - Render outputs: configurable AOVs, Cryptomatte surface categories, buffer switching, deep EXR, texture baking, a compositor over the finished buffers, and denoising (OptiX or Open Image Denoise) that survives a stopped render.
 - Workflow tools: ACES/sRGB/OCIO view transforms and LUTs, animation output and recovery controls, an asset library with MoonRay's example scenes, and RDL scene import.
 
-## Known issues in 0.6.5.1
+## Known issues in 0.6.5.2
 
 The ones you are most likely to meet:
 
@@ -1533,7 +1594,7 @@ Comparison audit between Modo 16.1v9 and the current plugin: what of a Modo scen
 | Standard material: GTR, Blinn and Ashikhmin | ![partly](docs/images/feature-partly.svg) | Highlights matched by measurement; very smooth ones (roughness under 0.2) come out dimmer, as do rough reflections of the environment |
 | Principled model | ![partly](docs/images/feature-partly.svg) | Sheen, and the highlight's rise toward the edge, fitted to Modo's renders; its diffuse does not brighten with roughness as Modo's does |
 | Transparency, refraction and dispersion | ![partly](docs/images/feature-partly.svg) | Tinted and rough glass as Modo's, checked against its renders; glass under Blinn and Ashikhmin lets through about 8% less light than Modo's. New in 0.5.6.1: the sky seen through glass is see-through in the alpha (MoonRay counted glass as opaque as paint). New in 0.6.3: Dielectric Priority renders overlapping glass and water as one; a single open sheet of glass refracts alike from both sides (a Source Override, on by default) New in 0.6.3.2: Open sheets refract alike from both sides off by default, as glass of two surfaces with no rim, such as car windows, showed as a mirror. |
-| Subsurface scattering, clearcoat, metallic, luminosity, dissolve | ![yes](docs/images/feature-yes.svg) | New in 0.5.7: MoonLightIPR follows Metallic Color maps. |
+| Subsurface scattering, clearcoat, metallic, luminosity, dissolve | ![yes](docs/images/feature-yes.svg) | New in 0.5.7: MoonLightIPR follows Metallic Color maps. New in 0.6.5.2: light passes where a texture on Dissolve takes a surface away, in every engine. |
 | Anisotropy | ![partly](docs/images/feature-partly.svg) | Along the material's UV map, its strength fitted to Modo's renders; a very strong anisotropy draws a shorter streak than Modo's |
 | Specular Tint, Flatness, and a reflection amount apart from specular | ![no](docs/images/feature-no.svg) | MoonRay's material has nothing like them; named in a notice |
 | Unreal, Unity, glTF and AxF materials | ![no](docs/images/feature-no.svg) | Nor Modo's Substance, Matcap, Cel, Halftone, Iridescence, Skin and Thin Film materials, each named in a notice. |
@@ -1551,6 +1612,7 @@ Comparison audit between Modo 16.1v9 and the current plugin: what of a Modo scen
 | Group masks by item | ![yes](docs/images/feature-yes.svg) | Checked against Modo's render. New in 0.5.5.1: a group masked to a Group of the Groups list shades that group's members only, in every engine (it went over everything). |
 | **Geometry** | | |
 | Meshes, subdivision and creases | ![yes](docs/images/feature-yes.svg) | A mirrored mesh (negative scale) faces outward, a Source Override on by default |
+| Render and Visible of items, their parents and Groups | ![yes](docs/images/feature-yes.svg) | New in 0.6.5.2: as in Modo's own renderer, for objects and lights alike, checked against 728 of its renders: a Group set not to render hides what is in it, a parent only with No (Hide Children). Polygons you hide stay out of the picture in scenes that render Modo evaluated geometry. |
 | Instances and replicators | ![yes](docs/images/feature-yes.svg) | Replicators through Modo's evaluated geometry. New in 0.5.5: a replicator's hidden prototype stays hidden, and replicators no longer stop MoonLightIPR's preview with a motion blur error; a camera move among moving replicators no longer reads the scene again; XPU2 renders displaced copies that change shape, each as MoonRay shows it, at the shutter's close; copies over particles blur along their own particle when particles are born or die during the shutter |
 | Deformed and animated meshes | ![yes](docs/images/feature-yes.svg) | Through Modo's evaluated geometry. New in 0.6.5: with RT on, a mesh follows a joint, a deformer or a falloff once you let go of it. |
 | Alembic | ![yes](docs/images/feature-yes.svg) | Loaded as Modo meshes with streaming deformers, or as Alembic Streaming Meshes, moving over time with motion blur; read from the file itself, so fluids whose faces change render and blur along their velocities; Alembic Curves and Point Clouds untested |
