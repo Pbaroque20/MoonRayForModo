@@ -325,8 +325,6 @@ def _recent_render_channels(render):
 
 # scene_settings()'s results, by the tag's text and the channels' values: each control of the Render item's form asks.
 _OVERLAID = {}
-# The render settings channels' indices on a Render item, by its identity and its number of channels.
-_INDICES = {}
 
 
 def _is_render_item(item):
@@ -345,25 +343,26 @@ def has_render_channels(item):
 
 
 def _render_indices(internal):
-    """{key: (kind, index or (r, g, b) indices)} of the render settings channels on a Render item."""
+    """{key: (kind, index or (r, g, b) indices)} of the render settings channels on a Render item, looked up by name at
+    each reading (a quarter of a millisecond for all of them).
+
+    Never kept for a later reading. Until 2026-12-29 they were, by the item's identity and its number of channels; but the
+    Render items of all scenes have one identity, and another renderer's plug-in (Octane, Cycles 4 Modo) puts its own
+    channels before the kit's in one scene and after them in the next: the same number of channels, each in another
+    place. The next scene's settings were then read from the other plug-in's channels (its environment off, its Presence
+    bounces 0), and so were those of each scene after it until Modo was started again."""
     from . import render_channels
-    held_key = (internal.Ident(), internal.ChannelCount())
-    held = _INDICES.get(held_key)
-    if held is None:
-        held = {}
-        for entry in render_channels.entries():
-            name = render_channels.channel(entry)
-            kind = render_channels.kind(entry)
-            try:
-                if kind == 'color':
-                    held[entry['key']] = (kind, tuple(internal.ChannelLookup(name + '.' + part) for part in 'RGB'))
-                else:
-                    held[entry['key']] = (kind, internal.ChannelLookup(name))
-            except LookupError:
-                pass
-        if len(_INDICES) > 16:
-            _INDICES.clear()
-        _INDICES[held_key] = held
+    held = {}
+    for entry in render_channels.entries():
+        name = render_channels.channel(entry)
+        kind = render_channels.kind(entry)
+        try:
+            if kind == 'color':
+                held[entry['key']] = (kind, tuple(internal.ChannelLookup(name + '.' + part) for part in 'RGB'))
+            else:
+                held[entry['key']] = (kind, internal.ChannelLookup(name))
+        except LookupError:
+            pass
     return held
 
 

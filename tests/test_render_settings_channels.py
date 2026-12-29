@@ -185,6 +185,83 @@ class Written(Plain):
         self.assertEqual(render_channels.changed_channels(dict(render_channels.defaults(), samples=12), stored), {'samples': 9})
 
 
+class Read(Plain):
+    """A scene's own channels are read, whatever other plug-ins put on its Render item and wherever."""
+    class Item:
+        """A Render item with these channels, [(name, value)], in this order."""
+        id = 'polyRender010'
+
+        def __init__(self, held):
+            self.names, self.values = [name for name, _ in held], [value for _, value in held]
+            self.internalItem = self
+
+        def PackageTest(self, name):
+            return True
+
+        def Ident(self):
+            return self.id
+
+        def ChannelCount(self):
+            return len(self.names)
+
+        def ChannelLookup(self, name):
+            try:
+                return self.names.index(name)
+            except ValueError:
+                raise LookupError(name)
+
+        def Context(self):
+            return self
+
+    def setUp(self):
+        super().setUp()
+
+        def text(item, index):
+            if not isinstance(item.values[index], str):
+                raise RuntimeError('not a text channel')
+            return item.values[index]
+        read = types.SimpleNamespace(Integer=lambda item, index: int(item.values[index] or 0),
+                                     Double=lambda item, index: float(item.values[index] or 0.0), String=text)
+        host = types.ModuleType('lx')
+        host.object = types.SimpleNamespace(Scene=lambda scene: types.SimpleNamespace(Channels=lambda layer, time: None),
+                                            ChannelRead=lambda channels: read)
+        patch = mock.patch.dict(sys.modules, {'lx': host})
+        patch.start()
+        self.addCleanup(patch.stop)
+
+    def own(self, **changed):
+        """The kit's channels as a Render item holds them, at their defaults but for these."""
+        held = []
+        for e in render_channels.entries():
+            name, value = render_channels.channel(e), changed.get(e['key'], render_channels.defaults()[e['key']])
+            if render_channels.kind(e) == 'color':
+                held += [(name + '.' + part, number) for part, number in zip('RGB', value)]
+            else:
+                held.append((name, '' if render_channels.kind(e) == 'string' and e['key'] not in changed else value))
+        return held
+
+    def settings(self, item):
+        from moonray_modo import properties
+        return render_channels.overlay({}, properties.read_render_channels(item, 0.0))
+
+    def test_other_renderers_channels_before_the_kits_in_the_next_scene(self):
+        # Octane and Cycles 4 Modo keep their settings on the Render item too. The Render items of all scenes have one
+        # identity, and here one number of channels: only the order differs. (A tester's scenes, 2026-12-29: the second
+        # was read from Octane's channels, its environment off, and so was each new one until Modo was started again.)
+        others = [('oc_%d' % n, n % 3) for n in range(330)]
+        first, second = self.Item(self.own() + others), self.Item(others + self.own(samples=9))
+        self.assertEqual((first.Ident(), first.ChannelCount()), (second.Ident(), second.ChannelCount()))
+        self.assertEqual(self.settings(first), {})
+        self.assertEqual(self.settings(second), {'samples': 9})
+        self.assertEqual(self.settings(first), {})
+        self.assertTrue(self.complete(self.settings(second))['modo_environment'])
+
+    def test_a_channel_the_item_has_not_got_reads_as_not_set(self):
+        # A scene kept by a kit with fewer settings.
+        held = [(name, value) for name, value in self.own(samples=9) if name != 'mr_modo_environment']
+        self.assertEqual(self.settings(self.Item(held)), {'samples': 9})
+
+
 class Form(unittest.TestCase):
     def test_the_form_names_every_channel(self):
         text = (ROOT / 'kit/MoonRayForModo/render_settings.cfg').read_text(encoding='utf-8')
