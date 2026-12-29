@@ -37,6 +37,7 @@
 #include "matter.h"
 #include "by_angle.h"
 #include "rough_sky.h"
+#include "wide_light.h"
 
 // The vector look's posterized textures (Options::poster), compiled out: nothing of them runs, no bake, no lookups
 // (the user, 2026-12-03: nothing posterized showed in the vector view; "comment out the posterized code ... so that
@@ -4217,92 +4218,33 @@ private:
     // The light in a grid's broad reflections (Node::wide) smoothed over their surfaces into Node::soft, a-trous: each node
     // looked along a few directions of its lobe, those about it along the rest (phaseOf). Over one object, as far as its
     // normals part by about its lobe's width, not to another roughness or another depth.
-    struct Wide {
-        float c[3];
-    };
-    std::vector<Wide> wideA_, wideB_;
-    // What of a node that goes by: 32 bytes in place of the node's 330, looked at a hundred times.
-    struct WideFrom {
-        float back[3] = {0, 0, 0}, whole = 0;  // its mirror direction, one long (whole 0: it has none)
-        float rough = 0, w = 0, turn = 0;
-        std::uint32_t obj = 0;  // 0: no broad reflection there
-    };
-    std::vector<WideFrom> wideFrom_;
-    // e to the x of x to 0, to 1.4e-4 of it (Windows' own is a call).
-    static float expDown(float x) {
-        if (!(x > -16.0f)) return 0.0f;
-        const float t = std::min(x, 0.0f) * 1.44269504f;
-        const int i = int(t) - 1;
-        const float f = t - float(i);
-        const std::uint32_t bits = std::uint32_t(i + 127) << 23;
-        float whole;
-        std::memcpy(&whole, &bits, sizeof whole);
-        return whole * (1.0f + f * (0.696f + f * (0.224138275f + f * 0.079861725f)));
-    }
+    WideLight wide_;
     int strideFold_ = 0;  // the fine grid's step's own (foldOf)
     const Grid* softFrom_ = nullptr;  // the grid an outline's pixels take that light from (softAt)
-    static float wideTurn(float rough) {  // of 1 - the mirror directions' cosine: exp(-turn * that), at a lobe's width (2 alpha) 1 / e
-        const float alpha = std::clamp(rough * rough, 0.01f, 0.6f);
-        return 0.5f / (alpha * alpha);
-    }
     void wideGrid(Grid& g, unsigned threads) {
         const auto began = std::chrono::steady_clock::now();
-        const size_t n = g.nodes.size();
-        wideA_.resize(n), wideFrom_.resize(n);
+        const int passes = std::clamp(op.lightWide, 0, WideLight::MostPasses);
+        wide_.lay(int(g.gw), int(g.gh), passes);
         std::atomic<bool> any{false};
         parallel(threads, g.gh, [&](size_t j) {
             bool here = false;
-            for (size_t k = j * g.gw; k < (j + 1) * g.gw; ++k) {
-                const Node& o = g.nodes[k];
+            for (size_t i = 0; i < g.gw; ++i) {
+                const Node& o = g.nodes[j * g.gw + i];
                 const bool on = o.kind == 1 && o.light && o.rough > 0 && o.obj;
-                wideA_[k] = {{on ? o.wide[0] : 0.0f, on ? o.wide[1] : 0.0f, on ? o.wide[2] : 0.0f}};
+                if (on) wide_.set(int(i), int(j), o.obj, o.back, o.rough, float(o.w), o.wide);
+                else wide_.none(int(i), int(j));
                 here = here || on;
-                WideFrom& to = wideFrom_[k];
-                to = WideFrom{};
-                if (!on) continue;
-                const float l = std::sqrt(o.back[0] * o.back[0] + o.back[1] * o.back[1] + o.back[2] * o.back[2]);
-                if (l > 0) to.whole = 1.0f, to.back[0] = o.back[0] / l, to.back[1] = o.back[1] / l, to.back[2] = o.back[2] / l;
-                to.rough = o.rough, to.w = float(o.w), to.turn = wideTurn(o.rough), to.obj = o.obj;
             }
             if (here) any.store(true, std::memory_order_relaxed);
         });
         if (!any.load()) return;
-        wideB_.resize(n);
-        static constexpr float H[5] = {0.0625f, 0.25f, 0.375f, 0.25f, 0.0625f};
-        for (int pass = 0; pass < std::clamp(op.lightWide, 0, 6); ++pass) {
-            const int step = 1 << pass, gw = int(g.gw), gh = int(g.gh);
-            parallel(threads, g.gh, [&](size_t row) {
-                const int j = int(row);
-                for (int i = 0; i < gw; ++i) {
-                    const size_t k = size_t(j) * gw + i;
-                    wideB_[k] = wideA_[k];
-                    const WideFrom& o = wideFrom_[k];
-                    if (!o.obj) continue;
-                    const float deep = 0.15f * o.w;
-                    float sum[3] = {0, 0, 0}, all = 0;
-                    for (int dy = -2; dy <= 2; ++dy)
-                        for (int dx = -2; dx <= 2; ++dx) {
-                            const int ii = i + dx * step, jj = j + dy * step;
-                            if (ii < 0 || jj < 0 || ii >= gw || jj >= gh) continue;
-                            const size_t q = size_t(jj) * gw + ii;
-                            const WideFrom& p = wideFrom_[q];
-                            if (p.obj != o.obj || std::fabs(p.rough - o.rough) > 0.12f || std::fabs(p.w - o.w) > deep) continue;
-                            // (1 less their directions' cosine; none where one has no direction)
-                            const float apart = p.whole * o.whole - (p.back[0] * o.back[0] + p.back[1] * o.back[1] + p.back[2] * o.back[2]);
-                            const float weight = H[dx + 2] * H[dy + 2] * expDown(-o.turn * apart);
-                            for (int ch = 0; ch < 3; ++ch) sum[ch] += weight * wideA_[q].c[ch];
-                            all += weight;
-                        }
-                    if (all > 0)
-                        for (int ch = 0; ch < 3; ++ch) wideB_[k].c[ch] = sum[ch] / all;
-                }
-            });
-            wideA_.swap(wideB_);
-        }
+        wide_.smooth(passes, [&](int rows, const auto& each) { parallel(threads, size_t(rows), each); });
         parallel(threads, g.gh, [&](size_t j) {
-            for (size_t k = j * g.gw; k < (j + 1) * g.gw; ++k)
-                if (wideFrom_[k].obj)
-                    for (int ch = 0; ch < 3; ++ch) g.nodes[k].soft[ch] = wideA_[k].c[ch];
+            for (size_t i = 0; i < g.gw; ++i) {
+                const size_t k = wide_.at(int(i), int(j));
+                if (wide_.obj[k])
+                    for (int ch = 0; ch < 3; ++ch) g.nodes[j * g.gw + i].soft[ch] = wide_.light[ch][k];
+            }
         });
         wideSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
     }
@@ -4311,7 +4253,7 @@ private:
         if (!(o.at[0] >= 0) || g.nodes.empty()) return false;
         const double step = g.step, x = (o.at[0] - 0.5) / step, y = (o.at[1] - 0.5) / step;
         const int ci = int(std::floor(x)), cj = int(std::floor(y));
-        const float turn = 0.5f * wideTurn(rough);
+        const float turn = 0.5f * WideLight::turnOf(rough);
         float sum[3] = {0, 0, 0}, all = 0;
         for (int j = cj - 1; j <= cj + 2; ++j)
             for (int i = ci - 1; i <= ci + 2; ++i) {
