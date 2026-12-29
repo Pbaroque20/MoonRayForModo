@@ -37,26 +37,23 @@ def _same(kind, *args):
 
 
 class MoonRayView(lxifc.CustomView):
+    """The preview in a view of Modo's, which goes and comes back as its viewport is maximized (preview_place)."""
     def customview_Init(self, pane):
-        from PySide2 import QtWidgets
-        from moonray_modo.panel import Panel
+        from moonray_modo import preview_place
         custom = lx.object.CustomPane(pane)
         if not custom.test():
             return False
         parent = lx.getQWidget(custom.GetParent())
         if parent is None:
             return False
-        layout = parent.layout() or QtWidgets.QVBoxLayout(parent)
-        layout.setContentsMargins(4, 4, 4, 4)
-        self.panel = Panel(parent)
-        layout.addWidget(self.panel)
+        self.panel = preview_place.enter(parent)
         return True
 
     def customview_Cleanup(self, pane):
-        if getattr(self, 'panel', None) is not None:
-            self.panel.dispose()
-            self.panel.deleteLater()
-            self.panel = None
+        from moonray_modo import preview_place
+        panel, self.panel = getattr(self, 'panel', None), None
+        if panel is not None:
+            preview_place.leave(panel)
 
 
 class OpenPreview(lxu.command.BasicCommand):
