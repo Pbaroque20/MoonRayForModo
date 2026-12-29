@@ -6,7 +6,7 @@
 
 ## New in 0.6.5.2
 
-Install the new kit and runtime together. Coming from 0.6.5 or 0.6.5.1 there is nothing to compile: your graphics driver prepares Rhea's light by itself the first time you use it, for about a minute. Coming from an older version, choose **Compile XPU2 Shaders** once (MoonRay > XPU2).
+Install the new kit and runtime together. Coming from 0.6.5 or 0.6.5.1 there is nothing to compile: your graphics driver prepares Rhea's light and MoonLightIPR by itself, about a minute for each the first time you use it. Coming from an older version, choose **Compile XPU2 Shaders** once (MoonRay > XPU2).
 
 #### Diagnostics
 
@@ -23,7 +23,8 @@ Install the new kit and runtime together. Coming from 0.6.5 or 0.6.5.1 there is 
 
 #### Faster
 
-- **Heavy scenes open sooner:** in scenes that render *Modo evaluated geometry*, Modo had to prepare the whole scene a second time only to list its surfaces. The kit lists them itself now, and lays the meshes down for the renderer on several processor cores. The first time you open Sponza with its textures already converted, the first preview comes 16 seconds after you press RT, where it took 27. (Converting them, once for each image, takes as long as before.) With RT on, a mesh you edit there shows after one to three seconds, where it took four.
+- **Heavy scenes open sooner:** in scenes that render *Modo evaluated geometry*, Modo had to prepare the whole scene a second time only to list its surfaces. The kit lists them itself now, and lays the meshes down for the renderer on several processor cores. The first time you open Sponza with its textures already converted, the first preview comes 16 seconds after you press RT, where it took 27. With RT on, a mesh you edit there shows after one to three seconds, where it took four.
+- **Textures are converted in half the time:** before its first render, each image is converted once. Normal, roughness and other maps of 8 bits were stored with 32 bits a channel; now they keep their 8, as colour images do already. Sponza's 92 images take 56 seconds where they took 108, and 2.5 GB on disk in place of 5.5. Bump and displacement maps are stored as before, and images converted by an earlier version are used as they are. The switch is *8-bit textures kept 8-bit*, under *MoonRay Source Overrides* in the preferences.
 - **Rhea follows the camera faster, most of all among many lamps:** a step of a drag through Sponza, a hall with 21 lamps and 3.3 million faces, takes 128 ms where it took 157, and one round the AC Cobra 48 where it took 52 (an RTX 3090 with a six-core processor of 2013). Rhea's light cache fills sooner too: all of that view of Sponza in 27 seconds after a drag, where it took 77. After the update your graphics driver prepares Rhea's light once more, for about a minute.
 - **XPU2 RT clears up sooner where there are several lamps:** the same cleanness in two fifths of the time in Sponza, and in two thirds of it around a coffee maker lit by three. Finished renders ask the lamps for as much as before.
 - **A scene opened again shows its first preview sooner:** the kit keeps its reading of a scene's geometry, but a scene not saved since the kit's render settings became channels was read anew at every opening. Sponza's first picture comes after 7 seconds where it took 12.

@@ -869,7 +869,7 @@ def converted_transmission(material,root,kind,refs):
 
 def emit(material,name,index,lines,library,output="root",validated=True):
     from .rdla import string,number,vector
-    from .textures import prepare,missing,note_missing,native_gamma
+    from .textures import prepare,missing,note_missing,native_gamma,COLOURS
     g=validate(material['node_graph']) if validated else effective(material['node_graph']);cache={}
     # MoonRay's own: an ocean split by how finely MoonRay dices it (split_ocean); MoonLightIPR keeps the tile whole.
     if validated:g=fade_ocean(split_ocean(g,output))
@@ -961,7 +961,8 @@ def emit(material,name,index,lines,library,output="root",validated=True):
                     if 'constant' in (u,v):coverage=definition('ModoTextureMap',path+'/coverage',dict(wrap,mode='6'))
                     uv=definition('ModoTextureMap',path+'/wrapped',dict(wrap,mode='5'))
                 # An 8-bit sRGB image kept 8-bit is turned linear by MoonRay as it reads it (textures.native_gamma).
-                prepared_image=prepare(filename,params.get('srgb',True),color_space=params.get('color_space',''),native8=True)
+                prepared_image=prepare(filename,params.get('srgb',True),color_space=params.get('color_space',''),
+                                       native8=COLOURS if identity in bumped or output=='displacement' else True)
                 attributes={'texture':string(prepared_image),'gamma':native_gamma(prepared_image),'texture_coordinates':'2','input_texture_coordinates':binding(uv,'Vec3f'),'wrap_around':'true' if (u,v)==('periodic','periodic') else 'false'}
                 rgb=definition('ImageMap',path+'/rgb',attributes)
                 alpha=definition('ImageMap',path+'/alpha',dict(attributes,alpha_only='true'))

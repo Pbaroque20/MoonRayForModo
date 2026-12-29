@@ -329,7 +329,8 @@ def layer_over(layer,effect,solid,current,node,rgb,material=None,glass=False,abs
             mask=node('ModoTextureMap',{'background':rgb(layer.get('alpha1',1)),'foreground':rgb(layer.get('alpha2',1)),'opacity':foreground})
         foreground=node('ModoTextureMap',{'background':rgb(layer['color1']),'foreground':rgb(layer['color2']),'opacity':foreground})
     else:
-        prepared = textures.prepare(layer['path'],layer.get('srgb',False),color_space=layer.get('color_space',''),native8=True)
+        prepared = textures.prepare(layer['path'],layer.get('srgb',False),color_space=layer.get('color_space',''),
+                                    native8=textures.COLOURS if effect in textures.HEIGHTS else True)
         tile_modes = {'repeat':0, 'edge':1, 'mirror':2, 'reset':3}
         tile_u = layer.get('tile_u', 'repeat' if layer.get('repeat',True) else 'edge')
         tile_v = layer.get('tile_v', tile_u)
