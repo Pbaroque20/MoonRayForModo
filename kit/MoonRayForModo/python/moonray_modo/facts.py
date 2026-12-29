@@ -328,8 +328,9 @@ class Counted:
         return isinstance(other, Counted) and all(getattr(self, key) == getattr(other, key) for key in self.__slots__)
 
 
-# MoonRay's table of what it rendered, at a render's end (RenderStatistics.cc): '... | /modo/mesh/4 109566 64085 0 0 0'.
-_TABLE = re.compile(r'\| (/\S+) +(\d+) +(\d+) +(\d+) +(\d+) +(\d+) *$', re.M)
+# MoonRay's table of what it rendered, at a render's end (RenderStatistics.cc): '... | /modo/mesh/4 109566 64085 0 0 0'. (Its lines
+# come with a carriage return.)
+_TABLE = re.compile(r'\| (/\S+) +(\d+) +(\d+) +(\d+) +(\d+) +(\d+)[ \r]*$', re.M)
 _MEMORY = re.compile(r'\| Geometry memory += ([\d.]+) ([KMGT]?)B')
 
 

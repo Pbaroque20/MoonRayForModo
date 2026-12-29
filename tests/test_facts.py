@@ -187,6 +187,8 @@ class Geometry(unittest.TestCase):
 '''
         count = facts.counted_log(log, {'/modo/mesh/0': 'mesh1', '/modo/mesh/1': 'mesh2'})
         self.assertEqual((count.triangles, count.held, count.curves, count.megabytes, count.by_item), (None, 3667, 1200, 20, {'mesh1': 384, 'mesh2': 3283}))
+        # As the renderer's process hands it over.
+        self.assertEqual(facts.counted_log(log.replace('\n', '\r\n'), {'/modo/mesh/0': 'mesh1', '/modo/mesh/1': 'mesh2'}), count)
         section = look('geometry', scene([mesh(), mesh('ball', 'mesh2')]), 'moonray', count)
         self.assertEqual((lines(section)['faces'].cells, section.tables[1].heads), (('3,667',), ('Level', 'Faces')))
         # A log whose table has been let go of says nothing.

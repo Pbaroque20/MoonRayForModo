@@ -18,4 +18,5 @@
 - **Fixed:** the *MoonLightIPR Texture Manager* listed the color management's configuration file as one of the scene's textures.
 - **Fixed:** a render goes on when you maximize the preview's viewport and when you put it back. Modo makes the viewport anew each time, and the kit used to start over with an empty preview.
 - **Fixed:** clicking an object in the preview answers at once in heavy scenes. The first click near a mesh of millions of polygons could take many seconds, and such a mesh got no orange outline.
+- **Fixed:** the *Geometry* section of the Diagnostics said "Faces rendered: 0" after a render by MoonRay.
 - **Fixed:** XPU2 renders materials with a *ProjectTriplanarMap* or a *ProjectTriplanarNormalMap*. It used to leave the whole scene to MoonRay XPU, and asked for the nodes' newer versions. The graph keeps the nodes it has.
