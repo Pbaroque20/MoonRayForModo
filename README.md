@@ -21,7 +21,7 @@ https://github.com/user-attachments/assets/f3b70dc8-7ed7-4852-a1da-95a195f7121a
 **Current version: 0.6.5.2 — pre-production update.**
 
 - **Diagnostics shows where a picture's light comes from:** what each bounce and each lamp gives and what a limit cuts off, as pictures in the preview window too; set what you want and render once
-- **Heavy scenes open and move faster:** Sponza's first preview comes 16 seconds after you press RT where it took 27, an edited mesh shows sooner, and Rhea follows the camera faster among many lamps
+- **Heavy scenes open and move faster:** with its textures converted, Sponza's first preview comes 16 seconds after you press RT where it took 27, an edited mesh shows sooner, and Rhea follows the camera faster among many lamps
 - **Light passes through clouds and air:** a texture on Dissolve no longer keeps the light from what is behind it
 - **What you hide or switch off is out of the picture** as in Modo's own renderer: Groups, parents, hidden polygons
 - **The kit checks its own files** after an update, says which are old or missing, and clears out what older versions left
@@ -264,7 +264,7 @@ Install the new kit and runtime together. Coming from 0.6.5 or 0.6.5.1 there is 
 
 #### Faster
 
-- **Heavy scenes open sooner:** in scenes that render *Modo evaluated geometry*, Modo had to prepare the whole scene a second time only to list its surfaces. The kit lists them itself now, and lays the meshes down for the renderer on several processor cores. Sponza, never opened before but for its textures, shows its first preview 16 seconds after you press RT, where it took 27. With RT on, a mesh you edit there shows after one to three seconds, where it took four.
+- **Heavy scenes open sooner:** in scenes that render *Modo evaluated geometry*, Modo had to prepare the whole scene a second time only to list its surfaces. The kit lists them itself now, and lays the meshes down for the renderer on several processor cores. The first time you open Sponza with its textures already converted, the first preview comes 16 seconds after you press RT, where it took 27. (Converting them, once for each image, takes as long as before.) With RT on, a mesh you edit there shows after one to three seconds, where it took four.
 - **Rhea follows the camera faster, most of all among many lamps:** a step of a drag through Sponza, a hall with 21 lamps and 3.3 million faces, takes 128 ms where it took 157, and one round the AC Cobra 48 where it took 52 (an RTX 3090 with a six-core processor of 2013). Rhea's light cache fills sooner too: all of that view of Sponza in 27 seconds after a drag, where it took 77. After the update your graphics driver prepares Rhea's light once more, for about a minute.
 - **XPU2 RT clears up sooner where there are several lamps:** the same cleanness in two fifths of the time in Sponza, and in two thirds of it around a coffee maker lit by three. Finished renders ask the lamps for as much as before.
 - **A scene opened again shows its first preview sooner:** the kit keeps its reading of a scene's geometry, but a scene not saved since the kit's render settings became channels was read anew at every opening. Sponza's first picture comes after 7 seconds where it took 12.
