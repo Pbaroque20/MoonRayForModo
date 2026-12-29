@@ -2302,3 +2302,48 @@ Outside Modo, on the Cobra at 1080x608: a textured material's edit whole after 0
 each, and the picture after the release the same as that of the last value edited in one go. In Modo's own window: a colour after 0.6 to
 0.7 s, 13 pictures while one is pulled for three seconds where there were 2, and none before the kit's part. What spaces the steps
 there is no longer the session but the rest the kit leaves Modo between two looks at the scene.
+
+## 58. A drag among many lamps (2026-12-28)
+
+The user, for the round towards 1.0: "improving Rhea RT performance. This will be stress-tested on Sponza". That hall has 3.3 million
+faces, 28 materials with maps, 21 point lamps, a sun and a sky. With both phases finished, a step of a drag at 827 x 827 took 157 ms
+outside Modo (i7-4930K, RTX 3090), 107 of them the card's.
+
+**Lamps in reflections were half of a point's time.** `nextGlint` looked for each lamp along up to sixteen directions of each lobe, and
+each question to a lobe was a call into another of XPU2's programs: some two hundred a point. Now:
+
+- *What a lamp could add at the most is worked out first* (`lampIn`, a round lamp or a sun in a lobe of plain facets): the lobe's answer
+  were its facets to stand as near to its middle as the lamp's nearest edge allows, with none of them in another's shadow. Lamps that
+  together stay under a hundredth of the point's known light (`Settings::glintLeast`) are passed over. No such limit is told of a lamp
+  that the surface's own horizon cuts.
+- *A lamp small against the lobe* (seen under less than a tenth of the lobe's width) is looked for along its middle alone. A direction
+  over the lobe as good as never finds it.
+- *The common lobes are asked by their own functions* (`lobeAsked`, `lobeWay`, `lobeWhole`), the general one's numbers to the last bit.
+
+`XPU2_SESSION_RHEA_LIGHT_GLINT_LEAST=0` looks for every lamp along every direction.
+
+**Outlines find their pixel nearest first** (`coverEdges`). Each of an outline pixel's sixteen rays takes the colour of the pixel nearby
+that shows the same surface; the nine about it are looked at from the nearest on, until none left can be better. Where none of them shows
+it, the sixteen around them are looked at too: a ray that finds none is shaded on the processor, at the price of a thousand found.
+
+**Broad reflections are smoothed eight nodes at a time** (`wide_light.h`, AVX): each figure in a row of its own, the plain loop's
+numbers to the last bit.
+
+**What XPU2 renders for the store asks the lamps for less** ([INDEXER.md](../xpu2/interactive/INDEXER.md) 24): the light cache of a view
+in Sponza is whole after 36 s where it took 108, and 27 s after a drag's end where it took 77.
+
+A step, the quickest of three replays or more: Sponza 157 ms to 128 (the card's part 107 to 86, outlines 18 to 12, rings 12 to 7), the
+AC Cobra 52 to 48. The Cobra's pictures are as near to the release's as two runs of the release are to each other. Sponza's are a little
+further, in its faintest highlights: .0022 a pixel, two runs of the release .0015.
+
+**What holds a launch is one point in a hundred.** Where the store has nothing yet, a point's light is estimated from 24 rays to the sky
+and one to each lamp, one after another. Among threads that read materials each of these rays waits 0.7 ms, so such points end 13 ms after
+the last point was taken up. The same rays in a launch of their own take 0.8 ms in all.
+
+**Tried, and not kept.**
+- *The slow points put off into a second launch*: 183 ms against 128. Their materials are read twice, and the second launch has a tail of
+  its own.
+- *The points that cost most first; a loop within the loop for shadow rays; fewer registers; the volumes' programs left out; fewer
+  threads a launch*: no quicker, each measured in turn with the others.
+- *XPU2's own shadow rays gathered and sent from one loop*: the graphics driver was still compiling after 47 minutes, with 23.5 GB of
+  memory. The path tracer as it is takes it 19 to 27.

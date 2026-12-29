@@ -799,6 +799,30 @@ pictures of it, in light of 0.6; MoonRay is 0.0016 away. Three things changed:
 stills, on the processor and on the card. The shutter's ends tell the way of the first; by its ends alone, each of the other
 fourteen is 0.07 to 0.38 away.
 
+## 24. Realtime's lamps (2026-12-28)
+
+A pass of realtime took what its first hits' shadow rays took: `light_samples` squared to every lamp, as the scene asks for a finished
+render. In Sponza, with 21 lamps and a sun, that is 72 shadow rays a sample against 24 others. `realtimeLights` (`cpu_scene.h`) changes
+the plan of a realtime frame alone, XPU2's own and what it renders for Rhea:
+
+- *two lamps or more*: one ray to each;
+- *sixteen or more*: one ray to one of them, chosen by how much each could give (the light trees at quality 0), and one to each light
+  that is in no tree, the sky and the sun.
+
+Time to the same noise against before, a pixel / after 4 x 4 (512 x 512, the card alone, against pictures of 267 samples and more). In
+bold what realtime does now, measured in realtime; the two other figures of Sponza and the coffee maker are from 4 and 16 samples a pixel:
+
+| | lamps | one ray each | one of them chosen |
+| --- | --- | --- | --- |
+| Sponza | 21 | .82 / .84 | **.39 / .42** |
+| a car lit by eight like lamps | 8 | **.84 / .86** | 1.40 / 1.26 |
+| the coffee maker | 3 | **.66 / .65** | .59 / .58 |
+| the AC Cobra under its sky | 0 | .99 / 1.00 | 1.06 / 1.07 |
+
+Among a few like lamps the choice costs more noise than it saves time, so it starts at sixteen, where the kit's own advice recommends
+*Adaptive* for finished renders too (`advice.MANY_LIGHTS`). A scene with no lamps, or one, stays as it says. The mean of the picture is
+the same within .3 %. `XPU2_SESSION_RT_LIGHTS=<n>,<m>` sets the two limits; `0` leaves the lamps as the scene says.
+
 ## Order
 
 As of 2026-10-30, where it could be checked against the code:
