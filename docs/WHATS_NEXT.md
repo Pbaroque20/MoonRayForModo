@@ -12,6 +12,8 @@
   ![The Render Animation window in 0.6.5.3 and now](images/dialogs-look.png)
   <p align="right"><i>Render Animation, before and after.</i></p>
 
+- **Select from Diagnostics:** the objects, lights and volumes listed under *Scene* light up under the pointer, and a click selects them in Modo. *Shift* adds to the selection, *Ctrl* takes away. An object also shows its orange outline in the picture.
+
 - **Fixed:** the question that *Clear Caches* asks was cut off at the right.
 - **Fixed:** the *MoonLightIPR Texture Manager* listed the color management's configuration file as one of the scene's textures.
 - **Fixed:** a render goes on when you maximize the preview's viewport and when you put it back. Modo makes the viewport anew each time, and the kit used to start over with an empty preview.

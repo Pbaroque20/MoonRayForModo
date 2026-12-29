@@ -365,6 +365,25 @@ def items_of(mesh, number=None):
     return names + ([str(one).split('|')[0] for one in instances] if number is None else [])
 
 
+def of_item(scene, item):
+    """Where an item of Modo's is in a scene as read: (its mesh, the index of its placement), the one with the most faces where it was
+    read as several; None where nothing with faces is its own."""
+    found = None
+    for mesh in scene.get('meshes') or []:
+        if mesh.get('volumetric') or not mesh.get('faces'):
+            continue
+        copies = [str(one).split('|')[0] for one in mesh.get('instance_ids') or []]
+        if item in copies:
+            number = copies.index(item)
+        elif item == mesh.get('source_item') or item in str(mesh.get('identity') or '').split('|'):
+            number = 0
+        else:
+            continue
+        if found is None or len(mesh['faces']) > len(found[0]['faces']):
+            found = mesh, number
+    return found
+
+
 def hit(scene, u, v, placed=False):
     """The nearest surface under (u, v): (its depth, the mesh, the index of its face in the mesh's faces), or None
     where there is none. The face says what material is there (its tag in the mesh's face_materials). placed: the index

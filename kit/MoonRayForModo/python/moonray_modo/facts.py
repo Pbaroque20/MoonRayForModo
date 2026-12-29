@@ -13,9 +13,9 @@ import math
 import re
 from collections import namedtuple
 
-# A line: its key, its name, what stands in the columns after it, a tip, and how it is meant ('' as any, 'changed' not as the kit
-# ships it, 'cut' something is lost by it, 'quiet' beside the point).
-Row = namedtuple('Row', 'key name cells tip state')
+# A line: its key, its name, what stands in the columns after it, a tip, how it is meant ('' as any, 'changed' not as the kit ships
+# it, 'cut' something is lost by it, 'quiet' beside the point), and the item of the scene it names, as Modo knows it ('' for none).
+Row = namedtuple('Row', 'key name cells tip state item', defaults=('',))
 # Lines under column heads (none: no heads), and what is said below them, (words, 'cut' or '').
 Table = namedtuple('Table', 'heads rows')
 Section = namedtuple('Section', 'key title tables notes')
@@ -137,8 +137,13 @@ def _bounces(scene, render, worn, volumes):
     return {'limits': {kind: int(render[key]) for key, kind in BOUNCES}, 'kinds': [kind for _, kind in BOUNCES if kind in kinds], 'through': through}
 
 
+def _item(identity):
+    """The item of Modo's that something of a scene is, by the identity it was given: its first part."""
+    return str(identity or '').split('|')[0]
+
+
 def _owner(entry):
-    return str(entry.get('source_item') or str(entry.get('identity', '')).split('|')[0])
+    return str(entry.get('source_item') or _item(entry.get('identity')))
 
 
 def triangles(polygons, corners, resolution=1):
@@ -208,7 +213,7 @@ def _shines(colour):
 
 
 def _lights(scene, settings, render):
-    """Its lights as (identity, name, kind, whether it is on), and those that were left out with why."""
+    """Its lights as (what light_shares knows it by, name, kind, item), and those that were left out as (name, why, item)."""
     from . import entities
     found, dark = [], [tuple(entry) for entry in scene.get('_left_out') or ()]
     production = scene.get('production') or {}
@@ -222,31 +227,33 @@ def _lights(scene, settings, render):
         own = []
     fill = float((settings or {}).get('environment') or 0)
     if fill > 0 and not (own and environments is not scene.get('environments')):
-        found.append(('fill', 'Uniform Fill Light', 'EnvLight'))
+        found.append(('fill', 'Uniform Fill Light', 'EnvLight', ''))
     for index, environment in enumerate(environments):
-        found.append(('environment:%d' % index, str(environment.get('name') or 'Environment'), 'EnvLight'))
+        name, item = str(environment.get('name') or 'Environment'), _item(environment.get('identity'))
         if not float(environment.get('intensity', 1) or 0) > 0:
-            dark.append((found.pop()[1], 'its intensity is 0'))
+            dark.append((name, 'its intensity is 0', item))
+            continue
+        found.append(('environment:%d' % index, name, 'EnvLight', item))
     for index, light in enumerate(scene.get('lights') or ()):
         identity = str(light.get('identity', index))
         kind = ((production.get('lights') or {}).get(identity) or {}).get('kind') or light.get('kind', '')
-        name = str(light.get('name') or identity)
+        name, item = str(light.get('name') or identity), _item(light.get('identity'))
         if not float(light.get('intensity', 1) or 0) > 0 or not _shines(light.get('color', [1])):
-            dark.append((name, 'its radiance is 0' if _shines(light.get('color', [1])) else 'its colour is black'))
+            dark.append((name, 'its radiance is 0' if _shines(light.get('color', [1])) else 'its colour is black', item))
             continue
-        found.append((identity, name, kind))
+        found.append((identity, name, kind, item))
     for entity in own:
-        name = str(entity.get('name') or entity['identity'])
+        name, item = str(entity.get('name') or entity['identity']), _item(entity['identity'])
         if not entities.value(entity, 'on'):
-            dark.append((name, 'switched off'))
+            dark.append((name, 'switched off', item))
         elif not float(entities.value(entity, 'intensity') or 0) > 0 and entity['class'] != 'PortalLight':
-            dark.append((name, 'its intensity is 0'))
+            dark.append((name, 'its intensity is 0', item))
         else:
-            found.append((str(entity['identity']), name, entity['class']))
+            found.append((str(entity['identity']), name, entity['class'], item))
     names = {_owner(mesh): mesh.get('name') for mesh in scene.get('meshes') or ()}
     for identity, held in (production.get('objects') or {}).items():
         if held.get('mesh_light') and identity in names:
-            found.append((str(identity), str(names[identity] or identity), 'MeshLight'))
+            found.append((str(identity), str(names[identity] or identity), 'MeshLight', _item(identity)))
     return {'lights': found, 'left_out': dark, 'samples': int(render['light_samples']), 'adaptive': bool(render['light_sampling_mode']),
             'shadows': bool(render['enable_shadowing'])}
 
@@ -270,13 +277,15 @@ def _scaled(size, matrix):
 
 
 def _volumes(scene):
-    """What fills space in it: (name, kind, size as (x, y, z) or None, a file's name or '')."""
+    """What fills space in it: (name, kind, size as (x, y, z) or None, a file's name or '', item)."""
     from pathlib import Path
     from . import entities, particles, volumetrics
     found = []
     for mesh in scene.get('meshes') or ():
         if mesh.get('volumetric'):
-            found.append((str(mesh.get('name') or 'Fog'), 'Fog of a light' if mesh.get('source_item') else 'Environment fog', _box(mesh['vertices'], mesh.get('matrix')), ''))
+            owner = _owner(mesh)
+            found.append((str(mesh.get('name') or 'Fog'), 'Fog of a light' if mesh.get('source_item') else 'Environment fog', _box(mesh['vertices'], mesh.get('matrix')), '',
+                          owner[len(volumetrics.PREFIX):] if owner.startswith(volumetrics.PREFIX) else owner))
     materials, curtains = scene.get('materials') or {}, set()
     try:
         catalog = entities.catalog()
@@ -288,13 +297,13 @@ def _volumes(scene):
         if catalog[kind]['category'] == 'volume':
             curtains.add(entity['identity'])
             size = _scaled(entities.value(entity, 'modo_size'), entity.get('matrix')) if 'modo_size' in catalog[kind]['attributes'] else None
-            found.append((str(entity.get('name') or kind), 'dw' + kind.replace('Volume', ''), size, ''))
+            found.append((str(entity.get('name') or kind), 'dw' + kind.replace('Volume', ''), size, '', _item(entity['identity'])))
         elif kind == 'VdbGeometry':
-            found.append((str(entity.get('name') or kind), 'VDB', None, Path(str(entities.value(entity, 'model') or '')).name))
+            found.append((str(entity.get('name') or kind), 'VDB', None, Path(str(entities.value(entity, 'model') or '')).name, _item(entity['identity'])))
     for entry in scene.get('extra_geometry') or ():
         if entry.get('kind') == 'vdb':
             sprite = str(entry.get('identity', '')).startswith(particles.PREFIX)
-            found.append((str(entry.get('name') or 'VDB'), 'Particles' if sprite else 'VDB', None, '' if sprite else Path(str(entry.get('file') or '')).name))
+            found.append((str(entry.get('name') or 'VDB'), 'Particles' if sprite else 'VDB', None, '' if sprite else Path(str(entry.get('file') or '')).name, _owner(entry)))
     return found
 
 
@@ -456,7 +465,8 @@ def geometry(facts, count=None):
         if entry['placed'] > 1:
             tip.append('placed %s times' % number(entry['placed']))
         limited = entry['name'] in held['flat'] or entry['name'] in held['held']
-        heaviest.append(Row(entry['identity'], entry['name'], (str(entry['level']) if entry['level'] else '', what), (', '.join(tip) + '.') if tip else '', 'cut' if limited else ''))
+        heaviest.append(Row(entry['identity'], entry['name'], (str(entry['level']) if entry['level'] else '', what), (', '.join(tip) + '.') if tip else '', 'cut' if limited else '',
+                            entry['identity']))
     if held['flat']:
         notes.append(('%s keep%s the flat sides of the cage: Limit Geometry Resolution is on, at 1.' % (few(held['flat']), 's' if len(held['flat']) == 1 else ''), 'cut'))
     if held['held']:
@@ -479,13 +489,13 @@ def lights(facts, shares=None):
     if shares:
         found.sort(key=lambda light: -given.get(light[0], -1.0))
     rows = []
-    for identity, name, kind in found[:LISTED]:
+    for identity, name, kind, item in found[:LISTED]:
         share = given.get(identity)
         rows.append(Row(identity, name, (LIGHTS.get(kind, kind),) + ((percent(share) if share is not None else '',) if shares else ()), '',
-                        'quiet' if share is not None and share < NOTHING else ''))
+                        'quiet' if share is not None and share < NOTHING else '', item))
     if len(found) > LISTED:
-        rest = [given[identity] for identity, _, _ in found[LISTED:] if identity in given]
-        rows.append(Row('more', '%d more' % (len(found) - LISTED), ('',) + ((percent(sum(rest)) if rest else '',) if shares else ()), few([name for _, name, _ in found[LISTED:]], 12), 'quiet'))
+        rest = [given[identity] for identity, *_ in found[LISTED:] if identity in given]
+        rows.append(Row('more', '%d more' % (len(found) - LISTED), ('',) + ((percent(sum(rest)) if rest else '',) if shares else ()), few([name for _, name, *_ in found[LISTED:]], 12), 'quiet'))
     if shares:
         if shares.others is not None:
             rows.append(Row('others', 'Lights not told apart', ('', percent(shares.others)), 'The scene has more lights than are measured one by one.', 'quiet'))
@@ -501,7 +511,7 @@ def lights(facts, shares=None):
         else:
             notes.append(('Shadow rays at each point a sample meets: %s (%s, %s of each).' % (number(each * count), many(count, 'light'), many(each, 'sample')), ''))
     if held['left_out']:
-        tables.append(Table(('Left out',), tuple(Row('out:%d' % index, name, (why,), '', 'quiet') for index, (name, why) in enumerate(held['left_out'][:LISTED]))))
+        tables.append(Table(('Left out',), tuple(Row('out:%d' % index, name, (why,), '', 'quiet', item) for index, (name, why, item) in enumerate(held['left_out'][:LISTED]))))
         if len(held['left_out']) > LISTED:
             notes.append(('%d more are left out.' % (len(held['left_out']) - LISTED), ''))
     return Section('lights', 'Lights', tuple(tables), tuple(notes))
@@ -511,8 +521,8 @@ def volumes(facts, engine='', shares=None):
     held, notes, rows = facts['volumes'], [], []
     if not held['volumes']:
         return Section('volumes', 'Volumes', (), (('No fog, cloud or other volume is in this scene.', ''),))
-    for index, (name, kind, size, file) in enumerate(held['volumes'][:LISTED]):
-        rows.append(Row('volume:%d' % index, name, (kind,), '\n'.join(part for part in (' x '.join(length(side) for side in size) if size else '', file) if part), ''))
+    for index, (name, kind, size, file, item) in enumerate(held['volumes'][:LISTED]):
+        rows.append(Row('volume:%d' % index, name, (kind,), '\n'.join(part for part in (' x '.join(length(side) for side in size) if size else '', file) if part), '', item))
     if len(held['volumes']) > LISTED:
         rows.append(Row('more', '%d more' % (len(held['volumes']) - LISTED), ('',), few([name for name, *_ in held['volumes'][LISTED:]], 12), 'quiet'))
     tables = [Table(('Kind',), tuple(rows))]

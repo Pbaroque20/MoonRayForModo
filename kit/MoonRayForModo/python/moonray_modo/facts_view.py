@@ -16,6 +16,7 @@ QToolButton#section { color: %(TEXT)s; background: transparent; border: none; pa
 QToolButton#section:hover { color: %(ACCENT)s; }
 QLabel#cut { color: #f08a75; }
 QLabel#quiet { color: %(TEXT_DIM)s; }
+QLabel[item="true"]:hover, QLabel#cut[item="true"]:hover, QLabel#quiet[item="true"]:hover { color: %(ACCENT)s; }
 '''
 # How a line's name and its first cell are drawn, by what it is (facts.Row.state).
 _NAMED = {'cut': 'cut', 'quiet': 'quiet'}
@@ -110,14 +111,21 @@ class Reading(QtCore.QObject):
 
 
 class Name(QtWidgets.QLabel):
-    """A name on one line, cut short where it has no room, and whole in its tip."""
+    """A name on one line, cut short where it has no room, and whole in its tip. pick: what a click on it calls where it is an item's
+    of the scene, which lights up under the pointer: given 'set' (it alone selected), 'add' (Shift) or 'remove' (Ctrl), as a click on
+    a mesh in the picture is."""
+    PICK = 'Click to select it in Modo. Shift adds it to what is selected, Ctrl takes it out.'
 
-    def __init__(self, words, name='', tip=''):
+    def __init__(self, words, name='', tip='', pick=None):
         super().__init__(words)
         self.setTextFormat(QtCore.Qt.PlainText)
         self.setObjectName(name)
-        self.words, self.told = str(words), tip
-        self.setToolTip(tip)
+        self.words, self.told, self.pick, self.pressed = str(words), tip, pick, False
+        if pick is not None:
+            self.setProperty('item', True)
+            self.setCursor(QtCore.Qt.PointingHandCursor)
+            self.told = '\n'.join(part for part in (tip, self.PICK) if part)
+        self.setToolTip(self.told)
         self.setSizePolicy(QtWidgets.QSizePolicy.Ignored, QtWidgets.QSizePolicy.Preferred)
         self.setMinimumWidth(40)
 
@@ -128,15 +136,30 @@ class Name(QtWidgets.QLabel):
             self.setText(short)
         self.setToolTip('\n'.join(part for part in (self.words if short != self.words else '', self.told) if part))
 
+    def mousePressEvent(self, event):
+        self.pressed = self.pick is not None and event.button() == QtCore.Qt.LeftButton
+        if not self.pressed:
+            super().mousePressEvent(event)
 
-def _table(grid, place, table):
-    """A table's lines put into the grid from this line on; returns the line after them."""
+    def mouseReleaseEvent(self, event):
+        pressed, self.pressed = self.pressed, False
+        if not pressed:
+            super().mouseReleaseEvent(event)
+        elif self.rect().contains(event.pos()):
+            held = event.modifiers()
+            # (Once this event is over: Modo, busy with the selection, may have the panel made anew, and this name with it.)
+            QtCore.QTimer.singleShot(0, functools.partial(self.pick, 'add' if held & QtCore.Qt.ShiftModifier else 'remove' if held & QtCore.Qt.ControlModifier else 'set'))
+
+
+def _table(grid, place, table, pick):
+    """A table's lines put into the grid from this line on; returns the line after them. pick: what a click on an item's name calls
+    (Board.pick)."""
     if any(table.heads):
         for column, head in enumerate(table.heads):
             grid.addWidget(_right(head, 'hint'), place, column + 1)
         place += 1
     for row in table.rows:
-        grid.addWidget(Name(row.name, _NAMED.get(row.state, ''), row.tip), place, 0)
+        grid.addWidget(Name(row.name, _NAMED.get(row.state, ''), row.tip, functools.partial(pick, row.item, row.name) if row.item else None), place, 0)
         for column, words in enumerate(row.cells):
             # (What is off the kit's default is the value itself, not the default beside it.)
             named = _CELL.get(row.state, 'first') if column == 0 or row.state in ('cut', 'quiet') and column != 1 else 'first' if len(table.heads) < 2 or table.heads[column] != 'Default' else 'quiet'
@@ -189,7 +212,7 @@ def _section(board, take, section, button=None):
         grid.setColumnStretch(0, 1)
         for place in range(max((len(row.cells) for row in table.rows), default=0)):
             grid.setColumnMinimumWidth(place + 1, _CELL_ROOM)
-        _table(grid, 0, table)
+        _table(grid, 0, table, board.pick)
         inside.addWidget(held)
     for pictures in diagnostic_images.of_light(board, take, section):
         inside.addWidget(pictures)

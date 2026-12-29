@@ -1128,6 +1128,29 @@ class Panel(Tools, QtWidgets.QWidget):
         except Exception as exc:
             self.status.setText('Cannot select the mesh: '+str(exc))
 
+    def select_item(self,identity,name,mode='set',outlined=False):
+        """Select in Modo an item the Diagnostics name (takes_view.Board.pick), by its identifier. mode: as of mesh_at. outlined: a mesh
+        shows where it is in the picture, as one clicked on there does."""
+        try:
+            import modo
+            try:item=modo.Scene().item(identity)
+            except LookupError:
+                self.status.setText('%s is no longer in the scene.'%name);return
+            if mode=='remove':
+                lx.eval('select.item {%s} remove'%item.id)
+                self.status.setText('Deselected %s.'%item.name);return
+            missed=''
+            scene=self._picked_scene() if outlined else None
+            if scene and scene.get('camera'):
+                from .focus import of_item
+                found=of_item(scene,item.id)
+                if found:missed=self._outline_selected(scene,*found)
+            if mode!='add':lx.eval('select.drop item')
+            lx.eval('select.item {%s} add'%item.id)
+            self.status.setText('Selected %s.%s'%(item.name,missed))
+        except Exception as exc:
+            self.status.setText('Cannot select %s: %s'%(name,exc))
+
     def _outline_selected(self,scene,mesh,number):
         """The orange outline around the mesh a click selects (selection_outline), over the picture for a moment, fading
         in and out (the user, 2026-12-18). Where it cannot be drawn the selection stands without it: what to say of that,
