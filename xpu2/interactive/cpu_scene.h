@@ -29,6 +29,7 @@
 #include <OpenImageIO/imagebuf.h>
 #include <OpenImageIO/imagebufalgo.h>
 #include <algorithm>
+#include <cstdio>
 #include <cmath>
 #include <map>
 #include <unordered_map>
@@ -3473,6 +3474,19 @@ inline void buildLightTrees(Plan& p){
   for(unsigned i=0;i<p.lights.size();++i)if(p.lightSetBits[k*words+(i>>5)]>>(i&31)&1u)set.push_back(i);
   std::vector<const lights::Light*> close(p.lightClose.size());for(size_t q=0;q<close.size();++q)close[q]=p.lightClose[q].get();
   p.lightTreeRoots.push_back(lights::buildLightTree(p.lights,set,p.lightTree,&close));}}
+// Realtime's lights (XPU2 RT, and what XPU2 renders for Rhea), whatever the scene asks of a finished render. What a pass took
+// was its first hits' shadow rays, light_samples squared to every lamp. With two lamps or more, one ray to each; with sixteen or
+// more, one ray to one of them, chosen by how much each could give (the trees at quality 0), and one to each light that is in no
+// tree (the sky, the sun). Not one of a few: around a car lit by eight like lamps the choice cost more noise than it saved
+// time. Under its sky alone a scene stays as it says: four rays to it are worth their time. The light is the same on average.
+// XPU2_SESSION_RT_LIGHTS: 0, as the scene says; <n>,<m>, one ray a lamp from n lamps on, one lamp from m on. To be called once
+// the plan's lights are all there.
+inline void realtimeLights(Plan& p){
+ unsigned each=2,one=16;const char* e=std::getenv("XPU2_SESSION_RT_LIGHTS");
+ if(!p.paths||(e&&(std::sscanf(e,"%u,%u",&each,&one)<1||!each)))return;
+ const auto lamps=size_t(std::count_if(p.lights.begin(),p.lights.end(),[](const lights::Light& l){return lights::inTree(l);}));
+ if(lamps>=each)p.lightSamples=1;
+ if(lamps>=one){p.lightSamplingMode=1;p.lightSamplingQuality=0;}}
 // A light-only edit (the session's fast path, realtime): each edited light admitted again from the scene as a full
 // preparation admits it (admitLight), in its place among the plan's lights, and the light trees made again; meshes,
 // materials and the rest as they are. false, with why, where a full preparation is needed: a mesh light or portal, a
@@ -5056,6 +5070,7 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
  if(plan->paths&&(!plan->diffuseMaps.empty()||!plan->emissionMaps.empty()))need(plan->maxDepth==0||plan->maxDiffuseDepth==0,"Textured bounces need secondary ray differentials");
  prepLaps().lap("displacement");
  // The light sets' trees (Scene::updateLightList's LightAccelerator::buildSamplingTree), for adaptive light sampling.
+ if(plan->realtime)realtimeLights(*plan);
  buildLightTrees(*plan);
  // Light filter tables (Scene::buildLightFilterTables): for each mesh, each light's filters, those of the mesh's
  // LightFilterSet where it has one, the filters on; lists and tables shared where they are the same.

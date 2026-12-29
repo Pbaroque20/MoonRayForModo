@@ -309,6 +309,22 @@ class Session(unittest.TestCase):
         abi = (ROOT / 'xpu2/interactive/async_gpu_abi.h').read_text(encoding='utf-8')
         self.assertIn('U64L requestTail;', abi)
 
+    def test_realtime_asks_fewer_shadow_rays_and_a_render_what_its_scene_says(self):
+        """cpu_scene.h realtimeLights: a realtime plan's first hits send one ray a lamp from two lamps on, and one to one of them,
+        chosen by the trees at quality 0, from sixteen on; set once the lights are all there and before the trees are made. A
+        finished render's plan never goes there."""
+        text = (ROOT / 'xpu2/interactive/cpu_scene.h').read_text(encoding='utf-8')
+        body = text.split('inline void realtimeLights(Plan& p){', 1)[1].split('\n// ', 1)[0]
+        self.assertIn('unsigned each=2,one=16;const char* e=std::getenv("XPU2_SESSION_RT_LIGHTS");', body)
+        self.assertIn('return lights::inTree(l);}', body)
+        self.assertIn('if(lamps>=each)p.lightSamples=1;', body)
+        self.assertIn('if(lamps>=one){p.lightSamplingMode=1;p.lightSamplingQuality=0;}', body)
+        self.assertEqual(text.count('realtimeLights(*plan)'), 1)
+        said, asked = text.index('plan->lightSamplingMode=unsigned(mode)'), text.index('if(plan->realtime)realtimeLights(*plan);')
+        self.assertLess(said, asked)
+        self.assertLess(text.rindex('plan->lights.push_back('), asked)
+        self.assertLess(asked, text.index('buildLightTrees(*plan)'))
+
     def test_a_table_of_flakes_is_in_the_pool_once(self):
         # Half a MB for each paint of flakes, put there again by each step of its colour being pulled: after three the
         # materials' values were all made anew, and the card's scene with them.
