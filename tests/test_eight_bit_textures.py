@@ -5,6 +5,7 @@
 linearize it as they read it; everything else made 32-bit float and linearized beforehand, its gamma off, as before.
 A tester's Enterprise: 520 4K tiles as float, MoonRay's texture cache thrashing."""
 import pathlib
+import struct
 import sys
 import tempfile
 import unittest
@@ -84,6 +85,28 @@ class EightBit(unittest.TestCase):
         self.assertTrue(textures.eight_bit(self.folder / 'x.jpg'))
         for name in ('x.exr', 'x.hdr', 'x.tx'):
             self.assertFalse(textures.eight_bit(self.folder / name))
+
+    def test_a_png_is_asked_in_its_own_header(self):
+        # No program is started for it: oiiotool for each of a scene's 135 took 4 s of every first preview.
+        def png(name, depth, kind):
+            path = self.folder / name
+            path.write_bytes(b'\x89PNG\r\n\x1a\n' + struct.pack('>I4sIIBBBBB', 13, b'IHDR', 4096, 4096, depth, kind, 0, 0, 0) + b'\0\0\0\0')
+            return path
+
+        with mock.patch.object(textures.subprocess, 'run', side_effect=AssertionError('a program started')):
+            for depth, kind in ((8, 2), (8, 6), (8, 0), (8, 3), (4, 3), (1, 0)):
+                self.assertTrue(textures.eight_bit(png('eight-%d-%d.png' % (depth, kind), depth, kind)))
+            for kind in (0, 2, 6):
+                self.assertFalse(textures.eight_bit(png('sixteen-%d.PNG' % kind, 16, kind)))
+
+    def test_a_png_that_is_none_is_left_to_oiiotool(self):
+        path = self.folder / 'renamed.png'
+        path.write_bytes(b'\xff\xd8\xff\xe0' + b'\0' * 60)
+        said = mock.Mock(returncode=0, stdout='renamed.png : 64 x 64, 3 channel, uint8 jpeg')
+        with mock.patch.object(native, 'tool', lambda name, *rest: self.folder / name), mock.patch.object(native, 'environment', lambda *a: {}), \
+                mock.patch.object(textures.subprocess, 'run', return_value=said) as run:
+            self.assertTrue(textures.eight_bit(path))
+        run.assert_called_once()
 
 
 if __name__ == '__main__':

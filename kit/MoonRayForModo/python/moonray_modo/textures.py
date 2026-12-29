@@ -191,9 +191,16 @@ def native_gamma(prepared):
     return '1' if SRGB8 in str(prepared) else '0'
 
 
+def _png_depth(source):
+    """The bits a sample of a PNG has, from its header; None where it is no PNG."""
+    with open(str(source), 'rb') as file:
+        head = file.read(26)
+    return head[24] if len(head) == 26 and head[:8] == b'\x89PNG\r\n\x1a\n' and head[12:16] == b'IHDR' else None
+
+
 def eight_bit(source):
-    """Whether an image file holds 8 bits a channel (JPEG always; other formats as oiiotool reads them); False where
-    it cannot be told."""
+    """Whether an image file holds 8 bits a channel (JPEG always, a PNG as its header says; other formats as oiiotool reads
+    them); False where it cannot be told."""
     source = Path(source)
     suffix = source.suffix.lower()
     if suffix in ('.jpg', '.jpeg'):
@@ -207,6 +214,15 @@ def eight_bit(source):
     key = (str(source), stat.st_size, stat.st_mtime_ns)
     if key in _EIGHT_BIT:
         return _EIGHT_BIT[key]
+    if suffix == '.png':
+        # oiiotool started for each took 4 s of every first preview of a scene with 135 of them.
+        try:
+            depth = _png_depth(source)
+        except OSError:
+            depth = None
+        if depth:
+            _EIGHT_BIT[key] = depth <= 8
+            return _EIGHT_BIT[key]
     found = False
     try:
         tool = native.tool('oiiotool.exe')
