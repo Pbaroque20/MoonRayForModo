@@ -4,10 +4,14 @@
 renders made here (flat pictures with a known noise) and real mouse and key events. A finished render becomes a take, with its
 samples and its noise read from what the renderer hands over; two are looked at in turn, split by a line that is dragged and
 turned, and subtracted; any of them is looked at, and set as A or as B from its menu; the settings of one are brought back in one
-step; what is recommended for one is tried, and what came of it said; a render under way, realtime and MoonLightIPR's pictures in
-memory are compared and kept; the eleventh render lets go of the first, a window made anew has the takes of the one before it, and
-a closed scene takes its own with it. Writes test-results/takes/strip.png, a picture of the whole, and advice.png, tried.png of
-what is recommended.
+step; what is recommended for one is set, by itself or all at once, which changes nothing, then rendered with, what came of it said,
+and the change taken back but for what was set by hand since; a render under way, realtime and MoonLightIPR's pictures in memory are
+compared and kept; the eleventh render lets go of the first, a window made anew has the takes of the one before it, and a closed
+scene takes its own with it. What is in a render's scene is listed in sections, which fold: the bounces with the samples, the rest in
+a pane of its own; its light is measured by the session that has the scene loaded (a stand-in, whose pictures the real image tool
+makes and reads), and what a limit takes from the picture is recommended first. Writes test-results/takes/strip.png, a picture of the
+whole, advice.png, set.png, again.png of what is recommended, scene.png of the scene's pane, and measured.png, measured-scene.png, the
+whole length of either pane.
 
 Run with Modo's Python (PySide2):
   "C:\\Program Files\\Modo16.1v9\\modo\\resrc\\python3kit\\extra64\\python.exe" -S tools/check_takes.py [runtime folder]
@@ -17,6 +21,7 @@ import array
 import copy
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -43,7 +48,7 @@ app.setFont(QtGui.QFont('Tahoma', 8))
 SHEET = MODO / 'resrc/style/style.css'
 if SHEET.is_file():
     app.setStyleSheet(SHEET.as_uri())
-from moonray_modo import native, scene_settings, takes, takes_view  # noqa: E402
+from moonray_modo import advice, native, scene_settings, takes, takes_view  # noqa: E402
 from moonray_modo.buffer_cache import BufferCache  # noqa: E402
 from moonray_modo.viewer import SoftwarePreview as Preview  # noqa: E402
 
@@ -96,14 +101,20 @@ class Preferences(dict):
         self[key] = value
 
 
+def idle_session():
+    """A session with no scene of these loaded."""
+    return SimpleNamespace(xpu2_active=False, xpu2_refused=None, applied=None, counted='', measurable=lambda serial: False)
+
+
 class Renderer(QtCore.QObject):
     def __init__(self, panel):
         super().__init__(panel)
         self.buffers = BufferCache(self)
         self.backend_status, self.backend_known, self.using_moonlightipr, self.took = 'XPU requested', 'XPU active (test)', False, (4.0, 6.0)
-        self.using_session, self.session = True, SimpleNamespace(xpu2_active=False, xpu2_refused=None)
+        self.using_session, self.session = True, idle_session()
         self.active, self.moonlightipr_serial, self.moonlightipr_frame, self.moonlightipr_gathering = None, 0, None, 256
         self.moonlightipr = SimpleNamespace(samples_now=None)
+        self.session_serial, self.log = 0, ''
 
 
 class Window(QtWidgets.QWidget):
@@ -111,7 +122,7 @@ class Window(QtWidgets.QWidget):
         super().__init__()
         self.disposed, self.sequence, self._following, self._rendering, self.stores = False, None, False, False, []
         self.preferences, self.stored = preferences, {}
-        self.scene = 7
+        self.scene, self.holds = 7, {}
         self.renderer = Renderer(self)
         self.preview = Preview()
         self.status, self.draft, self.ipr_mode = QtWidgets.QLabel(), QtWidgets.QToolButton(), QtWidgets.QToolButton()
@@ -175,6 +186,7 @@ class Window(QtWidgets.QWidget):
         values = scene_settings.complete(self._settings_values_stored())
         self.snapshot = {'render_settings': values['render'], '_pixel_samples': int(values['samples']) ** 2, 'width': WIDTH, 'height': HEIGHT, 'meshes': [],
                          'camera': {'focal': 50.0}, 'lights': [], 'asset_settings': {}, 'custom_aovs': []}
+        self.snapshot.update(self.holds)
         self.renderer.active = {'snapshot': self.snapshot, 'width': WIDTH, 'height': HEIGHT, 'runtime': RUNTIME}
         self.renderer.using_moonlightipr = engine == 'moonlightipr'
         self.preview.clear()
@@ -422,39 +434,128 @@ def words_in(widget):
     return [label.text() for label in widget.findChildren(QtWidgets.QLabel) if label.text()]
 
 
-def buttons_in(widget):
-    return [button for button in widget.findChildren(QtWidgets.QPushButton) if button.text() == 'Try It']
+def sets():
+    """The Set button of each thing recommended in the pane that is shown."""
+    return board.differences.advised.findChildren(QtWidgets.QToolButton, 'set') if board.differences.advised is not None else []
+
+
+def pane(name):
+    """One of the Diagnostics' two panes, by a click on its name."""
+    click(board.differences.panes.buttons[name])
+
+
+def panes():
+    return [button.text() for button in board.differences.panes.buttons.values()]
+
+
+def small(what, place=0):
+    """One of the Diagnostics' small pictures: 'noise', 'samples', 'adds glossy'..."""
+    return [held for held in board.differences.thumbnails if held.image.key[0] == what][place]
+
+
+def large():
+    """What of them is in the window: its title, '' for none."""
+    window.settled()
+    held = window.preview.compare.diagnostic
+    return held.title if held is not None and window.preview.compare.mode == 'diagnostic' else ''
 
 
 board.look(first)
 window.settled()
-subject, denoised, found, note, refused, tried = board.advised()
-check('for the one looked at', (subject, denoised, refused, tried), (first, False, '', ''))
+subject, denoised, found, note, refused, came, chosen = board.advised()
+check('for the one looked at', (subject, denoised, refused, came, chosen), (first, False, '', '', []))
 check('goes on to the noise of a clean picture', [key for key, _ in found[0].changes], ['sampling_mode'])
 said = words_in(board.differences.advised)
-check('said so', (said[0], 'Uniform' in said or 'Adaptive' in said, any(words.startswith('Expected: ') for words in said), len(buttons_in(board.differences.advised))),
+check('said so', (said[0], 'Uniform' in said or 'Adaptive' in said, any(words.startswith('Expected: ') for words in said), len(sets())),
       ('Recommended for render 1', True, True, 1))
-check('and where the noise is', [held.side for held in board.differences.maps.maps], ['A', 'B'])
+check('and where the noise is', [held.image.letter for held in board.differences.thumbnails], ['A', 'B'])
+check('in the first of two panes', (panes(), board.pane, board.differences.foot.isVisible()), (['Samples && Bounces (1)', 'Scene'], 'samples', True))
 click(board.differences.advised.aims[1])
-subject, denoised, found, note, refused, tried = board.advised()
+subject, denoised, found, *_ = board.advised()
 check('with a denoiser', (denoised, [key for key, _ in found[0].changes][:1]), (True, ['denoiser']))
 check('the choice is marked', [aim.isChecked() for aim in board.differences.advised.aims], [False, True])
 click(board.differences.advised.aims[0])
 window.grab().save(str(folder / 'advice.png'))
+# A small picture clicked fills the window, and clicked again it goes.
+click(small('noise', 1))
+check('a click shows it in the window', (large(), small('noise', 1).shown, small('noise').shown), ('Render %d: noise' % board.side('b').number, True, False))
+check('where the render was', (window.preview.looked().width(), window.preview.looked().height(), window.preview.pixel_at(QtCore.QPoint(int(window.preview.width() / 2), int(window.preview.height() / 2)))),
+      (WIDTH, HEIGHT, (WIDTH // 2, HEIGHT // 2)))
+check('and says what is under the pointer', window.preview.compare.told(3, 3).startswith('Noise ') and window.preview.compare.told(3, 3).endswith(' samples a pixel'), True)
+check('it is saved as large as the render', (board.flat().width(), board.flat().height()), (WIDTH, HEIGHT))
+window.grab().save(str(folder / 'noise.png'))
+click(small('noise'))
+check('another one in its place', (large(), small('noise', 1).shown, small('noise').shown), ('Render 1: noise', False, True))
+click(small('noise'))
+check('clicked again it is off', (large(), board.imaged, board.looked, small('noise').shown, window.preview.compare.mode), ('', None, first, False, 'one'))
+click(small('noise'))
+large()
+window.takes.settings_button.click()
+check('it goes with the Diagnostics', (large(), board.imaged, board.differences.isVisible()), ('', None, False))
+window.takes.settings_button.click()
+window.settled()
+check('and does not come back by itself', (large(), board.differences.isVisible()), ('', True))
+click(small('noise'))
+large()
+click(card(window, 1).picture)
+check('a render clicked is looked at', (large(), board.looked), ('', first))
+click(small('noise'))
+large()
+click(board.modes['split'])
+check('so are the two compared', (large(), window.preview.compare.mode), ('', 'split'))
+# It turns a comparison off, and what a second click brings back is the render it is of.
+for mode, place, side in (('split', 0, 'a'), ('difference', 1, 'b')):
+    board.set_mode(mode)
+    window.settled()
+    of = board.side(side)
+    click(small('noise', place))
+    check('it turns %s off' % mode, (large(), [name for name, button in board.modes.items() if button.isChecked()]), ('Render %d: noise' % of.number, []))
+    click(small('noise', place))
+    check('and the render it is of comes back', (large(), board.mode, [name for name, button in board.modes.items() if button.isChecked()], board.seen()), ('', side, [], [of]))
+board.look(first)
+window.settled()
 window.stores.clear()
-click(buttons_in(board.differences.advised)[0])
+again = board.differences.again
+check('nothing is set yet', (again.text(), again.isVisible(), again.isEnabled(), again.toolTip().split(',')[0]),
+      ('Re-render with Recommended', True, False, 'Press Set on what you want changed below'))
+before = copy.deepcopy(window.stored)
+click(sets()[0])
+check('Set marks it, and changes nothing', (window.stores, window.stored == before, window._rendering, [one.isChecked() for one in sets()], again.isEnabled()), ([], True, False, [True], True))
+check('what it would do is said', again.toolTip().startswith('Render again with the settings of render 1 and what is set below (Sampling'), True)
+window.grab().save(str(folder / 'set.png'))
+click(sets()[0])
+check('pressed again, it is left out', ([one.isChecked() for one in sets()], again.isEnabled()), ([False], False))
+check('nothing to take back either', (board.differences.revert.text(), board.differences.revert.isEnabled()), ('Revert Changes', False))
+click(sets()[0])
+click(board.differences.advised.aims[1])
+check('what is set without a denoiser is not set with one', (board.advised()[6], again.isEnabled()), ([], False))
+click(board.differences.advised.aims[0])
+check('and is still there', ([one.isChecked() for one in sets()], again.isEnabled()), ([True], True))
+click(again)
 check('its settings and what is advised, stored at once', (len(window.stores), scene_settings.complete(window.stored)['render']['sampling_mode'], window.stored['samples']), (1, 2, 4))
-check('and rendered, beside it', (window._rendering, [take.number if take else None for take in board.sides()], board.advised()[4]), (True, [1, None], 'This can be tried once nothing is rendering.'))
+check('and rendered, beside it', (window._rendering, [take.number if take else None for take in board.sides()], board.advised()[4]), (True, [1, None], 'This can be rendered again once nothing is rendering.'))
+check('and cannot be pressed meanwhile', wait(lambda: not again.isEnabled()), True)
 window.renderer.took = (21.0, 23.0)
 window.end('tried', RED, apart=.02, samples=100.0, how='adaptive')
 window.settled()
 third = kept()[-1]
 check('what came of it', (board.sides(), board.advised()[0], board.advised()[5].split(';')[0]), ((first, third), third, 'It took 21 s instead of 4.0 s'))
-check('said at the top', any(words.startswith('<b>Tried.</b> It took 21 s') for words in words_in(board.differences.advised)), True)
-window.grab().save(str(folder / 'tried.png'))
+check('said at the top', any(words.startswith('<b>As recommended.</b> It took 21 s') for words in words_in(board.differences.advised)), True)
+window.grab().save(str(folder / 'again.png'))
+revert = board.differences.revert
+check('what it changed is said', (revert.isEnabled(), revert.toolTip().splitlines()[1:]), (True, ['Sampling: Uniform, now Adaptive']))
+window._store(render=dict(window.stored['render'], max_diffuse_depth=7))
+window.stores.clear()
+click(revert)
+rendered = scene_settings.complete(window.stored)
+check('taken back at once, but for what was set by hand since',
+      (len(window.stores), rendered['render']['sampling_mode'], rendered['render']['max_diffuse_depth'], rendered['samples'], window._rendering), (1, 0, 7, 4, False))
+check('and no more to take back', (revert.isEnabled(), revert.toolTip()), (False, 'Nothing that Re-render with Recommended changed is in the scene.'))
+window._store(render=dict(window.stored['render'], max_diffuse_depth=2))
 window.ipr_mode.setChecked(True)
 board.look(first)
-check('not while RT is on', (board.advised()[4], [button.isEnabled() for button in buttons_in(board.differences.advised)]), ('Turn RT off to try this: finished renders are compared here.', [False]))
+check('not while RT is on', (again.isEnabled(), again.toolTip(), [(one.isEnabled(), one.isChecked()) for one in sets()]),
+      (False, 'Turn RT off to render with these: finished renders are compared here.', [(True, True)]))
 window.ipr_mode.setChecked(False)
 board.look(first)
 check('it was set as A, being older than the last', board.a, first)
@@ -531,6 +632,14 @@ for colour in (GREEN, BLUE):
     check('realtime at the right', (board.names(), near(seen(window, .1), shown(RED)), near(seen(window, .9), shown(colour))), (('render 4', 'realtime'), True, True))
 check('and what it is made with', [row[:3] for row in board.differences.listed[1]],
       [('Rendered by', 'MoonRay XPU', 'Rhea'), ('Sampling', 'Uniform', 'Realtime'), ('Samples a pixel', '16', '-')])
+# A small picture of the render beside it stays while realtime refines what it has; the next step brings realtime back.
+click(small('noise'))
+check('a picture while realtime goes on', large(), 'Render 4: noise')
+window.renderer.buffers.publish_memory('beauty', WIDTH, HEIGHT, numbers(GREEN), RUNTIME, window.snapshot, 'XPU2 Rhea active (test)')
+check('stays while it refines', large(), 'Render 4: noise')
+window.begin()
+window.renderer.buffers.publish_memory('beauty', WIDTH, HEIGHT, numbers(BLUE), RUNTIME, window.snapshot, 'XPU2 Rhea active (test)')
+check('a step of realtime puts it away', (large(), board.imaged, board.names(), near(seen(window, .9), shown(BLUE))), ('', None, ('render 4', 'realtime'), True))
 native.xpu2_rt_engine, held = (lambda: 'xpu2'), native.xpu2_rt_engine
 board.differences.show_two(board.side('a'), board.pending(), board.names(), board.advised())
 sampled = dict((row[0], row[1:3]) for row in board.differences.listed[1])
@@ -649,6 +758,180 @@ for number in range(17, 25):
     window.settled()
 check('and on it goes', [take.number for take in kept()], [14] + list(range(16, 25)))
 
+# ---- what is in the scene: four sections that fold, and its light, measured by the session that has it loaded
+SCENE = '''SceneVariables {
+  ["image_width"] = 160,
+  ["image_height"] = 90,
+  ["pixel_samples"] = 4,
+  ["light_samples"] = 1,
+  ["max_depth"] = 4,
+  ["max_diffuse_depth"] = 2,
+  ["max_glossy_depth"] = 2,
+  ["max_mirror_depth"] = 4,
+  ["max_presence_depth"] = 0,
+}
+RectLight("/modo/entity/lamp1") {
+  ["intensity"] = 1,
+}
+EnvLight("/modo/environment/scene/0") {
+  ["intensity"] = 1,
+}
+RenderOutput("/modo/preview/beauty") {
+  ["file_name"] = "beauty.exr",
+}
+'''
+
+
+class Session:
+    """The session that has a render's scene loaded (persistent.Session), as much of it as measuring its light asks for: each small
+    render's pictures are made of one colour, by the image tool."""
+    LIGHT = {'beauty': 1.0, 'lit': .8, 'adds total': .3, 'past total': .06, 'adds diffuse': .2, 'adds glossy': .08, 'past glossy': .001, 'adds presence': .25,
+             'past presence': .25, 'light m0': .5, 'light m1': .3}
+
+    def __init__(self, serial):
+        self.xpu2_active, self.xpu2_refused, self.serial, self.asked, self.busy = True, None, serial, [], False
+        self.applied = {'id': serial, 'text': SCENE + 'table.insert(objects, 1)\n'}
+        self.counted = '1240000 1240000 0 0 0 61 0'
+
+    def measurable(self, serial):
+        return serial == self.serial and not self.busy
+
+    def measure(self, delta, undo, done, first=True):
+        self.asked.append(delta)
+        self.busy = True
+        made = window.takes.reading.made
+        file, questions = next((file, questions) for text, file, questions in made.passes if text == delta)
+        size = 'x'.join(re.search(r'"image_%s"\] = (\d+)' % side, made.passes[0][0]).group(1) for side in ('width', 'height'))
+        steps = []
+        for what, channel in questions:
+            steps += ['--pattern', 'constant:color=%s' % ','.join([str(self.LIGHT.get(what, 0.0))] * 3), size, '3', '--chnames', ','.join('%s.%s' % (channel, part) for part in 'RGB')]
+        tool(*steps, *(['--chappend:n=%d' % len(questions)] if len(questions) > 1 else []), '-d', 'half', '-o', file)
+
+        def over():
+            self.busy = False
+            done(True)
+        QtCore.QTimer.singleShot(30, over)
+        return True
+
+
+HERE = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+thing = lambda name, count, **more: dict({'name': name, 'identity': name, 'vertices': [[0, 0, 0]] * 8, 'faces': [[0, 1, 2, 3]] * count, 'material': 'leaf', 'matrix': HERE}, **more)
+window.holds = {'meshes': [thing('Garden Table with a Rather Long Name', 5200, subdivision='CATMULL_CLARK', subdivision_level=3), thing('Leaves', 90000), thing('Ground', 1)],
+                'materials': {'leaf': {'presence': .5}}, 'environments': [{'type': 'color', 'color': [1, 1, 1], 'radiance': 1.0}],
+                'entities': [{'class': 'RectLight', 'name': 'Window', 'identity': 'lamp1', 'attributes': {}}, {'class': 'FogVolume', 'name': 'Mist', 'identity': 'mist', 'attributes': {}}],
+                '_left_out': [['Old Sun', 'not set to render']]}
+settled_before = copy.deepcopy(window.stored)
+window._store(render=dict(window.stored.get('render') or {}, max_presence_depth=0, volume_illumination_samples=0))
+window.renderer.session, window.renderer.session_serial = Session(40), 40
+window.begin()
+window.end('scene', GREEN)
+window.settled()
+take = kept()[-1]
+if take.facts is None:
+    failures.append('the scene was not looked over')
+
+
+def section(key):
+    """A section of what is in the scene, in the pane that has it."""
+    name = next(name for name, held in advice.PANES.items() if key in held)
+    if board.pane != name:
+        pane(name)
+    return board.differences.scene.sections[key]
+
+
+def long_picture(name):
+    """The whole pane at the right of the picture, as long as it is."""
+    held = board.differences.area.widget()
+    held.grab().save(str(folder / name))
+
+
+folder = ROOT / 'test-results/takes'
+check('the bounces stand with the samples', (list(board.differences.scene.sections), len(board.differences.maps)), (['bounces'], 1))
+check('where the light can be measured', (board.differences.scene.button.text(), board.differences.scene.button.isEnabled()), ('Measure Light', True))
+check('the other pane has something as well', panes(), ['Samples && Bounces (2)', 'Scene (1)'])
+pane('scene')
+check('the rest in a pane of its own', (list(board.differences.scene.sections), board.differences.thumbnails, board.differences.foot.isVisible(), window.preferences['takes/pane']),
+      (['geometry', 'lights', 'volumes'], [], False, 'scene'))
+check('of the render looked at', 'The scene of render %d' % take.number in words_in(board.differences.scene), True)
+check('its light can be measured here too', (board.differences.scene.button.text(), board.differences.scene.button.isEnabled()), ('Measure Light', True))
+check('with what is recommended for it', ([[key for key, _ in one.changes] for one in advice.of('scene', board.advised()[2])], len(sets())), ([['volume_illumination_samples']], 1))
+check('what XPU2 counted', any('1.24 M' in words for words in words_in(section('geometry'))), True)
+check('what is left out', any('Old Sun' in words for words in words_in(section('lights'))), True)
+long_picture('scene.png')
+click(section('geometry').head)
+check('folded', (section('geometry').body, section('lights').body is not None, window.preferences['takes/folded']), (None, True, 'geometry'))
+click(section('geometry').head)
+check('and shown', (section('geometry').body is not None, window.preferences['takes/folded']), (True, ''))
+click(board.differences.scene.button)
+check('under way', (board.differences.scene.button.text(), board.differences.scene.button.isEnabled()), ('Measuring...', False))
+check('measured', wait(lambda: board.reading is None), True)
+check('in small renders one after another', (len(window.renderer.session.asked), take.shares_trouble), (2, ''))
+found = take.shares
+check('what it found', None if found is None else (round(found.seen, 2), round(found.adds['total'], 2), round(found.past['presence'][0], 2), {name: round(share, 3) for name, share in found.lights.items()}),
+      (.2, .3, .25, {'lamp1': .375, 'environment:0': .625}))
+check('its button', (board.differences.scene.button.text(), board.differences.scene.button.isEnabled()), ('Measure Again', True))
+check('said of the limit', section('bounces').findChild(QtWidgets.QLabel, 'cut') is not None, True)
+check('and recommended first, once', [[key for key, _ in one.changes] for one in advice.of('samples', board.advised()[2])][:2], [['max_presence_depth'], ['max_depth', 'max_mirror_depth']])
+check('and where, in small pictures', [held.image.key[0] for held in board.differences.thumbnails if held.image.key[0] != 'noise'],
+      ['adds total', 'adds diffuse', 'adds glossy', 'adds presence', 'past total', 'past presence'])
+click(small('past presence'))
+check('one of them in the window', (large(), window.preview.compare.told(10, 10)), ('Render %d: light cut off by Presence' % take.number, 'Presence cuts off 25 % of the light here'))
+long_picture('measured.png')
+window.grab().save(str(folder / 'cut.png'))
+pane('scene')
+check('gone with its pane', (large(), board.imaged), ('', None))
+check('a small picture for each light', [(held.image.key[0], held.image.beside) for held in board.differences.thumbnails], [('light environment:0', '62.5 %'), ('light lamp1', '37.5 %')])
+click(small('light lamp1'))
+check('a light in the window', (large(), window.preview.compare.told(10, 10)), ('Render %d: light from Window' % take.number, 'Window: 38 % of the light that falls here'))
+long_picture('measured-scene.png')
+# All of it set, in both panes, and none.
+window.stores.clear()
+every = board.differences.all
+check('Set All says how much', (every.text(), every.isChecked(), every.toolTip()), ('Set All', False, 'Set all that is recommended, in both panes (4). Nothing changes in the scene before you render again.'))
+click(every)
+check('all is set', ([one.isChecked() for one in sets()], len(board.advised()[6]), every.isChecked(), board.differences.again.isEnabled(), window.stores), ([True], 4, True, True, []))
+window.grab().save(str(folder / 'all.png'))
+pane('samples')
+check('in the other pane too', [one.isChecked() for one in sets()], [True] * 3)
+click(every)
+check('and none', ([one.isChecked() for one in sets()], board.advised()[6], every.isChecked(), board.differences.again.isEnabled()), ([False] * 3, [], False, False))
+# Three of the four, from both panes: one change of the settings, one render.
+for one in range(2):
+    click(sets()[one])
+pane('scene')
+click(sets()[0])
+pane('samples')
+check('three are set', ([one.isChecked() for one in sets()], len(board.advised()[6]), every.isChecked(), window.stores), ([True, True, False], 3, False, []))
+click(small('noise'))
+check('a picture is up', large().endswith(': noise'), True)
+click(board.differences.again)
+check('a new render puts it away', (large(), board.imaged), ('', None))
+THREE = ('max_presence_depth', 'max_depth', 'max_mirror_depth', 'volume_illumination_samples')
+rendered = scene_settings.complete(window.stored)['render']
+check('rendered with them at once', (len(window.stores), window._rendering, [rendered[key] for key in THREE]), (1, True, [16, 6, 6, 4]))
+window.end('both', GREEN)
+window.settled()
+check('and said of that render', (kept()[-1].tried[0], any(words.startswith('<b>As recommended.</b>') for words in words_in(board.differences.advised))), (take, True))
+window._store(render=dict(window.stored['render'], max_depth=9))
+window.stores.clear()
+click(board.differences.revert)
+rendered = scene_settings.complete(window.stored)['render']
+check('all taken back but what was set by hand', (len(window.stores), [rendered[key] for key in THREE]), (1, [0, 9, 4, 0]))
+board.remove(kept()[-1])
+board.look(take)
+window.settled()
+check('its folder is gone', wait(lambda: not (pathlib.Path(take.frame['folder']) / 'light').exists()), True)
+# another render: the scene of the one before it is not loaded any more
+window.renderer.session.serial = 41
+board.refresh()
+check('not of an earlier one', (board.differences.scene.button.isEnabled(), board.differences.scene.button.toolTip()),
+      (False, 'The scene of this render is not loaded any more. Press Render, and measure that one.'))
+board.remove(take)
+takes.STORE.numbers[7] = 24
+window.holds, window.stored = {}, settled_before
+window.renderer.session, window.renderer.session_serial = idle_session(), 0
+window.settled()
+
 # ---- the window made anew, as a workspace switched to makes one
 root = window.renderer.buffers.root
 window.close()
@@ -656,7 +939,8 @@ check('its folder is gone', wait(lambda: not root.exists()), True)
 window = Window(window.preferences)
 board = window.takes
 window.settled()
-check('the takes are there', [held.take.number for held in board.cards.cards], [14] + list(range(16, 25)))
+# (Ten are kept: the two made for the sections above took the places of the two oldest, and were let go of again.)
+check('the takes are there', [held.take.number for held in board.cards.cards], list(range(17, 25)))
 click(card(window, 24).picture)
 window.settled()
 check('and are shown', near(seen(window, .5), shown(GREEN)), True)

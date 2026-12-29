@@ -63,6 +63,8 @@
 #include <mutex>
 #include <set>
 #include <sstream>
+#include <unordered_map>
+#include <unordered_set>
 using namespace xpu2::interactive;
 namespace rdl = scene_rdl2::rdl2;
 using Clock = std::chrono::steady_clock;
@@ -835,6 +837,44 @@ void noteFiles(const cpu::Plan& plan) {
     });
 }
 
+// What the scene's geometry comes to as it is rendered, for the kit's Diagnostics (facts.py), once a plan is made: a line of its own,
+// "@@MODO_XPU2 GEOMETRY" with the triangles drawn (each placement's counted) and held, the hairs and curves drawn and held, the points
+// drawn, the megabytes held and the meshes left to the processor; then, a bar before each, the geometries with the most in them: how
+// much is drawn of it, how much of it is held, and its name.
+void tellGeometry(const cpu::Plan& plan) {
+    struct Sum {
+        size_t drawn = 0, held = 0;
+    };
+    std::unordered_map<std::string, Sum> by;
+    std::unordered_set<const cpu::MeshData*> seen;
+    Sum triangles, curves, points;
+    const std::string* last = nullptr;
+    Sum* own = nullptr;
+    const cpu::MeshData* before = nullptr;
+    for (const auto& mesh : plan.meshes) {
+        if (mesh.volume >= 0 || !mesh.data) continue;  // (a volume's bounds)
+        const cpu::MeshData& d = *mesh.data;
+        const size_t count = d.points ? d.points : d.curveBasis ? d.curveSpanCounts.size() : d.triangles.size();
+        Sum& kind = d.points ? points : d.curveBasis ? curves : triangles;
+        // (An instancer's placements come one after another.)
+        if (!last || *last != mesh.geometry) own = &by[mesh.geometry], last = &mesh.geometry;
+        kind.drawn += count, own->drawn += count;
+        if (&d != before && seen.insert(&d).second) kind.held += count, own->held += count;
+        before = &d;
+    }
+    std::vector<std::pair<const std::string*, const Sum*>> most;
+    for (const auto& [name, sum] : by) most.push_back({&name, &sum});
+    const size_t told = std::min<size_t>(most.size(), 24);
+    std::partial_sort(most.begin(), most.begin() + told, most.end(), [](const auto& a, const auto& b) {
+        return a.second->drawn != b.second->drawn ? a.second->drawn > b.second->drawn : *a.first < *b.first;
+    });
+    std::ostringstream line;
+    line << "@@MODO_XPU2 GEOMETRY " << triangles.drawn << ' ' << triangles.held << ' ' << curves.drawn << ' ' << curves.held << ' ' << points.drawn << ' '
+         << (plan.bytes >> 20) << ' ' << plan.cpuOnlyMeshes;
+    for (size_t i = 0; i < told; ++i) line << " | " << most[i].second->drawn << ' ' << most[i].second->held << ' ' << oneLine(*most[i].first);
+    modoProtocolLine(line.str());
+}
+
 // One file the kit names: a path, "modo-memory:<length>:<name>", text it holds in shared memory, or
 // "modo-memory-rdlb:<length>:<name>", the geometry's binary scene held the same way. Whether it may set a render output.
 bool readInto(rdl::SceneContext& context, const std::string& name) {
@@ -1514,6 +1554,7 @@ struct Scene {
             if (c.reused || c.saved)
                 std::printf("MoonRay XPU2: tessellation cache: %u meshes reused (%zu MB read), %u saved\n", c.reused.load(), c.reusedBytes.load() >> 20, c.saved.load());}
         noteFiles(*plan);
+        tellGeometry(*plan);
         std::printf("MoonRay XPU2: geometry: %zu MB of positions and triangles, of a %zu MB budget; the GPU holds %zu MB of a %zu MB budget, %u meshes left to the CPU\n",
                     plan->bytes >> 20, geometryBudget() >> 20, plan->gpuBytes >> 20, gpuGeometryBudget() == ~size_t(0) ? size_t(0) : gpuGeometryBudget() >> 20, plan->cpuOnlyMeshes);
         const auto& subd = cpu::subdTimes();
@@ -1571,6 +1612,7 @@ struct Scene {
         auto full = cpu::prepare(replica, frame, coarsePlan, limits, assetRoot(), cpu::Domain::SurfaceTextures, true, true);
         if (cancel && cancel->load()) throw cpu::Cancelled{};  // its CPU scene not built for nothing
         noteFiles(*full);
+        tellGeometry(*full);
         // Where the full geometry's time went, beside the coarse first pass: the plan by its stages, then the CPU's scene.
         const auto sceneBegan = std::chrono::steady_clock::now();
         auto scene = std::make_unique<async::CpuScene>(full);

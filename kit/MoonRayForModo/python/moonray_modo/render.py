@@ -1619,6 +1619,8 @@ class Renderer(QtCore.QObject):
         # Worker-only updates need no log, progress or execution-mode rescan.
         if has_reports and reports_only:return
         self._logged(text)
+        # (A small render the Diagnostics asked for, of a picture that is finished: nothing it says is of the picture.)
+        if self.__dict__.get('using_session') and self.session.__dict__.get('measuring'):return
         if self.phase=='render' and getattr(self,'safe_files',None) and self.active and not self.closed and not self.canceled:
             # A safe render's saves are followed as MoonRay reports them: which files of the save now being made
             # are written, and whether a whole save has been made yet.

@@ -17,7 +17,7 @@ NEAR=1e-6
 # What of a scene is not of its picture: how it is looked at, what was said while it was read, and marks of this session's reading.
 # Nor whether the graphics card or the processor renders it: a render the card fails is begun again on the processor, by the kit itself,
 # and goes on from what was saved.
-APART=('recovery','display','preview_buffer','_denoise_guides','warnings','_notices_again','_geometry_revision','_materials_read','execution_mode')
+APART=('recovery','display','preview_buffer','_denoise_guides','warnings','_notices_again','_left_out','_geometry_revision','_materials_read','execution_mode')
 
 def values(settings):
     result={'enabled':settings.get('enabled',False),'resume':settings.get('resume',True),'minutes':settings.get('minutes',1.0)}

@@ -38,14 +38,42 @@ MANY_LIGHTS = 16
 LONE = 4.0
 
 
+# The Diagnostics' two panes (the user, 2026-12-28: "samples and bounces could share one pane, while the rest could be in other"), and
+# what each is about: what is recommended in it (Advice.about), and its sections on the scene (facts.Section.key).
+PANES = {'samples': ('samples', 'bounces'), 'scene': ('geometry', 'lights', 'volumes')}
+
+
 class Advice:
     """One thing to change: the settings that go together ([(setting's key, value as its control has it)]), why, and what is
     expected of it, each None where it cannot be told. (Its noisiest spot is not foretold: that one is chance, and came out up to
-    twice what the others are brought to.)"""
+    twice what the others are brought to.) about: what it is about, one of those of PANES."""
 
-    def __init__(self, changes, reason, seconds=None, noise=None):
+    def __init__(self, changes, reason, seconds=None, noise=None, about='samples'):
         self.changes, self.reason = list(changes), reason
         self.seconds, self.noise = seconds, noise
+        self.about = about
+
+
+def of(pane, found):
+    """Those of some advices that stand in a pane."""
+    return [one for one in found if one.about in PANES[pane]]
+
+
+def mark(one):
+    """What tells one advice from the others for its render: what it changes, and to what."""
+    return tuple((key, repr(value)) for key, value in one.changes)
+
+
+def together(chosen):
+    """Several advices as the one that is rendered with: of a limit that two of them raise, the higher value. What was expected of each holds
+    for that one alone, not for all of them at once."""
+    if len(chosen) == 1:
+        return chosen[0]
+    changes = {}
+    for one in chosen:
+        for key, value in one.changes:
+            changes[key] = max(changes[key], value) if key in changes and not isinstance(value, (bool, str)) else value
+    return Advice(changes.items(), '')
 
 
 def denoises(take):
@@ -265,7 +293,7 @@ def recommend(take, denoised, denoiser='optix', cores=0):
     if take.lights >= MANY_LIGHTS and not render['light_sampling_mode']:
         found.append(Advice([('light_sampling_mode', 1), ('light_sampling_quality', 0.0)],
                             'The scene has %d lights, and each is sampled at every point. Adaptive picks a few by what they add there: about three times as fast on a '
-                            'scene of 59 lights, with somewhat different noise.' % take.lights))
+                            'scene of 59 lights, with somewhat different noise.' % take.lights, about='lights'))
     lone = strays(take.spots) if not render['sample_clamping_value'] else 0
     if lone >= 5:
         found.append(Advice([('sample_clamping_value', 10.0)],

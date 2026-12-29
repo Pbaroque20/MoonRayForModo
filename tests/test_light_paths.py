@@ -19,13 +19,18 @@ class LightPaths(unittest.TestCase):
         self.assertEqual(len(made),len(outputs.PRESETS))
 
     def test_expressions_an_artist_might_write_pass(self):
-        for expression in ("C.*<L.'key'>","C<RD>[<L.>O]","C<TS>.*[<L.>O]","unoccluded; CD[<L.>O]","(C<RD>L)|(C<RG>L)","C<R[^S]>+L","CV[<L.>O]"):
+        for expression in ("C.*<L.'key'>","C<RD>[<L.>O]","C<TS>.*[<L.>O]","unoccluded; CD[<L.>O]","(C<RD>L)|(C<RG>L)","C<R[^S]>+L","CV[<L.>O]",
+                           "CD{2}<L.>","C([^D]*D){12}.*<L.>","CD{0,2}<L.>","CD{0,}<L.>","CD{10,}<L.>"):
             self.assertIsNone(outputs.lpe_problem(expression),expression)
 
     def test_a_slip_is_named(self):
         for expression,word in (("","Enter"),("difuse","Unknown word"),("C<RD[<L.>O]","angle brackets"),("C<RD>[<L.>O","square brackets"),
                                 ("C.*<L.'key>","quotes"),("CXL","Unknown event X"),("*CDL","nothing before"),("RDL","starts at the camera"),
-                                ("shadow;CDL","unoccluded"),("C[]L","Empty"),("C$L","do not belong")):
+                                ("shadow;CDL","unoccluded"),("C[]L","Empty"),("C$L","do not belong"),
+                                # (A count of nothing ended the renderer.)
+                                ("CD{0}<L.>","count of 0"),("CD{0,0}<L.>","count of 0"),("CD{00}<L.>","count of 0"),
+                                ("CD{}<L.>","is written"),("CD{,2}<L.>","is written"),("CD{2<L.>","is written"),("CD2}<L.>","is written"),
+                                ("CD{ 2 }<L.>","is written"),("CD{1,2,3}<L.>","is written"),("C[{2}]L","nothing before")):
             found=outputs.lpe_problem(expression)
             self.assertIsNotNone(found,expression);self.assertIn(word,found)
         with self.assertRaises(ValueError):outputs.values([{'name':'broken','kind':'lpe','expression':'C<RD[L'}])

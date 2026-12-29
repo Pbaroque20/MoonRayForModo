@@ -284,6 +284,9 @@ class Session(QtCore.QObject):
         self.workspace=tempfile.TemporaryDirectory(prefix='MoonRaySession-')
         self.root=Path(self.workspace.name)
         self.latest=None;self.sent=None;self.applied=None;self.signature=None
+        # A small render made of the scene that is loaded (measure); what puts that scene back, till a change has carried it there; the
+        # request whose picture was finished last; and what the renderer counted of the scene it holds (@@MODO_XPU2 GEOMETRY).
+        self.measuring=None;self.undo='';self.finished=None;self.counted=''
         self.scene_memory=False;self.mappings={};self.command_channel=None
         self.xpu2_isa=None
         self.partial='';self.stopping=False;self.closed=False;self.view='beauty'
@@ -358,6 +361,7 @@ class Session(QtCore.QObject):
         # The drag's steps, whose pictures are handed on though a newer step was sent since (Renderer._picture_snapshot).
         steps=self.__dict__.setdefault('steps',[])
         if drag:steps.append(generation);del steps[:-32]
+        if self.__dict__.get('measuring'):self._measured(False)      # (what is asked for now goes first)
         # A change of the toon preference is read by MoonRay only as it starts: it starts again.
         # An animation asking for XPU2 by name (output_xpu2) where MoonRay XPU renders the preview, or the preview after
         # it, starts it again with the other; where XPU2 renders the preview, nothing changes.
@@ -407,6 +411,7 @@ class Session(QtCore.QObject):
         latest=self.latest
         if self.closed or self.stopping or not latest or not latest.get('drag') or not self.running():return False
         self.idle.cancel()
+        if self.__dict__.get('measuring'):self._measured(False)
         self.latest=dict(latest,id=generation,prepared=prepared,again=prepared['again'],written=prepared['written'])
         steps=self.__dict__.setdefault('steps',[]);steps.append(generation);del steps[:-32]
         from . import drag_timing
@@ -417,10 +422,56 @@ class Session(QtCore.QObject):
             # place), so that XPU2 goes on from where the mouse is. Queued behind it, a step was one of XPU2's own old when
             # its turn came (0.1 s on a car). Taken meanwhile, this one is sent as that is applied (_read).
             request=self.latest
-            path=self._write_scene(request,'delta',prepared['delta'])
+            undo=self.__dict__.get('undo','')
+            if undo:request['undone']=True
+            path=self._write_scene(request,'delta',undo+prepared['delta'])
             if self.command_channel.replace('%d\ndelta\n%s\nnone\ndrag\n'%(generation,path)):self.sent=request
         drag_timing.add('dispatch',drag_timing.now()-sending)
         return True
+
+    def measurable(self,generation):
+        """Whether the scene of this request is the one loaded, its picture finished and nothing newer asked for: measure()."""
+        applied=self.applied
+        return bool(applied and self.running() and not self.stopping and not self.closed and self.sent is None and self.measuring is None
+                    and self.latest is applied and applied['id']==generation and self.finished==generation)
+
+    def measure(self,delta,undo,done,first=True,within=40000):
+        """A small render of the scene the process holds, changed by delta, for what the Diagnostics ask of it (light_shares): done(True)
+        once its files are written, done(False) where something else was asked for meanwhile, which goes first, and done(None) where
+        nothing came of it. The scene stays as it was changed until the next change goes to it, undo before that (_dispatch): so
+        nothing is loaded again, either way. first: the first of several, which goes from the scene as it is; the others go on from the
+        one before them.
+        Returns whether it was asked for: only of a finished picture (measurable). within: the milliseconds after which it ends with
+        what it has."""
+        if not self.applied or not self.measurable(self.applied['id']):return False
+        self.idle.cancel()
+        serial=self.__dict__['_measure_serial']=self.__dict__.get('_measure_serial',0)-1      # (no picture's: those count up)
+        request=dict(id=serial,measures=True,mode=self.applied['mode'],runtime=self.applied['runtime'])
+        # (Measured once already, with nothing asked for since: its outputs are there still, to be written where nothing is any more.)
+        if first and self.undo:delta=self.undo+delta
+        try:
+            path=self._write_scene(request,'delta',delta)
+            command='%d\ndelta\n%s\nnone\n'%(serial,str(path) if self.scene_memory else str(path).replace('\\','/'))
+            if self.command_channel:self.command_channel.send(command)
+            else:
+                staged=self.root/'command.tmp';staged.write_text(command,encoding='utf-8');swap_in(staged,self.root/'command.txt')
+        except (OSError,ValueError):
+            self.idle.arm();return False
+        self.sent=request;self.undo=undo;self.measuring=dict(id=serial,done=done)
+        def late():
+            # Too long: it ends with the samples it has, and where it does not, it is given up.
+            if not self.measuring or self.measuring['id']!=serial or self.closed:return
+            try:
+                staged=self.root/'drain.tmp';staged.write_text(str(serial),encoding='ascii');swap_in(staged,self.root/'drain.txt')
+            except OSError:pass
+            QtCore.QTimer.singleShot(20000,lambda:self._measured(None) if self.measuring and self.measuring['id']==serial else None)
+        QtCore.QTimer.singleShot(within,late)
+        return True
+
+    def _measured(self,whole):
+        """The small render under way is over: whole (True), given up for something else (False), or come to nothing (None)."""
+        measuring,self.measuring=self.measuring,None
+        if measuring:measuring['done'](whole)
 
     def show_through(self,table):
         """The display transform as a table (display_table: its file; '': none), for XPU2 to draw a drag's pictures through and
@@ -524,7 +575,7 @@ class Session(QtCore.QObject):
         _none_written(self.root);self._view_written=None
         say_choices(self.root,request.get('important'))
         self.select_view(self.view)
-        self.partial='';self.applied=None;self.sent=request;self._takes=frozenset()
+        self.partial='';self.applied=None;self.sent=request;self._takes=frozenset();self.undo='';self.finished=None;self.counted=''
         self.steps=[request['id']] if request.get('drag') else []  # (none of the process before it: submit)
         self.signature=(str(request['runtime']),request['threads'],request['mode'],request['bucket_size'],request.get('moonray_mode'))+native.source_switches()+(xpu2_chosen(self),)
         metadata=json.loads((request['runtime']/'modo-session.json').read_text(encoding='utf-8'))
@@ -640,6 +691,9 @@ class Session(QtCore.QObject):
             # Its geometry's binary file, read after the text when MoonRay reloads (rdlb.py).
             binary=self._write_binary(request,prepared['binary'],getattr(self,'xpu2_active',False))
             full='%s|%s'%(full,binary)
+        if delta is not None and self.__dict__.get('undo'):
+            # What a small render left changed in the scene (measure) is put back before anything else.
+            delta,delta_bytes=self.undo+delta,None;request['undone']=True
         path=self._write_scene(request,'delta',delta,delta_bytes) if delta is not None else full
         # The change's long lists beside its text, as the numbers they are (takes_lists).
         if delta is not None and lists:path='%s|%s'%(path,self._write_binary(request,lists,True))
@@ -667,6 +721,11 @@ class Session(QtCore.QObject):
                     from .shared_image import receive
                     from . import drag_timing
                     reading=drag_timing.now()
+                    if line.startswith('@@MODO_SHARED -'):
+                        # A small render's own (measure): the memory is given back, and nothing of it shown.
+                        try:receive(line,self.process.processId())
+                        except (ValueError,OSError):pass
+                        continue
                     packet=receive(line,self.process.processId())
                     drag_timing.add('read',drag_timing.now()-reading)
                     if not self.stopping and not self.closed and self.latest and (packet[0]==self.latest['id'] or packet[0] in self.__dict__.get('steps',())):self.memory_image.emit(packet)
@@ -678,9 +737,21 @@ class Session(QtCore.QObject):
             if line.startswith('@@MODO_XPU2 TAKES '):
                 self._takes=frozenset(line.split()[2:])
                 continue
-            if line.startswith('@@MODO_XPU2 NOTICE '):
+            if line.startswith('@@MODO_XPU2 GEOMETRY '):
+                # What the scene comes to as it is rendered (facts.counted): not the small render's, which is cut for a small picture.
+                if not (self.__dict__.get('measuring') or self.__dict__.get('undo')) or (self.sent and self.sent.get('undone')):
+                    self.counted=line[len('@@MODO_XPU2 GEOMETRY '):].strip()
+                continue
+            if line.startswith('@@MODO_XPU2 NOTICE ') and not self.__dict__.get('measuring'):
                 # Something the artist has to know of this picture (Texture overflow mode): among the preview's notices.
                 self.notice.emit(line[len('@@MODO_XPU2 NOTICE '):].strip())
+                continue
+            if line.startswith('@@MODO_XPU2 FALLBACK') and (self.__dict__.get('measuring') or (self.sent or {}).get('measures')):
+                # The small render alone was too much for it (measure): the picture stands, and nothing takes the preview over. What was
+                # asked for meanwhile is rendered by a new process of its own.
+                if self.__dict__.get('measuring'):self.latest=None
+                self.stopping=True;self._measured(None)
+                if native.gpu_program_failed(line):self._end_failed_xpu2()
                 continue
             if line.startswith('@@MODO_XPU2 FALLBACK'):
                 reason=line[len('@@MODO_XPU2 FALLBACK'):].strip() or 'it does not render this scene'
@@ -710,9 +781,21 @@ class Session(QtCore.QObject):
             try:generation=int(parts[2])
             except ValueError:continue
             if self.stopping or self.closed:continue
+            if generation<0:
+                # A small render's (measure). Once the scene is changed for it, what was asked for meanwhile goes.
+                if parts[1]=='APPLIED' and self.sent and generation==self.sent['id']:
+                    self.sent=None
+                    for mapping in self.mappings.pop(generation,()):mapping.close()
+                    try:self._dispatch()
+                    except (OSError,ValueError) as exc:self.failed.emit('Cannot send scene update: '+str(exc));return
+                elif parts[1] in ('DONE','CANCELED') and self.sent is None:
+                    self.idle.arm()
+                    if self.measuring and generation==self.measuring['id']:self._measured(parts[1]=='DONE' or None)
+                continue
             if parts[1]=='APPLIED' and self.sent and generation==self.sent['id']:
                 self.applied=self.sent;self.sent=None
                 self.applied.pop('prepared',None)
+                if self.applied.pop('undone',False):self.undo=''
                 for identity in list(self.mappings):
                     if identity<=generation:
                         for mapping in self.mappings.pop(identity):mapping.close()
@@ -738,6 +821,7 @@ class Session(QtCore.QObject):
                     try:path.unlink()
                     except OSError:pass
             elif parts[1]=='DONE' and self.latest and generation==self.latest['id']:
+                self.finished=generation
                 self.idle.arm()
                 self.ready.emit(generation)
         self.partial=self.partial[-65536:]
@@ -781,6 +865,10 @@ class Session(QtCore.QObject):
     def _exit(self,code,status):
         self.idle.cancel()
         self._read()
+        if self.__dict__.get('measuring'):
+            # Ended in the middle of a small render (measure): the picture stands, and nothing is started for it.
+            if not self.stopping:self.latest=None
+            self.stopping=True;self._measured(None)
         if code and self._retry_avx(code):
             return
         if getattr(self,'xpu2_active',False) and not self.stopping and not self.closed:
@@ -805,6 +893,7 @@ class Session(QtCore.QObject):
 
     def stop(self):
         self.idle.cancel()
+        if self.__dict__.get('measuring'):self._measured(False)
         self.xpu2_refused=None
         self.latest=None;self.sent=None;self.applied=None
         if self.running():self.stopping=True;self.process.kill()
@@ -829,6 +918,14 @@ class Session(QtCore.QObject):
         arrive, and nothing newer is sent after it. Returns whether the process is kept; where it cannot be (not
         running, a scene queued to be compared on a thread, a runtime that cannot drain), stop() ends it as before."""
         if not self.running() or self.stopping or self.closed:return False
+        small=self.__dict__.get('measuring') or (self.sent if self.sent and self.sent.get('measures') else None)
+        if small:
+            # Nothing but a small render was going (measure): it ends with what it has, unread, and what waited for it is not sent.
+            self._measured(False);self.latest=self.applied
+            try:
+                staged=self.root/'drain.tmp';staged.write_text(str(small['id']),encoding='ascii');swap_in(staged,self.root/'drain.txt')
+            except OSError:pass
+            return True
         frame=self.sent or self.applied
         if frame is None:return False
         if self.latest is not None and self.latest is not frame and self.sent is None:return False
@@ -845,6 +942,7 @@ class Session(QtCore.QObject):
         it ends as it would of itself (XPU2 finishing the geometry it is writing to the Cache folder; a kill lost it), and
         ended outright if it has not within grace milliseconds."""
         self.idle.cancel()
+        if self.__dict__.get('measuring'):self._measured(False)
         self.xpu2_refused=None
         self.latest=None;self.sent=None;self.applied=None
         if not self.running():return

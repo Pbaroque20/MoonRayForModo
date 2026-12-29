@@ -58,7 +58,11 @@ def lpe_problem(expression):
             if depth<0:break
         if depth:return 'The %s do not match'%name
     if re.search(r'\[\s*\]|<\s*>|\(\s*\)',bare):return 'Empty brackets'
-    if re.match(r'[*+?|]',bare) or re.search(r'[|(\[<][*+?]',bare):return 'A *, + or ? has nothing before it to repeat'
+    if re.match(r'[*+?|{]',bare) or re.search(r'[|(\[<][*+?{]',bare):return 'A *, + or ? or a count has nothing before it to repeat'
+    for count in re.findall(r'\{[^{}]*\}?|\}',bare):
+        if not re.fullmatch(r'\{\d+(,\d*)?\}',count):return 'A repeat count is written {2}, {2,} or {2,4}, without spaces'
+        # MoonRay and XPU2 both end at one of these (OSL's lpexp::NRepeat makes no state for it): not only the output is lost.
+        if re.fullmatch(r'\{0+(,0+)?\}',count):return 'A repeat count of 0 asks for nothing: leave that part out, or write {0,2} for up to two times'
     if not bare.lstrip('( ').startswith('C'):return 'An expression starts at the camera, with C'
     return None
 

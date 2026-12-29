@@ -2330,7 +2330,8 @@ it, the sixteen around them are looked at too: a ray that finds none is shaded o
 numbers to the last bit.
 
 **What XPU2 renders for the store asks the lamps for less** ([INDEXER.md](../xpu2/interactive/INDEXER.md) 24): the light cache of a view
-in Sponza is whole after 36 s where it took 108, and 27 s after a drag's end where it took 77.
+in Sponza is whole after 29 s where it took 99 (the session alone, the textures in memory). After a drag's end it took 27 s where it had
+taken 77, on the trial before the last.
 
 A step, the quickest of three replays or more: Sponza 157 ms to 128 (the card's part 107 to 86, outlines 18 to 12, rings 12 to 7), the
 AC Cobra 52 to 48. The Cobra's pictures are as near to the release's as two runs of the release are to each other. Sponza's are a little

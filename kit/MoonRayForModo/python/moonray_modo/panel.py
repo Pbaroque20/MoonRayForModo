@@ -9,6 +9,7 @@ preferences.py; output renders, exports and the scene dialogs are in panel_tools
 from PySide2 import QtCore, QtGui, QtWidgets
 from . import host, options, properties, scene_settings
 import functools
+import html
 import math
 import lx
 from .render import Renderer
@@ -1496,6 +1497,10 @@ class Panel(Tools, QtWidgets.QWidget):
         picture,own=self.preview.compare.pointed();seen=self.preview.looked()
         if x<0 or picture.isNull():
             self.probe.setText('');self.swatch.setVisible(False);return
+        told=self.preview.compare.told(x,y)
+        if told is not None:
+            # (A picture of the Diagnostics: its colours stand for what it says.)
+            self.probe.setText('<span style="color:#8a8f99">%d, %d</span>&nbsp;&nbsp;%s'%(x,y,html.escape(told)));self.swatch.setVisible(False);return
         # A draft is drawn finer than it is spoken of: the place given is found again in the picture as it is drawn.
         named=self.preview.nominal or (seen.width(),seen.height())
         shown=QtGui.QColor(picture.pixel(min(picture.width()-1,x*picture.width()//named[0]),min(picture.height()-1,y*picture.height()//named[1])))
@@ -3270,7 +3275,7 @@ class Panel(Tools, QtWidgets.QWidget):
         # An ocean's waves move with the time (nodes.expand_ocean): another frame is another sea.
         from .nodes import has_ocean
         if timeless and has_ocean(scene):timeless=False
-        dropped=('preview_buffer','display','aovs','moonlightipr_aovs','recovery','_geometry_revision','denoising','compositor')+(('time','frame') if timeless else ())
+        dropped=('preview_buffer','display','aovs','moonlightipr_aovs','recovery','_geometry_revision','denoising','compositor','_left_out')+(('time','frame') if timeless else ())
         render_scene={key:value for key,value in scene.items() if key not in dropped}
         stored=self._settings_values();get=self.preferences.get
         # The preview's share as it now is: with Fit to window, the window's size counts (a resize is a new picture). Not of a

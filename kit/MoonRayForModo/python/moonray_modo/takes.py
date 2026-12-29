@@ -204,8 +204,12 @@ class Take:
         # Spot by spot, its noise and its samples (render_noise.Spots), how many lights its scene has, and what is recommended for it
         # without a denoiser and with one ({denoised: advice.recommend}), once all that is known.
         self.spots, self.lights, self.advised = None, 0, None
-        # What it was a trial of: (the take that was advised, the advice).
-        self.tried = None
+        # What it was rendered with: (the take that was advised, the advice), and which advices for itself are set (advice.mark).
+        self.tried, self.chosen = None, set()
+        # What is in its scene (facts.gather), what the renderer counted of it (facts.Counted) and what was measured of its light
+        # (light_shares.Shares), with what went wrong there; what of the scene a limit takes away (facts.advice); and the number the
+        # session with its scene loaded has the render under (persistent.Session.measurable).
+        self.facts, self.counted, self.shares, self.shares_trouble, self.losses, self.serial = None, None, None, '', [], None
         self.name = held.get('name') or ENGINES.get(engine, engine)
         # A picture kept with Keep Picture, of realtime or of a render that was stopped.
         self.by_hand = bool(held.get('by_hand'))
@@ -303,6 +307,20 @@ def put_back(stored, take):
             scene_settings.put(held, entry, scene_settings.get(take.settings, entry))
     after = scene_settings.complete(held)
     changed = [(label(group, entry), words(before, entry), words(after, entry)) for group, entry in changes(before, after, (take.engine,))]
+    return ({name: value for name, value in held.items() if name not in stored or stored[name] != value} if changed else {}), changed
+
+
+def taken_back(stored, before, after):
+    """A scene's stored settings without what one change of them did (before, after: all of them on either side of it, complete), as
+    put_back gives them. A setting that is something else by now, changed by hand or taken back already, stays as it is."""
+    from . import scene_settings
+    held, now = scene_settings._clone(stored), scene_settings.complete(stored)
+    entries = [(group, entry) for group, entry in changes(before, after) if same(scene_settings.get(now, entry), scene_settings.get(after, entry))]
+    for _ in range(2):
+        for _, entry in entries:
+            scene_settings.put(held, entry, scene_settings.get(before, entry))
+    then = scene_settings.complete(held)
+    changed = [(label(group, entry), words(now, entry), words(then, entry)) for group, entry in entries]
     return ({name: value for name, value in held.items() if name not in stored or stored[name] != value} if changed else {}), changed
 
 

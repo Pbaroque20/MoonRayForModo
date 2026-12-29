@@ -1,22 +1,33 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
-"""What is recommended for a render, and where its noise is, for the Diagnostics beside the preview window's picture (takes_view).
+"""What is recommended for a render, for the Diagnostics beside the preview window's picture (takes_view).
 
 What is said is worked out by advice, what is done is the board's: these only show it."""
-import array
 import functools
 from PySide2 import QtCore, QtGui, QtWidgets
 from . import advice, editor_style as style, takes
 
 SHEET = '''
 QFrame#advice { background-color: %(CANVAS)s; border: 1px solid %(EDGE)s; border-radius: 4px; }
+QFrame#advice[moonray_state="set"] { border-color: %(ACCENT)s; }
 QFrame#advice QLabel { background: transparent; }
+QToolButton#pane { color: %(TEXT_DIM)s; background: transparent; border: none; border-bottom: 2px solid %(EDGE)s; padding: 3px 4px 4px 4px; }
+QToolButton#pane:hover { color: %(TEXT)s; }
+QToolButton#pane:checked { color: %(TEXT)s; border-bottom-color: %(ACCENT)s; font-weight: bold; }
+QToolButton#set { color: %(TEXT)s; background-color: %(BUTTON)s; border: 1px solid %(EDGE)s; border-radius: 3px; padding: 3px 14px; }
+QToolButton#set:hover { background-color: %(HELD)s; }
+QToolButton#set:checked, QPushButton#again:enabled { color: %(ON_LIGHT)s; background-color: %(ACCENT)s; border-color: %(ACCENT)s; }
 QToolButton#aim { color: %(TEXT)s; background-color: %(BUTTON)s; border: 1px solid %(EDGE)s; padding: 2px 8px; }
 QToolButton#aim:hover { background-color: %(HELD)s; }
 QToolButton#aim:checked { color: %(ON_LIGHT)s; background-color: %(ACCENT)s; border-color: %(ACCENT)s; }
 QToolButton#aim[moonray_state="first"] { border-top-left-radius: 3px; border-bottom-left-radius: 3px; border-top-right-radius: 0px; border-bottom-right-radius: 0px; }
 QToolButton#aim[moonray_state="last"] { border-top-right-radius: 3px; border-bottom-right-radius: 3px; border-top-left-radius: 0px; border-bottom-left-radius: 0px; }
 '''
+# The panes (advice.PANES): what each is called, and what is in it.
+PANES = (('samples', 'Samples && Bounces', 'What to set for a clean picture, what A and B differ in, where the noise is, and what each bounce limit gives.'),
+         ('scene', 'Scene', 'The geometry, the lights and the volumes in this render.'))
+# The button at the top of the Diagnostics that renders with all that is set.
+AGAIN = 'Re-render with Recommended'
 AIMS = ((False, 'No Denoiser', 'What to set for a picture that is clean as it renders.'),
         (True, 'Denoised', 'What to set for a picture that a denoiser cleans up: it needs far fewer samples.'))
 
@@ -30,10 +41,39 @@ def label(words, name='', tip='', wrapped=True):
     return made
 
 
-def _card(board, take, found, refused):
-    """One thing to change: its settings, why, what is expected of it, and the button that tries it."""
+class Panes(QtWidgets.QWidget):
+    """The names of the panes, over the one that is shown: a click shows the other. Each says how much is recommended in it."""
+
+    def __init__(self, board):
+        super().__init__()
+        row = QtWidgets.QHBoxLayout(self)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        group = QtWidgets.QButtonGroup(self)
+        self.buttons = {}
+        for pane, _, _ in PANES:
+            button = self.buttons[pane] = QtWidgets.QToolButton()
+            button.setObjectName('pane')
+            button.setCheckable(True)
+            button.setFocusPolicy(QtCore.Qt.NoFocus)
+            button.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Fixed)
+            button.clicked.connect(functools.partial(board.turn_to, pane))
+            group.addButton(button)
+            row.addWidget(button, 1)
+
+    def show_pane(self, shown, found):
+        for pane, name, tip in PANES:
+            button, count = self.buttons[pane], len(advice.of(pane, found))
+            button.setChecked(pane == shown)
+            button.setText('%s (%d)' % (name, count) if count else name)
+            button.setToolTip('%s\n%d recommended here.' % (tip, count) if count else tip)
+
+
+def _card(board, take, found, on):
+    """One thing to change: its settings, why, what is expected of it, and the button that sets it for the next render (on: it is)."""
     card = QtWidgets.QFrame()
     card.setObjectName('advice')
+    card.setProperty('moonray_state', 'set' if on else '')
     column = QtWidgets.QVBoxLayout(card)
     column.setContentsMargins(8, 6, 8, 7)
     column.setSpacing(5)
@@ -51,24 +91,35 @@ def _card(board, take, found, refused):
         column.addWidget(label(said, 'first', 'Foretold from the noise of this render, part by part. Light that is seldom found, such as a caustic, can take longer.'))
     foot = QtWidgets.QHBoxLayout()
     foot.addStretch(1)
-    button = QtWidgets.QPushButton('Try It')
+    button = QtWidgets.QToolButton()
+    button.setObjectName('set')
+    button.setText('Set')
+    button.setCheckable(True)
+    button.setChecked(on)
     button.setFocusPolicy(QtCore.Qt.NoFocus)
-    button.setEnabled(not refused)
-    button.setToolTip(refused or 'Put this into the scene and render it, to compare with this render: Undo, or Use A\'s Settings, takes it out again.')
-    button.clicked.connect(lambda checked=False: board.try_it(take, found))
+    button.setToolTip('Set for %s, at the top. Press again to leave it out.' % AGAIN if on else
+                      'Set this for %s, at the top. Nothing changes in the scene before that.' % AGAIN)
+    button.clicked.connect(functools.partial(board.set_for_next, take, found))
     foot.addWidget(button)
     column.addLayout(foot)
     return card
 
 
-def recommended(board, state):
-    """The part of the list that says what to change. state: Board.advised()."""
-    take, denoised, found, note, refused, tried = state
+def recommended(board, state, pane='samples'):
+    """The part of a pane that says what to change, None for the scene's where there is nothing. state: Board.advised()."""
+    take, denoised, found, note, refused, came, chosen = state
+    found = advice.of(pane, found)
+    if pane != 'samples' and not found:
+        return None
     whole = QtWidgets.QWidget()
     column = QtWidgets.QVBoxLayout(whole)
     column.setContentsMargins(0, 0, 6, 0)
     column.setSpacing(6)
     column.addWidget(label('Recommended for render %d' % take.number if take is not None else 'Recommended', 'head', wrapped=False))
+    if pane != 'samples':
+        for one in found:
+            column.addWidget(_card(board, take, one, one in chosen))
+        return whole
     row = QtWidgets.QHBoxLayout()
     row.setSpacing(0)
     group = QtWidgets.QButtonGroup(whole)
@@ -89,115 +140,10 @@ def recommended(board, state):
         whole.aims.append(button)
     row.addStretch(1)
     column.addLayout(row)
-    if tried:
-        column.addWidget(label('<b>Tried.</b> ' + tried, 'first'))
+    if came:
+        column.addWidget(label('<b>As recommended.</b> ' + came, 'first'))
     for one in found:
-        column.addWidget(_card(board, take, one, refused))
+        column.addWidget(_card(board, take, one, one in chosen))
     if note:
         column.addWidget(label(note, 'hint'))
-    return whole
-
-
-# ---- where the noise is
-
-# How noisy a spot is, over the noise aimed at: what is clean stays in the greys of the panel, what is not is the brighter the
-# noisier it is, up to four times as noisy. One hue, darker to lighter all the way.
-STEPS = ((0.0, '#1d1f23'), (1.0, '#59616b'), (1.0, '#8a5a14'), (2.2, '#f5a623'), (4.0, '#ffe9c4'))
-MOST = STEPS[-1][0]
-
-
-def colour(share):
-    """The colour of a spot this many times as noisy as is aimed at, as (red, green, blue)."""
-    share = min(MOST, max(0.0, share))
-    for (one, first), (other, second) in zip(STEPS, STEPS[1:]):
-        if share <= other and other > one:
-            part = (share - one) / (other - one)
-            return tuple(round(a + part * (b - a)) for a, b in zip(*(bytes.fromhex(held[1:]) for held in (first, second))))
-    return tuple(bytes.fromhex(STEPS[-1][1][1:]))
-
-
-def picture(spots, aim):
-    """A render's noise as a small picture, a pixel for each spot."""
-    known = [0xff000000 | red << 16 | green << 8 | blue for red, green, blue in (colour(step / 64.0) for step in range(int(MOST * 64) + 1))]
-    scale, last = 64.0 / aim, len(known) - 1
-    numbers = array.array('I', (known[min(last, int(noise * scale))] if noise == noise else 0xff131518 for noise in spots.noise))
-    held = numbers.tobytes()
-    # (Its rows come from the bottom. A copy, as the bytes are let go of here.)
-    return QtGui.QImage(held, spots.across, spots.up, spots.across * 4, QtGui.QImage.Format_RGB32).mirrored(False, True).copy()
-
-
-class Map(QtWidgets.QWidget):
-    """Where a render is noisy."""
-    ROOM = QtCore.QSize(134, 104)
-
-    def __init__(self, side, take, aim):
-        super().__init__()
-        self.side, self.spots, self.image = side, take.spots, picture(take.spots, aim)
-        self.setFixedSize(self.image.size().scaled(self.ROOM, QtCore.Qt.KeepAspectRatio).expandedTo(QtCore.QSize(16, 16)))
-        self.setMouseTracking(True)
-
-    def paintEvent(self, event):
-        painter = QtGui.QPainter(self)
-        painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
-        painter.drawImage(self.rect(), self.image)
-        painter.setPen(QtGui.QColor(style.EDGE))
-        painter.drawRect(self.rect().adjusted(0, 0, -1, -1))
-        if self.side:
-            box = QtCore.QRect(3, 3, 15, 15)
-            painter.fillRect(box, QtGui.QColor(style.CANVAS))
-            painter.setPen(QtGui.QColor(style.TEXT))
-            painter.drawText(box, QtCore.Qt.AlignCenter, self.side)
-        painter.end()
-
-    def said(self, position):
-        """What is known of the spot under the pointer."""
-        across, up = self.spots.across, self.spots.up
-        x, y = position.x() * across // max(1, self.width()), up - 1 - position.y() * up // max(1, self.height())
-        if not (0 <= x < across and 0 <= y < up):
-            return ''
-        noise, samples = self.spots.noise[y * across + x], self.spots.samples[y * across + x]
-        return 'Noise %s, %s samples a pixel' % (takes.number_words(noise) if noise == noise else 'not known', takes.number_words(samples))
-
-    def mouseMoveEvent(self, event):
-        QtWidgets.QToolTip.showText(event.globalPos(), self.said(event.pos()), self)
-
-
-class Scale(QtWidgets.QWidget):
-    """What the colours of the maps stand for."""
-
-    def __init__(self, aim):
-        super().__init__()
-        self.aim = aim
-        self.setFixedHeight(24)
-
-    def paintEvent(self, event):
-        painter = QtGui.QPainter(self)
-        across = self.width()
-        for x in range(across):
-            painter.fillRect(x, 0, 1, 7, QtGui.QColor(*colour(MOST * x / max(1.0, across - 1.0))))
-        painter.setPen(QtGui.QColor(style.TEXT_DIM))
-        below = QtCore.QRect(0, 9, across, 15)
-        painter.drawText(below, QtCore.Qt.AlignLeft, 'Clean')
-        painter.drawText(below.adjusted(int(across / MOST) - 10, 0, 0, 0), QtCore.Qt.AlignLeft, takes.number_words(self.aim))
-        painter.drawText(below, QtCore.Qt.AlignRight, '%s and more' % takes.number_words(self.aim * MOST))
-        painter.end()
-
-
-def maps(shown, aim):
-    """The noise of one render or two, side by side. shown: [(the letter it has, its take)], those with a reading."""
-    whole = QtWidgets.QWidget()
-    column = QtWidgets.QVBoxLayout(whole)
-    column.setContentsMargins(0, 0, 6, 0)
-    column.setSpacing(5)
-    column.addWidget(label('Where the noise is', 'head', 'Each dot is 8 by 8 pixels of the picture. Grey is as clean as it needs to be, for the choice of a denoiser above; the brighter, the noisier.'))
-    row = QtWidgets.QHBoxLayout()
-    row.setSpacing(8)
-    whole.maps = []
-    for side, take in shown:
-        made = Map(side, take, aim)
-        row.addWidget(made, 0, QtCore.Qt.AlignTop)
-        whole.maps.append(made)
-    row.addStretch(1)
-    column.addLayout(row)
-    column.addWidget(Scale(aim))
     return whole

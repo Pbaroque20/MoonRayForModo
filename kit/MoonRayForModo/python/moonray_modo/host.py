@@ -2000,9 +2000,12 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
     dome_lights = []
     # Whether a light that is not among result['lights'] shines (a MoonRay light, a Dome Light): for the notice below.
     shining = False
+    # The lights of the scene that are not rendered, and why, for the Diagnostics (facts.lights): [name, why].
+    left_out=result['_left_out']=[]
     told=len(warnings)
     for item in scene.items('light'):
         if not render_visible(item):
+            left_out.append([item.name,'not set to render' if channel(item,'render','default') in ('off','no',False) else 'hidden'])
             continue
         # A MoonRay light made a Modo light (its package, entities.NATIVE_LIGHTS) is a MoonRay item, read as one
         # (entities.collect): not again as a Modo light. But a MoonRay MeshLight made a Modo Mesh Light that names no mesh
@@ -2028,6 +2031,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                  'photometryLight': 'SphereLight'}
         if item.type not in types:
             warnings.append('Skipped unsupported light: ' + item.name)
+            left_out.append([item.name,'a kind MoonRay has none of'])
             continue
         try:
             material = item.material
@@ -2037,6 +2041,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
         if material and not channel(material, 'enable', 1):
             # Its material's eye is off in the Shader Tree: in Modo's own renders such a light gives no light.
             warnings.append('Light %s gives no light: its light material is switched off in the Shader Tree.' % item.name)
+            left_out.append([item.name,'its material is off'])
             continue
         light = {'kind': types[item.type], 'identity':item.id, 'name':item.name, 'matrix': world_matrix(item),
                  'color': color(material, 'lightCol') if material else [1, 1, 1],

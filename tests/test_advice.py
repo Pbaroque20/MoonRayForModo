@@ -236,6 +236,31 @@ class Said(unittest.TestCase):
         self.assertTrue(advice.made_with(trial, self.found))
         self.assertFalse(advice.made_with(self.made, self.found))
 
+    def test_several_that_are_set_are_rendered_with_at_once(self):
+        # Of a limit that two of them raise, the higher; the settings of both, once each.
+        diffuse, mirror = advice.Advice([('max_diffuse_depth', 5), ('max_depth', 5)], 'a'), advice.Advice([('max_mirror_depth', 8), ('max_depth', 8)], 'b')
+        both = advice.together([diffuse, mirror, self.found])
+        self.assertEqual(changed([both]), dict(self.found.changes, max_diffuse_depth=5, max_depth=8, max_mirror_depth=8))
+        # What was expected of one is not said of all of them.
+        self.assertEqual((both.seconds, both.noise, advice.expected(self.made, both)), (None, None, ''))
+        made = take('xpu2', [(100, 9.0, 90.0)], 25.0, advice.apply(self.made.settings, both))
+        self.assertEqual([advice.made_with(made, one) for one in (both, self.found, mirror)], [True, True, True])
+        self.assertFalse(advice.made_with(made, diffuse), 'its Total is another one\'s')
+        # One alone is itself, with what is expected of it.
+        self.assertIs(advice.together([self.found]), self.found)
+
+    def test_the_pane_each_stands_in(self):
+        # Many lights are said with the lights; what a picture's samples need, with the samples.
+        found = advice.recommend(take('moonray', [(100, 20.0, 64.0)], 10.0, stored(samples=8), lights=40), False)[0]
+        self.assertEqual([[key for key, _ in one.changes][0] for one in advice.of('scene', found)], ['light_sampling_mode'])
+        self.assertEqual([[key for key, _ in one.changes][0] for one in advice.of('samples', found)], ['sampling_mode'])
+
+    def test_what_tells_one_from_another(self):
+        again = advice.recommend(self.made, False)[0][0]
+        self.assertIsNot(again, self.found)
+        self.assertEqual(advice.mark(again), advice.mark(self.found))
+        self.assertNotEqual(advice.mark(advice.recommend(self.made, True)[0][0]), advice.mark(self.found))
+
     def test_what_is_expected_and_what_came_of_it(self):
         self.assertRegex(advice.expected(self.made, self.found), r'^Expected: \d+ s instead of 2\.9 s; noise \d+ instead of 28\.$')
         trial = take('xpu2', [(100, 9.0, 90.0)], self.found.seconds * 1.1, advice.apply(self.made.settings, self.found), number=2)

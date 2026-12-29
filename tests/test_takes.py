@@ -318,6 +318,28 @@ class BroughtBack(unittest.TestCase):
             now = self.back(stored, self.take(denoising=wanted))[2]['denoising']
             self.assertEqual({name: now[name] for name in wanted}, wanted)
 
+    def test_a_change_taken_back(self):
+        stored = {'samples': 4, 'render': {'max_presence_depth': 0}, 'display': {'view': 'aces'}}
+        made = dict(stored, samples=8, render={'max_presence_depth': 16, 'max_depth': 6, 'max_mirror_depth': 6})
+        before, after = scene_settings.complete(stored), scene_settings.complete(made)
+        changes, said = takes.taken_back(made, before, after)
+        self.assertEqual(scene_settings.complete(dict(made, **changes)), before)
+        self.assertEqual(said, [('Pixel Samples', '8', '4'), ('Bounces: Total', '6', '4'), ('Bounces: Mirror / Refraction', '6', '4'), ('Bounces: Presence', '16', '0')])
+        self.assertEqual(made['render']['max_depth'], 6, 'what was handed over is as it was')
+        # What was changed by hand since stays, whatever it is, and so does how the picture is shown.
+        later = dict(made, render=dict(made['render'], max_depth=9, max_diffuse_depth=5), display={'view': 'raw'})
+        changes, said = takes.taken_back(later, before, after)
+        self.assertEqual((sorted(changes), [name for name, _, _ in said]), (['render', 'samples'], ['Pixel Samples', 'Bounces: Mirror / Refraction', 'Bounces: Presence']))
+        now = scene_settings.complete(dict(later, **changes))['render']
+        self.assertEqual([now[key] for key in ('max_depth', 'max_diffuse_depth', 'max_mirror_depth', 'max_presence_depth')], [9, 5, 4, 0])
+        # Taken out already, by Undo.
+        self.assertEqual(takes.taken_back(stored, before, after), ({}, []))
+        # Two that put one another out.
+        smart, safe = ({'denoising': dict({'engine': 'optix'}, **held)} for held in ({'smart': 'fine'}, {'smart': 'off', 'safe': True}))
+        for one, other in ((smart, safe), (safe, smart)):
+            changes, _ = takes.taken_back(other, scene_settings.complete(one), scene_settings.complete(other))
+            self.assertEqual(scene_settings.complete(dict(other, **changes)), scene_settings.complete(one))
+
 
 if __name__ == '__main__':
     unittest.main()

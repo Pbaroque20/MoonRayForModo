@@ -49,6 +49,9 @@ KEYS = {
     # The strip of takes under the picture, the list of what two of them differ in beside it, and how many times over their
     # difference is shown (takes_view).
     'takes/open': (False, bool), 'takes/settings': (True, bool), 'takes/gain': (8, int),
+    # Which of the Diagnostics' two panes is shown (advice.PANES), and which of their sections on the scene are folded away, their
+    # names with commas between (facts_view).
+    'takes/pane': ('samples', str), 'takes/folded': ('', str),
     # Set on the MoonRay page of Modo's Preferences: what Assign Material starts with, the ink of a draft, whether a
     # preview starts as its window opens, how bright a new MoonRay light is, and whether notices open by themselves.
     'assign/shader': ('DwaBaseMaterial', str), 'assign/smooth': (True, bool), 'assign/angle': (40.0, float),

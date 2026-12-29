@@ -9,8 +9,9 @@ that a point of the scene stays where it is from one to the other."""
 import math
 from PySide2 import QtCore, QtGui, QtWidgets
 
-# 'one': a picture put in the place of the window's own (as b) to be looked at by itself, whatever is compared.
-MODES = ('a', 'b', 'split', 'difference', 'one')
+# 'one': a picture put in the place of the window's own (as b) to be looked at by itself, whatever is compared; 'diagnostic': one of the
+# Diagnostics likewise (diagnostic_images.Image).
+MODES = ('a', 'b', 'split', 'difference', 'one', 'diagnostic')
 # How many times over a difference may be shown.
 GAINS = (1, 2, 4, 8, 16)
 # How near the line a press takes hold of it, in pixels, and how near one of its ends, which turns it; where an end's knob stands
@@ -79,6 +80,7 @@ class Compare:
         self.view = view
         self.mode = None            # one of MODES; None: the window's picture alone, as ever
         self.a = self.b = None      # b None: the window's own picture
+        self.diagnostic = None
         self.names = ('', '')
         # The line: the point it goes through and turns about, as shares of the part of the picture in view, and how far it is
         # turned, in degrees clockwise from upright. A is on its left while it stands upright, above it once it is turned level.
@@ -93,10 +95,11 @@ class Compare:
 
     # ---- what is shown
 
-    def set(self, mode, a=None, b=None, names=('', '')):
+    def set(self, mode, a=None, b=None, names=('', ''), diagnostic=None):
         """a, b: pictures (QImage), or None: nothing to show as A, the window's own as B. names: what each is called on the
-        picture, '' for no word of it."""
+        picture, '' for no word of it. diagnostic: the picture of that mode."""
         self.mode = mode if mode in MODES else None
+        self.diagnostic = diagnostic if self.mode == 'diagnostic' else None
         self.a, self.b, self.names = (a, b, tuple(names)) if self.mode else (None, None, ('', ''))
         kept = {image.cacheKey() for image in (self.a, self.b) if image is not None}
         self._looks = {key: held for key, held in self._looks.items() if key in kept}
@@ -118,9 +121,11 @@ class Compare:
         return None if image is None or image.isNull() else image
 
     def frame(self):
-        """The picture the view is fitted to."""
+        """The picture the view is fitted to (of one of the Diagnostics no more than its width, its height and isNull)."""
         if self.mode is None:
             return self.view.image
+        if self.diagnostic is not None:
+            return self.diagnostic
         first, second = ('a', 'b') if self.mode == 'a' else ('b', 'a')
         return self.picture(first) or self.picture(second) or self.view.image
 
@@ -135,6 +140,11 @@ class Compare:
         side = 'b' if self.mode is None or self.mode == 'difference' else self.under
         image = self.picture(side)
         return (image, side == 'b' and self.b is None) if image is not None else (self.view.image, True)
+
+    def told(self, x, y):
+        """What a picture of the Diagnostics says of a pixel of the render, None where another picture is shown."""
+        held = self.diagnostic
+        return None if held is None else held.said((x + .5) / held.width(), (y + .5) / held.height())
 
     # ---- drawing
 
@@ -237,6 +247,10 @@ class Compare:
     def paint(self, painter):
         """The pictures, in place of the window's own."""
         area = self.view.image_rect()
+        if self.diagnostic is not None:
+            # (Its colours stand for numbers: the viewing gamma and channel leave them alone.)
+            self.diagnostic.draw(painter, area)
+            return
         if self.mode == 'difference':
             apart = self.difference()
             if apart is not None:
@@ -281,7 +295,7 @@ class Compare:
         left = self.names[0] if self.mode in ('a', 'split', 'difference') else ''
         right = self.names[1] if self.mode != 'a' else ''
         width = self._tag(painter, seen, 'A', left, False)
-        width += self._tag(painter, seen, '' if self.mode == 'one' else 'B', right, True)
+        width += self._tag(painter, seen, '' if self.mode in ('one', 'diagnostic') else 'B', right, True)
         if self.mode == 'difference' and width < seen.width() - 130:
             self._tag(painter, seen, '', 'Difference x%d' % self.gain, None)
         painter.restore()
@@ -337,6 +351,8 @@ class Compare:
 
     def flat(self):
         """What is compared as one picture, at its own size and without the words on it: what Copy Image and Save Image take."""
+        if self.diagnostic is not None:
+            return self.diagnostic.whole()
         if self.mode != 'split':
             return self.pointed()[0]
         image, a = self.picture('b'), self.picture('a')
