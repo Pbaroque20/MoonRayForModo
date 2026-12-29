@@ -3,7 +3,7 @@
 """Where a render's light comes from, measured: what each light gives, what each kind of bounce adds, and what a limit on bounces cuts off
 (the user, 2026-12-28, for the preview window's Diagnostics).
 
-Nothing in a finished picture tells these apart. So the scene the renderer holds is rendered again, small (some 32,000 pixels, 4 samples
+Nothing in a finished picture tells these apart. So the scene the renderer holds is rendered again, small (PIXELS, 4 samples
 each), with an output for each question: a light path expression that lets through the light that came one way alone (docs: MoonRay's Light
 Path Expressions). Light past a limit is not in any picture, so the limits are raised while it is measured.
 
@@ -14,13 +14,15 @@ with volumes in the scene it did not end. A few questions at a time it takes a t
 It goes to the renderer as changes of the scene it has loaded, and comes out of it with the next change that is sent (persistent.Session.
 measure): a scene of a gigabyte is not loaded again for it, neither way. So everything it sets, it sets back from the scene's own text.
 
-Plain Python, nothing of Modo's or Qt's."""
+Its pictures' numbers are worked out by the geometry adapter (dots), by the Python here without it. Nothing of Modo's or Qt's."""
 import math
 import re
 from pathlib import Path
 
 # How large a small render is, how many samples its pixels have, and what a spot of it is across (render_noise.SPOT is a picture's own).
-PIXELS, SAMPLES, SPOT = 32000, 4, 8
+# Larger than the 32,000 it began with (the user, 2026-12-29: "a bit of a higher-res"), as far as the renderer is quick: a room with three
+# lamps and a coffee maker of glass took XPU2 4.6 s for these in place of 2.2, MoonRay XPU 9.1 in place of 5.4 (15 for as many as XPU2).
+PIXELS, SAMPLES, SPOT = {'xpu2': 128000, 'moonray': 72000}, 4, 8
 # What is shown of it as a picture (Shares.pictures) is finer: so many dots across a spot, each of 2 by 2 pixels.
 FINE = 4
 # Lights beyond this many are measured together.
@@ -147,8 +149,9 @@ def _written(name, values):
     return ['%s {' % name] + ['  ["%s"] = %s,' % (key, value) for key, value in values] + ['}']
 
 
-def plan(text, kinds, folder):
-    """The Plan for a scene's text as its renderer has it loaded. kinds: the kinds of bounces it has (facts.gather). folder: a place for the picture."""
+def plan(text, kinds, folder, engine='moonray'):
+    """The Plan for a scene's text as its renderer has it loaded. kinds: the kinds of bounces it has (facts.gather). folder: a place for the
+    picture. engine: who renders it (PIXELS)."""
     from . import facts
     held = _variables(text)
     if not all(key in held for key in ('image_width', 'image_height', 'max_depth', 'pixel_samples')):
@@ -157,7 +160,7 @@ def plan(text, kinds, folder):
     width, height = whole('image_width'), whole('image_height')
     box = [int(part) for part in re.findall(r'-?\d+', held['sub_viewport'])] if 'sub_viewport' in held else [0, 0, width, height]
     seen = max(1, (box[2] - box[0]) * (box[3] - box[1]))
-    scale = min(1.0, math.sqrt(PIXELS / seen))
+    scale = min(1.0, math.sqrt(PIXELS.get(engine, PIXELS['moonray']) / seen))
     size = lambda length: max(SPOT, SPOT * int(round(length * scale / SPOT)))
     values = [('image_width', size(width)), ('image_height', size(height))]
     if 'sub_viewport' in held:
@@ -268,7 +271,9 @@ def steps(made, folder):
 
 def _light(numbers):
     """The light in each dot of a small picture's numbers."""
-    return [0.2126 * r + 0.7152 * g + 0.0722 * b for r, g, b in zip(numbers[0::3], numbers[1::3], numbers[2::3])]
+    from . import dots
+    found = dots.light(numbers)
+    return found if found is not None else [0.2126 * r + 0.7152 * g + 0.0722 * b for r, g, b in zip(numbers[0::3], numbers[1::3], numbers[2::3])]
 
 
 def _spots(dots, across):
@@ -294,42 +299,57 @@ def _picture(part, whole):
     return bytes(min(255, int(255 * max(0.0, some) / max(light, dim) + 0.5)) for some, light in zip(part, whole)) if dim > 0 else bytes(len(part))
 
 
+class Whole:
+    """The light in each dot of a small picture, across of them in a row, that others are parts of."""
+
+    def __init__(self, light, across):
+        self.light, self.across, self.total, self.held = light, across, sum(light), None
+
+    def part(self, some):
+        """Of a part of it, dot by dot: (its light, the share of the light at the spot that has the most of it, a picture of the shares). A
+        dark spot is held to a tenth of the picture's own light, and the few spots that have more than all others are passed over, a handful
+        of samples making them."""
+        from . import dots
+        found = dots.share(some, self.light, self.across, len(self.light) // self.across, FINE)
+        if found is not None:
+            return found
+        if self.held is None:
+            self.held = _spots(self.light, self.across), _soft(self.light, self.across), 0.1 * self.total / len(self.light)
+        spots, soft, dim = self.held
+        by_spot = sorted(max(0.0, lost) / max(light, dim) if max(light, dim) > 0 else 0.0 for lost, light in zip(_spots(some, self.across), spots))
+        return sum(some), min(1.0, by_spot[max(0, len(by_spot) - 1 - len(by_spot) // 50)]), _picture(_soft(some, self.across), soft)
+
+
 def shares(made, by_pass):
     """The Shares from the small pictures' light, {what: a number a dot} for each pass; None of a black picture."""
     across = made.across * FINE
     found = Shares(across=across, up=made.up * FINE)
     for pictures in by_pass:
         # (Each pass has samples of its own: its parts are shares of its own light.)
-        whole = pictures['beauty']
-        total = sum(whole)
-        if not total > 0:
+        whole = Whole(pictures['beauty'], across)
+        if not whole.total > 0:
             return None
-        share = lambda what: min(1.0, max(0.0, sum(pictures[what]) / total))
-        # Where a part of the picture loses the most, as a share of the light there: a dark spot is held to a tenth of the picture's own
-        # light, and the few spots that lose more than all others are passed over, a handful of samples making them.
-        dim, spots, soft = 0.1 * total / len(whole), _spots(whole, across), _soft(whole, across)
         for what in pictures:
-            if what.startswith('adds '):
-                found.adds[what[5:]] = share(what)
-            elif what.startswith('past '):
-                by_spot = sorted(max(0.0, lost) / max(light, dim) for lost, light in zip(_spots(pictures[what], across), spots))
-                found.past[what[5:]] = share(what), min(1.0, by_spot[max(0, len(by_spot) - 1 - len(by_spot) // 50)])
-            else:
-                continue
-            found.pictures[what] = _picture(_soft(pictures[what], across), soft)
+            sort, _, kind = what.partition(' ')
+            if sort in ('adds', 'past'):
+                given, most, found.pictures[what] = whole.part(pictures[what])
+                share = min(1.0, max(0.0, given / whole.total))
+                if sort == 'adds':
+                    found.adds[kind] = share
+                else:
+                    found.past[kind] = share, most
     pictures = by_pass[0]
-    lit = max(0.0, sum(pictures['lit']))
-    found.seen = max(0.0, 1.0 - lit / sum(pictures['beauty']))
-    given_by = lambda what: min(1.0, max(0.0, sum(pictures[what]) / lit)) if lit else 0.0
-    soft = _soft(pictures['lit'], across)
-    found.shining = given_by('shining')
+    lit = Whole(pictures['lit'], across)
+    found.seen = max(0.0, 1.0 - max(0.0, lit.total) / sum(pictures['beauty']))
+    share_of = lambda given: min(1.0, max(0.0, given / lit.total)) if lit.total > 0 else 0.0
+    found.shining = share_of(sum(pictures['shining']))
     for label, identities in made.lights.items():
-        given = given_by('light ' + label)
+        given = pictures['light ' + label]
         if len(identities) == 1:
-            found.lights[identities[0]] = given
-            found.pictures['light ' + identities[0]] = _picture(_soft(pictures['light ' + label], across), soft)
+            found.pictures['light ' + identities[0]] = lit.part(given)[2]
+            found.lights[identities[0]] = share_of(sum(given))
         else:
-            found.others = given
+            found.others = share_of(sum(given))
     found.direct = max(0.0, 1.0 - found.seen - found.adds.get('total', 0.0))
     found.volumes = found.adds.get('volume')
     return found

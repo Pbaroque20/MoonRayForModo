@@ -14,6 +14,10 @@
 
 - **Select from Diagnostics:** the objects, lights and volumes listed under *Scene* light up under the pointer, and a click selects them in Modo. *Shift* adds to the selection, *Ctrl* takes away. An object also shows its orange outline in the picture.
 
+- **Finer images in Diagnostics:** the noise and sample images have a dot for every 4 × 4 pixels, where it was 8 × 8. The light images of *Measure Light* are twice as fine with XPU2 and one and a half times with MoonRay, so that button takes a few seconds longer. The images themselves now appear at once.
+  ![A part of a coffee maker's noise image, coarse on the left and finer on the right](images/diagnostics-finer.png)
+  <p align="right"><i>A part of a noise image, before (left) and now.</i></p>
+
 - **Fixed:** the question that *Clear Caches* asks was cut off at the right.
 - **Fixed:** the *MoonLightIPR Texture Manager* listed the color management's configuration file as one of the scene's textures.
 - **Fixed:** a render goes on when you maximize the preview's viewport and when you put it back. Modo makes the viewport anew each time, and the kit used to start over with an empty preview.

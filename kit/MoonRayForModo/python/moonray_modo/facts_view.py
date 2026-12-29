@@ -43,7 +43,7 @@ class Reading(QtCore.QObject):
 
         def plan():
             self.folder.mkdir(parents=True, exist_ok=True)
-            self.made = light_shares.plan(text, kinds, self.folder)
+            self.made = light_shares.plan(text, kinds, self.folder, take.engine)
             self.left = [delta for delta, _, _ in self.made.passes]
         self._work(plan, self._ask)
 

@@ -299,6 +299,11 @@ from moonray_modo import render_noise  # noqa: E402
 expected = .2 / luma ** .5 * render_noise.UNIT
 check('its noise', (round(first.noise / expected, 2), round(first.worst / expected, 2)), (1.0, 1.0))
 check('its thumbnail', first.thumbnail is not None, True)
+# Its pictures are finer than what is reckoned with, where the geometry adapter works them out.
+from moonray_modo import dots  # noqa: E402
+check('as fine as they are shown', (first.spots.across, first.spots.fine and (first.spots.fine.across, first.spots.fine.size)),
+      ((WIDTH + 7) // 8, (2 * ((WIDTH + 7) // 8), 4) if dots.here() else None))
+print('The geometry adapter: %s' % ('here' if dots.here() else 'not here, so Python alone is tried'))
 check('the readings are gone', (first.frame['folder'] / 'readings.exr').exists() or 'readings' in first.frame, False)
 check('still nothing to compare', board.modes['split'].isEnabled(), False)
 check('it is B, and in the picture', (lettered(window), outlined(window), board.slots['b'].title.text()), ({1: 'B'}, ([1], 'b'), 'Render 1'))

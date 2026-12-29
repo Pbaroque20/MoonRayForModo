@@ -120,6 +120,10 @@ Three balls one in another, made for this check with pictures of its own: the gr
 ## Diagnostics (`diagnostics-light.jpg`, `diagnostics-set.png`, `diagnostics-note.jpg`)
 The preview window in Modo with a coffee maker lit by three area lights (named for these pictures), rendered by XPU2 at 640 x 800 with 16 generation samples. The first has *Measure Light* done and the left light's picture clicked, with *Geometry* folded. The second is the panel's top after *Set All*, and after *Re-render with Recommended* (32 samples). As the window drew them, cut to size. The third is the same scene with its noise and the left light's picture clicked; the notes are Modo's own where they stood beside the mouse, the crosshairs are drawn in, as a window's picture holds neither.
 
+## Finer images in Diagnostics (`diagnostics-finer.png`)
+
+A part of a coffee maker's noise image as the preview window in Modo drew it, with a dot for 8 x 8 pixels as in 0.6.5.3 and with one for 4 x 4. One XPU2 render of 800 x 1000 pixels with 16 generation samples.
+
 ## Reset Render Settings (`reset-render-settings.png`)
 
 The top of the Render item's MoonRay form in Modo 16.1v9, in a new scene with Material Samples raised.

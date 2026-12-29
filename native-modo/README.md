@@ -33,6 +33,9 @@ makes itself (`PROBE_MADE=1`) of what is awkward. `hidden.h` tells the polygons 
 (`MR_outline`), every triangle tried on all of the machine's threads, nothing worked out beforehand and nothing kept. A hull of
 2.5 million polygons: 0.03 s and 0.1 s beside a render, where Python took 15 s for its first click and drew no outline.
 
+`dots.cpp` works out the pictures in the preview's Diagnostics, a dot at a time: the noise and samples of a render, the part of
+its light that came some way, and their colours. The Python that did it stands in where there is no adapter, for coarser pictures.
+
 `guard.cpp` makes the calls that evaluate a scene within a quiet command of the adapter's own, `moonray.adapter.call`: Modo leaves
 such a call by a long jump where something in the scene cannot be evaluated, and takes it up around a command. Without it the
 jump went over Python as well, and Modo ended ([How it works](../docs/HOW_IT_WORKS.md), "What Modo gives up on"). What stands

@@ -6,11 +6,12 @@ of each kind of bounce, of each light and of the volumes, or is cut off by a lim
 Each is a thumbnail beside the picture. Clicked, it fills the preview window in the place of the render, and clicked again the render is
 back (takes_view.Board.show_image). They are made for a pane that is open, and shown for as long as it is.
 
-They are coarse, a dot for 8 by 8 pixels of a render, or for 2 by 2 of the small one its light was measured with (light_shares), and so
-stay in memory: a few kilobytes each."""
-import array
+They are coarse, a dot for 4 by 4 pixels of a render (render_noise.Spots.fine; for 8 by 8 of a large one), or for 2 by 2 of the small one
+its light was measured with (light_shares), and so stay in memory: a byte a dot, the place of its colour in a table, a quarter of a
+megabyte at most. The geometry adapter finds the places (dots). (An SVG of one, 480 by 270, was 2 MB of text, all the dots of a colour in
+one path and like neighbours in one stroke of it, and took Qt a fifth of a second to draw; this takes a thousandth.)"""
 from PySide2 import QtCore, QtGui, QtWidgets
-from . import editor_style as style, facts, takes
+from . import dots, editor_style as style, facts, takes
 
 # How much of what there should be little of, over the least that matters: what is fine stays in the greys of the panel, what is not is the
 # brighter the more there is, up to four times as much. One hue, darker to lighter all the way.
@@ -19,7 +20,9 @@ TROUBLE = ((0.0, '#1d1f23'), (1.0, '#59616b'), (1.0, '#8a5a14'), (2.2, '#f5a623'
 AMOUNT = ((0.0, '#1d1f23'), (0.04, '#0e3d7e'), (0.2, '#2370cd'), (0.5, '#6aabf1'), (1.0, '#e3effe'))
 # What nothing is known of: outside a render region.
 UNKNOWN = 0xff131518
-SHADES = 256
+# How many shades of a ramp are told apart, none besides: they and what is not known go into a byte. A fourth of them is a whole number, so
+# that the step in the first ramp stays where it is.
+SHADES = 252
 # How much of the light at a place has to be cut off to be told by its colour, and the least of the picture's light that a kind, a light or
 # a limit has to have a picture of its own for.
 LOST, LEAST = 0.05, facts.NOTHING
@@ -39,27 +42,38 @@ def colour(value, ramp):
     return tuple(bytes.fromhex(ramp[-1][1][1:]))
 
 
-def drawn(values, across, up, ramp):
-    """Numbers as a small picture, a pixel for each: the bottom row first, not a number where nothing is known."""
-    known = [0xff000000 | red << 16 | green << 8 | blue for red, green, blue in (colour(ramp[-1][0] * shade / SHADES, ramp) for shade in range(SHADES + 1))]
-    scale = SHADES / ramp[-1][0]
-    numbers = array.array('I', (known[max(0, min(SHADES, int(value * scale)))] if value == value else UNKNOWN for value in values))
-    held = numbers.tobytes()
+_TABLES = {}
+
+
+def table(ramp):
+    """The colours of a ramp's shades, none first, and that of what is not known."""
+    if ramp not in _TABLES:
+        _TABLES[ramp] = [0xff000000 | red << 16 | green << 8 | blue for red, green, blue in (
+            colour(ramp[-1][0] * shade / SHADES, ramp) for shade in range(SHADES + 1))] + [UNKNOWN]
+    return _TABLES[ramp]
+
+
+def drawn(values, across, up, ramp, per=1.0, nothing=False):
+    """Numbers (floats, or a byte each) over per as a small picture, a pixel for each: the bottom row first, not a number where nothing is
+    known, and with nothing 0 there as well."""
+    held = dots.shades(values, across, up, per, ramp[-1][0], nothing, SHADES)
+    made = QtGui.QImage(held, across, up, across, QtGui.QImage.Format_Indexed8)
+    made.setColorTable(table(ramp))
     # (A copy, as the bytes are let go of here.)
-    return QtGui.QImage(held, across, up, across * 4, QtGui.QImage.Format_RGB32).mirrored(False, True).copy()
+    return made.copy()
 
 
 class Image:
     """One of them. key: (what, its render, ...), what tells it from the others; title: what it is called in the window; name, beside:
     under its thumbnail, at the left and at the right; letter: on it; size: the render's, which the window fits it to as it does the
-    render; told: its words for a dot, by its place among the numbers."""
+    render; told: its words for a dot, by its place among the numbers; per, nothing: as of drawn."""
 
-    def __init__(self, key, title, size, across, up, values, ramp, told, name='', beside='', letter='', part=None):
+    def __init__(self, key, title, size, across, up, values, ramp, told, name='', beside='', letter='', part=None, per=1.0, nothing=False):
         self.key, self.title, self.name, self.beside, self.letter = key, title, name, beside, letter
         self.size, self.across, self.up, self.told = tuple(size), across, up, told
         # The part of it that is the render's frame, in dots from its top left.
         self.part = part or QtCore.QRectF(0, 0, across, up)
-        self.image = drawn(values, across, up, ramp)
+        self.image = drawn(values, across, up, ramp, per, nothing)
 
     def width(self):
         return self.size[0]
@@ -73,9 +87,9 @@ class Image:
     def draw(self, painter, area):
         painter.drawImage(QtCore.QRectF(area), self.image, self.part)
 
-    def whole(self):
-        """The picture as large as its render."""
-        made = QtGui.QImage(self.width(), self.height(), QtGui.QImage.Format_RGB32)
+    def at(self, wide, high):
+        """The picture this large."""
+        made = QtGui.QImage(wide, high, QtGui.QImage.Format_RGB32)
         painter = QtGui.QPainter(made)
         try:
             painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
@@ -83,6 +97,16 @@ class Image:
         finally:
             painter.end()
         return made
+
+    def whole(self):
+        """The picture as large as its render."""
+        return self.at(self.width(), self.height())
+
+    def small(self, wide, high):
+        """The picture this small, each of its pixels the mean of the dots it stands for: drawn small at once, most dots would be passed over."""
+        times = max(1, int(round(self.part.width() / max(1, wide))))
+        return self.at(wide, high) if times == 1 else self.at(wide * times, high * times).scaled(
+            wide, high, QtCore.Qt.IgnoreAspectRatio, QtCore.Qt.SmoothTransformation)
 
     def said(self, x, y):
         """What is known of a place, as shares of the frame from its top left; '' outside it."""
@@ -95,19 +119,17 @@ class Image:
 
 # ---- which there are
 
-def _spotted(take, what, letter, values, ramp, told):
-    """A picture of a render's spots, which are counted from its lower left corner and reach past its other edges."""
-    from .render_noise import SPOT
-    spots = take.spots
-    size = take.size or (spots.across * SPOT, spots.up * SPOT)
-    high = size[1] / SPOT
-    return Image((what, take), 'Render %d: %s' % (take.number, what), size, spots.across, spots.up, values, ramp, told, letter=letter,
-                 part=QtCore.QRectF(0, spots.up - high, size[0] / SPOT, high))
+def _spotted(take, what, letter, per, ramp, nothing=False):
+    """A picture of a render's spots, or of the finer dots it has them in, over per: they are counted from its lower left corner and reach
+    past its other edges. what: 'noise' or 'samples'."""
+    spots = take.spots.fine or take.spots
+    size = take.size or (spots.across * spots.size, spots.up * spots.size)
+    high = size[1] / spots.size
+    return Image((what, take), 'Render %d: %s' % (take.number, what), size, spots.across, spots.up, getattr(spots, what), ramp, _spot_words(spots), letter=letter,
+                 part=QtCore.QRectF(0, spots.up - high, size[0] / spots.size, high), per=per, nothing=nothing)
 
 
-def _spot_words(take):
-    spots = take.spots
-
+def _spot_words(spots):
     def told(place):
         noise, samples = spots.noise[place], spots.samples[place]
         return 'Noise %s, %s samples a pixel' % (takes.number_words(noise) if noise == noise else 'not known', takes.number_words(samples))
@@ -116,12 +138,12 @@ def _spot_words(take):
 
 def noise(take, letter, aim):
     """Where a render is noisy, over the noise aimed at."""
-    return _spotted(take, 'noise', letter, (spot / aim for spot in take.spots.noise), TROUBLE, _spot_words(take))
+    return _spotted(take, 'noise', letter, aim, TROUBLE)
 
 
 def samples(take, letter, most):
     """Where its samples went, of the most a pixel has."""
-    return _spotted(take, 'samples', letter, (spot / most if spot > 0 else float('nan') for spot in take.spots.samples), AMOUNT, _spot_words(take))
+    return _spotted(take, 'samples', letter, most, AMOUNT, nothing=True)
 
 
 def most_samples(shown):
@@ -152,8 +174,8 @@ def light(take, what, name, share):
                     'light': ('light from %s' % name, '%s: %%s of the light that falls here' % name)}[sort]
     trouble = sort == 'past'
     return Image((what, take), 'Render %d: %s' % (take.number, title), take.size or (take.shares.across, take.shares.up), take.shares.across, take.shares.up,
-                 (dot / (255.0 * LOST) for dot in held) if trouble else (dot / 255.0 for dot in held), TROUBLE if trouble else AMOUNT,
-                 lambda place: words % _about(held[place]), name=name, beside=facts.percent(share))
+                 held, TROUBLE if trouble else AMOUNT, lambda place: words % _about(held[place]), name=name, beside=facts.percent(share),
+                 per=255.0 * LOST if trouble else 255.0)
 
 
 # ---- beside the picture
@@ -165,6 +187,7 @@ class Thumbnail(QtWidgets.QWidget):
         super().__init__()
         self.board, self.image, self.shown = board, image, False
         self.place = QtCore.QRect(QtCore.QPoint(), QtCore.QSize(*image.size).scaled(room, QtCore.Qt.KeepAspectRatio).expandedTo(QtCore.QSize(16, 16)))
+        self.small = image.small(self.place.width(), self.place.height())
         self.setFixedSize(room.width() if image.name else self.place.width(), self.place.height() + (self.fontMetrics().height() + 2 if image.name else 0))
         self.setMouseTracking(True)
         self.setAttribute(QtCore.Qt.WA_Hover)
@@ -178,8 +201,7 @@ class Thumbnail(QtWidgets.QWidget):
 
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
-        painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
-        self.image.draw(painter, self.place)
+        painter.drawImage(self.place, self.small)
         edge = 2 if self.shown else 1
         painter.setPen(QtCore.Qt.NoPen)
         frame = QtGui.QPainterPath()
