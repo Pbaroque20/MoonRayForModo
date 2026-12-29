@@ -6,6 +6,15 @@ decision; work that needed none is in `docs/PARAMETER_SOAK_RESULTS.md`.
 
 ## Open
 
+### 15. What you hide with H: out of the render in every scene? (2026-12-29)
+Modo's own renderer leaves out whatever *Hide* or *Render Hide Selected* hid: objects, copies, lights, and single polygons. The
+kit does the same in scenes that render *Modo evaluated geometry* (its lights and copies aside). In the others, *As modeled* and
+*Smooth subdivision*, it renders what is hidden all the same, as it always has. Polygons can be told from the mesh itself. Hidden
+objects cannot be asked for: Modo tells nobody which they are, so the kit would have to note each Hide command as it runs.
+- **Option A (recommended):** follow Modo everywhere, polygons first, then objects, copies and lights. What is hidden in the
+  viewport is then out of the picture, in previews and in final renders.
+- **Option B:** leave it. Whoever hides things only to get at others keeps seeing the whole scene in the preview.
+
 ### 14. Less grain through a lens that parts the colours? (2026-12-27)
 With *RGB dispersion* on, each ray through a dwVintageCamera carries one of the three colours, in turn. Of a pixel's 16 samples
 one colour gets six and the others five, so that even a plain wall has faint red, green and blue grain. Weighing each colour by the

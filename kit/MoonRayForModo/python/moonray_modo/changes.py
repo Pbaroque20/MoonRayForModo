@@ -1,30 +1,82 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
 """Conservative host notifications; scene access is deferred to the idle timer."""
-import contextlib
+import contextlib,os
 import lx,lxifc,weakref
 
-# Modo's hide commands (Hide Selected, Hide Unselected, Invert Hidden, Unhide, Unhide Selected Items). Hiding items
+# Modo's hide commands: Hide Selected, Hide Unselected, Invert Hidden, Unhide, Unhide Selected Items, the item list's own Hide
+# Unselected, and Render Hide Selected and Render Unhide (tools/probe_cl_surface_list.py). Hiding items
 # changes no channel and no geometry: Modo keeps it apart, and its render cache leaves hidden items out, so the scene
 # listener heard nothing of it. A 0.6.3.4 tester (2026-12-20, the DeLorean): everything but the selection hidden, then
 # shown again, and the preview kept rendering only the selection, RT restarted or not, until a mesh's Render was
 # switched to Yes and back. Each one run reads the scene whole again (every live Changes made full) and moves HIDDEN on,
 # which geometry_cache.shown holds, so a reading kept from before it is not taken again.
-HIDE_COMMANDS=('hide.sel','hide.unsel','hide.invert','unhide','item.unhide')
+HIDE_COMMANDS=('hide.sel','hide.selLink','hide.unsel','hide.invert','unhide','item.unhide','layer.hideUnselected','renderHide.sel','renderUnhide')
 HIDDEN=[0]
+# Modo saves nothing of what was hidden, and counts anew each time it is started: what was read while something was hidden is of
+# this session of it alone (geometry_cache.shown). Kept on disk by the count, an object hidden today had yesterday's reading taken
+# again, in which another one was.
+SESSION=os.urandom(8).hex().encode()
 _LIVE=weakref.WeakSet()
 _HIDING={}
+# The open scenes one of those commands was run in (scene_watch.key), and whether something may be hidden in each now. Modo
+# saves nothing of it with a scene, so one opened has nothing hidden. None: not listened for from Modo's start on.
+_HID=None
 
 
-def hidden_changed():
+def hidden_changed(name=''):
     """Something was hidden or shown again (a hide command ran): every live listener reads the scene whole."""
     HIDDEN[0]+=1
+    _hid(name not in ('unhide','renderUnhide') or not _items_selected())
     for changes in list(_LIVE):
         changes.full=True
 
 
-def watch_hiding():
-    """Listens, once, for Modo's hide commands as they run (hidden_changed). Quietly where it cannot."""
+def _items_selected():
+    """Whether Modo selects items now: its hide commands are for what is selected, items or polygons."""
+    try:
+        service=lx.service.Selection()
+        kinds=(lx.symbol.iSEL_ITEM,lx.symbol.iSEL_POLYGON,lx.symbol.iSEL_EDGE,lx.symbol.iSEL_VERTEX)
+        held=lx.object.storage('i',len(kinds)+1);held.set(kinds+(0,))
+        return service.CurrentType(held)==lx.symbol.iSEL_ITEM
+    except Exception:return False
+
+
+def _here():
+    import modo
+    from . import scene_watch
+    return scene_watch.key(modo.Scene().scene)
+
+
+def _hid(may_be):
+    """Note whether something may be hidden now in the open scene; every scene where that cannot be told."""
+    global _HID
+    if _HID is None:return
+    try:here=_here()
+    except Exception:here=None
+    if here is None:_HID=None
+    else:_HID[here]=may_be
+
+
+def hiding():
+    """Whether something may be hidden in the open scene by Modo's hide commands: a mesh hidden and selected is told by nothing
+    Modo can be asked, nor is an instance hidden. None where nobody has listened from Modo's start on."""
+    try:here=_here()
+    except Exception:here=None
+    return None if _HID is None or here is None else bool(_HID.get(here))
+
+
+def _undone():
+    """A step taken back or done again: it may have been one of the commands."""
+    try:
+        if _HID and _here() in _HID:_hid(True)
+    except Exception:pass
+
+
+def watch_hiding(from_the_start=False):
+    """Listens, once, for Modo's hide commands as they run (hidden_changed). Quietly where it cannot. from_the_start: as Modo
+    starts, before anything can have been hidden."""
+    global _HID
     if 'com' in _HIDING:return True
 
     class Listener(lxifc.CmdSysListener):
@@ -32,11 +84,17 @@ def watch_hiding():
             if isSandboxed:return
             try:name=lx.object.Command(cmd).Name()
             except Exception:return
-            if name in HIDE_COMMANDS:hidden_changed()
+            if name in HIDE_COMMANDS:hidden_changed(name)
+        def cmdsysevent_UserUndo(self):_undone()
+        def cmdsysevent_UserRedo(self):_undone()
     try:
         held=Listener()
-        from . import quit_release
+        from . import quit_release,scene_watch
         _HIDING.update(listener=held,com=quit_release.listen(held))
+        if from_the_start:
+            _HID={}
+            # A scene made where one was closed is another scene.
+            scene_watch.watch(lambda key:_HID.pop(key,None) if key is not None and _HID else None)
     except Exception:return False
     return True
 

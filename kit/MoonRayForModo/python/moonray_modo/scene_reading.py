@@ -62,7 +62,7 @@ def file_digest(path):
 
 def key(evaluated):
     """What a reading of the open scene is kept under, or None where none may be kept or taken: the Scene cache off,
-    no file, or unsaved changes."""
+    no file, unsaved changes, or something that may be hidden by Modo's hide commands (which are not saved with it)."""
     from . import cache_folder
     if not cache_folder.scene_cache():
         return None
@@ -84,7 +84,9 @@ def key(evaluated):
         # (0.6.4 and 0.6.4.1).
         import modo
         from .host import reading_rule, rendered_camera
-        from .geometry_cache import shown
+        from .geometry_cache import may_be_hidden, shown
+        if may_be_hidden():
+            return None
         camera = getattr(rendered_camera(modo.Scene()), 'id', None)
         return ('scene', FORM, _named(path), file_digest(path), moment, bool(evaluated), version,
                 reading_code(), adapter_mark(), reading_rule(), shown(), camera)

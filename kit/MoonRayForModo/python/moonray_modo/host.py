@@ -401,21 +401,70 @@ def dome_light(item, warnings):
 
 
 def render_visible(item):
-    """Whether Modo would render the item. Render: Yes or No settles it, for the item and what is under it. Left at
-    Default, an item renders as it is shown: not with its eye off, nor under a parent hidden with its children."""
-    own = True
-    while item is not None:
-        value = channel(item, 'render', 'default')
-        if value in ('off', 'no', False):
+    """Whether Modo renders the item, as its own renderer goes about it (tools/probe_cl_rendered.py holds this against its
+    pictures). Render: Yes or No settles it, for the item alone; left at Default, what a Group it is in says does. Else it
+    renders as it is shown: by its own Visible or, at Default too, unless something above it is hidden with its children."""
+    said = channel(item, 'render', 'default')
+    if said not in ('on', 'yes', 'off', 'no', False):
+        said = _said_by_groups(item)
+    if said in ('off', 'no', False):
+        return False
+    if said in ('on', 'yes'):
+        return True
+    shown = channel(item, 'visible', 'default')
+    if shown in ('on', 'yes'):
+        return True
+    if shown in ('off', 'allOff', 'no', False):
+        return False
+    above = item.parent
+    while above is not None:
+        if channel(above, 'visible', 'default') == 'allOff':
             return False
-        if value in ('on', 'yes'):
-            return True
-        shown = channel(item, 'visible', 'default')
-        if shown == 'allOff' or (own and shown in ('off', 'no', False)):
-            return False
-        own = False
-        item = item.parent
+        above = above.parent
     return True
+
+
+def _said_by_groups(item):
+    """What the Groups an item is in say of its Render, 'on' or 'off', or None. A Group left at Default says what the one it
+    is in does. Where several say something, the first in the Groups list counts, each outermost one with all that is in it;
+    of those under one, the first the item was put in."""
+    from .mask_types import item_kind
+    held = _CHANNELS
+    if held is not None:
+        # Asked of the scene once a reading: most have no Group that says anything, and an item's Groups take asking.
+        if _SAYING not in held:
+            held[_SAYING] = any(channel(group, 'render') in ('on', 'off') for group in modo.Scene().items('group', superType=False))
+        if not held[_SAYING]:
+            return None
+    try:
+        groups = [group for group in item.itemGraph('itemGroups').reverse() if item_kind(group) == 'group']
+    except (AttributeError, LookupError, RuntimeError, TypeError):
+        return None
+    found = []
+    for group in groups:
+        said = None
+        while group is not None:
+            if said is None and channel(group, 'render') in ('on', 'off'):
+                said = channel(group, 'render')
+            outermost, group = group, group.parent
+        if said is not None:
+            found.append((outermost.id, said))
+    if len({said for _, said in found}) < 2:
+        return found[0][1] if found else None
+    listed = _groups_listed()
+    return min(found, key=lambda each: listed.get(each[0], -1))[1]
+
+
+_SAYING = ('', 'Render of a Group')
+
+
+def _groups_listed():
+    """The place in the Groups list of each outermost Group: Modo keeps their order as links from the scene's own item. (One
+    without that link goes before the others.)"""
+    scene = lx.object.Scene(modo.Scene())
+    own = scene.ItemByIndex(lx.service.Scene().ItemTypeLookup('scene'), 0)
+    order = lx.object.ItemGraph(scene.GraphLookup('groups'))
+    return {lx.object.Item(order.FwdByIndex(own, i)).Ident(): i for i in range(order.FwdCount(own))}
 
 
 def worn_tags(found):

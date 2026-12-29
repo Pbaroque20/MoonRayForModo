@@ -445,10 +445,11 @@ def shown():
     from .host import render_visible
     digest = hashlib.blake2b(digest_size=16)
     # And how often Modo's hide commands have run (changes.HIDDEN): hiding changes no channel, so a reading kept while
-    # meshes were hidden held for them shown again too (a tester, 2026-12-20).
+    # meshes were hidden held for them shown again too (a tester, 2026-12-20). In another session of Modo as many were run on
+    # other items.
     try:
-        from .changes import HIDDEN
-        digest.update(b'hidden %d;' % HIDDEN[0])
+        from .changes import HIDDEN, SESSION
+        digest.update(b'hidden %d%s;' % (HIDDEN[0], SESSION if HIDDEN[0] else b''))
     except ImportError:
         pass
     scene = modo.Scene()
@@ -491,10 +492,23 @@ def changed(prints_before, prints_now, data):
     return again
 
 
+def may_be_hidden():
+    """Whether something in the open scene may be hidden by one of Modo's hide commands (changes.hiding), as far as is known."""
+    try:
+        from .changes import hiding
+        return bool(hiding())
+    except (ImportError, AttributeError):       # nobody listens
+        return False
+
+
 def keep(held_key, prints, data, stood):
     """Keep a reading just made, with the fingerprints it was read with and where its items stood: frozen now, before
-    anything is changed in it, and written on a thread of its own."""
+    anything is changed in it, and written on a thread of its own. Not one of a scene in which something may be hidden by Modo's
+    hide commands: the scene opened again shows it, and the reading kept from before is right for it."""
     if held_key is None or prints is None:
+        return
+    if may_be_hidden():
+        LAST['not_kept'] = 'something may be hidden by a command'
         return
     try:
         from . import runs

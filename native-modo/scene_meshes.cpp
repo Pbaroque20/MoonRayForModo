@@ -14,6 +14,7 @@
 //    them (ILxTableauSurface), asked for the boxes that hold one, and matched by the places of its corners;
 //  - subdivision surfaces: Modo's own sampling of them, points, normals and UVs, at scale 0, which is the level the render
 //    cache takes. The sampler hands plain polygons over with flat normals, so theirs are always the mesh's.
+// Polygons that are hidden are left out, as the render cache leaves them out (hidden.h).
 // Refused, for the render cache to read: meshes with curves, lines or loose polygons, those with subdivision surfaces where the
 // renderer cuts them by their size in the view (Adaptive Subdivision), and any whose sampling does not match.
 //
@@ -47,6 +48,7 @@
 #include <utility>
 #include <vector>
 #include "crew.h"
+#include "hidden.h"
 #include "run_mark.h"
 
 // A surface of a mesh read. runs, in turn: its points (three floats), its triangles' corners among them (three whole numbers),
@@ -591,6 +593,8 @@ void Mesh::read(crew::Crew* crew) {
 
     // Which tags each polygon has among its piece's (a subdivided one's as their complement), and how many triangles they give.
     const int size = 1024;
+    const std::int32_t leftOut = std::numeric_limits<std::int32_t>::min();
+    const Hidden hidden(mesh);
     std::vector<Piece> pieces(std::size_t(polygonCount + size - 1) / size);
     auto of = room<std::int32_t>(std::size_t(polygonCount));
     share(polygonCount, size, [&](Hand& hand, int from, int to) {
@@ -602,6 +606,7 @@ void Mesh::read(crew::Crew* crew) {
             LXtID4 type = 0;
             unsigned sides = 0;
             if (LXx_FAIL(hand.polygons.SelectByIndex(unsigned(i)))) throw std::runtime_error("Polygon unavailable");
+            if (hidden(hand.polygons, hand.tags)) { of[i] = leftOut; continue; }
             hand.polygons.Type(&type);
             hand.polygons.VertexCount(&sides);
             const bool smooth = type == LXiPTYP_SUBD || type == LXiPTYP_PSUB;
@@ -675,6 +680,7 @@ void Mesh::read(crew::Crew* crew) {
         const std::vector<int> whole = {0, 1, 2};
         for (int i = from; i < to; ++i) {
             const std::int32_t told = of[i];
+            if (told == leftOut) continue;
             Piece::Part& part = piece.parts[std::size_t(piece.part[std::size_t(told < 0 ? ~told : told)])];
             Surface& surface = surfaces[std::size_t(part.surface)];
             unsigned sides = 0;

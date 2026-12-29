@@ -227,11 +227,11 @@ class AdapterMark(unittest.TestCase):
             lx = types.SimpleNamespace(eval1=answers.get, service=types.SimpleNamespace(
                 Platform=lambda: types.SimpleNamespace(AppVersion=lambda: 1610, AppBuild=lambda: 9),
                 Selection=lambda: types.SimpleNamespace(GetTime=lambda: 0.0)))
-            rule, shown, opened, camera = [(False, None)], ['all'], [False], ['camera006']
+            rule, shown, hiding, opened, camera = [(False, None)], ['all'], [False], [False], ['camera006']
             stands = {'lx': lx, 'modo': types.SimpleNamespace(Scene=lambda: 'the open scene'),
                       'moonray_modo.host': types.SimpleNamespace(reading_rule=lambda: rule[0],
                                                                  rendered_camera=lambda scene: camera[0] and types.SimpleNamespace(id=camera[0])),
-                      'moonray_modo.geometry_cache': types.SimpleNamespace(shown=lambda: shown[0]),
+                      'moonray_modo.geometry_cache': types.SimpleNamespace(shown=lambda: shown[0], may_be_hidden=lambda: hiding[0]),
                       'moonray_modo.scene_watch': types.SimpleNamespace(as_opened=lambda: opened[0])}
             keys = []
             import moonray_modo
@@ -253,6 +253,10 @@ class AdapterMark(unittest.TestCase):
                     rule[0], shown[0] = (False, None), 'all but one'
                     hidden = scene_reading.key(True)
                     shown[0] = 'all'
+                    # Something hidden by one of Modo's hide commands, which it does not save: kept under nothing.
+                    hiding[0] = True
+                    self.assertIsNone(scene_reading.key(True))
+                    hiding[0] = False
                     # The preview seen through another camera of the scene, or a scene without one.
                     camera[0] = 'camera031'
                     through_another = scene_reading.key(True)

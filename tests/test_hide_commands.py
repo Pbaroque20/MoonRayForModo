@@ -8,6 +8,7 @@ and no polygon changes, so the scene listener heard nothing and the reading kept
 again."""
 import pathlib
 import sys
+import threading
 import types
 import unittest
 
@@ -37,7 +38,8 @@ class HideCommands(unittest.TestCase):
         self.changes = changes
 
     def test_the_commands_heard(self):
-        self.assertEqual(self.changes.HIDE_COMMANDS, ('hide.sel', 'hide.unsel', 'hide.invert', 'unhide', 'item.unhide'))
+        self.assertEqual(self.changes.HIDE_COMMANDS, ('hide.sel', 'hide.selLink', 'hide.unsel', 'hide.invert', 'unhide', 'item.unhide',
+                                                      'layer.hideUnselected', 'renderHide.sel', 'renderUnhide'))
 
     def test_each_reads_every_live_listener_whole(self):
         class Listener:
@@ -53,7 +55,7 @@ class HideCommands(unittest.TestCase):
     def test_the_listener_is_made_with_each_panels_changes_and_hears_only_them(self):
         source = (KIT / 'moonray_modo/changes.py').read_text(encoding='utf-8')
         self.assertIn('_LIVE.add(self);watch_hiding()', source)
-        self.assertIn('if name in HIDE_COMMANDS:hidden_changed()', source)
+        self.assertIn('if name in HIDE_COMMANDS:hidden_changed(name)', source)
         self.assertIn('if isSandboxed:return', source)
         self.assertIn("_HIDING.update(listener=held,com=quit_release.listen(held))", source)
 
@@ -67,8 +69,32 @@ class HideCommands(unittest.TestCase):
         with mock.patch.dict(sys.modules, {'modo': modo, 'moonray_modo.host': host}):
             from moonray_modo import geometry_cache
             before = geometry_cache.shown()
+            with mock.patch.object(self.changes, 'SESSION', b'another'):
+                self.assertEqual(geometry_cache.shown(), before)
             self.changes.hidden_changed()
             self.assertNotEqual(geometry_cache.shown(), before)
+            # Nor one kept in another session of Modo, in which as many were run on other items.
+            here = geometry_cache.shown()
+            with mock.patch.object(self.changes, 'SESSION', b'another'):
+                self.assertNotEqual(geometry_cache.shown(), here)
+
+    def test_a_reading_with_something_hidden_is_not_kept_on_disk(self):
+        # Hiding is not saved with a scene: opened again it shows everything, and what was kept from before is right for it.
+        from unittest import mock
+        from moonray_modo import cache_folder, geometry_cache, scene_reading
+        held = sys.modules.get('moonray_modo.changes')
+        sys.modules['moonray_modo.changes'] = self.changes
+        self.addCleanup(lambda: sys.modules.pop('moonray_modo.changes') if held is None else sys.modules.update({'moonray_modo.changes': held}))
+        kept, done = [], threading.Event()
+        with mock.patch.object(cache_folder, 'keep', lambda *held: kept.append(held)), \
+                mock.patch.object(scene_reading, 'noted', lambda *held: done.set()):
+            for hiding, count in ((True, 0), (False, 1), (None, 2)):
+                with mock.patch.object(self.changes, 'hiding', lambda: hiding):
+                    done.clear()
+                    geometry_cache.keep(('geometry',), {}, {'surfaces': []}, {})
+                    if not hiding:
+                        self.assertTrue(done.wait(10))
+                self.assertEqual(len(kept), count)
 
 
 if __name__ == '__main__':
