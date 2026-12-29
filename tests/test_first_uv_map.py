@@ -235,6 +235,25 @@ class Evaluated(unittest.TestCase):
         held, = self.meshes(['Body', 'Wheel'], [self.triangle(1) + self.NONE, self.NONE + self.triangle(2)], brushed(), [])
         self.assertEqual([list(uv) for uv in next(iter(held['uv_sets'].values()))], self.triangle(1) + self.triangle(2))
 
+    def test_the_adapter_tells_as_python_does(self):
+        # Which polygons a map covers, asked of the adapter in one call for a mesh (rows.worn), else told a polygon at a time.
+        faces = rows.Faces(array('i', range(11)), array('i', [3, 5, 3]), 'faces')
+        middle = rows.Rows(array('f', [0] * 6 + [0] * 8 + [.5, 0] + [0] * 6), 2, 'middle')
+        others = rows.Rows(array('f', [1] * 6 + [0] * 10 + [0, 0, 0, 0, -0.0, 0]), 2, 'others')
+        chosen = []
+        for told in (rows.worn, lambda *_: None):
+            with patch.object(rows, 'worn', told), patch.object(evaluated, '_DERIVED_NOW', {}), patch.object(evaluated, '_DERIVED_BEFORE', {}):
+                held = evaluated._first_uvs(['Middle', 'Others'], [middle, others], faces, list(range(11)), True)
+                chosen.append([list(uv) for uv in held])
+        self.assertEqual(chosen[0], chosen[1])
+        self.assertEqual(chosen[0], [[1, 1]] * 3 + [[0, 0]] * 4 + [[.5, 0]] + [[0, 0]] * 3)
+        if rows.worn(middle, 2, faces.counts) is None:
+            self.skipTest('Requires a geometry adapter with MR_worn')
+        self.assertEqual(rows.worn(middle, 2, faces.counts), b'\0\1\0')
+        self.assertEqual(rows.worn(others, 2, faces.counts), b'\1\0\1')
+        self.assertIsNone(rows.worn(others, 2, array('i', [3, 5, 4])))
+        self.assertIsNone(rows.worn(others, 2, [3, 5, 3]))
+
     def test_none_at_all_goes_on_with_a_notice(self):
         for name, says in (('', 'which the First UV map of material metal needs'), ('Unwrap', 'has no UV map Unwrap, which material metal reads')):
             warnings = []

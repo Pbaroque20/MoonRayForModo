@@ -12,6 +12,7 @@ from hashlib import blake2b
 from itertools import accumulate
 import ctypes
 import pickle
+from .serialization import ByLists
 
 # The geometry adapter (bin/MoonRayGeometry.lx), where it has the arithmetic below (MR_uv_transform, MR_zigzag4):
 # set by evaluated once it has loaded it. Without it, the plugin's own Python does the same.
@@ -141,6 +142,50 @@ def most(values):
     native = _native()
     if native is None or not isinstance(values, array) or values.itemsize != 4 or values.typecode not in ('I', 'L'):
         return max(values) if len(values) else 0
+    return int(native.MR_most(_address(values), len(values))) if len(values) else 0
+
+
+# Runs of bytes under this are put together in Python before the adapter is told of them (together).
+_SMALL_PART = 1 << 14
+
+
+def together(parts, into):
+    """Runs of bytes (bytes, or the memory of arrays) put one after another into a writable buffer (a mapping) by the adapter: by
+    several threads, Python's lock let go. False where it cannot, with nothing done."""
+    native = _native()
+    if not hasattr(native, 'MR_join'):
+        return False
+    held, small = [], []
+    for part in parts:
+        if len(part) < _SMALL_PART:
+            small.append(part)
+            continue
+        if small:
+            held.append(b''.join(small))
+            small = []
+        held.append(part)
+    if small:
+        held.append(b''.join(small))
+    if sum(map(len, held)) != len(into):
+        return False
+    if native.MR_join.argtypes is None:
+        native.MR_join.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_longlong, ctypes.c_void_p]
+        native.MR_join.restype = ctypes.c_int
+    places, sizes = (ctypes.c_void_p * len(held))(), (ctypes.c_longlong * len(held))()
+    for i, part in enumerate(held):
+        places[i] = ctypes.cast(ctypes.c_char_p(part), ctypes.c_void_p).value if isinstance(part, bytes) else _address(part)
+        sizes[i] = len(part)
+    return native.MR_join(ctypes.addressof(places), ctypes.addressof(sizes), len(held), _address(into)) == 0
+
+
+def reach(values):
+    """The largest of an array of 32-bit whole numbers read as unsigned, signed or not (a negative one reads as 2^31 or more), so
+    that one look tells both ends of a range from 0; 0 where empty, None where it is no such array."""
+    if not isinstance(values, array) or values.itemsize != 4 or values.typecode not in ('i', 'l', 'I', 'L'):
+        return None
+    native = _native()
+    if native is None:
+        return most(unsigned(values))
     return int(native.MR_most(_address(values), len(values))) if len(values) else 0
 
 
@@ -632,22 +677,48 @@ def mask_corners(values, width, counts, keep):
     return Rows(out, width, 'masked:' + mark(out))
 
 
-# repaired_normals' answers, by the very lists they were made from (held, so that no other list can take their place):
-# a mesh kept from one reading to the next comes back as the same lists, and its normals were looked over again at every
-# write, 0.33 s of a realtime camera move in a tester's jellies (2026-12-08). The newest few hundred are kept.
-_REPAIRED = {}
+def worn(values, width, counts):
+    """For each polygon whether any of its corners has a value (values: Rows of width, a row for each corner, 0 where there is none;
+    counts: each polygon's corners), a byte each, by the adapter. None where it cannot."""
+    native, held = _native(), numbers(values, width)
+    if native is None or held is None or not hasattr(native, 'MR_worn') or not isinstance(counts, array) \
+            or counts.itemsize != 4 or counts.typecode not in ('i', 'l'):
+        return None
+    function = native.MR_worn
+    if function.argtypes is None:
+        function.argtypes = [ctypes.c_void_p, ctypes.c_longlong, ctypes.c_void_p] + [ctypes.c_longlong] * 2 + [ctypes.c_void_p]
+        function.restype = ctypes.c_longlong
+    out = bytearray(len(counts))
+    if not len(counts) or function(_address(held), width, _address(counts), len(counts), len(held) // width, _address(out)) < 0:
+        return None
+    return bytes(out)
+
+
+# repaired_normals' answers, by the very lists they were made from (serialization.ByLists; None: as they are): a mesh kept from
+# one reading to the next comes back as the same lists, and its normals were looked over again at every write, 0.33 s of a
+# realtime camera move in a tester's jellies (2026-12-08).
+_REPAIRED = ByLists()
 
 
 def repaired_normals(values, faces, vertices):
-    key = (id(values), id(faces), id(vertices))
-    held = _REPAIRED.get(key)
-    if held is not None and held[0] is values and held[1] is faces and held[2] is vertices:
-        return held[3]
+    key, lists = (id(values), id(faces), id(vertices)), (values, faces, vertices)
+    held = _REPAIRED.get(key, lists)
+    if held is not None:
+        return values if held[0] is None else held[0]
     made = _repaired_normals(values, faces, vertices)
-    if len(_REPAIRED) >= 512:
-        _REPAIRED.clear()
-    _REPAIRED[key] = (values, faces, vertices, made)
+    _REPAIRED.put(key, lists, None if made is values else made)
     return made
+
+
+def _all_sound(flat):
+    """Whether the adapter finds each of a run's normals to be numbers and of some length. False where it cannot be asked."""
+    native = _native()
+    if not hasattr(native, 'MR_sound_normals') or not len(flat):
+        return False
+    if native.MR_sound_normals.argtypes is None:
+        native.MR_sound_normals.argtypes = [ctypes.c_void_p, ctypes.c_longlong]
+        native.MR_sound_normals.restype = ctypes.c_int
+    return bool(native.MR_sound_normals(_address(flat), len(flat) // 3))
 
 
 def _repaired_normals(values, faces, vertices):
@@ -662,6 +733,8 @@ def _repaired_normals(values, faces, vertices):
         if not values:
             return values
         flat = array('f', [float(v) for n in values for v in n[:3]])
+    if _all_sound(flat):
+        return values
     held = flat.tobytes()
     empty = bytes(12)
     bad = set()

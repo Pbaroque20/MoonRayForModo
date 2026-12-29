@@ -181,30 +181,32 @@ def cut_mesh(mesh):
         elif value is not None:
             held.append((name, value))
     key = (tuple((name, id(value)) for name, value in held), tuple(sorted(_RULES.items())))
-    made = _CUT.get(key)
-    if made is not None and all(a is b for (_, a), b in zip(held, made[0])):
-        _CUT.move_to_end(key)
-        return dict(mesh, **made[1]) if made[1] is not None else mesh
+    lists = [value for _, value in held]
+    made = _CUT.get(key, lists)
+    if made is not None:
+        return dict(mesh, **made[0]) if made[0] is not None else mesh
     out = _cut_mesh(mesh, face_counts)
-    _CUT[key] = ([value for _, value in held], None if out is mesh else {name: value for name, value in out.items() if value is not mesh.get(name)})
-    while len(_CUT) > CUT_KEPT:
-        _CUT.popitem(last=False)
+    _CUT.put(key, lists, None if out is mesh else {name: value for name, value in out.items() if value is not mesh.get(name)})
     return out
 
 
-# cut_mesh's results by the lists they were made from (holding those, so that no other list takes their identity); the
-# newest CUT_KEPT, the oldest let go first. Keyed by what the cut reads alone: where a mesh stands is not of it.
-from collections import OrderedDict
-_CUT = OrderedDict()
-CUT_KEPT = 4096
+# cut_mesh's results by the lists they were made from. Keyed by what the cut reads alone: where a mesh stands is not of it.
+from .serialization import ByLists
+_CUT = ByLists(4096)
 _READS = ('faces', 'vertices', 'normals', 'uvs', 'uv_sets', 'corner_attributes', 'face_materials')
 
 
 def _cut_mesh(mesh, face_counts):
     faces = mesh['faces']
+    if 0 < getattr(faces, 'uniform', 0) <= 4:       # all triangles, or all quads (rows.Faces)
+        return mesh
+    from .rows import reach
     sizes = face_counts(faces)
-    sizes = list(sizes) if sizes is not None else [len(face) for face in faces]
-    if not sizes or max(sizes) <= 4:
+    largest = reach(sizes) if sizes is not None else None
+    if largest is None:
+        sizes = [len(face) for face in faces]
+        largest = max(sizes, default=0)
+    if largest <= 4:
         return mesh
     native = _cut_natively(mesh, len(faces))
     if native is not None:

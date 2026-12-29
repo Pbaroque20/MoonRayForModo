@@ -3232,6 +3232,9 @@ class Panel(Tools, QtWidgets.QWidget):
         if self._rendering:self.renderer.stop()
         # The renderers kept loaded between previews hold the closed scene: ended at once, their memory freed with it.
         self.renderer.end_all()
+        # So does what was kept of its reading for the next one.
+        from . import evaluated
+        evaluated.forget();self._geometry_cache=self._kept_capture=self._motion_kept=None
         # And Rhea's radiance cache held in memory by any XPU2 left running (rhea/rhea_cache.h): flushed with the scene. On
         # disk its file stays, for the scene opened again (Clear Radiance Cache removes it).
         try:

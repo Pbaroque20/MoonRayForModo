@@ -53,7 +53,9 @@ class RdlbTests(unittest.TestCase):
             self.assertEqual(end, len(encoded))
 
     def test_float_lists_hold_the_floats(self):
-        encoded = rdlb.float_list([[0.5, 1.0, -2.0], [3.25, 0.0, 1e-3]], 3)
+        encoded = bytes(rdlb.float_list([[0.5, 1.0, -2.0], [3.25, 0.0, 1e-3]], 3))
+        self.assertEqual(len(encoded), len(rdlb.float_list([[0.5, 1.0, -2.0], [3.25, 0.0, 1e-3]], 3)))
+        self.assertEqual(rdlb.float_list([], 3), rdlb.vl(0))
         count, at = read_vl(encoded, 0)
         self.assertEqual(count, 2)
         self.assertEqual(array('f', encoded[at:]).tolist(), array('f', [0.5, 1.0, -2.0, 3.25, 0.0, 1e-3]).tolist())
@@ -94,7 +96,8 @@ class RdlbTests(unittest.TestCase):
         self.assertIn('RdlMeshGeometry("/modo/mesh/0")', split)
         held = sink.objects['/modo/mesh/0']
         self.assertEqual(held.klass, 'RdlMeshGeometry')
-        names = [read_text(part, read_vl(part, 0)[1] + 1)[0] for part in held.parts[::2]]    # a header and its list each
+        # A header and its list each, a list of floats as its count and the run itself (rdlb.Held).
+        names = [read_text(part, read_vl(part, 0)[1] + 1)[0] for part in held.parts if isinstance(part, bytes) and part.endswith(b'\0\0') and len(part) > 4]
         self.assertEqual(sorted(names), sorted(['vertex_list_0', 'vertices_by_index', 'face_vertex_count', 'uv_list']))
         self.assertIsNone(rdlb.active())
 

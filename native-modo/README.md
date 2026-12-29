@@ -2,7 +2,8 @@
 
 `geometry_bridge.cpp`, `render_cache.cpp`, `scene_meshes.cpp`, `mesh_reader.cpp`, `mesh_digest.cpp`, `rows_math.cpp`, `simplify.cpp`,
 `shader_stacks.cpp` and the other files here build `MoonRayGeometry.lx`, the adapter the kit ships. `rows_math.cpp` (added 2026-10-26) works on the rows of numbers the adapter hands over, which
-the plugin keeps as they came (`rows.py`): a texture layer's UV transform and the binary scene's four-byte numbers, in
+the plugin keeps as they came (`rows.py`): a texture layer's UV transform, the binary scene's four-byte numbers and what the scene writer
+asks of a mesh's lists (`MR_worn`, `MR_sound_normals`, `MR_join`; `tests/test_writer_rows.py`), in
 the same order of operations as the plugin's own Python (built with `-ffp-contract=off`), so the scene is the same
 byte for byte. `render_cache.cpp` reads evaluated geometry from Modo's render cache.
 `mesh_reader.cpp`, added in 0.3.50.1, hands a whole mesh to the plugin in one call

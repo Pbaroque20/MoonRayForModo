@@ -12,6 +12,7 @@ import marshal
 import threading
 from . import face_tags
 from .rows import Rows
+from .serialization import _held, _same
 
 # Per-mesh lists that scale with polygon count, and with instances, strands or particles: each hashed once by the list
 # itself (content). The others json.dumps walked whole at every edit: a scattered scene's matrices, a mesh's map values.
@@ -54,7 +55,7 @@ def known(value):
     """content(value) without remembering it: for one look at a scene, which is not to put out what the next preview is told
     apart by."""
     entry = _remembered.get(id(value))
-    return entry[1] if entry is not None and entry[0] is value else _hashed(value)
+    return entry[1] if entry is not None and _same(entry[0], value) else _hashed(value)
 
 
 def brief(value, long=64):
@@ -74,8 +75,8 @@ def brief(value, long=64):
 def content(value):
     """A stable hash of one large list; equal values hash equally within a session."""
     entry = _remembered.get(id(value))
-    if entry is None or entry[0] is not value:
-        entry = (value, _hashed(value))
+    if entry is None or not _same(entry[0], value):
+        entry = (_held(value), _hashed(value))
         with _lock:
             if len(_remembered) > 8192:
                 _remembered.clear()     # only digest() prunes; bound callers that never use it
@@ -117,7 +118,7 @@ def digest(scene, *extra):
     for key in ('meshes', 'extra_geometry'):
         if isinstance(scene.get(key), list):
             compact[key] = [light(item) if isinstance(item, dict) else item for item in scene[key]]
-    # Holding only the lists of the latest snapshot keeps their ids from being reused.
+    # Only the lists of the latest snapshot (runs of numbers are held weakly in any case: serialization).
     with _lock:
         for stale in [key for key in _remembered if key not in used]:
             del _remembered[stale]

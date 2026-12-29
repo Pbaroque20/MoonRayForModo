@@ -17,7 +17,10 @@ from hashlib import blake2b
 _held = {}      # by the list's id: [the list, its set, its names, each face's place among them, its hash]
 _lock = threading.Lock()
 KEPT = 8192
-FACES_KEPT = 1 << 23    # past this many faces, a new snapshot leaves the lists of the ones before it behind (prune)
+FACES_KEPT = 1 << 21    # past this many faces in lists it has not, a new snapshot leaves those behind (prune)
+# What others keep by a mesh's lists of names (its faces' tags, its instances' IDs), each {(the list's id, ...): (the list, ...)}:
+# left behind the same way.
+BESIDE = []
 
 
 def _entry(tags):
@@ -43,11 +46,18 @@ def worn(mesh):
 
 
 def prune(used):
-    """Leave behind the lists whose ids are not among used (the latest snapshot's), once they hold many faces."""
+    """Leave behind the lists whose ids are not among used (the latest snapshot's), once they hold many faces, here and where
+    others keep things by them (BESIDE). (Plain lists cannot be held weakly. Held whether a scene still had them or not, they
+    stayed with every edit of a mesh until there were thousands.)"""
+    def leave(store, owner):
+        stale = [(key, entry[0]) for key, entry in store.copy().items() if owner(key) not in used]
+        if sum(len(tags) for _, tags in stale) > FACES_KEPT:
+            for key, _ in stale:
+                store.pop(key, None)
     with _lock:
-        if sum(len(entry[0]) for entry in _held.values()) > FACES_KEPT:
-            for stale in [key for key in _held if key not in used]:
-                del _held[stale]
+        leave(_held, lambda key: key)
+    for store in BESIDE:
+        leave(store, lambda key: key[0])
 
 
 def listed(names, places):
@@ -103,8 +113,9 @@ def each(tags, of, typecode='f'):
 
 
 class Parts(dict):
-    """{material tag: the run of its faces}, and all the faces as one run, one material's after another (run)."""
-    __slots__ = ('run',)
+    """{material tag: the run of its faces}, and all the faces as one run, one material's after another (run). (What the writer
+    keeps for it holds it weakly: serialization.)"""
+    __slots__ = ('run', '__weakref__')
 
 
 def parts(tags, known):

@@ -8,7 +8,7 @@ from functools import lru_cache
 from . import options, textures, outputs, __version__
 from . import face_tags, rdlb, primitive_attributes, rows
 from .scene_delta import CUT_FACE
-from .serialization import array as _kept
+from .serialization import ByLists, array as _kept
 from array import array as numbers
 from itertools import chain, groupby
 
@@ -238,6 +238,7 @@ def vector_array(values,kind='Vec3'):
 # made anew at every write, a car's multi-material meshes were walked face by face at every realtime edit, and the
 # binary file's cache, which knows a list by the list itself, never found them.
 _PARTS = {}
+face_tags.BESIDE.append(_PARTS)
 
 
 # An instancer's displaced reference: at most this many splits of a face's edge, and this many triangles in all (shared
@@ -250,6 +251,8 @@ def quads_alone(faces):
     degenerate edge as many points as the others, and its displacement there came out as walls and shards metres high (an
     Ocean Plane's centre, before it was made of quads: the user's dragon, 2026-11-23); diced by the screen, the same
     mesh is whole."""
+    if getattr(faces, 'uniform', 0):
+        return faces.uniform == 4
     held = rows.counts(faces)
     if held is not None:
         return not len(held) or (min(held) == 4 and max(held) == 4)
@@ -368,7 +371,7 @@ def mesh_array(values,counts=False):
 
 # Meshes cut apart by apart(), kept by the lists they were cut from: the pieces' own lists must stay the same from one
 # render to the next for their text to be reused.
-_APART = {}
+_APART = ByLists(64)
 
 
 def double_sided(material):
@@ -415,13 +418,13 @@ def apart(meshes, filled):
         if not inside or len(face_tags.worn(mesh)) < 2 or len(tags) != len(mesh['faces']):
             result.append(mesh)
             continue
-        key = (id(mesh['faces']), id(tags), id(mesh['vertices']), tuple(inside))
-        held = _APART.get(key)
-        if held is None or held[0] is not mesh['faces'] or held[1] is not tags or held[2] is not mesh['vertices']:
-            if len(_APART) >= 64:
-                _APART.pop(next(iter(_APART)))
-            held = _APART[key] = (mesh['faces'], tags, mesh['vertices'], _pieces(mesh, inside))
-        for own, changed in held[3]:
+        lists = (mesh['faces'], tags, mesh['vertices'])
+        key = (*map(id, lists), tuple(inside))
+        held = _APART.get(key, lists)
+        if held is None:
+            held = (_pieces(mesh, inside),)
+            _APART.put(key, lists, held[0])
+        for own, changed in held[0]:
             result.append(dict(mesh, **changed) if own is None else dict({k: v for k, v in mesh.items() if k != 'face_materials'}, **changed))
     return result
 
@@ -1002,10 +1005,11 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
             if held is not None:
                 # Through the adapter (MR_least, MR_most), the corners read unsigned so one pass looks at both ends: a
                 # car's meshes looked over by Python's min and max took nearly two seconds of a Rhizome export.
+                uniform = getattr(faces, 'uniform', 0)
                 counts = rows.counts(faces)
-                bits = rows.unsigned(held)
-                if (rows.least(counts) if len(counts) else 3) >= 3 and (not len(held) or (
-                        rows.most(bits) < len(vertices) if bits is not None else min(held) >= 0 and max(held) < len(vertices))):
+                furthest = rows.reach(held)
+                if (uniform or (rows.least(counts) if len(counts) else 3)) >= 3 and (not len(held) or (
+                        furthest < len(vertices) if furthest is not None else min(held) >= 0 and max(held) < len(vertices))):
                     return ''
             if min(map(len, faces)) >= 3:
                 corners = list(chain.from_iterable(faces))

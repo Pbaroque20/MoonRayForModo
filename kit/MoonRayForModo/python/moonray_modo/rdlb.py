@@ -16,6 +16,8 @@ step of Python is taken for each number.
 from array import array
 from contextlib import contextmanager
 from itertools import chain
+from mmap import mmap
+import re
 import struct
 import sys
 from . import rows
@@ -81,6 +83,27 @@ def int_list(values):
     return vl(count) + y.to_bytes(4 * count, 'little')
 
 
+class Held:
+    """A list as the binary file holds it, its numbers left where the reading keeps them: how many, then the numbers. Copied for
+    each write, a car's 690 MB took half a second of it, twice over, and as much memory again for as long as they were kept."""
+    __slots__ = ('head', 'numbers', 'own')
+
+    def __init__(self, head, numbers, own=True):
+        # own: whether the numbers were put together for it, or are the reading's.
+        self.head, self.numbers, self.own = head, memoryview(numbers).cast('B'), own
+
+    def __len__(self):
+        return len(self.head) + len(self.numbers)
+
+    def __bytes__(self):
+        return self.head + self.numbers.tobytes()
+
+    def __eq__(self, other):
+        return bytes(self) == bytes(other) if isinstance(other, (Held, bytes)) else NotImplemented
+
+    __hash__ = None
+
+
 def float_list(values, size=1):
     """Float vectors (FloatVector, Vec2fVector, Vec3fVector): their floats as they lie in memory."""
     flat = values if isinstance(values, array) and values.typecode == 'f' else array(
@@ -90,7 +113,7 @@ def float_list(values, size=1):
     if not _LITTLE:
         flat = array('f', flat)
         flat.byteswap()
-    return vl(len(flat) // size) + flat.tobytes()
+    return Held(vl(len(flat) // size), flat, flat is not values) if len(flat) else vl(0)
 
 
 def string_list(values):
@@ -115,7 +138,7 @@ class SceneObject:
         if header is None:
             header = _HEADERS[(kind, attribute)] = vl(kind) + b'\x00' + text(attribute) + b'\x00\x00'
         # The list as it is kept, not copied beside its header (Pieces).
-        self.parts += (header, encoded)
+        self.parts += (header, encoded.head, encoded.numbers) if isinstance(encoded, Held) else (header, encoded)
 
     def pieces(self):
         body = [text(self.klass) + text(self.name)] + self.parts + [vl(0) + b'\x00']   # end of values, of bindings
@@ -141,6 +164,8 @@ class Pieces:
         return b''.join(self.parts)
 
     def write_to(self, out):
+        if isinstance(out, mmap) and rows.together(self.parts, out):
+            return
         for part in self.parts:
             out.write(part)
 
@@ -242,6 +267,19 @@ def heavy(klass, name, attribute, kind, source, label, encode, owner=None, writt
         if written is not None:
             _SINK.texts[(owner, attribute)] = written
     # Kept apart from the encodings, which a heavy scene's fill their cache with (serialization.small).
-    return _small('rdlb-fingerprint-' + label, source, lambda: rows.mark(encoded)[:24])
+    return _small('rdlb-fingerprint-' + label, source, lambda: _fingerprint(source, encoded))
+
+
+# A run of numbers told by the mark the adapter made of it as it read the mesh, on all threads (scene_meshes._taken): the one
+# rows.mark makes.
+_MARKED = re.compile(r'run:\d+:([0-9a-f]{32})')
+
+
+def _fingerprint(source, encoded):
+    """What a list holds, in 24 characters."""
+    if not isinstance(encoded, Held):
+        return rows.mark(encoded)[:24]
+    marked = None if encoded.own else _MARKED.fullmatch(str(getattr(source, 'digest', None)))
+    return (marked.group(1) if marked else rows.mark(encoded.numbers.obj))[:24]
 
 

@@ -2,6 +2,7 @@
 # Copyright 2026 Raphael Tobar
 """Stable MurmurHash3 object IDs and standard Cryptomatte EXR metadata."""
 import json,struct
+from . import face_tags
 from .rdla import string,number,array
 
 # Each name's hash, kept: a replicator's 133809 instances were hashed one by one at every write, 8 s of each realtime
@@ -151,6 +152,7 @@ _IDS={}
 _INSTANCE_IDS={}
 # A geometry's one ID as it is written, by the ID (ids).
 _ALONE={}
+face_tags.BESIDE+=[_IDS,_INSTANCE_IDS]
 
 
 def ids(geometry,category='object',scene=None,instances=False):
@@ -158,7 +160,6 @@ def ids(geometry,category='object',scene=None,instances=False):
     floats. A mesh's faces' material IDs are made from its few materials and kept by its list of them: made a face at a
     time at every write, with each face's name, they took seconds of a car's writes."""
     from array import array as packed
-    from . import face_tags
     tags=geometry.get('face_materials') if category=='material' and not instances else None
     fog=not geometry.get('material') and (geometry.get('kind')=='vdb' or geometry.get('volume'))
     if tags and not fog:

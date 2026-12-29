@@ -15,14 +15,12 @@ from pathlib import Path
 
 _LIBRARY = False
 _LOADING = threading.Lock()
-# Simplified meshes kept by what they were made from and how far: a mesh read again unchanged is not simplified again.
-_KEPT = {}
-# And polygon_mesh's whole result, its lists, by the same: the newest MESHES_KEPT, the oldest let go first.
-from collections import OrderedDict
-_MESHES = OrderedDict()
-MESHES_KEPT = 256
-# Both are looked in and added to by several threads (ahead.each).
-_KEEPING = threading.Lock()
+# Simplified meshes kept by what they were made from and how far, for as long as a reading of the mesh is there: a mesh read again
+# unchanged is not simplified again. And polygon_mesh's whole result, its lists, by the same. Looked in and added to by several
+# threads (ahead.each). (Kept whether the mesh was still there or not, 256 versions of one edited again and again stayed.)
+from .serialization import ByContent
+MESHES_KEPT = 4096
+_KEPT, _MESHES = ByContent(MESHES_KEPT), ByContent(MESHES_KEPT)
 
 
 def library():
@@ -61,21 +59,21 @@ def _address(held):
     return held.buffer_info()[0] if len(held) else None
 
 
-def arrays(positions, indices, normals=None, moved=None, uvs=(), materials=None, smooth=True, triangles=0, error=0.01, key=None):
+def arrays(positions, indices, normals=None, moved=None, uvs=(), materials=None, smooth=True, triangles=0, error=0.01, key=None, source=None):
     """A triangle mesh's arrays simplified to about triangles triangles, within error (relative to its size):
     positions and indices (3 a triangle), normals and moved (one a vertex, or none), uvs (each set 2 a triangle
     corner), materials (one a triangle, or none). Returns (positions, normals, moved, indices, uvs, materials, error):
     normals are the full mesh's, given where it had none and is smooth. None where it cannot be simplified. key, where
-    given, keeps the result for the same mesh asked for again."""
-    held = _KEPT.get(key) if key is not None else None
+    given, keeps the result for the same mesh asked for again, as long as its points (source) are there."""
+    held = _KEPT.get(key, source) if key is not None else None
     if held is not None:
-        return held
+        return held[0]
     # As the Scene cache kept it (cache_folder), the same mesh in the same cut.
     if key is not None:
         from . import cache_folder
         held = cache_folder.kept('Simplified', key)
         if held is not None:
-            _KEPT[key] = held
+            _KEPT.put(key, source, held)
             return held
     native = library()
     count = len(indices) // 3
@@ -112,10 +110,7 @@ def arrays(positions, indices, normals=None, moved=None, uvs=(), materials=None,
               out_indices[:3 * made], [out_uvs[s * 2 * corners:s * 2 * corners + 6 * made] for s in range(len(uvs))],
               out_materials[:made] if out_materials else array('I'), reached.value)
     if key is not None:
-        with _KEEPING:
-            _KEPT[key] = result
-            if len(_KEPT) > 256:
-                _KEPT.pop(next(iter(_KEPT)))
+        _KEPT.put(key, source, result)
         from . import cache_folder
         cache_folder.keep('Simplified', key, result)
     return result
@@ -155,11 +150,9 @@ def polygon_mesh(mesh, triangles, error):
            polygon_rules())
     # The same mesh in the same cut as made before, its very lists: moving a car made each of its dense meshes' arrays
     # again before the cut was found kept (3 s for one), and new lists had the scene text written out anew.
-    with _KEEPING:
-        made = _MESHES.get(key)
-        if made is not None:
-            _MESHES.move_to_end(key)
-    if made is not None:
+    found = _MESHES.get(key, vertices)
+    if found is not None:
+        made = found[0]
         result = dict(mesh, **made)
         if 'normals' not in made:
             result.pop('normals', None)
@@ -226,7 +219,7 @@ def polygon_mesh(mesh, triangles, error):
             materials = placed
         else:
             materials = array('I', (at for at, n in zip(placed, size_list) for _ in range(n - 2)))
-    made = arrays(positions, indices, normal_values, None, uvs, materials, bool(mesh.get('smooth', True)), triangles, error, key)
+    made = arrays(positions, indices, normal_values, None, uvs, materials, bool(mesh.get('smooth', True)), triangles, error, key, vertices)
     if made is None:
         return None
     out_positions, out_normals, _, out_indices, out_uvs, out_materials, _ = made
@@ -246,8 +239,5 @@ def polygon_mesh(mesh, triangles, error):
         result['uv_sets'] = {name: Rows(out_uvs[at + i], 2, 'simplified-u%d:%x' % (i, hash(key))) for i, (name, _) in enumerate(named)}
     if tags is not None:
         result['face_materials'] = face_tags.listed(names, out_materials)
-    with _KEEPING:
-        _MESHES[key] = {name: result[name] for name in ('vertices', 'faces', 'normals', 'uvs', 'uv_sets', 'face_materials') if name in result}
-        while len(_MESHES) > MESHES_KEPT:
-            _MESHES.popitem(last=False)
+    _MESHES.put(key, vertices, {name: result[name] for name in ('vertices', 'faces', 'normals', 'uvs', 'uv_sets', 'face_materials') if name in result})
     return result

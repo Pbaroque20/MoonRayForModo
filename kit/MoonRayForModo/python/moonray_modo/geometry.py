@@ -21,11 +21,13 @@ def topology(vertices,faces):
         weighted.append(n)
     return weighted,[unit(n) for n in weighted],edges
 
-_SMOOTHED={}
-# How many meshes' smoothed normals are kept.
+# Meshes' smoothed normals, by what the mesh holds, for as long as a reading of it is there. Room for every mesh of a large scene:
+# written in the same order each time, a cache smaller than the scene let each mesh go just before it was asked for again (a
+# car's 73 meshes, 64 s at every write). Asked from the thread that makes a scene ready for MoonLightIPR as well as from Modo's
+# own. (Kept whether the mesh was still there or not, a mesh of 250,000 polygons left 27 MB behind with each edit.)
 SMOOTHED_KEPT=4096
-import threading
-_SMOOTHED_LOCK=threading.Lock()
+from .serialization import ByContent
+_SMOOTHED=ByContent(SMOOTHED_KEPT)
 
 def estimated_resolution(bend,settings):
     """The mesh_resolution a cage that bends by bend degrees at most is given for its Target Face Angle, up to its level's.
@@ -58,8 +60,9 @@ def prepare(mesh):
         from .scene_digest import content
         kept=(content(mesh['vertices']),content(mesh['faces']),content(mesh['face_materials']) if mesh.get('face_materials') else mesh.get('material',''),
               tuple(sorted(declared.items())))
-        if kept in _SMOOTHED:
-            result['normals']=_SMOOTHED[kept];return result
+        found=_SMOOTHED.get(kept,mesh['vertices'])
+        if found is not None:
+            result['normals']=found[0];return result
     # By the geometry adapter where it can (rows.smooth_normals, over all of the machine's threads, Python's lock let
     # go); else here, a corner at a time.
     from . import rows
@@ -79,10 +82,7 @@ def prepare(mesh):
         if angular:result['mesh_resolution']=estimated_resolution(bend,settings)
         if smooth:
             result['normals']=corners
-            if kept is not None:
-                with _SMOOTHED_LOCK:
-                    if len(_SMOOTHED)>=SMOOTHED_KEPT:_SMOOTHED.pop(next(iter(_SMOOTHED)),None)
-                    _SMOOTHED[kept]=corners
+            if kept is not None:_SMOOTHED.put(kept,mesh['vertices'],corners)
         return result
     faces=[list(f) for f in mesh['faces']]
     weighted,normals,edges=topology(mesh['vertices'],faces)
@@ -118,13 +118,7 @@ def prepare(mesh):
                     for f in connected: cache[(vertex,f)]=normal
                 corners.append(cache[key])
         result['normals']=corners
-        if kept is not None:
-            # Asked from the thread that makes a scene ready for MoonLightIPR as well as from Modo's own.
-            with _SMOOTHED_LOCK:
-                # Room for every mesh of a large scene: written in the same order each time, a cache smaller than the
-                # scene let each mesh go just before it was asked for again (a car's 73 meshes, 64 s at every write).
-                if len(_SMOOTHED)>=SMOOTHED_KEPT:_SMOOTHED.pop(next(iter(_SMOOTHED)),None)
-                _SMOOTHED[kept]=corners
+        if kept is not None:_SMOOTHED.put(kept,mesh['vertices'],corners)
     return result
 
 

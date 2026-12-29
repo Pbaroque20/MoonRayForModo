@@ -372,6 +372,31 @@ scene's number encoding (`rows_math.cpp`). They do it in the same order of opera
 fused multiply-adds, so a scene written with the adapter is byte for byte the scene written without it. Every cache and
 digest stays valid whichever path made it, and tests can compare the two exactly.
 
+Writing a scene, the adapter also looks a mesh's numbers over (corners within its points, normals that are numbers) and
+puts the lists into the memory XPU2 reads them from, on several threads and with Python's lock let go (`MR_join`,
+`rows.together`). A list of floats goes there from the reading itself (`rdlb.Held`): it is not copied on the way, and is
+named in the scene's text by the mark the adapter made of it as it read the mesh.
+
+### What is kept, and for how long
+
+An unchanged mesh comes back from a reading as the same lists, and what was worked out for them is found by those very
+lists: their encodings and fingerprints, an n-gon's cut, repaired normals, rounded edges (`serialization.small`, `array`
+and `ByLists`). A scene read whole again brings other lists of the same numbers: smoothed normals and lighter meshes are
+found by what the lists hold (`ByContent`). Such an answer holds its lists weakly, so an edited mesh's earlier numbers go as
+soon as the reading that had them does, and take their answers along.
+
+A plain Python list cannot be held so. What is kept by a mesh's face tags or its instances' IDs is left behind once a newer
+reading no longer has them and they add up (`face_tags.prune`), what is worked out from an evaluated reading's lists after
+one more reading (`evaluated._new_round`), and all of it when the scene closes (`evaluated.forget`).
+
+A new store that holds a mesh's lists belongs to one of these. `LetGo` in `tests/test_writer_rows.py` writes a scene after
+each of several edits, marked as a followed preview is (`_geometry_revision`, without which nothing is kept), and looks for
+what is still there.
+
+Modo keeps something of its own as well. Once a mesh's surface was asked for its groups (`BinCount`, which `Mesh::prepare`
+asks before the first normal, and must), some 24 bytes a polygon stay behind for that version of the mesh until the scene
+closes, whatever the kit lets go. In Modo's window that is lost in what its undo and its views take.
+
 ### Versions and fallbacks
 
 The kit never assumes which adapter it has:

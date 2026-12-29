@@ -408,13 +408,26 @@ def _coordinates():
 # then the very ones the last reading made, so what was worked out from them, and what was written of them
 # (serialization.array keeps that by the lists it came from), is used again. Kept for one reading back.
 _ROWS_BEFORE, _ROWS_NOW = {}, {}
+# What is worked out from a reading's lists (_derived), the same way: from one round of a scene's surfaces to the next (meshes),
+# whichever way they were read. (Begun anew with the render cache's readings alone, all of it stayed where meshes were read
+# straight from themselves: 56 MB with each edit of one of 250,000 polygons in three materials.)
 _DERIVED_BEFORE, _DERIVED_NOW = {}, {}
 
 
 def _new_reading():
-    global _ROWS_BEFORE, _ROWS_NOW, _DERIVED_BEFORE, _DERIVED_NOW
+    global _ROWS_BEFORE, _ROWS_NOW
     _ROWS_BEFORE, _ROWS_NOW = _ROWS_NOW, {}
+
+
+def _new_round():
+    global _DERIVED_BEFORE, _DERIVED_NOW
     _DERIVED_BEFORE, _DERIVED_NOW = _DERIVED_NOW, {}
+
+
+def forget():
+    """Let go of all that was kept from one reading for the next: the scene is closed."""
+    global _ROWS_BEFORE, _ROWS_NOW, _DERIVED_BEFORE, _DERIVED_NOW
+    _ROWS_BEFORE, _ROWS_NOW, _DERIVED_BEFORE, _DERIVED_NOW = {}, {}, {}, {}
 
 
 def flat(rows):
@@ -429,7 +442,7 @@ _scene_digest.FLAT[:] = [each for each in _scene_digest.FLAT if getattr(each, '_
 
 
 def _derived(kind, sources, build):
-    """What is worked out from a reading's lists, kept for the next while those stay the same lists."""
+    """What is worked out from a reading's lists, kept for the next while those stay the same lists (_new_round)."""
     key = (kind,) + tuple(id(source) for source in sources)
     held = _DERIVED_NOW.get(key) or _DERIVED_BEFORE.get(key)
     if held is not None and all(a is b for a, b in zip(held[0], sources)):
@@ -525,7 +538,7 @@ def _first_uvs(names, uv_sets, faces, indices, face_varying):
 
     def choose():
         from .mesh_reader import first_of
-        from .rows import counts, numbers
+        from .rows import counts, numbers, worn
         sizes = counts(faces)
         sizes = sizes if sizes is not None else [len(face) for face in faces]
         held = []
@@ -534,6 +547,10 @@ def _first_uvs(names, uv_sets, faces, indices, face_varying):
             held.append(Rows(flat if flat is not None else array('f', (v for uv in values for v in uv)), 2, ''))
         valid = []
         for values in held:
+            told = worn(values, 2, sizes)
+            if told is not None:
+                valid.append(told)
+                continue
             raw, at, has = values.data.tobytes(), 0, bytearray()
             for size in sizes:
                 has.append(1 if raw[at:at + 8 * size].strip(b'\0') else 0)
@@ -1235,6 +1252,7 @@ def shader_switches(scene, layers, known):
 
 def meshes(data, materials, warnings, scene=None):
     """Group identical evaluated prototypes while retaining per-surface transforms."""
+    _new_round()
     if data.get('skipped'):
         warnings.append('Modo gave %d piece(s) of geometry the adapter could not read; they are left out.' % data['skipped'])
     groups = {}

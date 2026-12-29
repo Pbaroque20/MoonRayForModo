@@ -2,10 +2,44 @@
 // Copyright 2026 Raphael Tobar
 // Arithmetic on the rows of numbers the adapter hands over (moonray_modo/rows.py), for the plugin's Python: the same
 // operations in the same order as its own code, on whole rows at once, so that the numbers come out the same.
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <system_error>
+#include <thread>
 #include <vector>
 #include "run_mark.h"
+
+// work(from, to) over [0, count), a piece at a time, by up to eight threads, the asking one among them. Of numbers alone: nothing
+// of Modo's may be asked on them (crew.h has threads for that).
+template <class Work> static void spread(long long count, long long piece, const Work& work) {
+    const long long pieces=(count+piece-1)/piece;
+    std::atomic<long long> next{0};
+    const auto take=[&] {for(long long i;(i=next.fetch_add(1))<pieces;) work(i*piece,std::min(count,(i+1)*piece));};
+    std::vector<std::thread> others;
+    const long long hands=std::min(pieces,(long long)std::min(8u,std::max(1u,std::thread::hardware_concurrency())));
+    try {for(long long i=1;i<hands;++i) others.emplace_back(take);} catch(const std::system_error&) {}      // fewer, then
+    take();
+    for(std::thread& each:others) each.join();
+}
+
+// rdlb.Pieces.write_to: runs of bytes put one after another into the memory a renderer reads. A car's 690 MB held Modo's own
+// thread half a second, most of it the memory's pages coming in one at a time.
+extern "C" __declspec(dllexport) int MR_join(const void* const* parts, const long long* sizes, long long count, unsigned char* out) {
+    std::vector<long long> starts(std::size_t(count)+1,0);
+    for(long long i=0;i<count;++i) {if(sizes[i]<0) return -1;starts[std::size_t(i)+1]=starts[std::size_t(i)]+sizes[i];}
+    spread(starts.back(),4<<20,[&](long long from,long long to) {
+        std::size_t at=std::size_t(std::upper_bound(starts.begin(),starts.end(),from)-starts.begin())-1;
+        while(from<to) {
+            const long long upto=std::min(to,starts[at+1]);
+            if(upto>from) std::memcpy(out+from,static_cast<const unsigned char*>(parts[at])+(from-starts[at]),std::size_t(upto-from));
+            from=std::max(from,upto);++at;
+        }
+    });
+    return 0;
+}
 
 // coordinates.transform_uv: each corner's UV through a texture layer's UV matrix (a..f), rotation and scale, worked
 // in doubles as Python works them and kept as 32-bit floats as the scene file keeps them. m: a, b, c, d, e, f,
@@ -60,6 +94,18 @@ extern "C" __declspec(dllexport) int MR_finite(const float* in, long long count)
     return 1;
 }
 
+// rows.repaired_normals: whether every one of count normals is a number and none is of no length (1), or not (0). Python copied
+// them all to look for one, and asked for the rest beside.
+extern "C" __declspec(dllexport) int MR_sound_normals(const float* in, long long count) {
+    const uint32_t* bits=reinterpret_cast<const uint32_t*>(in);
+    for(long long i=0;i<count;++i) {
+        const uint32_t x=bits[3*i],y=bits[3*i+1],z=bits[3*i+2];
+        if(!(x|y|z)) return 0;
+        if((x&0x7f800000u)==0x7f800000u || (y&0x7f800000u)==0x7f800000u || (z&0x7f800000u)==0x7f800000u) return 0;
+    }
+    return 1;
+}
+
 // The largest of count whole numbers (0 where there are none): the corners' check against the points, which Python's
 // max over a car's mesh made in one call, its lock held.
 extern "C" __declspec(dllexport) long long MR_most(const uint32_t* in, long long count) {
@@ -100,6 +146,25 @@ extern "C" __declspec(dllexport) int MR_mask_corners(const float* in, long long 
         at+=n;
     }
     return at==total?0:-1;
+}
+
+// evaluated._first_uvs: for each polygon whether any of its corners has a UV (width numbers a corner, 0 where a map has none),
+// 1 or 0 in out. Told by the bytes, as Python told it a polygon at a time: 2 s of a car's reading, its lock held. counts: each
+// polygon's corners. Returns how many have one, or -1 where the counts are not the values' (total: how many corners they hold).
+extern "C" __declspec(dllexport) long long MR_worn(const float* in, long long width, const int32_t* counts, long long faces, long long total,
+                                                   unsigned char* out) {
+    const uint32_t* from=reinterpret_cast<const uint32_t*>(in);
+    long long at=0,worn=0;
+    for(long long f=0;f<faces;++f) {
+        const long long n=counts[f];
+        if(n<0 || at+n>total) return -1;
+        uint32_t any=0;
+        for(long long k=at*width;k<(at+n)*width;++k) any|=from[k];
+        out[f]=any?1:0;
+        worn+=out[f];
+        at+=n;
+    }
+    return at==total?worn:-1;
 }
 
 // host.world_area: a Mesh Light's area where its matrix puts it, as the plugin's Python works it: each point through the

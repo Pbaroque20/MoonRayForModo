@@ -13,7 +13,7 @@ each engine reads it and turns the normal at a hit by the edges within the width
 any scale, a record an edge. Nothing is baked or cached for them: the crease where two separate meshes meet is left as
 modelled (the user, 2026-12-12: "rounded edges shouldn't bake")."""
 import math
-from collections import OrderedDict
+from .serialization import ByLists
 
 # Where MoonRay and XPU2 read the text: a UserData of this name (tools/port_round_edges.py, xpu2 cpu_scene.h).
 NAME = '/modo/round_edges'
@@ -245,9 +245,8 @@ def mitres(edges):
 # the meshes it does not read again) and its place and rounding settings are the same. A tester, 2026-12-13: "Changes
 # on the scene graph take around 30 seconds to trigger an update" with rounded edges; every edge of every rounding mesh
 # was found and written again at every update (half a million ribbed polygons: 42 s, whatever changed). One entry for
-# each mesh and space, the newest replacing the one before, the oldest let go past KEPT_LIMIT.
-_KEPT = OrderedDict()
-KEPT_LIMIT = 512
+# each mesh and space, the newest replacing the one before.
+_KEPT = ByLists()
 # The description last made in each space, and what it was made of: made of the same, the same text is given again (the
 # one object), which the scene text's escaping (rdla.string) and comparison (scene_delta) then take at once.
 _LAST = {}
@@ -265,10 +264,9 @@ def _mesh_lines(mesh, local):
     settings = mesh.get('geometry_settings') or {}
     extra = (None if local else tuple(mesh.get('matrix') or ()), settings.get('round_width'), settings.get('round_angle', 40.0),
              bool(settings.get('round_same_surface')), bool(mesh.get('subdivision')), bool(mesh.get('instances')))
-    entry = _KEPT.get(key)
-    if entry is not None and all(a is b for a, b in zip(entry[0], held)) and entry[1] == extra:
-        _KEPT.move_to_end(key)
-        return entry[2]
+    entry = _KEPT.get(key, held)
+    if entry is not None and entry[0][0] == extra:
+        return entry[0][1]
     edges, corners = rounded(mesh, None, local)
     value = None
     if edges:
@@ -279,10 +277,7 @@ def _mesh_lines(mesh, local):
                 lines.append(_M_LINE % (*planes[0], *planes[1]))
         lines += [_K_LINE % (*p, *c, radius, *ns[0], *ns[1], *ns[2], width) for p, c, radius, ns, width in corners]
         value = (len(edges) + len(corners), '\n'.join(lines))
-    _KEPT[key] = (held, extra, value)
-    _KEPT.move_to_end(key)
-    while len(_KEPT) > KEPT_LIMIT:
-        _KEPT.popitem(last=False)
+    _KEPT.put(key, held, (extra, value))
     return value
 
 

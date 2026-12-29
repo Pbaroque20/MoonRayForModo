@@ -25,7 +25,7 @@ from unittest.mock import Mock, patch
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / 'kit/MoonRayForModo/python/moonray_modo'
 sys.path.insert(0, str(PACKAGE.parent))
-from moonray_modo import ahead, camera_text, face_tags, geometry, kept_answers, moonlightipr_detail, rdla, rdlb, rows, scene_digest
+from moonray_modo import ahead, camera_text, cryptomatte, face_tags, geometry, kept_answers, moonlightipr_detail, rdla, rdlb, rows, scene_digest
 from moonray_modo.scene_delta import difference
 from test_bucket_settings import persistent_session
 
@@ -166,7 +166,9 @@ class BinaryFileInPieces(unittest.TestCase):
     def test_a_kept_list_is_not_copied(self):
         with rdlb.collecting() as sink:
             sink.object('RdlMeshGeometry', '/a').add(rdlb.VEC3F_VECTOR, 'vertex_list_0', held := rdlb.float_list([[1, 2, 3]] * 50, 3))
-        self.assertTrue(any(part is held for part in sink.pieces().parts))
+        self.assertTrue(any(part is held.numbers for part in sink.pieces().parts))
+        run = array('f', [1, 2, 3] * 50)
+        self.assertIs(rdlb.float_list(run, 3).numbers.obj, run)      # nor beside its count
 
     def test_put_into_a_file_or_memory(self):
         put = _function('persistent.py', '_put')
@@ -1080,10 +1082,18 @@ class TagsAsNumbers(unittest.TestCase):
     def test_lists_left_behind(self):
         old, new = ['a'] * 10, ['b'] * 10
         face_tags.run(old), face_tags.run(new)
+        kept = [rdla._PARTS, cryptomatte._IDS]
+        for tags in (old, new):
+            rdla._parts_of(tags, {'a': {}, 'b': {}})
+            cryptomatte.ids({'face_materials': tags}, 'material', {})
+        scene_digest.digest({'meshes': [{'face_materials': new}]})      # few faces: they stay, for a scene looked at in turn
+        self.assertIn(id(old), face_tags._held)
         with patch.object(face_tags, 'FACES_KEPT', 5):
             scene_digest.digest({'meshes': [{'face_materials': new}]})
         self.assertNotIn(id(old), face_tags._held)
         self.assertIs(face_tags._held[id(new)][0], new)
+        for store in kept:
+            self.assertEqual([held[0] for key, held in store.items() if held[0] is old or held[0] is new], [new])
 
 
 class RunsAsked(unittest.TestCase):

@@ -18,7 +18,7 @@ Every engine reads the same split cage."""
 import ctypes
 import math
 from array import array
-from collections import OrderedDict
+from .serialization import ByLists
 
 # Modo's shape factor: the cut point the mean of the flat point and Phong's.
 SHAPE = 0.5
@@ -30,8 +30,7 @@ MOST = 16
 # second), TRIANGLES.
 TRIANGLES = 250000
 NATIVE_TRIANGLES = 4000000
-_MADE = OrderedDict()
-KEPT = 64
+_MADE = ByLists(64)
 
 
 def _sub(a, b):
@@ -108,18 +107,17 @@ def splits(mesh, resolution):
         return 1
     if int(resolution) < 2 or count * 2 > budget():
         return 1
-    key = (id(mesh['vertices']), id(mesh['faces']), id(mesh.get('normals')), int(resolution))
-    held = _SPLITS.get(key)
-    if held is not None and held[0] is mesh['vertices'] and held[1] is mesh['faces']:
-        return held[2]
+    lists = (mesh['vertices'], mesh['faces'], mesh.get('normals'))
+    key = (*map(id, lists), int(resolution))
+    held = _SPLITS.get(key, lists)
+    if held is not None:
+        return held[0]
     found = _splits(mesh, resolution)
-    _SPLITS[key] = (mesh['vertices'], mesh['faces'], found)
-    while len(_SPLITS) > KEPT:
-        _SPLITS.popitem(last=False)
+    _SPLITS.put(key, lists, found)
     return found
 
 
-_SPLITS = OrderedDict()
+_SPLITS = ByLists()
 
 
 def _splits(mesh, resolution):
@@ -210,17 +208,14 @@ def refine(mesh, n):
         return mesh
     reads = [(name, mesh.get(name)) for name in ('vertices', 'faces', 'normals', 'uvs', 'uv_sets', 'corner_attributes',
                                                   'point_attributes', 'vertices_close', 'face_materials')]
-    key = (tuple((name, id(value)) for name, value in reads), n, SHAPE)
-    held = _MADE.get(key)
-    if held is not None and all(a is b for (_, a), b in zip(reads, held[0])):
-        _MADE.move_to_end(key)
-        return dict(mesh, **held[1])
+    key, lists = (tuple((name, id(value)) for name, value in reads), n, SHAPE), [value for _, value in reads]
+    held = _MADE.get(key, lists)
+    if held is not None:
+        return dict(mesh, **held[0])
     made = _native_refine(mesh, n)
     if made is None:
         made = _refine(mesh, n)
-    _MADE[key] = ([value for _, value in reads], made)
-    while len(_MADE) > KEPT:
-        _MADE.popitem(last=False)
+    _MADE.put(key, lists, made)
     return dict(mesh, **made)
 
 
