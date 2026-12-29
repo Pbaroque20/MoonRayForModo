@@ -2,7 +2,12 @@
 
 ## After 0.6.5.1
 
-- **The kit checks its own install:** an update cannot write over a file that is still in use, and what stays behind is of the version before, which can spoil renders in ways that are hard to trace. After each update the kit now compares its files with the release's own list, by itself and beside your work, and says in *Notices* which are old or missing and what to do. *Check Files* in the About window does it at any time, and *Report a Problem* says the result.
+- **The kit checks its own install:** an update cannot write over a file that is still in use, and what stays behind is of the version before, which can spoil renders in ways that are hard to trace. After each update the kit now compares its files with the release's own list, by itself and beside your work, and says in *Notices* which are old or missing and what to do. *Report a Problem* says the result too.
+- **Check the kit's files yourself, and clear out old ones:** *Installed Files*, a new section on the MoonRay page of Modo's Preferences (*System > Preferences*), says what the last check found, and *Check Installed Files...* goes through all of them while you wait (it is in the About window too). It names each file that is stale or missing, and those an older version left behind: an update takes nothing away, and Modo loads every form and command it still finds in the kit's folder. *Remove Leftovers...* moves those to the Recycle Bin. A file the kit does not know may be your own, and is left alone.
+
+  ![The Check Installed Files window: six files left over from an older version, and one that may be the artist's own](images/check-installed-files.png)
+  <p align="right"><i>What an older version left behind, and a script of the artist's own.</i></p>
+
 - **Fixed:** a planet under its clouds and air was black. With a texture on *Dissolve* (a cloud picture, a gradient at a planet's rim), what lies behind the see-through parts was shown, but no light reached it. Light now passes wherever a texture on *Dissolve* takes a surface away, in every engine, in previews and in final renders. *Automatic Presence Shadows* (Preferences > MoonRay > Renderer) had looked for *Stencil* textures and a plain *Dissolve Amount* alone; it now sees these too, as well as the Presence of a MoonRay material and every material stacked in the Shader Tree.
 
   ![A planet with clouds and air: black before, its lands and clouds in sunlight now](images/dissolve-light.jpg)

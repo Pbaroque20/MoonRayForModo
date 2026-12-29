@@ -113,6 +113,10 @@ The MoonShine graph editor and the Compositor with a small graph each, before an
 
 Three balls one in another, made for this check with pictures of its own: the ground, clouds by a picture on *Dissolve*, and air by a gradient over the incidence angle on *Dissolve*. Rendered by XPU2 as 0.6.5.1 wrote the scene, and as it is written now.
 
+## Installed files (`check-installed-files.png`)
+
+The *Check Installed Files* window as it reads after an update from 0.6.3.4, with six of the files that update leaves behind and a script of the artist's own beside the kit's (an example: the list is made up, its file names are real).
+
 ## Film shapes (`film-gate-shapes.jpg`)
 
 The garden of `experiments/dwVintageCamera/garden.py` through dwVintageCamera's *Twin-Lens Reflex* preset, rendered by MoonRay XPU from one place on three sizes of film, each as wide in pixels as the others and as tall as *Lock film gate* makes it.

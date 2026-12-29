@@ -11,10 +11,17 @@ environment's picture nor any texture could be read, on that machine alone.
 Every release installs the lists of its files with them, one for the kit and one for the Windows runtime (LISTS, written by
 tools/package_development_release.py). They are gone through once after each install, on a thread of its own: the files'
 sizes at once, which tell nearly every file of another version, then their contents while nothing renders. What is found
-stands among the preview's notices until it is put right, and in Report a Problem; the About window's Check Files does it at
-any time. A clean answer is kept (kept_answers) for as long as the lists stay as they were, so that later starts look at
-nothing. A kit without the lists of its own version, or of a later build than they are, was not installed from a release and
-is left alone."""
+stands among the preview's notices until it is put right, and in Report a Problem; Check Installed Files, in Modo's Preferences
+(MoonRay) and the About window, does it at any time (the user, 2026-12-28: "a function in system prefs for moonray where the
+user can do a file audit to check if there's any stale files in the installed kit"). A clean answer is kept (kept_answers) for
+as long as the lists stay as they were, so that later starts look at nothing. A kit without the lists of its own version, or of
+a later build than they are, was not installed from a release and is left alone; one that a development build was put into with
+lists of its own is gone through like a release.
+
+An update also takes nothing away. What a later version no longer has stays in the folder, and Modo loads every form and every
+command it finds there: Check Installed Files names what is left over too, and moves it to the Recycle Bin when told to (the user,
+2026-12-28: "can't we remove leftover files"). The lists of older versions stay beside this one's and say what was theirs: only
+that is taken away. What is in no list may be the artist's own."""
 import hashlib
 import json
 import os
@@ -35,10 +42,18 @@ OWN = ('layout.cfg', 'runtime.json', 'moonray_keys.cfg')
 # What could be loaded without being in a list: the programs and plug-ins of these folders.
 PROGRAMS = ('.exe', '.dll', '.so', '.proxy', '.lx', '.ptx')
 FOLDERS = ('bin', 'runtime', 'runtime/avx2', 'runtime/moonlightipr', 'runtime-xpu2')
+# And what an older version may have left: the forms and the commands, which Modo loads as it starts, and the kit's own code.
+MODOS = (('', ('.cfg',)), ('lxserv', ('.py',)))
+CODE = (('python/moonray_modo', ('.py',)), ('scripts', ('.py',)))
+# The kit's own that later versions have no more, for a folder whose older lists are gone.
+RETIRED = tuple('python/moonray_modo/%s.py' % name for name in (
+    'curve_tubes', 'drafts', 'moonlight_materials', 'moonlight_scene', 'moonlight_session', 'native_preview', 'package_runner', 'package_sequence'))
 # How long after the preview opens the files' contents are read, and how long a render may hold that up (seconds).
 SETTLED = 20.0
 HELD_UP = 300.0
 BLOCK = 1 << 20
+# What kept_answers knows a clean answer by.
+ANSWER = 'installed files'
 
 
 def kit_root():
@@ -59,13 +74,20 @@ def lists(folder):
     return {(match.group(2), match.group(1)): Path(folder) / name for match, name in found if match}
 
 
+def _plain(name):
+    """Whether a name of a list stays within the kit's folder."""
+    return not any(part in ('', '.', '..') or ':' in part or '\\' in part for part in name.split('/'))
+
+
 def read(path):
-    """A list as {'version', 'build', 'files': {path in the kit's folder: (SHA-256, bytes)}}; None where it cannot be read."""
+    """A list as {'version', 'build', 'development' (made as a development build was put in, not for a release), 'files': {path in
+    the kit's folder: (SHA-256, bytes)}}; None where it cannot be read."""
     try:
         held = json.loads(Path(path).read_text(encoding='utf-8'))
         files = {name[len(FOLDER):]: (str(entry['sha256']), int(entry['bytes'])) for name, entry in held['files'].items()
-                 if name.startswith(FOLDER) and name[len(FOLDER):] not in OWN}
-        return {'version': str(held['version']), 'build': int(held.get('build') or 0), 'files': files} if files else None
+                 if name.startswith(FOLDER) and name[len(FOLDER):] not in OWN and _plain(name[len(FOLDER):])}
+        return {'version': str(held['version']), 'build': int(held.get('build') or 0), 'development': held.get('status') == 'development',
+                'files': files} if files else None
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
@@ -165,17 +187,20 @@ def wanted(root, chosen='', version=None):
 
 def audit(root=None, chosen='', contents=True, each=None, pause=None, stop=None, version=None):
     """What is not as released, or None for a kit that was not installed from a release: {'version', 'checked', 'missing',
-    'different', 'unread' (paths in the kit's folder), 'extra' (programs and plug-ins nobody listed), 'elsewhere' (the
-    runtime in use, where it is not the kit's own), 'runtime' (the Windows runtime's version, where it is another than the
-    kit's), 'contents'}. contents False: by the files' sizes alone. each(done, of all): told as it goes; pause(): called
+    'different', 'unread' (paths in the kit's folder), 'extra' (what is there and in no list of this version), 'from' ({one of
+    those: the older version it is left over from, '' where that is not known}), 'elsewhere' (the runtime in use, where it is not
+    the kit's own), 'runtime' (the Windows runtime's version, where it is another than the kit's), 'build' (of a development
+    build, else 0), 'contents'}. contents False: by the files' sizes alone. each(done, of all): told as it goes; pause(): called
     between blocks; stop(): true to leave off, with None."""
     root = Path(root) if root else kit_root()
     listed = wanted(root, chosen, version)
     if listed is None:
         return None
     files, elsewhere, other = listed
+    kit = released(root, version)
     found = {'version': version or kit_version(), 'checked': 0, 'missing': [], 'different': [], 'unread': [], 'extra': [],
-             'elsewhere': str(elsewhere) if elsewhere is not None else '', 'runtime': other, 'contents': bool(contents)}
+             'elsewhere': str(elsewhere) if elsewhere is not None else '', 'runtime': other, 'contents': bool(contents),
+             'build': kit['build'] if kit and kit['development'] else 0}
     for number, (name, (path, sha, size)) in enumerate(sorted(files.items())):
         if stop is not None and stop():
             return None
@@ -190,34 +215,117 @@ def audit(root=None, chosen='', contents=True, each=None, pause=None, stop=None,
         found['checked'] += 1
         if each is not None:
             each(number + 1, len(files))
-    if not other:
-        found['extra'] = extra(root, files, elsewhere)
+    found['extra'], found['from'] = extra(root, files, elsewhere, found['version'], set(wrong(found) + found['unread']), contents)
     return found
 
 
-def extra(root, files, elsewhere=None):
-    """The programs and plug-ins that are in the kit's folders and in no list: an older version's, mostly."""
+def older(root, version):
+    """What the lists of other versions name, as {path: (the newest version that has it, SHA-256, bytes)}."""
+    had = {}
+    for (part, held), path in sorted(lists(root).items(), key=lambda entry: tuple(map(int, entry[0][1].split('.')))):
+        listed = read(path) if held != version else None
+        for name, (sha, size) in (listed['files'] if listed else {}).items():
+            had[name] = (held, sha, size)
+    return had
+
+
+def extra(root, files, elsewhere=None, version='', bad=(), contents=True):
+    """What is in the kit's folders and in no list of this version, as (paths, {path: the older version it is left over from}): the
+    forms, commands, code, programs and plug-ins that nobody listed, and whatever else an older version brought and is still as
+    it brought it. bad: the files known to be wrong."""
     from . import cpu_isa
     runtime = Path(elsewhere) if elsewhere is not None else Path(root) / 'runtime'
+    place = lambda name: runtime / name[len(RUNTIME):] if name.startswith(RUNTIME) else Path(root) / name
     known = {name.lower() for name in files}
-    try:
-        # (The AVX2 renderer's shared files, whether or not they were put in.)
-        own = json.loads((runtime / 'avx2' / cpu_isa.SHARED).read_text(encoding='utf-8'))['files']
-        known |= {(AVX2 + name).lower() for name in own}
-    except (OSError, ValueError, KeyError, TypeError):
-        pass
-    left = []
-    for folder in FOLDERS:
-        if not any(name.startswith(folder + '/') for name in files):
-            continue    # nothing is said of it: no list for it here
-        place = runtime / folder[len(RUNTIME):] if (folder + '/').startswith(RUNTIME) else Path(root) / folder
+    skipped = ()
+    if AVX2 + cpu_isa.SHARED in files:
         try:
-            names = sorted(entry.name for entry in os.scandir(str(place)) if entry.is_file())
+            # The AVX2 renderer's shared files, whether or not they were put in. They are in no list of the release: where what names
+            # them is not this version's own, nothing is said of that folder.
+            if AVX2 + cpu_isa.SHARED in bad:
+                raise ValueError(AVX2)
+            own = json.loads(place(AVX2 + cpu_isa.SHARED).read_text(encoding='utf-8'))['files']
+            known |= {(AVX2 + name).lower() for name in own}
+        except (OSError, ValueError, KeyError, TypeError):
+            skipped = (AVX2,)
+    known |= {name.lower() for name in OWN}
+    judged = lambda name: name.lower() not in known and not name.startswith(skipped)
+    left = []
+    for folder, endings in MODOS + CODE + tuple((folder, PROGRAMS) for folder in FOLDERS):
+        within = folder + '/' if folder else ''
+        if not any(name.startswith(within) if folder else '/' not in name for name in files):
+            continue    # nothing is said of it: no list for it here
+        try:
+            names = sorted(entry.name for entry in os.scandir(str(place(within))) if entry.is_file())
         except OSError:
             continue
-        left += [folder + '/' + name for name in names
-                 if name.lower().endswith(PROGRAMS) and (folder + '/' + name).lower() not in known]
-    return left
+        left += [within + name for name in names if name.lower().endswith(endings) and judged(within + name)]
+    had, listed = older(root, version), {name.split('/')[0] for name in files if '/' in name} | {''}
+    versions = {name.lower(): held for name, (held, sha, size) in had.items()}
+    versions.update({name.lower(): versions.get(name.lower(), '') for name in RETIRED})
+    there = {name.lower() for name in left}
+    for name, (held, sha, size) in sorted(had.items()):
+        if name.lower() in there or not judged(name) or name.rpartition('/')[0].split('/')[0] not in listed:
+            continue
+        try:
+            # (Changed since, it is somebody's own.)
+            if os.stat(str(place(name))).st_size == size and (not contents or digest(place(name)) == sha):
+                left.append(name)
+        except OSError:
+            continue
+    return left, {name: versions[name.lower()] for name in left if name.lower() in versions}
+
+
+def leftovers(found):
+    """Those that can be taken away: what an older version is known to have installed, in the kit's own folder."""
+    return [name for name in found['extra'] if name in found['from'] and not (found['elsewhere'] and name.startswith(RUNTIME))] if found else []
+
+
+def clear(root, found, trash, each=None):
+    """Take the leftovers of older versions away: trash(path) moves a file to the Recycle Bin, and says whether it did. With them
+    goes what Python made of them, the folders that are empty then, and at last the older versions' own lists, which are of no
+    more use. Returns (the leftovers taken away, those that could not be); found is brought up to date. each(done, of all)."""
+    root, gone, kept = Path(root), [], []
+    names = leftovers(found)
+    for number, name in enumerate(names):
+        path = root / name
+        (gone if not path.exists() or trash(path) else kept).append(name)
+        if name.endswith('.py') and name in gone:
+            for made in (path.parent / '__pycache__').glob(path.stem + '.*.pyc'):
+                trash(made)
+        if each is not None:
+            each(number + 1, len(names))
+    for folder in sorted({parent for name in gone for parent in (root / name).parents if root in parent.parents}, key=lambda held: -len(held.parts)):
+        try:
+            folder.rmdir()    # (an empty one alone)
+        except OSError:
+            pass
+    found['extra'] = [name for name in found['extra'] if name not in gone]
+    found['from'] = {name: held for name, held in found['from'].items() if name not in gone}
+    if gone and not found['from'] and not found['elsewhere']:
+        there = lists(root)
+        for (part, held), path in there.items():
+            if held != found['version'] and (part, found['version']) in there:
+                trash(path)
+    return gone, kept
+
+
+def cleared(gone, kept):
+    """What Remove Leftovers says it did."""
+    parts = []
+    if gone:
+        parts.append('%s moved to the Recycle Bin.' % ('1 file was' if len(gone) == 1 else '%s files were' % format(len(gone), ',')))
+        if loaded(gone):
+            parts.append('Modo had loaded some of them as it started: start it again.')
+    if kept:
+        parts.append('%s could not be moved, as something still uses %s or there is no Recycle Bin on this drive: %s.' % (
+            '1 file' if len(kept) == 1 else '%s files' % format(len(kept), ','), 'it' if len(kept) == 1 else 'them', _some(kept, 8)))
+    return ' '.join(parts)
+
+
+def loaded(names):
+    """Those of these files that Modo loads as it starts, whether or not the kit has a use for them: its forms and its commands."""
+    return [name for name in names if '/' not in name or name.startswith('lxserv/')]
 
 
 def wrong(found):
@@ -252,11 +360,21 @@ def _some(names, most):
     return ', '.join(names[:most]) + (' and %d more' % (len(names) - most) if len(names) > most else '')
 
 
+def named(found):
+    """What was installed, in words: a release, or a build of one's own."""
+    return '%s build %d' % (found['version'], found['build']) if found.get('build') else found['version']
+
+
+def standard(found):
+    """What the files were compared with, in words."""
+    return 'as installed with build %d' % found['build'] if found.get('build') else 'as released in %s' % found['version']
+
+
 def notice(found, most=4):
     """What the preview says of an install that is not whole; '' where it is."""
     if not found or not (wrong(found) or found['runtime']):
         return ''
-    version, bad = found['version'], wrong(found)
+    version, bad = named(found), wrong(found)
     trouble = 'Renders can fail or come out wrong. '
     again = 'Close Modo, end any moonray or moonlightipr program the Task Manager still lists, and install %s again.' % version
     if found['elsewhere'] and (found['runtime'] or bad and all(name.startswith(RUNTIME) for name in bad)):
@@ -285,7 +403,7 @@ def said(found, most=12):
     if not found:
         return 'no file list of this version here: not installed from a release'
     bad, count = wrong(found), format(found['checked'], ',')
-    text = '%s of %s not as released in %s' % (format(len(bad), ','), count, found['version']) if bad else 'all %s as released in %s' % (count, found['version'])
+    text = '%s of %s not %s' % (format(len(bad), ','), count, standard(found)) if bad else 'all %s %s' % (count, standard(found))
     text += '' if found['contents'] else ' (by their sizes)'
     for label, names, some in (('of another version', found['different'], most), ('missing', found['missing'], most),
                                ('could not be read', found['unread'], 4), ('not part of this release', found['extra'], 6)):
@@ -298,35 +416,113 @@ def said(found, most=12):
     return text
 
 
-def told(found):
-    """What Check Files says."""
+NO_LIST = 'This kit was not installed from a release (a development build, or no list of its files): there is nothing to compare it with.'
+
+
+def _groups(found):
+    """What is not as it should be, as (heading, files)."""
+    modos, held = set(loaded(found['extra'])), found['from']
+    mark = lambda names: [name + ' (Modo loads it as it starts)' if name in modos else name for name in sorted(names, key=lambda name: name not in modos)]
+    versions = sorted(set(held.values()), key=lambda version: tuple(map(int, version.split('.'))) if version else ())
+    return [(heading, names) for heading, names in (
+        ('Stale: of another version', found['different']), ('Missing', found['missing']), ('Could not be read', found['unread']),
+        *(('Left over from %s' % (version or 'an older version'), mark(name for name in found['extra'] if held.get(name) == version)) for version in versions),
+        ('In no list, perhaps your own', mark(name for name in found['extra'] if name not in held))) if names]
+
+
+def told(found, most=100):
+    """What Check Installed Files says: each file that is not as it should be on a line of its own, and what to do about it."""
     if not found:
-        return 'This kit was not installed from a release (a development build, or no list of its files): there is nothing to compare it with.'
+        return NO_LIST
+    count = format(found['checked'], ',')
     if whole(found):
-        text = 'Every one of the %s files is as released in %s.' % (format(found['checked'], ','), found['version'])
+        parts = ['Every one of the %s files is %s.' % (count, standard(found))]
+        if not found['extra']:
+            parts[0] += ' None is stale or missing, and nothing is left over from an older version.'
+    elif found['runtime'] or found['elsewhere'] and wrong(found):
+        parts = [notice(found)]
     else:
-        text = notice(found, most=8) or 'Some files could not be read: %s.' % _some(found['unread'], 8)
-    if found['extra']:
-        text += '\n\nAlso there, and not part of this release: %s.' % _some(found['extra'], 8)
-    if found['elsewhere']:
-        text += '\n\nRenders use the runtime in %s.' % found['elsewhere']
-    return text
+        parts = ['%s of the %s files are not %s.' % (format(len(wrong(found) + found['unread']), ','), count, standard(found))
+                 if len(wrong(found) + found['unread']) != 1 else 'One of the %s files is not %s.' % (count, standard(found))]
+    for heading, names in _groups(found):
+        parts.append('%s (%s):\n%s' % (heading, format(len(names), ','), '\n'.join('    ' + name for name in names[:most] + (
+            ['and %s more' % format(len(names) - most, ',')] if len(names) > most else []))))
+    if wrong(found) and not found['runtime'] and not found['elsewhere']:
+        parts.append('A file in use during an update stays as it was, and renders can fail or come out wrong. Close Modo, end any moonray or '
+                     'moonlightipr program the Task Manager still lists, and install %s again.' % named(found))
+    if found['from']:
+        parts.append('An update takes nothing away, so what an older version had can still be there. This version has no use for it: '
+                     'Remove Leftovers moves it to the Recycle Bin.')
+    if len(found['from']) < len(found['extra']):
+        parts.append("What is in no list is left alone. If you did not put it there, delete it from the kit's folder while Modo is closed.")
+    if found['elsewhere'] and not notice(found):
+        parts.append('Renders use the runtime in %s.' % found['elsewhere'])
+    return '\n\n'.join(parts)
+
+
+def line(chosen=''):
+    """The same in a few words, for Modo's Preferences: what was found last, by this Modo or one before it. Asked whenever the page
+    is drawn, so the disk is looked at once a Modo at the most."""
+    found = _state['found']
+    if found is None:
+        if _state.get('line') is None:
+            root = kit_root()
+            try:
+                held = kept(root, chosen)
+                _state['line'] = summed(held) if held else 'Not checked yet' if released(root) else 'Not a release: no list of its files'
+            except Exception:
+                _state['line'] = 'Not checked yet'
+        return _state['line']
+    return summed(found)
+
+
+def summed(found):
+    """What was found, in a few words: its field has room for some 45 letters."""
+    if whole(found) and not found['extra']:
+        return 'All %s %s' % (format(found['checked'], ','), standard(found))
+    unknown = [name for name in found['extra'] if name not in found['from']]
+    parts = ['%s %s' % (format(len(names), ','), words) for names, words in (
+        (found['different'], 'stale'), (found['missing'], 'missing'), (found['unread'], 'unreadable'), (found['from'], 'left over'),
+        (unknown, 'in no list')) if names]
+    return ', '.join(parts + (['runtime of %s' % found['runtime']] if found['runtime'] else []))
 
 
 # ---- After an install
 
-_state = {'found': None, 'notice': ''}
+_state = {'found': None, 'notice': '', 'line': None}
 _begun = threading.Lock()
 
 
 def tell(found):
-    """What was found last: for the preview's notices (current) and Report a Problem (last)."""
-    _state.update(found=found, notice=notice(found))
+    """What was found last: for the preview's notices (current), Report a Problem (last) and Modo's Preferences (line)."""
+    _state.update(found=found, notice=notice(found), line=None)
 
 
 def current():
     """What the preview is to say now: asked at every poll, so nothing is looked at."""
     return _state['notice']
+
+
+def _stamp(root, chosen, version=None):
+    """What an answer about the files hangs on: their lists and the kit's build."""
+    from . import kept_answers
+    elsewhere = runtime_in_use(root, chosen)
+    held = sorted(str(path) for folder in (root, elsewhere.parent if elsewhere else None) if folder for path in lists(folder).values())
+    return kept_answers.stamp(held + [str(root / BUILD)], elsewhere or '')
+
+
+def remember(found, root=None, chosen=''):
+    """What was found by hand: told as after an install, and where it is a clean answer kept for the next Modo."""
+    tell(found)
+    if whole(found):
+        from . import kept_answers
+        kept_answers.keep(ANSWER, _stamp(Path(root or kit_root()), chosen), found)
+
+
+def kept(root, chosen=''):
+    """What was found by a Modo before this one, where nothing was installed since; None where nothing is kept."""
+    from . import kept_answers
+    return kept_answers.kept(ANSWER, _stamp(Path(root), chosen))
 
 
 def after_install(root=None, chosen='', busy=None, settled=SETTLED, sleep=time.sleep, version=None):
@@ -336,8 +532,6 @@ def after_install(root=None, chosen='', busy=None, settled=SETTLED, sleep=time.s
     root = Path(root) if root else kit_root()
     if released(root, version) is None:
         return None
-    elsewhere = runtime_in_use(root, chosen)
-    held = sorted(str(path) for folder in (root, elsewhere.parent if elsewhere else None) if folder for path in lists(folder).values())
 
     def look():
         found = audit(root, chosen, contents=False, version=version)
@@ -357,7 +551,7 @@ def after_install(root=None, chosen='', busy=None, settled=SETTLED, sleep=time.s
         if found is not None and mend(root, chosen, found):
             found = audit(root, chosen, version=version)
         return found
-    found = kept_answers.ask('installed files', kept_answers.stamp(held + [str(root / BUILD)], elsewhere or ''), look, whole)
+    found = kept_answers.ask(ANSWER, _stamp(root, chosen, version), look, whole)
     tell(found)
     return found
 

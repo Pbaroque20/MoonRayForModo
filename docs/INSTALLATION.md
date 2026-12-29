@@ -63,7 +63,7 @@ If the MoonRay menu is missing, check the folder nesting and restart Modo. If th
 
 If every preview and every `.rdla` fails at once with "filesystem error: directory iterator cannot open directory: Not a directory [...]", your Windows PATH names a file where it should name a folder (often `c:\Windows\System32\cmd.exe`). Releases up to 0.5.2 stop on it; 0.5.2.1 and later start anyway. On an older release, remove that entry from PATH (System Properties > Environment Variables, in both lists) and restart Modo.
 
-Close Modo before you update, and end any `moonray` or `moonlightipr` program the Task Manager still lists: Windows does not let a file in use be written over, so it would stay as it was. After an update the kit compares its files with the release's own list and says under *Notices* if one is old or missing; **MoonRay > About > Check Files** does the same at any time.
+Close Modo before you update, and end any `moonray` or `moonlightipr` program the Task Manager still lists: Windows does not let a file in use be written over, so it would stay as it was. After an update the kit compares its files with the release's own list and says under *Notices* if one is old or missing. **Check Installed Files...** does it at any time: in Modo's **System > Preferences > MoonRay > Installed Files**, or in **MoonRay > About**. It names every stale or missing file, and those an older version left behind, which **Remove Leftovers...** moves to the Recycle Bin.
 
 To roll back, close Modo, move the new kit outside `Kits`, and restore your backed-up kit. If you changed the runtime path, restore that path too. Only one MoonRay kit should remain under `Kits`.
 

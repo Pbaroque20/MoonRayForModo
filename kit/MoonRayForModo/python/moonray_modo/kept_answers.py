@@ -61,6 +61,20 @@ def _write(name, entry):
             pass
 
 
+def kept(name, stamped):
+    """The answer kept under name for this stamp; None where there is none."""
+    entry = _held.get(name)
+    if entry is None or entry[0] != stamped:
+        entry = _read().get(name)
+    return entry[1] if entry is not None and entry[0] == stamped else None
+
+
+def keep(name, stamped, answer):
+    """An answer come by in another way, kept as if it had been asked for."""
+    _held[name] = [stamped, answer]
+    _write(name, _held[name])
+
+
 def ask(name, stamped, make, lasting=lambda answer: True):
     """The answer kept under name for this stamp; else make()'s, kept where lasting(answer) says it holds. Asked by two
     threads at once, one makes it and the other waits for it."""
