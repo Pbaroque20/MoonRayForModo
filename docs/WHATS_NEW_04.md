@@ -1,5 +1,9 @@
 # What's new in 0.4, 0.4.1, 0.4.2 and 0.4.3
 
+[0.4.3.1](#new-in-0431) · [0.4.3](#new-in-043) · [0.4.2.1](#new-in-0421) · [0.4.2](#new-in-042) · [0.4.1](#new-in-041) · [0.4](#new-in-04)
+
+All versions: [0.6](WHATS_NEW_06.md) · [0.5](WHATS_NEW_05.md) · **0.4** · [0.3.51](WHATS_NEW_0351.md) · [0.3.50](WHATS_NEW_0350.md) · [front page](../README.md)
+
 ## New in 0.4.3.1
 
 A hotfix: the kit alone changed (with its geometry adapter); the 0.4.3 runtime is the same.
@@ -344,6 +348,10 @@ New since 0.3.51.3. 0.4 comes with a new runtime ZIP: install it together with t
 ## The preview window
 
 - **Three engines.** **MoonRay** renders the full picture once. **MoonRay LS** (low sample) renders a quick, smaller picture when you press Render; it is not denoised. **MoonLightIPR** is realtime: it updates after each edit.
+
+  <img width="1299" height="883" alt="A paper cheetah in the preview window, rendered by MoonLightIPR" src="https://github.com/user-attachments/assets/2bcfd060-1089-4521-8469-5eef93aaf094" />
+  <p align="right"><i>MoonLightIPR at work. Paper Cheetah model by Raphael Tobar/Genoma</i></p>
+
 - **RT Off / RT On.** MoonLightIPR starts switched off, so nothing renders by accident. Press the button to follow the scene; press again to stop.
 - **Opens on MoonRay, with the crest**, and renders nothing until asked.
 - **Each engine has its own size.** MoonRay renders at the camera's resolution; MoonRay LS and MoonLightIPR at the preview size (640 px unless changed).
@@ -354,6 +362,10 @@ New since 0.3.51.3. 0.4 comes with a new runtime ZIP: install it together with t
 - **Beauty is what every engine shows by default.** Denoised Beauty is in the buffer list to choose; only Smart Render switches to it by itself.
 - **Denoised Beauty just works.** Choose it in the buffer list and the picture is denoised (OptiX, or Open Image Denoise if OptiX is unavailable). No denoiser to set up first.
 - **Smart Render and Safe Denoising on the picture's right-click menu.** Safe Denoising is Off, OptiX or Open Image Denoise; while it is on, the foot of the picture says Safe Denoiser. Smart Render is described under Rendering with MoonRay.
+
+  ![Two balls in the preview window, with Safe Denoiser named at the foot of the picture](images/mode-on-the-picture.png)
+  <p align="right"><i>Named at the foot of the picture while it is on</i></p>
+
 - **Dragging with realtime on is much smoother.** MoonLightIPR updates quickly after drag, taking far less of Modo's time.
 - **Realtime waits while an animation plays**, then renders the frame it stops on.
 - **The Notices button is coloured when there is something to read**: pastel yellow for notices, red for an error or a failed render.

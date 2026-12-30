@@ -1,5 +1,9 @@
 # What's new in 0.5
 
+[0.5.7.1](#new-in-0571) · [0.5.7](#new-in-057) · [0.5.6.3](#new-in-0563) · [0.5.6.2](#new-in-0562) · [0.5.6.1](#new-in-0561) · [0.5.6](#new-in-056) · [0.5.5.1.2](#new-in-05512) · [0.5.5.1.1](#new-in-05511) · [0.5.5.1](#new-in-0551) · [0.5.5](#new-in-055) · [0.5.4.3.1](#new-in-05431) · [0.5.4.3](#new-in-0543) · [0.5.4.2](#new-in-0542) · [0.5.4.1](#new-in-0541) · [0.5.4](#new-in-054) · [0.5.3.2](#new-in-0532) · [0.5.3.1](#new-in-0531) · [0.5.3](#new-in-053) · [0.5.2.2](#new-in-0522) · [0.5.2.1](#new-in-0521) · [0.5.2](#new-in-052) · [0.5.1](#new-in-051) · [0.5](#moonray-xpu2)
+
+All versions: [0.6](WHATS_NEW_06.md) · **0.5** · [0.4](WHATS_NEW_04.md) · [0.3.51](WHATS_NEW_0351.md) · [0.3.50](WHATS_NEW_0350.md) · [front page](../README.md)
+
 0.5 is a **pre-production release**: the plugin is no longer experimental, and it brings a new GPU renderer, MoonRay XPU2.
 
 ## New in 0.5.7.1
@@ -306,11 +310,18 @@ Install it, and **Compile XPU2 Shaders once more**.
 - **Ocean's small waves in MoonRay and XPU2**: waves too short for MoonRay's dicing reach the material as a normal map, as MoonLightIPR shades them, so Small Waves looks the same in every engine. Switch: Small ocean waves as shading, in MoonRay Source Overrides.
 - **Oceans in realtime and in instanced seas**: realtime keeps an Ocean's UVs from Modo's evaluated geometry (Fit to Mesh and graph images work there again); displaced, instanced seas keep their wave height and detail.
 - **The graph editor's own colour picker**: a popup beside the swatch in place of Windows' colour dialog (a saturation and value square, hue and lightness bars, RGB and HSV numbers dragged like the graph's, a hex code). The graph and preview follow it live; Cancel puts the colour back.
+
+  ![The graph editor's colour picker](images/colour-picker.webp)
+
 - **Connected inputs keep their connection**: editing the number beside a connected input no longer drops the connection; the number is shown grey.
 
 ## New in 0.5.4.3
 
 - **Ocean**: Ocean and Ocean Foam nodes in the MoonShine graph make Tessendorf's FFT waves (wind, choppiness, foam where the surface folds, depth and loop) as a Vector Displacement, the same sea in MoonRay, XPU2 and MoonLightIPR. Fit to Mesh (on by default) sizes the sea to the mesh with Tiles Across. An "Ocean at sunset" demo with developer's notes is in the asset library. Switch: Ocean nodes in MoonShine graphs, in MoonRay Source Overrides.
+
+  ![An ocean in the MoonShine graph, rendered by XPU2](images/ocean-graph.webp)
+  <p align="right"><i>An ocean made in the MoonShine graph, rendered by XPU2</i></p>
+
 - **The graph editor docked in a viewport**: MoonRay > Use Graph Editor in Current Viewport, or MoonShine Graph in Modo's viewport list. It follows the selected material.
 - **Solo in the preview**: right-click a graph node for Solo in Preview; the preview window's Solo menu solos the selected meshes or material. Preview only: renders and the scene are left alone.
 - **Graph editor preview shapes**: the MoonRay Widget, water, subsurface or velvet. Right-click sets and clears the displacement output.
@@ -407,10 +418,18 @@ Install it, and **Compile XPU2 Shaders once more**.
 - **Select a material from the picture**: the preview window's right-click menu has Select Material Here beside Focus Here. The same ray Focus Here sends through the scene the picture was rendered from finds the polygon under the pointer; the material its tag names (a Shader Tree material, or a MoonRay material) is selected in Modo, ready in Properties or the graph editor. Before, a material could be picked from the picture only with a material Cryptomatte rendered and shown.
 - **Toon lines in a colour, with their own alpha** (issue 134): a Toon display filter's lines alone came out white on black, so laying them over the beauty took an invert and a multiply, and fading them showed white. Now:
   - The Toon filter's Ink Color draws its lines in any colour over its shading (a MoonRay Source Override, "Toon lines in a colour", on by default).
+
+    ![Toon lines in a colour over the shading](images/toon-ink-color.png)
+    <p align="right"><i>Toon lines in a colour, over the shading</i></p>
+
   - The Compositor's Ink Lines node (in Merge) lays a colour over a picture through a Toon filter set to Lines only; Mix fades the lines towards the picture beneath, never towards white.
   - Saving a Toon filter's lines alone from the preview gives the lines in their Ink Color with what they cover as alpha: premultiplied in OpenEXR, straight in PNG, TIFF and Targa.
   - A render to a file gives them the same way in its EXR: the lines' channels become the lines in their Ink Color with an alpha channel of what they cover.
   - Outlines no longer step with the pixel grid: the lines are smoothed along their direction (a MoonRay Source Override, "Toon lines smoothed", on by default).
+
+    ![Toon outlines smoothed along their direction](images/toon-smooth-lines.png)
+    <p align="right"><i>Outlines smoothed along their direction</i></p>
+
 - **Memory meter for the shader compile**: Preferences' Shaders section (under Graphics cards) shows the machine's free RAM beside Compile XPU2 Shaders, read every few seconds while Preferences is open: enough, tight (the compile begins but may stop if other programs take the memory it needs) or not enough (it needs about 8 GB free to begin). Once a compile has finished, the meter goes by what that compile took on this machine.
 - **VDB fire from temperature or flames grids**: a VDB's emission grid of single values (temperature, flames or heat, as EmberGen, Houdini and Blender write them) glows grey, coloured and scaled by the VDB volume's incandescence gain mult. MoonRay takes only an RGB emission grid; it refused one of single values ("is not an RGB grid") and left the whole VDB out of the render, smoke included. MoonRay, XPU2 and the MoonLightIPR preview all follow it. A MoonRay Source Override in Preferences ("VDB fire from temperature or flames grids"), on by default.
 
@@ -433,6 +452,10 @@ Install it, and **Compile XPU2 Shaders once more**.
 
 - **MoonLightIPR keeps a VDB fire's colour**: the preview averaged a VDB volume's incandescence gain mult, so an orange fire glowed white; it now glows in its colour.
 - **Glowing fog from maps on XPU2's graphics card**: a volume whose emission, colour or density comes from procedural maps renders on the card, where before it sent the whole scene to the processor. Maps that read image textures still run on the processor.
+
+  ![A fog box glowing orange to blue from a gradient map, rendered on XPU2's graphics card](images/xpu2-mapped-glow.png)
+  <p align="right"><i>A box of fog, glowing by a gradient map</i></p>
+
 - **Volumes render faster in XPU2**: on the graphics card a VDB cloud renders in about two thirds of the time (88 s to 57 s on a test cloud) and glowing fog in about three quarters, with every pixel the same as before.
 - **A smaller XPU2 shader compile**: the compile could climb past 40 GB of memory and never finish; it now takes 8 to 15 minutes and at most about 11 GB. It will not begin without about 8 GB free, and stops itself, saying so, if memory runs low while it works.
 
@@ -516,6 +539,9 @@ A release for its lighter use of memory and XPU2 on several devices, with a new 
 - **PBR validity**, a diagnostic in Preferences > MoonRay > Renderer > Diagnostics: while it is on, MoonRay XPU's and XPU2's renders hold MoonRay's PBR validity output in place of the standard outputs, and the preview window shows it. Green is a plausible material, red one out of range, yellow in between: here the dragon's bright orange is just above the brightest plausible albedo. Off, the standard outputs come back.
 
   ![The dragon test scene, its beauty on the left and its PBR validity on the right: the floor green, the dragon yellow](images/pbr-validity-dragon.jpg)
+
+  ![The preview window showing the PBR validity of the dragon test scene](images/pbr-validity-window.jpg)
+  <p align="right"><i>PBR validity in the preview window</i></p>
 
 - **Realtime with MoonRay XPU, on the processor**: an opt-in in Preferences > MoonRay > XPU; with XPU2 off, RT then follows the scene with MoonRay and MoonRay LS.
 - **After XPU2 hands a scene to MoonRay XPU**, MoonRay's sampling settings are no longer greyed: they are the ones used.
@@ -652,6 +678,9 @@ A hotfix to 0.5, with a new runtime ZIP: install both, and **Compile XPU2 Shader
 
 **XPU2** is a new way of rendering MoonRay previews: the processor and the graphics card work on the same picture at
 once, each taking its own share, neither waiting for the other. Its pictures settle to MoonRay's own.
+
+![Cellular automata scheduling in XPU2](images/xpu2-cellular-scheduling.gif)
+<p align="right"><i>The processor and the graphics card at work on one picture. Footage provided by Pixelwerk</i></p>
 
 *XPU2: Asynchronous Monte Carlo Path Tracer designed by Raphael Tobar. Not affiliated with or endorsed by DreamWorks
 Animation.*

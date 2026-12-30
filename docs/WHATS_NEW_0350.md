@@ -1,5 +1,7 @@
 # What's new in 0.3.50.1 and 0.3.50.2
 
+All versions: [0.6](WHATS_NEW_06.md) · [0.5](WHATS_NEW_05.md) · [0.4](WHATS_NEW_04.md) · [0.3.51](WHATS_NEW_0351.md) · **0.3.50** · [front page](../README.md)
+
 A summary of what changed since the packaged 0.3.49 kit. 0.3.50.1 was released on October 9,
 2026, and 0.3.50.2 the same day with one fix, marked below. Most of it was checked in a separate test copy of Modo 16.1v9 driven by scripts, and
 parts of it in everyday use; where something was only checked by script, or not at all, the
@@ -25,6 +27,12 @@ the preview window says what a render left out.
 
 [moonlightipr/README.md](../moonlightipr/README.md) has the comparisons with MoonRay and the build steps.
 
+![Lights that are not normalized, in MoonRay and in MoonLightIPR](images/moonlightipr-entity_unnormalized.jpg)
+<p align="right"><i>MoonRay (left) and MoonLightIPR (right): a rect, a disk and a sphere light</i></p>
+
+![A subdivided cage, in MoonRay and in MoonLightIPR](images/moonlightipr-subdivision.jpg)
+<p align="right"><i>A subdivided cage, in both</i></p>
+
 ![Many lights, in MoonRay and in MoonLightIPR](images/moonlightipr-many_lights.jpg)
 *MoonRay on the left, MoonLightIPR on the right: nine sphere and rect lights of different power.*
 
@@ -40,6 +48,9 @@ place of the Modo camera.
 ## The preview window
 
 The window is now a viewer, with everything else moved out of it.
+
+![The MoonRay Preview window in Modo, rendering an imported MoonRay scene](images/preview-window.png)
+<p align="right"><i>The preview window of 0.3.50, with The Wooden Staircase (by Wig42, CC BY)</i></p>
 
 - One toolbar: Render/Stop, IPR, engine, buffer, exposure, Region, Focus and an Options menu.
 - **Render and Stop are one button.** IPR is a choice of how Render behaves: with it on,
@@ -95,6 +106,13 @@ PView was removed: Modo cannot host an external renderer there.
 
 - A window of its own that does not block Modo, so it can stay open on another monitor. Save
   and Apply are undoable.
+
+  ![The material graph editor with a MoonRay material](images/graph-editor.png)
+  <p align="right"><i>A MoonRay material: nodes to add on the left, the graph in the middle, and the selected node's properties on the right</i></p>
+
+  ![The graph editor with an imported MaterialX material](images/graph-editor-materialx.png)
+  <p align="right"><i>An imported MaterialX car paint, with the material's own controls</i></p>
+
 - A gridded canvas without scroll bars. Middle-drag or Alt-drag pans, the wheel zooms, F frames
   the selection and A everything.
 - Compact nodes coloured by kind, showing a few inputs with the rest a click away; wires take
@@ -118,6 +136,10 @@ PView was removed: Modo cannot host an external renderer there.
 - A mesh's curves, splines and line polygons render as round tubes. All of a mesh's strands of
   one material are a single curve geometry, line polygons are read as they stand, and the long
   lists are written once and kept, so thousands of strands cost little more than one mesh.
+
+  ![Curves rendered as tubes, in MoonRay and in MoonLightIPR](images/curves-tubes.jpg)
+  <p align="right"><i>Curves with a width at the root and at the tip: MoonRay (left), MoonLightIPR (right)</i></p>
+
 - The controls are on the mesh's MoonRay tab, under its object overrides: whether curves
   render, the width at root and tip, the envelope between them, samples per bend for splines,
   and UVs that run along each strand by length.
@@ -173,6 +195,13 @@ PView was removed: Modo cannot host an external renderer there.
 - An imported material has controls of its own: the numbers and colours its file names (a
   paint colour, a UV scale, a roughness range) and its images, each chosen once however many
   nodes read it. They are the graph editor's properties while no node is selected.
+
+  ![Car paint flakes close up, in MoonRay and in MoonLightIPR](images/materialx-flakes.jpg)
+  <p align="right"><i>The flakes of a library's Car Paint, close up: MoonRay (left), MoonLightIPR (right)</i></p>
+
+  ![The car paint in the preview window with each engine](images/materialx-flakes-preview.png)
+  <p align="right"><i>The same paint in the preview window, with MoonRay and then MoonLightIPR</i></p>
+
 - MoonLightIPR shows such materials as their nodes say: UVs that nodes move, turn or scale, and
   arithmetic between images (one blended into another through a third, an image brought into
   a range, masks taken away) at the images' own sharpness. A wood, a marble, two wallpapers
@@ -206,7 +235,19 @@ PView was removed: Modo cannot host an external renderer there.
 
   *Left of each pair: MoonRay's render from the scene's own files. Right: after import into Modo.
   Bedroom (SlykDrako, CC0), The Wooden Staircase (Wig42, CC BY), and two of MoonRay's own test
-  scenes. The other eight example scenes are in [images](images/README.md).*
+  scenes. The other eight example scenes, before (left) and after (right):*
+
+| | |
+|---|---|
+| ![Country Kitchen, before and after import](images/rdl-country_kitchen.jpg) | ![Modern Hall, before and after import](images/rdl-modern_hall.jpg) |
+| *Country Kitchen (Jay-Artist, CC BY)* | *Modern Hall (NewSee2l035, CC BY)* |
+| ![Contemporary Bathroom, before and after import](images/rdl-contemporary_bathroom.jpg) | ![Salle de Bain, before and after import](images/rdl-salle_de_bain.jpg) |
+| *Contemporary Bathroom (Mareck, CC0)* | *Salle de Bain (nacimus, CC BY)* |
+| ![A coffee maker, before and after import](images/rdl-coffee_maker.jpg) | ![A glass of water, before and after import](images/rdl-glass-of-water.jpg) |
+| *Coffee Maker (cekuhnen, CC BY)* | *Glass of Water (aXel, CC0)* |
+| ![Veach, bidirectional room, before and after import](images/rdl-veach-bidir.jpg) | ![Veach, multiple importance sampling, before and after import](images/rdl-veach-mis.jpg) |
+| *Veach, Bidir Room (Benedikt Bitterli, CC0)* | *Veach, MIS (Benedikt Bitterli, CC0)* |
+
 - An item can carry values for its material to read (MoonRay's primitive attributes), each
   instance its own; an imported scene's per-shape and per-instance colours arrive this way.
   There is no form for them yet. A value that differs from face to face is not held.
@@ -241,8 +282,9 @@ PView was removed: Modo cannot host an external renderer there.
   preferences. It is for procedural items that do not announce their changes.
   ![A marble from a MaterialX library, in MoonRay and in MoonLightIPR](images/moonlightipr-materialx-Pale_Pink_Carrara_Marble.jpg)
   ![A wood from a MaterialX library, in MoonRay and in MoonLightIPR](images/moonlightipr-materialx-TH_Wood_Table.jpg)
+  ![A wallpaper from a MaterialX library, in MoonRay and in MoonLightIPR](images/moonlightipr-materialx-Fresco_Decor_Wallpaper.jpg)
 
-  *Pale Pink Carrara Marble and TH Wood Table from [AMD's GPUOpen MaterialX Library](https://matlib.gpuopen.com/main/materials/all), imported and rendered in
+  *Pale Pink Carrara Marble, TH Wood Table and Fresco Decor Wallpaper from [AMD's GPUOpen MaterialX Library](https://matlib.gpuopen.com/main/materials/all), imported and rendered in
   MoonRay (left) and MoonLightIPR (right).*
 - A MoonRay material set to metal now renders as one. Its metallic setting never reached
   MoonRay before.
