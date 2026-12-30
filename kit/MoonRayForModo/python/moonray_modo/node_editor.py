@@ -1486,10 +1486,10 @@ class Editor(QtWidgets.QDialog):
         source=(nodes.effective(self.graph)['nodes'][connection[0]].get('inputs') or {}).get(connection[1])
         if source==identity:return []
         return [key for key in self.wired_ways(self.graph['nodes'][identity]['type'],None,connection) if not held.get(key)]
-    def put_between(self,identity,connection):
-        """A node let go on a wire, connected into it: the step to undo is the move's. Whether it was."""
+    def put_between(self,identity,connection,before):
+        """A node let go on a wire, connected into it, as one step to undo with its move (before: the graph as that began). Whether it was."""
         if not self.wire_through(identity,self.fits_wire(identity,connection),None,connection):return False
-        self.info.setText('Connected in between.');return True
+        self.remember(before);self.rebuild();self.select([identity]);self.info.setText('Connected in between.');return True
     def duplicate(self):
         chosen=self.selected_nodes()
         if not chosen:return

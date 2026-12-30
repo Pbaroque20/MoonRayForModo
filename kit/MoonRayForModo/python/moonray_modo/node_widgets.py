@@ -231,6 +231,13 @@ class GraphView(QtWidgets.QGraphicsView):
         for edge in self.editor.links:
             # (Over the node, which else hides the wire between two that stand close.)
             if edge.connection==self.into:edge.setPen(QtGui.QPen(QtGui.QColor(editor_style.ACCENT),4,QtCore.Qt.SolidLine,QtCore.Qt.RoundCap));edge.setZValue(5)
+    def let_go_on_wire(self):
+        """The node let go on a wire (mark_wire) connected into it, by an editor that does that: its move and the wiring are one step to
+        undo, which the editor makes. Whether it was."""
+        into,self.into=self.into,None
+        put=getattr(self.editor,'put_between',None)
+        chosen=[item.identity for item in self.scene().selectedItems() if hasattr(item,'sockets')]
+        return into is not None and put is not None and len(chosen)==1 and put(chosen[0],into,self.move_before)
     def output_socket(self,identity):
         return next((item for item in self.scene().items() if getattr(item,'is_socket',False) and item.identity==identity and item.key is None),None)
     def wheelEvent(self,event):
@@ -342,17 +349,11 @@ class GraphView(QtWidgets.QGraphicsView):
             event.accept();return
         super().mouseReleaseEvent(event)
         if self.move_before is not None:
-            into,self.into=self.into,None
             self.editor.snap_selected()
-            wired=False
-            if into is not None:
-                # Let go on a wire: into it, its move and that one step to undo.
-                chosen=[item.identity for item in self.scene().selectedItems() if hasattr(item,'sockets')]
-                wired=len(chosen)==1 and self.editor.put_between(chosen[0],into)
-            # A click moved nothing, and is no step to undo.
-            if self.editor.graph!=self.move_before:self.editor.remember(self.move_before)
+            if not self.let_go_on_wire():
+                # A click moved nothing, and is no step to undo.
+                if self.editor.graph!=self.move_before:self.editor.remember(self.move_before)
             self.move_before=None
-            if wired:self.editor.rebuild();self.editor.select(chosen)
     def mouseDoubleClickEvent(self,event):
         if event.button()==QtCore.Qt.LeftButton and self.itemAt(event.pos()) is None:
             self.editor.quick_add(self.mapToScene(event.pos()),event.globalPos());event.accept();return
