@@ -86,7 +86,9 @@ class SceneCache(unittest.TestCase):
             self.assertEqual(moonlightipr_scene.mesh_payload(mesh, {'': 0}, {'': 0}, cut), first)
 
     def test_the_folder_is_kept_within_its_size(self):
-        with patch.object(cache_folder, 'KEPT_BYTES', 300):
+        # (Looked over at the first file written and at each 32nd after it: from wherever other tests had left the count, the files since
+        # came to more than the limit below.)
+        with patch.object(cache_folder, 'KEPT_BYTES', 300), patch.object(cache_folder, '_WRITTEN', [0]):
             for n in range(40):
                 cache_folder.keep('Things', ('n', n), b'x' * 100)
         total = sum(entry.stat().st_size for entry in (pathlib.Path(self.folder.name) / 'Things').glob('*.bin'))
