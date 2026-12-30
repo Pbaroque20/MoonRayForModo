@@ -42,10 +42,11 @@ def default_folds(kind):
 
 
 def grouped(kind):
-    """A node's properties in its groups, in the order the groups first come among them (as the material forms are laid
-    out): [(key, (group,))]. A node whose properties are all in one group has no group shown, (None,)."""
+    """A node's properties in its groups, what it works on first (node_order), in the order the groups first come among them (as
+    the material forms are laid out): [(key, (group,))]. A node whose properties are all in one group has no group shown, (None,)."""
+    from moonray_modo.node_order import ordered
     specs=nodes.specs(kind)
-    keys=list(specs)
+    keys=ordered(kind,specs,nodes.category(kind)=='material')
     names=[str(specs[key].get('group') or 'Parameters') for key in keys]
     order=list(dict.fromkeys(names))
     if len(order)<2:return [(key,(None,)) for key in keys]
@@ -599,7 +600,7 @@ class Editor(QtWidgets.QDialog):
         menu_button('Node', [('Add Node...\tTab',lambda:self.quick_add()),('Duplicate\tCtrl+D',self.duplicate),('Delete\tDel',self.remove),
                     (None,None),('Set as Material Output',self.output),('Set / Clear Displacement Output',self.displacement_output),
                     (None,None),('Connect Input...',self.connect_selected),('Disconnect Input...',self.disconnect),
-                    ('Browse Image...',self.browse_image),('Reset Selected Input',self.reset_input)])
+                    ('Browse Image...',self.browse_image),('Texture Set...',self.texture_set),('Reset Selected Input',self.reset_input)])
         menu_button('Presets',[('Save Selected Nodes...',lambda:self.save_preset(False)),('Save Whole Network...',lambda:self.save_preset(True)),
                     (None,None),('Load Preset...',self.load_preset),('Delete Preset...',self.delete_preset)])
         view_menu=menu_button('View',[('Frame Selected\tF',self.frame),('Frame All\tA',lambda:self.frame(everything=True)),('Arrange Nodes',self.arrange_nodes),(None,None)])
@@ -983,6 +984,80 @@ class Editor(QtWidgets.QDialog):
         if normal:
             made.append(self.new_node('normalmap',place+QtCore.QPointF(step,0)))
             self.graph['nodes'][made[1]]['inputs']['in']=made[0]
+        self.target(identity).setdefault('inputs',{})[key]=made[-1]
+        return made
+    def texture_set(self,paths=()):
+        """Node > Texture Set: a list of images, each to the input its name says (texture_set_window), made into nodes and wired to
+        the material's output or the material chosen."""
+        self.commit_inputs()
+        from .texture_set_window import TextureSet
+        window=TextureSet(self,paths or (),self.selected())
+        if window.exec_()==QtWidgets.QDialog.Accepted:self.add_texture_set(*window.result())
+        window.deleteLater()
+    def add_texture_set(self,images,identity=None):
+        """The nodes of a set of images ([(file, the inputs that take it)], texture_set.takers), as one step to undo: each wired to the
+        inputs of a node (identity) as an image dropped on them is, through a Normal Map, a Bump or a displacement node where it is
+        for that, in a column beside it in the order of its inputs; those for nothing beneath them. An image node that feeds such an
+        input alone already is given the file instead. The identities made or changed."""
+        from . import texture_set
+        before=copy.deepcopy(self.graph);made=[];members=self.graph['nodes']
+        try:
+            wanted=[(key,channel,turned,path) for path,takers in images for key,channel,turned in takers] if identity in members else []
+            loose=[path for path,takers in images if identity not in members or not takers]
+            if wanted:
+                kind=members[identity]['type'];order=[key for key,_ in grouped(kind)]
+                wanted.sort(key=lambda entry:order.index(entry[0]) if entry[0] in order else len(order))
+                item=self.items[identity];width,height=self.node_size('image',pictured=True);step=graph_images.COLUMN
+                fresh=[entry for entry in wanted if not self.refile(identity,*entry,made)]
+                if fresh:
+                    through=any(key in (texture_set.DISPLACEMENT,texture_set.BUMP) or graph_images.takes_normal(kind,key) for key,_,_,_ in fresh)
+                    down,beside=((int(size)//GRID+2)*GRID for size in (height,width))
+                    across=max(width+(step if through else 0),beside*len(loose))
+                    place=self.free_place(around(QtCore.QPointF(item.pos().x()-step*(2 if through else 1),item.pos().y())),across,down*(len(fresh)+bool(loose))-2*GRID)
+                    for row,entry in enumerate(fresh):made+=self.feed_from_set(identity,*entry,place+QtCore.QPointF(0,row*down))
+                    made+=[self.new_node('image',place+QtCore.QPointF(index*beside,len(fresh)*down),file=path) for index,path in enumerate(loose)];loose=[]
+            if loose:made+=self.image_nodes(loose,self.view.mapToScene(self.view.viewport().rect().center()))
+            self.validate_draft();self.remember(before);self.rebuild()
+        except (ValueError,KeyError,TypeError) as exc:self.graph=before;self.rebuild();self.error(exc);return []
+        self.select(made);self.bring_into_view(made)
+        self.info.setText('%d images added%s'%(len(images),' and connected' if wanted else ''))
+        return made
+    def refile(self,identity,key,channel,turned,path,made):
+        """An image of a set for an input that an image node feeds already, and nothing else: its file, in place of nodes of its own.
+        Whether that was done; the node noted in made."""
+        from . import texture_set
+        members=self.graph['nodes']
+        def used(name):return sum(list((node.get('inputs') or {}).values()).count(name) for node in members.values())
+        if key==texture_set.DISPLACEMENT:held=members.get(self.graph.get('displacement'));named='height'
+        else:
+            fed=self.target(identity).get('inputs',{}).get(next((name for name in ('input_normal','normal') if name in nodes.specs(members[identity]['type'])),'') if key==texture_set.BUMP else key)
+            held=members.get(fed);named=None
+            if held is not None and held['type'] in ('normalmap','bump'):
+                if (held['type']=='bump')!=(key==texture_set.BUMP) or used(fed)>1:return False
+                named='in' if held['type']=='normalmap' else 'height'
+            elif key==texture_set.BUMP:return False
+        source=(held.get('inputs') or {}).get(named) if held is not None and named else fed if held is not None and key!=texture_set.DISPLACEMENT else None
+        node=members.get(source)
+        if node is None or node['type']!='image' or used(source)>1:return False
+        node.setdefault('parameters',{}).update(file=path,channel=channel,invert=turned);made.append(source)
+        return True
+    def feed_from_set(self,identity,key,channel,turned,path,place):
+        """An image node at a place, and what it goes through, wired to an input of a node (add_texture_set). The identities made."""
+        from . import texture_set
+        kind=self.graph['nodes'][identity]['type'];beside=place+QtCore.QPointF(graph_images.COLUMN,0)
+        colour=key not in (texture_set.DISPLACEMENT,texture_set.BUMP) and not channel and graph_images.reads_colour(kind,key)
+        made=[self.new_node('image',place,file=path,srgb=colour,**({'channel':channel} if channel else {}),**({'invert':True} if turned else {}))]
+        members=self.graph['nodes']
+        if key==texture_set.DISPLACEMENT:
+            # A centimetre either way of the middle grey, which is where such maps have the surface itself.
+            made.append(self.new_node('NormalDisplacement',beside,height_multiplier=.01,zero_value=.5,bound_padding=.01))
+            members[made[1]]['inputs']['height']=made[0];self.graph['displacement']=made[1]
+            return made
+        if key==texture_set.BUMP:
+            key=next(name for name in ('input_normal','normal') if name in nodes.specs(kind))
+            made.append(self.new_node('bump',beside));members[made[1]]['inputs']['height']=made[0]
+        elif graph_images.takes_normal(kind,key):
+            made.append(self.new_node('normalmap',beside));members[made[1]]['inputs']['in']=made[0]
         self.target(identity).setdefault('inputs',{})[key]=made[-1]
         return made
     def select(self,identities):
@@ -1544,10 +1619,63 @@ class Editor(QtWidgets.QDialog):
         menu=QtWidgets.QMenu(self)
         for label,what in ([('Browse Files...','browse')] if file_parameter(spec) else [])+[('Reset to Default','reset')]:
             action=QtWidgets.QAction(label,menu);action.setData(what);menu.addAction(action)
-        action=menu.exec_(self.table.viewport().mapToGlobal(point))
+        self.offer_spread(menu,identity,key)
+        action=self.chosen(menu,self.table.viewport().mapToGlobal(point))
         what=action.data() if action is not None else None
         if what=='browse':self.choose_node_file(identity,key)
         elif what=='reset':self.reset_input()
+        elif what in ('all','empty'):self.spread_file(identity,key,what=='empty')
+    def chosen(self,menu,at):
+        """A menu opened, and what was chosen in it."""
+        return menu.exec_(at)
+    @QtCore.Slot(str,str,object,object)
+    def file_menu(self,identity,key,menu,at):
+        """A file's field right-clicked: the menu of its text, and the node's other image fields."""
+        self.offer_spread(menu,identity,key)
+        action=self.chosen(menu,at)
+        what=action.data() if action is not None else None
+        menu.deleteLater()
+        # (The property list is made anew: this field's own menu ends first.)
+        if what in ('all','empty'):QtCore.QTimer.singleShot(0,lambda:self.spread_file(identity,key,what=='empty'))
+    def other_files(self,identity,key):
+        """(a file field's file, the node's other file fields as [(key, its file)]), as the graph draws them. No other: ('', [])."""
+        node=nodes.drawn_nodes(self.graph).get(identity)
+        if node is None:return '',[]
+        specs=nodes.specs(node['type']);held=node.get('parameters',{})
+        if key not in specs or not file_parameter(specs[key]) or specs[key]['type']!='String':return '',[]
+        def file(name):return str(held.get(name,node_defaults.value(specs[name])) or '')
+        return file(key),[(name,file(name)) for name in specs if name!=key and file_parameter(specs[name]) and specs[name]['type']=='String']
+    def offer_spread(self,menu,identity,key):
+        """A file field's menu on a node with others: its file for all of them, or for those with none (the user, 2026-12-30: "a
+        right click context menu if a user wishes to distribute the same file path to the rest of the image fields")."""
+        path,others=self.other_files(identity,key)
+        if not others:return
+        empty=[name for name,held in others if not held]
+        if menu.actions():menu.addSeparator()
+        name=os.path.basename(path.replace('\\','/'))
+        for label,what,on in (('Use This Image in All Image Fields','all',any(held!=path for _,held in others)),
+                              ('Use This Image in the %d Empty Fields'%len(empty) if len(empty)!=1 else 'Use This Image in the Empty Field','empty',0<len(empty)<len(others))):
+            if what=='empty' and not on:continue
+            action=QtWidgets.QAction(label,menu);action.setData(what);action.setEnabled(bool(path) and on);menu.addAction(action)
+            action.setToolTip(name if path else 'Choose an image in this field first.')
+        menu.setToolTipsVisible(True)
+    def spread_file(self,identity,key,empty=False):
+        """A file field's file put in the node's other image fields too, all of them or those with none, as one step to undo; how
+        many took it."""
+        self.commit_inputs()
+        path,others=self.other_files(identity,key)
+        names=[name for name,held in others if held!=path and (not empty or not held)]
+        if not path or not names:return 0
+        before=copy.deepcopy(self.graph)
+        try:
+            target=self.target(identity)
+            for name in names:
+                target.setdefault('parameters',{})[name]=path
+                target.setdefault('inputs',{}).pop(name,None)
+            self.validate_draft();self.remember(before);self.rebuild()
+        except (ValueError,TypeError) as exc:self.graph=before;self.error(exc);return 0
+        self.say('%s used in %d more image field%s'%(os.path.basename(path.replace('\\','/')),len(names),'' if len(names)==1 else 's'))
+        return len(names)
     def check_assets(self):
         self.commit_inputs()
         from .textures import source_tiles
@@ -1997,7 +2125,7 @@ class Editor(QtWidgets.QDialog):
                     field.changed.connect(self.object_changed);self.place_field(row,cell,field)
                 elif spec['type']=='String':
                     field=TextField(identity,key,layer,spec,value,hint(key,spec),self.table,kind=node['type'],connected=connected)
-                    field.changed.connect(self.object_changed);field.browse.connect(self.choose_node_file);self.place_field(row,cell,field)
+                    field.changed.connect(self.object_changed);field.browse.connect(self.choose_node_file);field.asked.connect(self.file_menu);self.place_field(row,cell,field)
                 elif spec['type'] in ('Mat4f','Mat4d') and ramps_parts(value) is not None:
                     # A transform is a move, a turn and a size, not sixteen numbers to type.
                     cell.setText('');cell.setData(QtCore.Qt.DecorationRole,None)

@@ -741,6 +741,8 @@ class TextField(QtWidgets.QWidget):
     that opens the file browser."""
     changed=QtCore.Signal(str,str,int,object)
     browse=QtCore.Signal(str,str)
+    # A file's field right-clicked: Qt's own menu for its text, for the editor to put its actions on, and where.
+    asked=QtCore.Signal(str,str,object,object)
     def __init__(self,identity,key,layer,spec,value,hint,parent=None,kind=None,connected=False):
         super().__init__(parent)
         self.identity,self.key,self.layer=identity,key,layer
@@ -754,6 +756,12 @@ class TextField(QtWidgets.QWidget):
             button=QtWidgets.QToolButton();button.setObjectName('browse');button.setText('...');button.setToolTip('Browse for a file')
             # The property list is rebuilt after a file is chosen; let this click finish first.
             button.clicked.connect(lambda:QtCore.QTimer.singleShot(0,lambda:self.browse.emit(self.identity,self.key)));layout.addWidget(button)
+            self.line.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+            self.line.customContextMenuRequested.connect(self.ask)
+    @QtCore.Slot(QtCore.QPoint)
+    def ask(self,point):
+        self.publish()  # (what is typed there and not entered yet)
+        self.asked.emit(self.identity,self.key,self.line.createStandardContextMenu(),self.line.mapToGlobal(point))
     def publish(self):
         if self.line.text()==self.held:return
         self.held=self.line.text()
