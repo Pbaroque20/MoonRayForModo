@@ -20,7 +20,11 @@ from moonray_modo import ahead, cache_folder, opening, scene_reading  # noqa: E4
 
 
 class Kept(unittest.TestCase):
+    """Without the geometry adapter's reader, which reads all of it in one call where it is there (tests/test_read_ahead.py)."""
     def setUp(self):
+        reader = patch('moonray_modo.read_ahead._reader', return_value=None)
+        reader.start()
+        self.addCleanup(reader.stop)
         self.folder = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self.folder.name)
         cache_folder.forget()
