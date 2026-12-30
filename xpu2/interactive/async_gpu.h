@@ -3053,13 +3053,14 @@ public:
         p.partial = 1;  // a texture's tile not on the card yet: its next level up, and the tile asked for
         p.rheaStore = reinterpret_cast<const void*>(r.launch->pointer);
         auto& slot = takeParams(p);
-        gpu::launched("Rhea's light");
         if (!r.begun) r.begun = std::make_shared<TimingEvent>(driver), r.between = std::make_shared<TimingEvent>(driver), r.ended = std::make_shared<TimingEvent>(driver);
         gpu::Driver::check(driver.cuEventRecord_p(r.begun->value, stream_));
         if (ahead) {
+            gpu::launched("Rhea's light, rays ahead");
             ox(optixLaunch(r.pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &r.aheadSbt, width, 1, 1));
             gpu::Driver::check(driver.cuEventRecord_p(r.between->value, stream_));
         }
+        gpu::launched("Rhea's light");
         ox(optixLaunch(r.pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &r.sbt, width, 1, 1));
         gpu::Driver::check(driver.cuEventRecord_p(r.ended->value, stream_));
         const auto sent = std::chrono::steady_clock::now();

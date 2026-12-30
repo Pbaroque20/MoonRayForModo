@@ -59,11 +59,13 @@ class Denoised(unittest.TestCase):
 
 class Navigated(unittest.TestCase):
     def test_in_rt_and_in_draft(self):
-        navigating = function('panel.py', '_navigating')
+        navigating, follows = function('panel.py', '_navigating'), function('panel.py', '_picture_follows')
 
         def window(wanted, draft, rt, following):
-            return SimpleNamespace(preferences=SimpleNamespace(get=lambda key: wanted), draft=SimpleNamespace(isChecked=lambda: draft),
+            held = SimpleNamespace(preferences=SimpleNamespace(get=lambda key: wanted), draft=SimpleNamespace(isChecked=lambda: draft),
                                    ipr_mode=SimpleNamespace(isChecked=lambda: rt), _following=following)
+            held._picture_follows = lambda: follows(held)
+            return held
         self.assertTrue(navigating(window(True, True, False, False)))
         self.assertTrue(navigating(window(True, False, True, True)))
         for one in ((True, False, True, False), (True, False, False, True), (True, False, False, False), (False, True, True, True)):
