@@ -139,6 +139,11 @@ def _smoothing(scene, read):
                 values.append(round(read.Double(raw, raw.ChannelLookup(name)), 9))
             except (LookupError, RuntimeError, TypeError, ValueError, AttributeError):
                 values.append(None)
+        for name in ('smoothWeight', 'normalMethod', 'smoothCrease'):
+            try:
+                values.append(read.Integer(raw, raw.ChannelLookup(name)))
+            except (LookupError, RuntimeError, TypeError, ValueError, AttributeError):
+                values.append(None)
         parts.append('%s=%r' % (material.id, values))
     return hashlib.blake2b(';'.join(parts).encode('utf-8', errors='replace'), digest_size=16).hexdigest()
 

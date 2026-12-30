@@ -14,7 +14,9 @@ service (`InitThread`, `CleanupThread`), kept through a reading of the whole sce
 `mesh_digest.cpp` reads a scene's meshes with them several at a time (`MR_mesh_digests`), each mesh by one, and so does
 `scene_meshes.cpp` (`MR_scene_meshes`; a mesh that is most of the scene by all), which cuts them into triangles as Modo's
 render cache does on one thread
-([How it works](../docs/HOW_IT_WORKS.md), "Plain meshes: read from themselves"). `tools/probe_cl_straight.py` checks its
+([How it works](../docs/HOW_IT_WORKS.md), "Plain meshes: read from themselves"). `smoothing.h` works out the normals of a mesh
+smoothed as Modo does by default, on those threads too; `tools/probe_cl_own_normals.py` holds them against Modo's in Modo, for scenes
+on disk and for meshes and Shader Trees it makes itself. `tools/probe_cl_straight.py` checks its
 surfaces against the render cache's in Modo, triangle by triangle, those of edited meshes too, and
 `tools/probe_cl_edit_places.py` where everything stands after an edit or a move. Build it with
 `tools/build_modo_bridge.py`; the script uses the project's GCC toolchain and writes

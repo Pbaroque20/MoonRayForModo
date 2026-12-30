@@ -2,6 +2,8 @@
 
 ## After 0.6.5.3
 
+- **Big scenes start sooner:** the kit works out the smoothed normals of heavy meshes itself, on every core of the processor. Modo hands them over one after another.
+
 - **Reset Render Settings:** a button at the top of the Render item's MoonRay tab puts every setting there back to its default, as in a new scene, along with any keys and channel links on them. The Render Camera, light links, light path expressions and texture sizes stay as they are. One Undo brings the old settings back. It also cures a scene that kept odd values from a kit before 0.6.5.3 used beside Octane or Cycles.
 
   ![The top of the MoonRay tab, with the Reset Render Settings button above the Camera and XPU Sampling groups](images/reset-render-settings.png)
