@@ -173,6 +173,8 @@ struct Material {
     bool coatNormal = false;
     // Modo's Double Sided off (MATERIAL_SINGLE_SIDED): a face's back is not seen by the camera, its shadow cast as before.
     bool singleSided = false;
+    // On faces that are not rendered (MATERIAL_ABSENT; polygons hidden in Modo): every ray passes them by.
+    bool absent = false;
     // MoonRay's glitter (DwaBaseMaterial's show_glitter, its metallic flakes), with MoonRay's attributes: the amount
     // (glitter), the space (4 object, 5 reference: the mesh's own points as its rest), the seed, the flakes' orientation
     // randomness, density, jitter and level-of-detail quality, whether a reference space's stretch is compensated, whether

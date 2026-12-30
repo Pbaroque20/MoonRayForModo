@@ -88,6 +88,7 @@ def screen_mesh(scene, mesh, number=0, size=(640, 360)):
     mesh of more than MOST_FACES faces, or none to draw. As projector carries each point, with the placement and the
     camera's axes made one matrix (_view) and the loop written out: a call or two a point and a list made for each took 0.8 s
     for 76,000 faces on the user's scene (2026-12-18), 0.2 s since."""
+    from . import face_tags
     vertices, faces = mesh.get('vertices'), mesh.get('faces')
     if not vertices or not faces or len(faces) > MOST_FACES:
         return None
@@ -108,6 +109,9 @@ def screen_mesh(scene, mesh, number=0, size=(640, 360)):
         s = focal / -lz
         put((kx * (lx * s - ox) + bx, ky * (ly * s * aspect - oy) + by))
     faces = _plain(faces)
+    left_out = face_tags.gone(mesh)
+    if left_out is not None:
+        faces = [face for face, out in zip(faces, left_out) if not out]
     behind = {i for i, point in enumerate(on_screen) if point is None}
     if behind:
         faces = [face for face in faces if behind.isdisjoint(face)]
@@ -146,7 +150,7 @@ def _view(scene, mesh, number, size):
 def pixels(scene, mesh, number=0, size=(640, 360), width=WIDTH, colour=ORANGE):
     """The outline by the geometry adapter (MR_outline): the picture's pixels, 32 bits each (premultiplied ARGB), clear but
     for the band around the mesh; () where the mesh is not in the picture, None where the adapter cannot make it."""
-    from . import focus, rows
+    from . import face_tags, focus, rows
     native = rows._native()
     draw = getattr(native, 'MR_outline', None) if native is not None else None
     vertices, faces = mesh.get('vertices'), mesh.get('faces')
@@ -163,8 +167,8 @@ def pixels(scene, mesh, number=0, size=(640, 360), width=WIDTH, colour=ORANGE):
     view = [value for row in _view(scene, mesh, number, size) for value in row]
     w, h = int(size[0]), int(size[1])
     held, out = (ctypes.c_double * len(view))(*view), (ctypes.c_uint32 * (w * h))()
-    filled = draw(rows._address(points), len(points) // 3, rows._address(corners), len(corners), rows._address(counts), len(counts), None,
-                  ctypes.addressof(held), w, h, int(width), 0xff000000 | colour[0] << 16 | colour[1] << 8 | colour[2], ctypes.addressof(out), 0)
+    filled = draw(rows._address(points), len(points) // 3, rows._address(corners), len(corners), rows._address(counts), len(counts),
+                  face_tags.gone(mesh), ctypes.addressof(held), w, h, int(width), 0xff000000 | colour[0] << 16 | colour[1] << 8 | colour[2], ctypes.addressof(out), 0)
     return None if filled < 0 else out if filled else ()
 
 

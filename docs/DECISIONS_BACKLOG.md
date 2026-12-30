@@ -6,7 +6,7 @@ decision; work that needed none is in `docs/PARAMETER_SOAK_RESULTS.md`.
 
 ## Open
 
-### 15. What you hide with H: out of the render in every scene? (2026-12-29)
+### 15. What you hide with H: out of the render in every scene? (2026-12-29): decided, Option A ("let's do this")
 Modo's own renderer leaves out whatever *Hide* or *Render Hide Selected* hid: objects, copies, lights, and single polygons. The
 kit does the same in scenes that render *Modo evaluated geometry* (its lights and copies aside). In the others, *As modeled* and
 *Smooth subdivision*, it renders what is hidden all the same, as it always has. Polygons can be told from the mesh itself. Hidden

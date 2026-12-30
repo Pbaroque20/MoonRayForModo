@@ -25,6 +25,8 @@ import struct
 import uuid
 from pathlib import Path
 
+from . import face_tags
+
 CLASS = 'BackplateEnvironment'
 PROJECTIONS = ('camera', 'front', 'planar', 'spherical', 'cylindrical', 'box')
 # What becomes of the scene's Modo environments (Other Environments).
@@ -398,8 +400,7 @@ def catchers(result, warnings):
             materials[tag] = {'native_shader': 'DwaBaseMaterial', 'native_parameters': dict(graph['nodes']['surface']['parameters']),
                               'node_graph': graph, 'node_override': True,
                               'color': [0.5, 0.5, 0.5], 'roughness': 1.0, 'shadow_catcher': {'strength': strength, 'matte': True}}
-        mesh['material'] = tag
-        mesh.pop('face_materials', None)
+        face_tags.dress(mesh, tag)
     return result
 
 def _path(text, warnings, name, what):
@@ -572,8 +573,7 @@ def apply(result, warnings, cameras=None):
                 if 'instances' in mesh:
                     warnings.append('dwBackplate %s: %s is instanced and cannot be its ground.' % (name, chosen))
                     continue
-                mesh['material'] = tag
-                mesh.pop('face_materials', None)
+                face_tags.dress(mesh, tag)
                 mesh.pop('uv_sets', None)
                 grounds.append(mesh)
         # Objects made shadow catchers (MoonRay Object tab) wear the photo too, each with its own Shadow Strength.
@@ -584,8 +584,7 @@ def apply(result, warnings, cameras=None):
             if catching:
                 materials[own]['shadow_catcher'] = dict(materials[tag].get('shadow_catcher') or {'matte': not shows},
                                                         strength=strength_of(mesh))
-            mesh['material'] = own
-            mesh.pop('face_materials', None)
+            face_tags.dress(mesh, own)
             mesh.pop('uv_sets', None)
             done.add(mesh.get('identity'))
             grounds.append(mesh)

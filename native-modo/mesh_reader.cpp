@@ -25,12 +25,15 @@
 #include <string>
 #include <vector>
 #include "crew.h"
+#include "hidden.h"
 #include "run_mark.h"
 
 // A mesh read. counts: points, surface polygons, their corners, UV maps, whether there are normals to use, material
 // tags, curves and lines left out, polygons of fewer than three corners left out. runs, in turn: the points, each
 // polygon's number of corners, its tag, whether it is subdivided, the corners' points; for each UV map its name, whether
-// each polygon has it whole, and the corners' values; the same two for the normals, where there are any; the tags' names.
+// each polygon has it whole, and the corners' values; the same two for the normals, where there are any; the tags' names;
+// and, only where Modo leaves some of the polygons out of a render (hidden.h), which: the first of each row of them, and
+// how many.
 struct MeshRead {
     std::int32_t counts[8];
     std::int32_t runCount;
@@ -171,11 +174,13 @@ std::unique_ptr<Reading> readMesh(void* object, int threads) {
         std::vector<std::int32_t> tags;     // each one's place among the mesh's
         std::size_t faces = 0, corners = 0; // how many it has, then how many come before it
         std::int32_t lines = 0, small = 0;
+        std::vector<std::int32_t> hidden;   // the first of each row Modo leaves out, by its place in the piece, and how many
     };
     const int size = 1024;
     std::vector<Piece> pieces(std::size_t(std::max(polygonCount, 0) + size - 1) / size);
     std::unique_ptr<std::uint8_t[]> kind(new std::uint8_t[std::size_t(std::max(polygonCount, 1))]);
     std::unique_ptr<std::int32_t[]> count(new std::int32_t[std::size_t(std::max(polygonCount, 1))]), named(new std::int32_t[std::size_t(std::max(polygonCount, 1))]);
+    const Hidden hidden;
     hands.share(polygonCount, size, [&](Hand& hand, int from, int to) {
         Piece& piece = pieces[std::size_t(from) / size];
         std::map<std::string, std::int32_t> places;
@@ -199,6 +204,11 @@ std::unique_ptr<Reading> readMesh(void* object, int threads) {
             kind[i] = type == LXiPTYP_SUBD || type == LXiPTYP_PSUB ? Subdivided : Polygon;
             count[i] = std::int32_t(corners);
             named[i] = last;
+            if (hidden(hand.polygons, hand.tag)) {
+                const std::int32_t face = std::int32_t(piece.faces);
+                if (!piece.hidden.empty() && piece.hidden.end()[-2] + piece.hidden.back() == face) ++piece.hidden.back();
+                else piece.hidden.insert(piece.hidden.end(), {face, 1});
+            }
             ++piece.faces;
             piece.corners += corners;
         }
@@ -207,7 +217,13 @@ std::unique_ptr<Reading> readMesh(void* object, int threads) {
     std::vector<std::string> tagNames;
     std::size_t faces = 0, corners = 0;
     std::int32_t lines = 0, small = 0;
+    std::vector<std::int32_t> leftOut;
     for (Piece& piece : pieces) {
+        for (std::size_t k = 0; k < piece.hidden.size(); k += 2) {
+            const std::int32_t face = std::int32_t(faces) + piece.hidden[k], held = piece.hidden[k + 1];
+            if (!leftOut.empty() && leftOut.end()[-2] + leftOut.back() == face) leftOut.back() += held;
+            else leftOut.insert(leftOut.end(), {face, held});
+        }
         for (const std::string& name : piece.names) {
             const auto added = places.emplace(name, std::int32_t(tagNames.size()));
             if (added.second) tagNames.push_back(name);
@@ -288,6 +304,7 @@ std::unique_ptr<Reading> readMesh(void* object, int threads) {
     // A map left all zero is no map.
     if (hasNormal && !normals) { out->table.resize(normalRuns); out->held.resize(normalRuns); }
     for (const std::string& name : tagNames) out->text(name);
+    if (!leftOut.empty()) std::copy(leftOut.begin(), leftOut.end(), out->run<std::int32_t>(leftOut.size()));
 
     hands.share(int(out->table.size()), 1, [&](Hand&, int from, int) {
         MeshRun& run = out->table[std::size_t(from)];
@@ -329,10 +346,10 @@ extern "C" __declspec(dllexport) const char* MR_mesh_file(void* object, const ch
         out.exceptions(std::ios::badbit | std::ios::failbit);
         out.write("MRM1", 4);
         out.write(reinterpret_cast<const char*>(read->counts), sizeof(read->counts));
-        const std::int32_t uvs = read->counts[3], tags = read->counts[5];
-        for (std::int32_t i = 0; i < read->runCount; ++i) {
+        const std::int32_t uvs = read->counts[3], names = 5 + 3 * uvs + 2 * read->counts[4], all = names + read->counts[5];
+        for (std::int32_t i = 0; i < all; ++i) {    // (what Modo leaves out of a render is no part of the file)
             const MeshRun& run = read->runs[i];
-            if ((i >= 5 && i < 5 + 3 * uvs && (i - 5) % 3 == 0) || i >= read->runCount - tags) {     // a name: its length first
+            if ((i >= 5 && i < 5 + 3 * uvs && (i - 5) % 3 == 0) || i >= names) {     // a name: its length first
                 const std::int32_t size = std::int32_t(run.bytes);
                 out.write(reinterpret_cast<const char*>(&size), sizeof(size));
             }

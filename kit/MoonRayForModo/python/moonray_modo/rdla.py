@@ -277,7 +277,7 @@ def instanced_resolution(mesh, scene, width, held, detail, error):
 
 
 def _parts_of(face_materials, materials):
-    """{material tag: [its faces]}, a face whose tag names no material under ''."""
+    """{material tag: [its faces]}, a face whose tag names no material under '', those left out of the render under HIDDEN."""
     known = tuple(sorted(tag for tag in face_tags.worn({'face_materials': face_materials}) if tag in materials)) if face_materials else ()
     key = (id(face_materials), known)
     held = _PARTS.get(key)
@@ -290,7 +290,7 @@ def _parts_of(face_materials, materials):
         parts, chosen, face_index = {}, set(known), 0
         for face_tag, run in groupby(face_materials):
             limit = face_index + len(list(run))
-            parts.setdefault(face_tag if face_tag in chosen else '', []).extend(range(face_index, limit))
+            parts.setdefault(face_tag if face_tag in chosen else face_tags.HIDDEN if face_tags.hidden(face_tag) else '', []).extend(range(face_index, limit))
             face_index = limit
     if len(_PARTS) >= 4096:
         _PARTS.clear()
@@ -410,12 +410,12 @@ def apart(meshes, filled):
     MoonRay stops (an access violation as the render begins) when a volume is assigned to one part of a mesh of
     several parts, as when one glass ball with an absorption depth shares a mesh with other balls. A mesh that is
     all one material with that volume renders, so each such part is written out as that. filled is the set of
-    material tags that carry a volume."""
+    material tags that carry a volume. Faces left out of the render count as a part here."""
     result = []
     for mesh in meshes:
         tags = mesh.get('face_materials')
         inside = sorted(tag for tag in face_tags.worn(mesh) if tag in filled) if tags else []
-        if not inside or len(face_tags.worn(mesh)) < 2 or len(tags) != len(mesh['faces']):
+        if not inside or len(face_tags.run(tags)[0]) < 2 or len(tags) != len(mesh['faces']):
             result.append(mesh)
             continue
         lists = (mesh['faces'], tags, mesh['vertices'])
@@ -476,7 +476,7 @@ def _pieces(mesh, inside):
             changed.update(material=own, identity=str(mesh.get('identity', mesh.get('name', ''))) + '|volume|' + own)
         return own, changed
     rest = [index for index, tag in enumerate(tags) if tag not in inside]
-    made = [piece(rest, None)] if rest else []
+    made = [piece(rest, None)] if any(not face_tags.hidden(tags[index]) for index in rest) else []
     return made + [piece([index for index, tag in enumerate(tags) if tag == own], own) for own in inside]
 
 
@@ -1244,7 +1244,10 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
             # Its own lists, written out: a copy of the mesh's lines would hold only pointers to the mesh's entries in
             # the binary file (rdlb), which name the mesh, and leave the light without points. And its faces as
             # triangles: MoonRay reads a mesh light's corners in steps of one size (lighting.light_triangles).
-            shape=faces if subdivision else lighting.light_triangles(vertices,faces)
+            # (Without the faces left out of the render: a light has no part of its geometry that does not shine.)
+            left_out=face_tags.gone(mesh)
+            shape=[face for face,out in zip(faces,left_out) if not out] if left_out is not None else faces
+            if not subdivision:shape=lighting.light_triangles(vertices,shape)
             copied=['    ["node_xform"] = %s,' % node_matrix(mesh),'    ["vertex_list_0"] = %s,' % vector_array(vertices),
                     *(['    ["vertex_list_1"] = %s,' % vector_array(mesh['vertices_close'])] if 'vertices_close' in mesh else []),
                     '    ["vertices_by_index"] = %s,' % array(str(int(i)) for face in shape for i in face),
@@ -1254,9 +1257,11 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
                     '  }']
             lines += ['  RdlMeshGeometry("/modo/meshLight/geometry/%s") {' % index]+copied
         # The mesh and the material tags it wears, for the textures' density on screen (texture_density).
-        placed.append((mesh, set(parts) if parts else {tag}))
+        placed.append((mesh, set(parts) - {face_tags.HIDDEN} if parts else {tag}))
         if parts:
             for part_index, face_tag in enumerate(parts):
+                if face_tag == face_tags.HIDDEN:
+                    continue    # a part no material is given: the renderers leave its faces out
                 lines.append('  assign(geometry, %s, %s, %s)' %
                              (string('part%d' % part_index), string(face_tag),string(lighting.owner(mesh))))
         else:

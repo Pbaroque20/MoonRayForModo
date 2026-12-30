@@ -93,7 +93,7 @@ def _table(scene):
     asked of, and what a row is made of while the scenes asked of keep that reading of the mesh (_keep_for)."""
     if _HELD['table'] is not None:
         return _HELD['table']
-    from . import rows
+    from . import face_tags, rows
     found, table = [], []
     for mesh in scene.get('meshes') or []:
         vertices, faces = mesh.get('vertices'), mesh.get('faces')
@@ -113,8 +113,10 @@ def _table(scene):
             placements = placed[1]
         else:
             placements = array('d', mesh.get('matrix', IDENTITY))
-        found.append((mesh, placements))
-        table.append(_Mesh(rows._address(points), rows._address(corners), rows._address(counts), None, rows._address(placements) if len(placements) else None,
+        left_out = face_tags.gone(mesh)
+        found.append((mesh, placements, left_out))
+        table.append(_Mesh(rows._address(points), rows._address(corners), rows._address(counts), ctypes.cast(left_out, ctypes.c_void_p),
+                           rows._address(placements) if len(placements) else None,
                            len(points) // 3, len(corners), len(counts), len(placements) // 16,
                            (ctypes.c_double * 3)(*held[3][0]), (ctypes.c_double * 3)(*held[3][1]), 0.0))
     _HELD['table'] = ((_Mesh * len(table))(*table), found)
@@ -350,7 +352,8 @@ def worn(scene, mesh, face=None):
         from .face_tags import worn as tags_of
         items = {material_item(held.get(tag) or held.get('')) for tag in tags_of(mesh)}
         return items - {None}
-    tag = tags[face] if face < len(tags) else mesh.get('material', '')
+    from .face_tags import own
+    tag = own(tags[face]) if face < len(tags) else mesh.get('material', '')
     return tag, material_item(held.get(tag) or held.get(''))
 
 
@@ -388,6 +391,7 @@ def hit(scene, u, v, placed=False):
     """The nearest surface under (u, v): (its depth, the mesh, the index of its face in the mesh's faces), or None
     where there is none. The face says what material is there (its tag in the mesh's face_materials). placed: the index
     of the mesh's placement (its instances, 0 for a mesh placed once) at the end as well."""
+    from . import face_tags
     eye, direction = ray(scene['camera'], scene['width'], scene['height'], u, v)
     nearest = math.inf
     struck = None
@@ -431,6 +435,7 @@ def hit(scene, u, v, placed=False):
         held_points, held_faces = mesh['vertices'], mesh['faces']
         groups = _chunks_of(mesh, held_points, held_faces)
         vertices, faces = _plain(held_points), _plain(held_faces)
+        left_out = face_tags.gone(mesh)
         ox, oy, oz = o
         dx, dy, dz = d
         for group_enter, group in _entered(o, d, groups, nearest):
@@ -440,6 +445,8 @@ def hit(scene, u, v, placed=False):
                 if run_enter >= nearest:
                     break
                 for index in run[2]:
+                    if left_out is not None and left_out[index]:
+                        continue
                     face = faces[index]
                     a = vertices[face[0]]
                     ax, ay, az = a[0], a[1], a[2]

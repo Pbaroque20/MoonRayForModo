@@ -14,7 +14,10 @@
 
 - **Select from Diagnostics:** the objects, lights and volumes listed under *Scene* light up under the pointer, and a click selects them in Modo. *Shift* adds to the selection, *Ctrl* takes away. An object also shows its orange outline in the picture.
 
+- **What you hide in Modo stays out of the picture:** objects, copies, lights and polygons hidden with *H* or *Render Hide Selected* are left out of the preview and of renders in every engine, as in Modo's own renderer. Undo and Redo are followed too. Modo shows everything hidden with *H* again when it opens a scene. Only polygons hidden with *Render Hide Selected* are saved as hidden, so a scene that has some now renders without them.
+
 - **Finer images in Diagnostics:** the noise and sample images have a dot for every 4 × 4 pixels, where it was 8 × 8. The light images of *Measure Light* are twice as fine with XPU2 and one and a half times with MoonRay, so that button takes a few seconds longer. The noise and sample images now appear as soon as a render ends; for a picture of 1920 × 1080 they used to take a second more.
+
   ![A part of a coffee maker's noise image, coarse on the left and finer on the right](images/diagnostics-finer.png)
   <p align="right"><i>A part of a noise image, before (left) and now.</i></p>
 
@@ -30,4 +33,5 @@
   <p align="right"><i>A pattern projected on a bent column, without and with "use reference space".</i></p>
 
 - **Fixed:** a mesh that holds nothing but curves stopped a scene set to *As modeled* from rendering at all. This came with 0.6.4.2.
+- **Fixed:** a mesh whose material has a *Dielectric Priority* lost the smoothing angle set in its material.
 - **Fixed:** the graph editor marks *OpenVdbMap* as a node that XPU2 leaves to MoonRay XPU.

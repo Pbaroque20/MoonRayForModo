@@ -595,7 +595,7 @@ void Mesh::read(crew::Crew* crew) {
     // Which tags each polygon has among its piece's (a subdivided one's as their complement), and how many triangles they give.
     const int size = 1024;
     const std::int32_t leftOut = std::numeric_limits<std::int32_t>::min();
-    const Hidden hidden(mesh);
+    const Hidden hidden;
     std::vector<Piece> pieces(std::size_t(polygonCount + size - 1) / size);
     auto of = room<std::int32_t>(std::size_t(polygonCount));
     share(polygonCount, size, [&](Hand& hand, int from, int to) {

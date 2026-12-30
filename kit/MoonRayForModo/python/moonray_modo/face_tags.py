@@ -9,12 +9,17 @@ Modo's thread while something was dragged. The set is remembered by the list its
 So is the run: the few tags the list names, in the order they first come, and each face's place among them (32-bit whole
 numbers). The geometry adapter reads the tags so (listed), and what a scene's writing makes of them, a face at a time (the
 faces of each material, their Cryptomatte IDs, their smoothing limits, the list's hash), it makes of the run instead: the
-names of a car's 1.5 million faces took half a second of each writing. The list stays, for whatever reads it as one."""
+names of a car's 1.5 million faces took half a second of each writing. The list stays, for whatever reads it as one.
+
+A face Modo leaves out of a render (its polygon hidden, or render hidden: native-modo/hidden.h) wears its tag behind HIDDEN. It
+stays in its mesh, since Modo smooths and subdivides what stands beside it as if it were there; it is worn by nothing (worn), and
+a renderer is told of no material for it (parts), which leaves it out."""
 import threading
 from array import array
 from hashlib import blake2b
 
-_held = {}      # by the list's id: [the list, its set, its names, each face's place among them, its hash]
+HIDDEN = '|hidden|'
+_held = {}      # by the list's id: [the list, its set, its names, each face's place among them, its hash, gone]
 _lock = threading.Lock()
 KEPT = 8192
 FACES_KEPT = 1 << 21    # past this many faces in lists it has not, a new snapshot leaves those behind (prune)
@@ -26,7 +31,7 @@ BESIDE = []
 def _entry(tags):
     entry = _held.get(id(tags))
     if entry is None or entry[0] is not tags:
-        entry = [tags, None, None, None, None]
+        entry = [tags, None, None, None, None, None]
         with _lock:
             if len(_held) > KEPT:
                 _held.clear()
@@ -34,15 +39,94 @@ def _entry(tags):
     return entry
 
 
+def hidden(tag):
+    """Whether a face with this tag is one left out of the render."""
+    return isinstance(tag, str) and tag.startswith(HIDDEN)
+
+
+def own(tag):
+    """The tag a face would wear shown."""
+    return tag[len(HIDDEN):] if hidden(tag) else tag
+
+
+def hide(tags, runs, places=None):
+    """A mesh's tags with some of its faces left out of the render. runs: the first of each row of those faces, and how many.
+    places: where each tag's face is among the faces the runs count, in their order; None where the tags are all of those faces'.
+    The same list where none of them is left out, and None where all of them are: there is then no mesh to render."""
+    if not len(runs):
+        return tags
+    rows = list(zip(runs[::2], runs[1::2]))
+    behind = {tag: HIDDEN + tag for tag in run(tags)[0]}
+    if places is None or len(places) == len(tags) == places[-1] + 1:
+        if sum(count for _, count in rows) == len(tags):
+            return None
+        made = list(tags)
+        for first, count in rows:
+            made[first:first + count] = map(behind.__getitem__, made[first:first + count])
+        return made
+    gone = bytearray(max(places[-1] + 1, *(first + count for first, count in rows)))
+    for first, count in rows:
+        gone[first:first + count] = b'\x01' * count
+    left = [gone[place] for place in places]
+    if not any(left):
+        return tags
+    return None if all(left) else [behind[tag] if gone else tag for tag, gone in zip(tags, left)]
+
+
+def any_hidden(tags):
+    """Whether any face of a list of tags is one left out of the render."""
+    return bool(tags) and any(map(hidden, run(tags)[0]))
+
+
+def gone(mesh):
+    """A byte for each of a mesh's faces, 1 where it is left out of the render; None where none is."""
+    tags = mesh.get('face_materials')
+    if not any_hidden(tags):
+        return None
+    entry = _entry(tags)
+    if entry[5] is None:
+        names, places = run(tags)
+        entry[5] = bytes(map(bytes(map(hidden, names)).__getitem__, places))
+    return entry[5]
+
+
+def first(mesh):
+    """The material the first of a mesh's rendered faces that has one wears; None where none has."""
+    tags = mesh.get('face_materials')
+    return next((tag for tag in run(tags)[0] if tag and not hidden(tag)), None) if tags else None
+
+
+def dress(mesh, tag):
+    """Give a mesh one material all over. What it leaves out of the render stays out."""
+    tags = mesh.pop('face_materials', None)
+    mesh['material'] = tag
+    if any_hidden(tags):
+        names, places = run(tags)
+        mesh['face_materials'] = listed([HIDDEN + tag if hidden(name) else tag for name in names], places)
+
+
 def worn(mesh):
-    """The tags a mesh's faces wear (its one material where they carry none), as a frozenset."""
+    """The tags a mesh's rendered faces wear (its one material where they carry none), as a frozenset."""
     faces = mesh.get('face_materials')
     if not faces:
         return frozenset((mesh.get('material', ''),))
     entry = _entry(faces)
     if entry[1] is None:
-        entry[1] = frozenset(faces if entry[2] is None else entry[2])
+        found = frozenset(faces if entry[2] is None else entry[2])
+        entry[1] = found if not any(map(hidden, found)) else frozenset(tag for tag in found if not hidden(tag))
     return entry[1]
+
+
+def rendered(mesh):
+    """The tags a mesh's rendered faces wear, in the order they first come (its one material where they carry none)."""
+    faces = mesh.get('face_materials')
+    return tuple(tag for tag in run(faces)[0] if not hidden(tag)) if faces else (mesh.get('material', ''),)
+
+
+def shown(mesh):
+    """How many of a mesh's faces are rendered."""
+    left_out = gone(mesh)
+    return len(mesh['faces']) - (left_out.count(1) if left_out is not None else 0)
 
 
 def prune(used):
@@ -120,15 +204,15 @@ class Parts(dict):
 
 def parts(tags, known):
     """A mesh's faces by material: those of each tag in known, any other face under '', the materials in the order they
-    first come; None where the geometry adapter cannot sort them."""
+    first come, and the faces left out of the render under HIDDEN; None where the geometry adapter cannot sort them."""
     from .rows import kinds
     names, places = run(tags)
-    # Every tag that names no material counts as one of them, the '' of the result.
-    other = next((at for at, name in enumerate(names) if name not in known or not name), None)
-    made = kinds(places, len(names), [at if name in known and name else other for at, name in enumerate(names)], sort=True)
+    # Every tag that names no material counts as one of them, the '' of the result; and so do those left out.
+    kind_of = [name if name in known else HIDDEN if hidden(name) else '' for name in names]
+    made = kinds(places, len(names), [kind_of.index(kind) for kind in kind_of], sort=True)
     if made is None:
         return None
     order, _, starts, faces = made
-    held = Parts((names[kind] if names[kind] in known else '', faces[starts[k]:starts[k + 1]]) for k, kind in enumerate(order))
+    held = Parts((kind_of[kind], faces[starts[k]:starts[k + 1]]) for k, kind in enumerate(order))
     held.run = faces
     return held

@@ -124,6 +124,13 @@ class InMemory(unittest.TestCase):
             mesh = self.read([self.POINTS, b'', b'', b'', b''], (4, 0, 0, 0, 0, 0, 2, 0))
         self.assertEqual((len(mesh.vertices), len(mesh.counts), mesh.lines), (4, 0, 2))
 
+    def test_what_modo_leaves_out_of_a_render_comes_last_where_there_is_any(self):
+        self.assertEqual(list(self.read(self.runs()).hidden), [])
+        mesh = self.read(self.runs() + [array('i', [1, 1]).tobytes()])
+        self.assertEqual(list(mesh.hidden), [1, 1])
+        self.assertEqual([list(map(list, faces)) for faces in (mesh.faces(), mesh.shown(), self.read(self.runs()).shown())],
+                         [[[0, 1, 2], [0, 2, 3]], [[0, 1, 2]], [[0, 1, 2], [0, 2, 3]]])
+
     def test_a_mark_differs_where_the_numbers_do(self):
         first, again = self.read(self.runs()), self.read(self.runs())
         moved = self.read(self.runs(points=self.POINTS[:-4] + array('f', [2]).tobytes()))

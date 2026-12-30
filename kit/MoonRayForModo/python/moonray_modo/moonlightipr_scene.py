@@ -654,6 +654,9 @@ def emitter(mesh, settings, warnings):
     if 'instances' in mesh:
         warnings.append('MoonLightIPR skips mesh light %s; MoonRay needs instance sharing off for it.' % mesh['name'])
         return None
+    left_out = face_tags.gone(mesh)
+    if left_out is not None:
+        mesh = dict(mesh, faces=[face for face, out in zip(mesh['faces'], left_out) if not out])
     matrix = finite(mesh.get('matrix', IDENTITY))
     color = [c * float(settings.get('light_intensity', 1)) for c in working_color(finite(settings.get('light_color', [1, 1, 1])))]
     signature = (content(mesh['vertices']), content(mesh['faces']), tuple(matrix))
@@ -790,6 +793,17 @@ def cage_payload(mesh, material_index, slots, warnings):
     key = hashlib.blake2b(struct.pack('<I', flags) + payload, digest_size=8).digest()
     _packed[signature] = (key, flags, payload, struct.pack('<%di' % UV_SLOTS, *slot_map))
     return _packed[signature]
+
+
+def absent(meshes, materials):
+    """The materials, and once more, marked (MATERIAL_ABSENT), those of faces left out of the render (face_tags.HIDDEN), which the
+    kernel lets every ray by. They stay in their mesh, subdivided, displaced and smoothed with what stands beside them."""
+    tags = {tag for mesh in meshes for tag in (face_tags.run(mesh['face_materials'])[0] if mesh.get('face_materials') else ()) if face_tags.hidden(tag)}
+    made = {}
+    for tag in tags:
+        held = materials.get(face_tags.own(tag), materials[''])
+        made[tag] = dict({key: value for key, value in held.items() if key != '_volume'} if isinstance(held, dict) else {}, _absent=True)
+    return dict(materials, **made) if made else materials
 
 
 def solid_regions(meshes, materials):
@@ -1014,7 +1028,8 @@ def displaced(mesh, key, flags, payload, materials, material_index, warnings, li
     a pack and shared (moonlightipr_scene._pack)."""
     from .moonlightipr_materials import displacement
     programs = {} if programs is None else programs
-    tags = face_tags.worn(mesh)
+    # (Those of faces left out of the render too: what stands beside them is displaced as it is with them there.)
+    tags = set(face_tags.run(mesh['face_materials'])[0]) if mesh.get('face_materials') else face_tags.worn(mesh)
     distances = []
     read = b''
     for tag in sorted(tags):
@@ -1823,6 +1838,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     # MoonRay's DwaTwoSidedMaterial: its back material a material of its own, which the kernel gives the back of a face.
     from .moonlightipr_layered import two_sided
     backs = two_sided(materials)
+    materials = absent(scene.get('meshes', []), materials)
     material_index = {tag: index for index, tag in enumerate(sorted(materials))}
     for tag, back in backs.items():
         materials[tag] = dict(materials[tag], _back_index=material_index[back])
@@ -2018,10 +2034,10 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
         variation = mesh.get('instance_variation') or []
         if len(variation) != len(opening):
             variation = [0.0] * len(opening)
+        worn = face_tags.rendered(mesh)
         for index, (placement, later, number) in enumerate(zip(opening, ending, variation)):
             boolean_names.setdefault(mesh.get('identity'), []).append('i%d' % len(instances))
-            linked.append((len(instances), mesh.get('source_item') or str(mesh.get('identity', '')).split('|')[0],
-                           face_tags.run(mesh['face_materials'])[0] if mesh.get('face_materials') else [mesh.get('material', '')]))
+            linked.append((len(instances), mesh.get('source_item') or str(mesh.get('identity', '')).split('|')[0], worn))
             instances.append(struct.pack(INSTANCE, order[key], material, light, seen, float(number), *transform(placement))
                              + (struct.pack('<12f', *transform(later)) + at_frame(placement, later, framing[index] if framing else None)
                                 + moments(stepped[index]) if motion else b''))

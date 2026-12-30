@@ -305,6 +305,7 @@ DeviceMaterial toDevice(const Material& m) {
     if (m.worldNormal && !m.volume && !m.hair) d.flags |= MATERIAL_WORLD_NORMAL;
     if (m.coatNormal && !m.volume && !m.hair) d.flags |= MATERIAL_COAT_NORMAL;
     if (m.singleSided && !m.volume && !m.hair) d.flags |= MATERIAL_SINGLE_SIDED;
+    if (m.absent) d.flags |= MATERIAL_ABSENT;
     d.layerStart = m.layerStart;
     d.layerCount = m.layerCount;
     return d;
@@ -2287,7 +2288,7 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
         // Thin glass that lets light through is taken by shadow rays' any-hit test too (thinGlassShadows).
         if (impl->params.thinGlassShadows && (material.flags & MATERIAL_THIN) && material.transmission > 0.0f)
             material.flags |= MATERIAL_HAS_PRESENCE;
-        if (material.flags & (MATERIAL_HAS_PRESENCE | MATERIAL_VOLUME)) impl->params.presence = 1;
+        if (material.flags & (MATERIAL_HAS_PRESENCE | MATERIAL_VOLUME | MATERIAL_ABSENT)) impl->params.presence = 1;
     }
     impl->layerTable.upload(layerTable);
     impl->params.layers = impl->layerTable.ptr;

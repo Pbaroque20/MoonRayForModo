@@ -100,7 +100,7 @@ class ReadByTheAdapter(unittest.TestCase):
         text = HOST.read_text(encoding='utf-8')
         body = text[text.index('def mesh_light_shape'):text.index('def _mesh_light_shape_slowly')]
         self.assertIn('whole = mesh_reader.read(mesh)', body)
-        self.assertIn('vertices, faces = whole.vertices, whole.faces()', body)
+        self.assertIn('vertices, faces = whole.vertices, whole.shown()', body)
         self.assertIn('vertices, faces = _mesh_light_shape_slowly(mesh, count)', body)
 
 

@@ -155,7 +155,7 @@ def triangles(polygons, corners, resolution=1):
 
 def _geometry(scene, settings, render):
     """Its objects, most triangles first, and what limits keep from them."""
-    from . import options, rows
+    from . import face_tags, options, rows
     most = int(render['max_geometry_resolution']) if render['enable_max_geometry_resolution'] else 0
     objects, flat, held, by_view, evaluated, curved = {}, [], [], False, False, False
     for mesh in scene.get('meshes') or ():
@@ -163,6 +163,10 @@ def _geometry(scene, settings, render):
             continue
         entry = objects.setdefault(_owner(mesh), {'name': str(mesh.get('name') or 'a mesh'), 'polygons': 0, 'triangles': 0, 'placed': 0, 'level': 0, 'strands': 0})
         polygons, corners = len(mesh['faces']), rows.corner_count(mesh['faces'])
+        left_out = face_tags.gone(mesh)
+        if left_out is not None:
+            sizes = rows.counts(mesh['faces']) or [len(face) for face in mesh['faces']]
+            polygons, corners = left_out.count(0), sum(size for size, out in zip(sizes, left_out) if not out)
         placed = len(mesh['instances']) if 'instances' in mesh else 1
         resolution = 1
         if mesh.get('subdivision') and not mesh.get('evaluated_geometry'):

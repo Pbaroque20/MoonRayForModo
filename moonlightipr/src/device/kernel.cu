@@ -5404,6 +5404,10 @@ extern "C" __global__ void __anyhit__presence() {
     const unsigned materialIndex = sidedMaterial(mesh.materialIds ? reinterpret_cast<const unsigned*>(mesh.materialIds)[primitive] : instance.material,
                                                  mesh, primitive);
     const DeviceMaterial& material = reinterpret_cast<const DeviceMaterial*>(params.materials)[materialIndex];
+    if (material.flags & MATERIAL_ABSENT) {
+        optixIgnoreIntersection();
+        return;
+    }
     if (material.flags & MATERIAL_VOLUME) {
         // A fog with a grid has no edge to meet: every ray works out for itself where it runs through the grid's cube.
         if (reinterpret_cast<const DeviceVolume*>(params.volumes)[material.hair].grid) {

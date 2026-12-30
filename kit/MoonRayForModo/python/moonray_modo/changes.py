@@ -22,12 +22,23 @@ _HIDING={}
 # The open scenes one of those commands was run in (scene_watch.key), and whether something may be hidden in each now. Modo
 # saves nothing of it with a scene, so one opened has nothing hidden. None: not listened for from Modo's start on.
 _HID=None
+# The items those commands have taken out, by scene (scene_watch.key): {an item's identity: its object's address}. Nothing Modo
+# can be asked tells that an item is hidden, but its own renderer leaves it out, whatever its Render says: so each command is
+# followed as it runs (flipped), and as it is taken back (tools/check_hidden_items.py holds this against Modo).
+_GONE={}
+# Those of them that Modo's Undo takes back: a step of the kit's own goes beside Modo's. Kept for good, as Modo holds them.
+_UNDONE=('hide.sel','hide.unsel','hide.invert','unhide','renderHide.sel','renderUnhide')
+_STEPS=[]
 
 
 def hidden_changed(name=''):
     """Something was hidden or shown again (a hide command ran): every live listener reads the scene whole."""
-    HIDDEN[0]+=1
     _hid(name not in ('unhide','renderUnhide') or not _items_selected())
+    _read_whole()
+
+
+def _read_whole():
+    HIDDEN[0]+=1
     for changes in list(_LIVE):
         changes.full=True
 
@@ -66,6 +77,56 @@ def hiding():
     return None if _HID is None or here is None else bool(_HID.get(here))
 
 
+def gone(item):
+    """Whether a hide command has taken the item out of the view, and so out of every render. (Its address too: an identity
+    that is given again is another item's.)"""
+    if not any(_GONE.values()):return False
+    try:
+        identity,address=_named(getattr(item,'_item',item))
+        return any(hidden.get(identity)==address for hidden in _GONE.values())
+    except Exception:return False
+
+
+def _named(item):
+    held=lx.object.Item(item)
+    return held.Ident(),held.__peekobj__()
+
+
+def _hideable():
+    """The open scene's items a hide command can take out, and the items selected (a Group, a material among them too)."""
+    import lxu.select,modo
+    return (dict(_named(item._item) for item in modo.Scene().items('locator',superType=True)),
+            dict(map(_named,lxu.select.ItemSelection().current())))
+
+
+def flipped(name,hidden,every,chosen,items):
+    """What a hide command is about to hide or show, of the items hidden now, every one there is and those selected, each
+    {identity: address}. items: whether Modo selects items: else all but the solo act on polygons, and no item changes."""
+    rest={identity:address for identity,address in every.items() if identity not in chosen}
+    if name=='layer.hideUnselected':
+        # Hides all but the selected, and nothing else; where nothing but the selected is shown already, it shows everything.
+        now={identity:address for identity,address in hidden.items() if every.get(identity)==address}
+        wanted={} if rest.items()<=now.items() else rest
+        return dict(now.items()^wanted.items())
+    if not items or name=='hide.selLink':return {}
+    # (Hide Unselected hides everything where no such item is selected. Modo refuses it where nothing is, not a polygon either:
+    # one refused is never said to be done, and nothing of this comes of it.)
+    chosen={identity:address for identity,address in chosen.items() if every.get(identity)==address}
+    if name in ('hide.sel','renderHide.sel'):return {identity:address for identity,address in chosen.items() if hidden.get(identity)!=address}
+    if name=='item.unhide':return {identity:address for identity,address in chosen.items() if hidden.get(identity)==address}
+    if name in ('unhide','renderUnhide'):return dict(hidden)
+    if name=='hide.invert':return every
+    if name=='hide.unsel':return {identity:address for identity,address in rest.items() if hidden.get(identity)!=address}
+    return {}
+
+
+def _flip(hidden,changed):
+    """Hide what is shown of changed and show what is hidden, as Modo does at the command, its Undo and its Redo alike."""
+    for identity,address in changed.items():
+        if hidden.get(identity)==address:del hidden[identity]
+        else:hidden[identity]=address
+
+
 def _undone():
     """A step taken back or done again: it may have been one of the commands."""
     try:
@@ -79,12 +140,51 @@ def watch_hiding(from_the_start=False):
     global _HID
     if 'com' in _HIDING:return True
 
+    # The commands under way, innermost last: (name, what is hidden in its scene, what it flips, its step or None).
+    running=[]
+
+    class Step(getattr(lxifc,'Undo',object)):
+        """What a hide command did, in Modo's list of steps beside its own (which no reading of the scene hears of)."""
+        def __init__(self,hidden,changed):self.hidden,self.changed,self.ran=hidden,changed,False
+        def undo_Forward(self):self.again()
+        def undo_Reverse(self):self.again()
+        def again(self):
+            if self.ran:_flip(self.hidden,self.changed);_read_whole()
+
+    class AtTheEnd(getattr(lxifc,'Visitor',object)):
+        """Modo calls it once the user's command is done and its own step still open: there a step can be added."""
+        def __init__(self,step):self.step=step
+        def vis_Evaluate(self):
+            try:lx.service.Undo().Record(self.step.com)
+            except Exception:pass
+
     class Listener(lxifc.CmdSysListener):
+        def cmdsysevent_ExecutePre(self,cmd,kind,isSandboxed,isPostCmd):
+            if isSandboxed:return
+            try:
+                name=lx.object.Command(cmd).Name()
+                if name not in HIDE_COMMANDS:return
+                hidden=_GONE.setdefault(_here(),{});changed=flipped(name,hidden,*_hideable(),_items_selected());step=None
+                if name in _UNDONE:
+                    step=Step(hidden,changed);step.com=lx.object.Unknown(step)
+                    step.end=AtTheEnd(step);step.end_com=lx.object.Unknown(step.end)
+                    _STEPS.append(step)
+                    lx.service.Command().DoAtEndOfRootLevelUndoableCommand(step.end_com)
+                running.append((name,hidden,changed,step))
+            except Exception:pass
         def cmdsysevent_ExecutePost(self,cmd,isSandboxed,isPostCmd):
             if isSandboxed:return
             try:name=lx.object.Command(cmd).Name()
             except Exception:return
-            if name in HIDE_COMMANDS:hidden_changed(name)
+            if name not in HIDE_COMMANDS:return
+            # (One that failed never comes here: what it was about to do is let go of.)
+            while running:
+                began,hidden,changed,step=running.pop()
+                if began==name:
+                    _flip(hidden,changed)
+                    if step is not None:step.ran=True
+                    break
+            hidden_changed(name)
         def cmdsysevent_UserUndo(self):_undone()
         def cmdsysevent_UserRedo(self):_undone()
     try:
@@ -95,6 +195,7 @@ def watch_hiding(from_the_start=False):
             _HID={}
             # A scene made where one was closed is another scene.
             scene_watch.watch(lambda key:_HID.pop(key,None) if key is not None and _HID else None)
+        scene_watch.watch(lambda key:_GONE.pop(key,None))
     except Exception:return False
     return True
 
