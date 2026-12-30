@@ -323,6 +323,7 @@ public:
         float weight = 0, variance = 0;
         std::uint32_t seen = 0;
     };
+    static constexpr float LensLeast = 0.01f;  // a pixel a lens lets less than this through to teaches nothing
     static constexpr std::uint32_t SeenAs = 0x80000000u;  // an object's cells of its colour as seen (PixelLight::seen)
     // A picture's outputs for the composite: its AOV values, a pixel's count of them, and where the first hit's albedo,
     // the light emitted at it and the light reflected diffusely there are among them (-1: none).
@@ -592,8 +593,13 @@ public:
                 const size_t i = size_t(y) * w + x;
                 if (!counts[i]) continue;
                 const float d = depth[i];
-                const float* c = &rgba[i * 4];
+                float c[4] = {rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2], rgba[i * 4 + 3]}, much[3] = {1, 1, 1};
                 if (!(std::isfinite(c[0]) && std::isfinite(c[1]) && std::isfinite(c[2]))) continue;
+                // (Through a lens: the light there is before it. Next to none in a corner tells nothing.)
+                if (view.dims(x + 0.5, y + 0.5, much, true)) {
+                    if (!(std::min({much[0], much[1], much[2]}) > LensLeast)) continue;
+                    for (int k = 0; k < 3; ++k) c[k] /= much[k];
+                }
                 const float weight = float(std::min<std::uint32_t>(counts[i], 64u)) / 64.0f;
                 surface::Ray ray;
                 if (!view.ray(x + 0.5, y + 0.5, ray)) continue;
@@ -648,10 +654,10 @@ public:
                     const float* o = &(*outs.aov)[i * outs.stride];
                     for (int k = 0; k < 3; ++k) {
                         e.v[3 + k] = std::isfinite(o[outs.albedo + k]) ? std::max(0.0f, o[outs.albedo + k]) : 0.0f;
-                        e.v[6 + k] = outs.emission >= 0 && std::isfinite(o[outs.emission + k]) ? std::max(0.0f, o[outs.emission + k]) : 0.0f;
+                        e.v[6 + k] = outs.emission >= 0 && std::isfinite(o[outs.emission + k]) ? std::max(0.0f, o[outs.emission + k] / much[k]) : 0.0f;
                     }
                     if (diffuse) {
-                        for (int k = 0; k < 3; ++k) e.v[VD + k] = std::isfinite(o[outs.diffuse + k]) ? std::max(0.0f, o[outs.diffuse + k]) : 0.0f;
+                        for (int k = 0; k < 3; ++k) e.v[VD + k] = std::isfinite(o[outs.diffuse + k]) ? std::max(0.0f, o[outs.diffuse + k] / much[k]) : 0.0f;
                         // The specular light (all the pixel's light but its emission and its diffuse light) beside the light
                         // reflected toward the camera along the mirror direction: their ratio is the surface's specular
                         // reflectance as that view saw it (Realtime::learn; lookup's parts).
@@ -2486,6 +2492,7 @@ public:
         auto write = [&](size_t i, const Pixel& p) {
             for (int ch = 0; ch < 3; ++ch) color[i * 3 + ch] = p.rgb[ch];
             if (lampsSeen_.any() && p.w > 0) lampsSeen_.over(unsigned(i % w), unsigned(i / w), p.depth, &color[i * 3]);
+            throughGlass(nv, unsigned(i % w), unsigned(i / w), &color[i * 3]);
             outW[i] = p.w, outDepth[i] = p.depth;
             state[i] = p.conf > 0 ? 1 : 2;
             doubt[i] = std::clamp(1.0f - p.conf, 0.0f, 1.0f);
@@ -2955,6 +2962,7 @@ public:
                                     const size_t at = size_t(y) * w + x;
                                     for (int ch3 = 0; ch3 < 3; ++ch3) color[at * 3 + ch3] = left[ch3] + tx * more[ch3];
                                     if (lampsHere) lampsSeen_.over(x, y, near->depth, &color[at * 3]);
+                                    throughGlass(nv, x, y, &color[at * 3]);
                                     const float conf = left[3] + tx * more[3];
                                     outW[at] = near->w, outDepth[at] = near->depth, state[at] = conf > 0 ? 1 : 2, doubt[at] = std::clamp(1.0f - conf, 0.0f, 1.0f);
                                 }
@@ -4074,6 +4082,12 @@ private:
         else if (o.kind == 1) s.obj = o.obj, s.w = float(o.w), s.faces(o.n[0], o.n[1], o.n[2]);
         return s;
     }
+    // A pixel's colour as much darker as a dwVintageCamera's lens leaves it there (View::dims).
+    static void throughGlass(const View& nv, unsigned x, unsigned y, float* rgb) {
+        float much[3];
+        if (nv.dims(x + 0.5, y + 0.5, much))
+            for (int ch = 0; ch < 3; ++ch) rgb[ch] *= much[ch];
+    }
     static double facing(const float* a, const float* b) {
         const double l = std::sqrt((double(a[0]) * a[0] + double(a[1]) * a[1] + double(a[2]) * a[2]) * (double(b[0]) * b[0] + double(b[1]) * b[1] + double(b[2]) * b[2]));
         return l > 0 ? (double(a[0]) * b[0] + double(a[1]) * b[1] + double(a[2]) * b[2]) / l : 1.0;
@@ -4354,6 +4368,7 @@ private:
                         shade(backend, coverRays_[q], coverHits_[q], own);
                     if (op.vector && !op.light) vectorNode(own);
                     if (own.kind == 1) lampsSeen_.over(x, unsigned(y), own.depth, own.rgb);
+                    throughGlass(nv, x, unsigned(y), own.rgb);
                     ++madeHere;
                     const size_t i = y * w + x;
                     for (int ch = 0; ch < 3; ++ch) sum[ch] += own.known || own.weight > 0 ? own.rgb[ch] : color[i * 3 + ch];
@@ -4673,6 +4688,8 @@ private:
         s.tolds = asksAhead() ? unsigned(Tolds) : 0u, job_.toldMade = toldMade_, job_.toldKept = toldKept_;
         s.keep = toldKept_ ? float(std::clamp(op.lightShadowKeep, 0.0, 1.0)) : 0.0f;
         job_.camera = &nv.lens();
+        s.lens = nv.lensView() ? 1 : 0;
+        nv.lensOnCard(s.lensAt, s.lensPer, s.lensBend, s.lensPast);
         if (op.lightCore) {
             if (corePlain_.size() != 2 * size_t(s.plains) || corePlainMade_ != plainMade_) corePlain_.assign(2 * size_t(s.plains), rl::Plain{}), corePlainMade_ = plainMade_;
             s.plain = corePlain_.data();
@@ -4880,7 +4897,9 @@ private:
                     for (size_t k = c * Chunk; k < std::min(count, (c + 1) * Chunk); ++k) {
                         surface::Ray ray;
                         own[k] = rl::Own{};
-                        if (surface::cameraSampleAt(*job_.camera, asks[k].x, asks[k].y, 0.0f, 0.0f, ray) != surface::CameraResult::Made) continue;
+                        float x = asks[k].x, y = asks[k].y;
+                        rl::throughLens(job_.s, x, y);
+                        if (surface::cameraSampleAt(*job_.camera, x, y, 0.0f, 0.0f, ray) != surface::CameraResult::Made) continue;
                         ray.mask = 1u;
                         rl::ownOf(backend, job_.s, ray, asks[k], own[k]);
                     }
@@ -4891,7 +4910,9 @@ private:
                 for (size_t k = c * Chunk; k < std::min(count, (c + 1) * Chunk); ++k) {
                     surface::Ray ray;
                     out[k] = rl::Lit{};
-                    if (surface::cameraSampleAt(*job_.camera, asks[k].x, asks[k].y, 0.0f, 0.0f, ray) != surface::CameraResult::Made) {
+                    float x = asks[k].x, y = asks[k].y;
+                    rl::throughLens(job_.s, x, y);
+                    if (surface::cameraSampleAt(*job_.camera, x, y, 0.0f, 0.0f, ray) != surface::CameraResult::Made) {
                         out[k].geom = rl::NoRay;
                         continue;
                     }
@@ -5613,7 +5634,8 @@ private:
         ls.apart = float(op.lineApart > 0 ? op.lineApart : std::max(1.0, double(w) / 1100.0));
         ls.crease = float(op.lineCrease), ls.plane = float(op.linePlane);
         lines.assign(size_t(w) * h, 0.0f), lineW_ = w, lineH_ = h;
-        linesOnCard = cardLines && cardLines(nv.chief(), ls, lines.data());
+        // (Through a dwVintageCamera's lens on the processor: the card's lines are its own program's, which knows no lens.)
+        linesOnCard = cardLines && !nv.lensView() && cardLines(nv.chief(), ls, lines.data());
         if (!linesOnCard)
             parallel(threads, h, [&](size_t y) {
                 async::CpuBackend backend{scene};

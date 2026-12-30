@@ -14,12 +14,15 @@
 // Depth of field and motion blur keep the pinhole at the lens' centre and the shutter's open: pixels whose samples meet
 // what that does not (out of focus, moving) fail the verification and are XPU2's samples alone.
 //
+// Through a dwVintageCamera's lens the picture is a pinhole's that stands at the lens's pupil, bent and darkened by its place (lens_view.h).
+//
 // Raster places are the picture's own (from its corner, pixels): a render region's offset is taken out, as XPU2's rays
 // (cameraSampleAt) put it in.
 #pragma once
 #include "bvd.h"
 #include "scan.h"
 #include "camera_core.h"
+#include "lens_view.h"
 
 namespace rhea {
 
@@ -33,12 +36,53 @@ public:
     D3 focal() const { return fp; }
     // The chief rays' camera (the lens' centre): Rhea Draft's lines on the card (rhea_store_core.h LineSettings).
     const surface::Camera& chief() const { return cam; }
+    // A dwVintageCamera's lens (none: another camera's). bent: the place of the pinhole's picture that a place of this one shows;
+    // straight: the other way; dims: as much of the light as comes through there (all of it: false, and out as it was), and lands there;
+    // whole: with what lands beside it, which is what a finished picture's colour has of its own and of the others' light.
+    const LensView* lensView() const { return glass.get(); }
+    void bent(double& x, double& y) const {
+        if (!glass) return;
+        const double dx = x - axisX, dy = y - axisY, f = glass->bent(slope2(dx, dy));
+        x = axisX + f * dx, y = axisY + f * dy;
+    }
+    void straight(double& x, double& y) const {
+        if (!glass) return;
+        const double dx = x - axisX, dy = y - axisY, f = glass->straight(slope2(dx, dy));
+        x = axisX + dx / f, y = axisY + dy / f;
+    }
+    bool dims(double x, double y, float out[3], bool whole = false) const {
+        if (!glass) return false;
+        const double t2 = slope2(x - axisX, y - axisY);
+        glass->through(t2, out);
+        if (whole && glass->spreads) {
+            float open[3];
+            glass->open(t2, open);
+            for (int c = 0; c < 3; ++c) out[c] += open[c] * glass->aside[c];
+        }
+        return true;
+    }
+    // As much as would come through with nothing before the glass (LensView::open).
+    void dimsOpen(double x, double y, float out[3]) const {
+        if (glass) glass->open(slope2(x - axisX, y - axisY), out);
+    }
+    // The slope between two places so far apart, squared (through a lens).
+    double slope2(double dx, double dy) const { return axisPer[0] * dx * dx + axisPer[1] * dx * dy + axisPer[2] * dy * dy; }
+    // What the graphics card bends a place by (rhea_light_core.h Settings::lens): the axis's place, a slope's square from the way there, the
+    // curve, and where it ends.
+    void lensOnCard(float at[2], float per[3], float bend[4], float& past) const {
+        at[0] = float(axisX), at[1] = float(axisY);
+        for (int k = 0; k < 3; ++k) per[k] = float(axisPer[k]);
+        for (int k = 0; k < 4; ++k) bend[k] = glass ? float(glass->bend[k]) : k ? 0.0f : 1.0f;
+        past = glass ? float(glass->past) : 0.0f;
+    }
 
     // False for a camera Rhea's probes cannot follow (bake), or a degenerate one.
     bool init(const surface::Camera& c, unsigned w, unsigned h) {
         cam = c, width = w, height = h;
-        cam.dof = 0;  // the chief ray: the lens' centre
         regionX = c.regionX, regionY = c.regionY;
+        cam.dof = 0;  // the chief ray: the lens' centre
+        glass = nullptr;
+        if (surface::tracesLens(c) && !throughLens()) return false;
         for (int i = 0; i < 4; ++i)
             for (int j = 0; j < 4; ++j) toTrace[i][j] = c.cameraToRender.m[i][j];
         if (!invert4(toTrace, toCamera)) return false;
@@ -50,8 +94,8 @@ public:
         case surface::CameraOrthographic: {
             kind = c.type == surface::CameraPerspective ? Perspective : Orthographic;
             surface::V3 a, b, d;
-            if (!surface::point(c.rasterToCamera, {0, 0, -1}, a) || !surface::point(c.rasterToCamera, {1, 0, -1}, b) ||
-                !surface::point(c.rasterToCamera, {0, 1, -1}, d))
+            if (!surface::point(cam.rasterToCamera, {0, 0, -1}, a) || !surface::point(cam.rasterToCamera, {1, 0, -1}, b) ||
+                !surface::point(cam.rasterToCamera, {0, 1, -1}, d))
                 return false;
             o = {a.x, a.y, a.z};
             ex = {b.x - a.x, b.y - a.y, b.z - a.z};
@@ -59,7 +103,7 @@ public:
             det = ex.x * ey.y - ex.y * ey.x;
             if (det == 0) return false;
             if (kind == Perspective && (!(o.z < 0) || std::fabs(ex.z) > 1e-6 * std::fabs(o.z) || std::fabs(ey.z) > 1e-6 * std::fabs(o.z))) return false;
-            fp = {c.focalPoint.x, c.focalPoint.y, c.focalPoint.z};
+            fp = {cam.focalPoint.x, cam.focalPoint.y, cam.focalPoint.z};
             if (kind == Perspective && !(o.z < fp.z)) return false;
             return true;
         }
@@ -137,6 +181,7 @@ public:
     bool pointAt(double x, double y, double depth, surface::V3& out) const {
         if (!(depth > 0) || !std::isfinite(depth)) return false;
         if (kind != Directional) {
+            bent(x, y);
             // The raster plane's point (as lift reads it back), then along the chief ray (from the focal point, or
             // straight for an orthographic camera) to the depth: no camera ray made (a frame's every pixel, twice).
             const double rx = x + regionX, ry = y + regionY;
@@ -188,6 +233,7 @@ public:
             const double qx = fp.x + t * (c.x - fp.x) - o.x, qy = fp.y + t * (c.y - fp.y) - o.y;
             x = (qx * ey.y - qy * ey.x) / det - regionX;
             y = (ex.x * qy - ex.y * qx) / det - regionY;
+            straight(x, y);
             w = 1.0 / -c.z;
             break;
         }
@@ -215,6 +261,7 @@ public:
 
     // The chief ray through raster (x, y) of the picture: the lens' centre, the shutter's open (trace space).
     bool ray(double x, double y, surface::Ray& out) const {
+        bent(x, y);
         return surface::cameraSampleAt(cam, float(x), float(y), 0.0f, 0.0f, out) == surface::CameraResult::Made;
     }
 
@@ -260,9 +307,36 @@ private:
     surface::Camera cam{}, local{};  // local: the camera at the origin, its rays' directions in camera space
     D3 o{0, 0, 0}, ex{0, 0, 0}, ey{0, 0, 0}, fp{0, 0, 0};
     double det = 0, regionX = 0, regionY = 0, K = 1.0;
+    std::shared_ptr<const LensView> glass;
+    double axisX = 0, axisY = 0, axisPer[3] = {0, 0, 0};  // where its axis meets the picture; a slope's square from the way there (xx, 2 xy, yy)
     unsigned step = 16, gx = 0, gy = 0;
     std::vector<D3> grid;
     std::vector<uint8_t> gridOk;
+
+    // The camera (cam) made the pinhole at its lens's pupil. Its raster plane goes with it, so that the axis and every place's slope
+    // stay what they are; camera space, and with it every depth, stays the film's.
+    bool throughLens() {
+        const auto& lens = *static_cast<const lenstrace::Lens*>(cam.map);
+        surface::V3 a, b, d;
+        if (!surface::point(cam.rasterToCamera, {0, 0, -1}, a) || !surface::point(cam.rasterToCamera, {1, 0, -1}, b) ||
+            !surface::point(cam.rasterToCamera, {0, 1, -1}, d) || !(a.z < 0))
+            return false;
+        const double z = -a.z, ax = a.x / z, ay = a.y / z, bx = (b.x - a.x) / z, by = (b.y - a.y) / z, dx = (d.x - a.x) / z, dy = (d.y - a.y) / z;
+        const double all = bx * dy - by * dx;
+        if (!(std::fabs(all) > 0)) return false;
+        axisX = -(ax * dy - ay * dx) / all - regionX, axisY = -(bx * ay - by * ax) / all - regionY;
+        axisPer[0] = bx * bx + by * by, axisPer[1] = 2.0 * (bx * dx + by * dy), axisPer[2] = dx * dx + dy * dy;
+        double corner = 0;
+        for (int k = 0; k < 4; ++k) corner = std::max(corner, slope2((k & 1 ? width : 0.0) - axisX, (k & 2 ? height : 0.0) - axisY));
+        glass = LensView::of(lens, std::sqrt(corner));
+        if (!glass) return false;
+        cam.flags &= ~unsigned(surface::PerspectiveLens), cam.map = nullptr;
+        cam.focalPoint.z -= float(glass->ahead);
+        // (A near plane inside the lens is behind the pupil: a ray begins there at the soonest. Before that it is none to the card.)
+        cam.nearClip = std::max(cam.nearClip, 1.0001f * float(glass->ahead));
+        for (int i = 0; i < 4; ++i) cam.rasterToCamera.m[i][2] -= float(glass->ahead) * cam.rasterToCamera.m[i][3];
+        return true;
+    }
 
     // The camera-space direction of the ray through raster (x, y) of the picture (directional cameras).
     bool direction(double x, double y, D3& d) const {

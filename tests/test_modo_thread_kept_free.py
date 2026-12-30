@@ -309,7 +309,8 @@ class Undone(Exposure):
 
 
 class Said(unittest.TestCase):
-    def test_through_the_glass_it_is_xpu2_that_renders(self):
+    def test_in_realtime_rhea_says_what_it_does_itself(self):
+        """Through a dwVintageCamera's lens too, which it draws a view through (rhea/lens_view.h): nothing is asked of the camera."""
         words = functions('panel.py', '_sampling_words')['_sampling_words']
         window = SimpleNamespace(_following=True, renderer=SimpleNamespace(backend_status='XPU2 active (a card)'), _settings_values=lambda: {})
         native = types.ModuleType('moonray_modo.native')
@@ -319,12 +320,13 @@ class Said(unittest.TestCase):
         import moonray_modo
         with mock.patch.dict(sys.modules, {'moonray_modo.native': native, 'moonray_modo.xpu2_sampling': sampling}), \
                 mock.patch.object(moonray_modo, 'native', native, create=True), mock.patch.object(moonray_modo, 'xpu2_sampling', sampling, create=True):
-            for glass, said in ((False, 'Rhea'), (True, 'its sampling')):
-                window._through_glass = glass
-                self.assertEqual(words(window, 'moonray', {}, pixel_samples=16), said, glass)
-        for module, by in (('panel.py', 'self._through_glass=traced_vintage(scene) is not None'),
-                           ('render.py', "native.xpu2_rt_engine()=='rhea' and traced_vintage(snapshot) is None:")):
-            self.assertIn(by, (ROOT / 'kit/MoonRayForModo/python/moonray_modo' / module).read_text(encoding='utf-8'))
+            for following, said in ((True, 'Rhea'), (False, 'its sampling')):
+                window._following = following
+                self.assertEqual(words(window, 'moonray', {}, pixel_samples=16), said, following)
+        for module in ('panel.py', 'render.py', 'takes_view.py'):
+            text = (ROOT / 'kit/MoonRayForModo/python/moonray_modo' / module).read_text(encoding='utf-8')
+            self.assertNotIn('_through_glass', text)
+            self.assertNotIn('traced_vintage', text)
 
 
 class Steps(unittest.TestCase):

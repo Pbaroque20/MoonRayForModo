@@ -600,8 +600,10 @@ class Xpu2(unittest.TestCase):
         self.assertEqual(render.count('joinColours('), 4)
         self.assertEqual(read('xpu2/interactive/async_cpu.h').count('(unsigned char)std::min(count, 255u);'), 2)
 
-    def test_rhea_leaves_it_to_xpu2_and_says_so(self):
-        self.assertIn('if (surface::tracesLens(c)) return "the camera\'s vintage lens', read('rhea/rhea_realtime.h'))
+    def test_rhea_draws_through_it_too(self):
+        """From its pupil, bent (tests/test_rhea_lens_view.py holds it against the lens)."""
+        self.assertNotIn('tracesLens', read('rhea/rhea_realtime.h'))
+        self.assertIn('if (surface::tracesLens(c) && !throughLens()) return false;', read('rhea/view.h'))
 
 
 # MoonLightIPR's own functions, cut out of its sources (@LOADER@, @KERNEL@) and built for a processor. The lens a packed

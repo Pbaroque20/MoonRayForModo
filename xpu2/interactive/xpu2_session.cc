@@ -4005,8 +4005,8 @@ int session(const Args& args, const fs::path& directory) {
     // then the GPU's new camera, and only then the picture). From the CPU's scene and the surfaces' colours alone, in the
     // view the kit shows where it is the beauty or the denoised beauty: shown as it is (the surfaces' colours are smooth;
     // the denoiser is the GPU's), and in the denoised view the picture later fades start from. False: not shown here.
-    // edited: a material's edit, drawn in one go as a drag's step is: its three rings had it whole in half a second, not a quarter.
-    auto rheaEarlyPhaseOne = [&](bool edited) -> bool {
+    // atOnce: drawn in one go, as a drag's step is (rheaAtOnce).
+    auto rheaEarlyPhaseOne = [&](bool atOnce) -> bool {
         if (!useShared || !scene.plan || !scene.cpuScene) return false;
         rheaReadDraft();
         std::string key = "beauty", selected;
@@ -4051,7 +4051,7 @@ int session(const Args& args, const fs::path& directory) {
         bool shownStage = false;
         // A drag's step shows its coarse picture and its finished one, not the rings between (each one the kit's to read
         // and draw while the drag goes on). XPU2_SESSION_RHEA_DRAG_RINGS=1: the rings too.
-        const bool ringsShown = !(rheaDragStep || edited) || envOn("XPU2_SESSION_RHEA_DRAG_RINGS", false);
+        const bool ringsShown = !(rheaDragStep || atOnce) || envOn("XPU2_SESSION_RHEA_DRAG_RINGS", false);
         rheaView.onStage = [&](const async::RenderResult& picture) {
             ++stage;
             if ((stage == 1 || ringsShown) && ready()) {  // a ring's picture the kit has no room for yet is left out
@@ -4457,6 +4457,10 @@ int session(const Args& args, const fs::path& directory) {
                 if (rheaWanted) rheaReadDraft(), rheaSetLook();
                 const bool rheaKeeps = rheaWanted && fresh && !scene.cameraFrom && !scene.cameraEdit && !scene.materialsGone.empty() &&
                                        !rheaView.store.empty() && scene.plan && scene.plan->realtime && envOn("XPU2_SESSION_RHEA_KEEP_LIGHT", true);
+                // Drawn in one go, as a drag's step is: a material's edit, whose three rings had it whole in half a second, not a quarter;
+                // and a drag's release. The picture on screen is all but the same then, and its rings, from the middle out over the
+                // coarse picture, had all beside the middle blurred for a moment and took 0.2 s where the step before took 0.05.
+                const bool rheaAtOnce = rheaKeeps || (rheaWasDragging && !rheaDragStep);
                 bool rheaKeyLater = rheaKeeps;
                 // Realtime turned on again where it stood (the kit lets go of the dicing camera, nothing the picture shows): drawn
                 // from the store at once, as a store taken back is; XPU2's first samples took half a second to come.
@@ -4617,7 +4621,7 @@ int session(const Args& args, const fs::path& directory) {
                 else if (rheaWanted && !rheaCardFirst && scene.plan && scene.plan->realtime && envOn("XPU2_SESSION_RHEA_EARLY", true) &&
                     (rheaView.movedSince(*scene.plan) || rheaItemMoves()) &&
                     rhea::unsupported(*scene.plan).empty())
-                    rheaEarlyDone = rheaEarlyPhaseOne(rheaKeeps);
+                    rheaEarlyDone = rheaEarlyPhaseOne(rheaAtOnce);
                 if (rheaKeepLater) {  // the picture before this step: drawn over, or kept now
                     if (!rheaEarlyDone || rheaStands) rheaView.keepLast(*rheaKeepLater);
                     rheaKeepLater = nullptr;
@@ -5371,7 +5375,7 @@ int session(const Args& args, const fs::path& directory) {
                     return why.empty();
                 };
                 const bool rheaNow = rheaFits();
-                // A drag's step that XPU2 draws itself (a camera Rhea does not follow, a dwVintageCamera's lens; XPU2 as XPU2
+                // A drag's step that XPU2 draws itself (a camera Rhea does not follow; XPU2 as XPU2
                 // RT's engine): its first picture goes out before the next step is taken up, which is then the newest (the kit
                 // writes it over the ones waiting). Each step stopped the one before it, so that where a first pass takes
                 // longer than the 60 ms between two, nothing was seen until the mouse was let go (the user's coffee maker
@@ -5486,6 +5490,7 @@ int session(const Args& args, const fs::path& directory) {
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_SPREAD")) rheaView.objectWarp.op.lightSpread = std::clamp(std::atoi(v), 0, 16);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_CONTRAST")) rheaView.objectWarp.op.lightContrast = std::clamp(std::atof(v), 0.0, 1.0);
                     rheaView.objectWarp.op.lightSorted = envOn("XPU2_SESSION_RHEA_LIGHT_SORT", true);
+                    rheaView.op.lensGlow = envOn("XPU2_SESSION_RHEA_LENS_GLOW", true);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_GUESS")) rheaView.objectWarp.op.lightGuess = std::clamp(std::atoi(v), 0, 256);
                     rheaView.objectWarp.op.lightFirst = envOn("XPU2_SESSION_RHEA_LIGHT_FIRST", rheaView.objectWarp.op.lightFirst);
                     rheaView.objectWarp.op.lightShadows = envOn("XPU2_SESSION_RHEA_LIGHT_SHADOWS", rheaView.objectWarp.op.lightShadows);
@@ -5627,8 +5632,8 @@ int session(const Args& args, const fs::path& directory) {
                             }
                         };
                         bool shownStage = false;
-                        // A drag's step, a material's edit: its coarse picture and its finished one alone (rheaEarlyPhaseOne's ringsShown).
-                        const bool ringsShown = !(rheaDragStep || rheaKeeps) || envOn("XPU2_SESSION_RHEA_DRAG_RINGS", false);
+                        // A drag's step and its release, a material's edit: its coarse picture and its finished one alone (rheaEarlyPhaseOne's ringsShown).
+                        const bool ringsShown = !(rheaDragStep || rheaAtOnce) || envOn("XPU2_SESSION_RHEA_DRAG_RINGS", false);
                         rheaView.onStage = [&](const async::RenderResult& picture) {
                             // A ring's picture the kit has no room for yet (it takes one at a time) is left out, not made.
                             if (++stage > already && (stage == 1 || ringsShown) && !(useShared && !sharedReady())) {

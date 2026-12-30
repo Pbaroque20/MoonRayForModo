@@ -1302,7 +1302,7 @@ class Board(QtCore.QObject):
         else:
             xpu2 = panel._xpu2_previews() and not getattr(session, 'xpu2_refused', None)
         if xpu2:
-            rhea = begun['following'] and native.xpu2_rt_engine() == 'rhea' and not getattr(panel, '_through_glass', False)
+            rhea = begun['following'] and native.xpu2_rt_engine() == 'rhea'
             return 'xpu2', ('MoonRay LS, ' if low else '') + ('Rhea' if rhea else 'XPU2')
         if done:
             path = str(getattr(renderer, 'backend_known', '')).split(' ')[0]

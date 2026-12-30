@@ -198,7 +198,7 @@ class Session(unittest.TestCase):
         # it was, no key is made for a store the next step lets go of, and XPU2 waits until the mouse has rested.
         text = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
         placed = text.index('const auto placedOnCard = [&] {')
-        self.assertLess(text.index('drainGpu();\n                    placedOnCard();', placed), text.index('rheaEarlyDone = rheaEarlyPhaseOne(rheaKeeps);', placed))
+        self.assertLess(text.index('drainGpu();\n                    placedOnCard();', placed), text.index('rheaEarlyDone = rheaEarlyPhaseOne(rheaAtOnce);', placed))
         dropped = text.index('if (scene.placementEdit && !envOn("XPU2_SESSION_RHEA_HARVEST_MOVED", false)) rheaHarvestPlan.reset();')
         self.assertLess(dropped, text.index('const size_t harvested = rheaHarvest();'))
         self.assertIn('rheaPassing = rheaDragStep && scene.placementEdit;', text)
@@ -229,9 +229,13 @@ class Session(unittest.TestCase):
         fade = text[text.index('const double rheaEditFade = [] {'):][:260]
         self.assertIn('return v ? std::clamp(std::atof(v), 0.0, 10.0) : 0.0;', fade)
         self.assertIn('const double seconds = rheaKeeps ? rheaEditFade : rheaCacheFade; fresh && rheaWanted && seconds > 0', text)
-        self.assertIn('const bool ringsShown = !(rheaDragStep || edited) || ', text)
-        self.assertIn('rheaEarlyDone = rheaEarlyPhaseOne(rheaKeeps);', text)
-        drawn = text.index('rheaEarlyDone = rheaEarlyPhaseOne(rheaKeeps);')
+        self.assertIn('const bool ringsShown = !(rheaDragStep || atOnce) || ', text)
+        # And a drag's release (its rings, over the coarse picture, blurred what lies beside the middle for a moment).
+        self.assertIn('const bool rheaAtOnce = rheaKeeps || (rheaWasDragging && !rheaDragStep);', text)
+        self.assertLess(text.index('const bool rheaAtOnce = '), text.index('rheaWasDragging = rheaDragStep;'))
+        self.assertIn('const bool ringsShown = !(rheaDragStep || rheaAtOnce) || ', text)
+        self.assertIn('rheaEarlyDone = rheaEarlyPhaseOne(rheaAtOnce);', text)
+        drawn = text.index('rheaEarlyDone = rheaEarlyPhaseOne(rheaAtOnce);')
         self.assertLess(drawn, text.index('if (!rheaLetsGo.empty()) rheaLetGo(rheaLetsGo);'))
         # But where the cache holds the old look itself (skin's colour as seen): gone before the picture.
         self.assertLess(text.index('if (rheaOldLook) rheaLetGo(rheaPulled);'), drawn)

@@ -168,6 +168,10 @@ struct Settings {
                                        // alone (0: every lamp, with a ray's every direction)
     unsigned lights = 0, lamps = 0, skiesLit = 0;  // the scene's lights; those of them that are no environment, and that are
     float flat = 0;                    // an orthographic view's lifted depth (rhea::View::wOf): 1 less the depth by this; 0: one by it
+    // A dwVintageCamera's lens (rhea/lens_view.h): where the camera, a pinhole at its pupil, has what the lens shows at a raster
+    // place. Its axis's place, a slope's square from the way there (xx, 2 xy, yy), the curve that bends by it, and where that ends.
+    float lensAt[2] = {0, 0}, lensPer[3] = {0, 0, 0}, lensBend[4] = {1, 0, 0, 0}, lensPast = 0;
+    int lens = 0;
     // What the store does not know lit by a few rays a point, ahead of the points (ownOf): their table, a power of two of
     // slots (0: by the patches above), each mesh's mean colours from the view's own hits, how many rays a point sends to the
     // lamps and about its normal, the turn they take among every step's, and how far apart their points stand, in pixels.
@@ -252,6 +256,15 @@ RHEA_IN void addTo(float* p, float v) {
 }
 RHEA_IN void publish(unsigned* p, unsigned v) { __atomic_store_n(p, v, __ATOMIC_RELEASE); }
 #endif
+
+// A raster place as the camera's rays are made for it (Settings::lens).
+RHEA_IN void throughLens(const Settings& s, float& x, float& y) {
+    if (!s.lens) return;
+    const float dx = x - s.lensAt[0], dy = y - s.lensAt[1], all = s.lensPer[0] * dx * dx + s.lensPer[1] * dx * dy + s.lensPer[2] * dy * dy;
+    const float t2 = all < s.lensPast ? all : s.lensPast;
+    const float f = s.lensBend[0] + t2 * (s.lensBend[1] + t2 * (s.lensBend[2] + t2 * s.lensBend[3]));
+    x = s.lensAt[0] + f * dx, y = s.lensAt[1] + f * dy;
+}
 
 // --- Small helpers --------------------------------------------------------------------------------------------------------
 constexpr float Far = 3.4e38f, PiF = 3.14159265358979f, Golden = 2.39996322972865f;

@@ -13,6 +13,7 @@
 #include "mesh_warp.h"
 #include "phase_two.h"
 #include "object_warp.h"
+#include "lens_glow.h"
 #include "async_render.h"
 #include <atomic>
 #include <cstdio>
@@ -60,6 +61,7 @@ struct RealtimeOptions {
     bool objectAdaptive = true;     // ObjectWarp::Options::adaptive, adaptColour
     double objectAdaptColour = 0.06;
     bool objectAntialias = true;  // phase one's finished picture through FXAA (object_warp.h Fxaa)
+    bool lensGlow = true;  // what a dwVintageCamera's haze, dust and filters turn aside, spread over its picture (lens_glow.h)
     bool objectPackets = true;    // its rays four at a time, where the scene is triangles alone (ObjectWarp::Options::packets)
     bool objectFirstLook = true;  // realtime's first frame: the hits' material colours lit from the camera (ObjectWarp)
     // The store's light and albedo apart (ObjectStore::Options::albedo): the albedo in cells half as wide, multiplied by
@@ -161,9 +163,8 @@ inline RealtimeOutputs outputsOf(const cpu::Plan& plan) {
 }
 
 // Why a plan cannot take Rhea's frames (empty: it can). Rhea's lift is a still pinhole perspective camera's (DESIGN.md
-// 19, cameras): other cameras, depth of field and motion blur are XPU2's frames as they were. A dwVintageCamera's lens
-// bends its picture and looks from its own glass, not from the camera's place: a move drawn from there would jump where
-// XPU2's frame took its place, so such a camera's moves are XPU2's own.
+// 19, cameras): other cameras, depth of field and motion blur are XPU2's frames as they were. A dwVintageCamera's lens is a
+// pinhole's view too, from its pupil and bent (DESIGN.md 62, lens_view.h).
 inline std::string unsupported(const cpu::Plan& plan) {
     if (!plan.paths) return "not the path tracer";
     if (!plan.pixelSamples.empty()) return "a pixel sample map";
@@ -171,7 +172,6 @@ inline std::string unsupported(const cpu::Plan& plan) {
     if (c.type == surface::CameraBake) return "a bake camera";
     if (c.type == surface::CameraDome && c.k[surface::DomeInterocular] != 0.0f) return "a dome's stereo eyes";
     if (c.type == surface::CameraSpherical && (c.flags & surface::SphInsideOut)) return "an inside-out spherical camera";
-    if (surface::tracesLens(c)) return "the camera's vintage lens, which Rhea's view from one point cannot follow";
     if (!outputsOf(plan).complete()) return "the scene lacks Rhea's outputs";
     View v;
     if (!v.init(c, plan.width, plan.height)) return "the camera's view";
@@ -451,12 +451,25 @@ public:
         // The picture from the drawing: its colour and alpha; its depth outputs once it is finished (a ring's picture is on
         // screen for a moment, as the beauty: writing them was half its cost, strided through 18 MB).
         std::atomic<size_t> landed{0};
-        auto fill = [&](bool outputs) {
+        // (By the threads that drew it, which are still awake: parallel keeps a pool for each number of them.)
+        const unsigned drew = wo.threads;
+        auto fill = [&](bool outputs, bool last) {
             landed = 0;
-            parallel(threads, h, [&](size_t y) {
+            // What the lens's haze spreads of the whole picture over it (lens_glow.h); into the drawing itself once that is finished:
+            // XPU2's first passes are laid over it, and have it in them.
+            const bool glows = op.lensGlow && lensGlow.of(nv, warped.color.data(), w, h, [&](size_t count, const auto& f) { parallel(drew, count, f); });
+            if (glows) stepLaps()("glow");
+            parallel(drew, h, [&](size_t y) {
                 size_t here = 0;
+                static thread_local std::vector<float> more;
+                if (glows) more.resize(size_t(w) * 3), lensGlow.row(unsigned(y), more.data());
                 for (size_t i = y * w; i < (y + 1) * w; ++i) {
                     std::copy_n(&warped.color[i * 3], 3, &out.rgba[i * 4]);
+                    if (glows)
+                        for (size_t c = 0; c < 3; ++c) {
+                            const float all = out.rgba[i * 4 + c] += more[(i - y * w) * 3 + c];
+                            if (last) warped.color[i * 3 + c] = all;
+                        }
                     const float d = warped.depth[i];
                     out.rgba[i * 4 + 3] = d > 0 ? 1.0f : 0.0f;
                     here += warped.state[i] == 1;
@@ -471,7 +484,7 @@ public:
         warped.stride = stride, warped.view = nv, warped.outputs = o, warped.meshed = false;
         std::function<bool()> stage;
         if (onStage) stage = [&] {
-            fill(false);
+            fill(false, false);
             return onStage(out);
         };
         if (!objectWarp.draw(nv, *traceScene, store, w, h, warped.color, warped.w, warped.depth, warped.state, warped.doubt, stage)) return false;
@@ -480,7 +493,7 @@ public:
         const auto converting = std::chrono::steady_clock::now();
         if (&out == &warpPicture) objectLaid = mine;
         depthsDue = depthsLater && &out == &warpPicture;
-        fill(!depthsDue);
+        fill(!depthsDue, true);
         convertSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - converting).count();
         stepLaps()("copied");
         warped.valid = true;
@@ -971,7 +984,7 @@ public:
         if (left(0)) return unlearn();
         const std::vector<float>* colours = &film.rgba;
         if (lightOnly) {
-            lightOf(b, film, o, stride);
+            lightOf(b, film, o, stride, v);
             outs.pixels = &learnLight;
         } else if (despeckle > 0) {
             learnRgba = film.rgba;
@@ -1101,7 +1114,7 @@ public:
     std::vector<float> lightHad;                 // each pixel's diffuse light, its samples' mean, when it was last learned from
     std::vector<float> lightTiles;               // a tile's noise
     double lightSeconds = 0;
-    void lightOf(const cpu::Plan& b, const async::RenderResult& film, const RealtimeOutputs& o, size_t stride) {
+    void lightOf(const cpu::Plan& b, const async::RenderResult& film, const RealtimeOutputs& o, size_t stride, const View& v) {
         const auto began = std::chrono::steady_clock::now();
         const unsigned w = b.width, h = b.height, threads = std::max(1u, op.threads);
         const size_t n = size_t(w) * h;
@@ -1114,14 +1127,16 @@ public:
                 const double now = film.counts[i], fresh = learnCounts[i];
                 if (!(fresh > 0)) continue;
                 const float* av = &film.aov[i * stride];
-                float light[3];
+                float light[3], much[3] = {1, 1, 1};
+                // (Through a lens: the light there is before it.)
+                const bool dark = v.dims(double(i - y * w) + 0.5, double(y) + 0.5, much, true) && !(std::min({much[0], much[1], much[2]}) > ObjectStore::LensLeast);
                 for (int c = 0; c < 3; ++c) {
-                    const float mean = !lightMatter[i].hair ? av[o.diffuse + c] : film.rgba[i * 4 + c] - (o.emission >= 0 ? av[o.emission + c] : 0.0f);
+                    const float mean = dark ? 0.0f : (!lightMatter[i].hair ? av[o.diffuse + c] : film.rgba[i * 4 + c] - (o.emission >= 0 ? av[o.emission + c] : 0.0f)) / much[c];
                     const double all = std::isfinite(mean) ? std::max(0.0f, mean) : 0.0;
                     light[c] = float(std::max(0.0, (all * now - double(lightHad[i * 3 + c]) * (now - fresh)) / fresh));
                     lightHad[i * 3 + c] = float(all);
                 }
-                if (!(learnDepth[i] > 0) || lightMatter[i].known != 2) continue;
+                if (dark || !(learnDepth[i] > 0) || lightMatter[i].known != 2) continue;
                 ObjectStore::PixelLight& q = learnLight[i];
                 const float weight = float(std::min(fresh, 64.0) / 64.0);
                 if (!lightMatter[i].none()) {
@@ -1506,6 +1521,7 @@ public:
     // pictures (false: stop, the next move has come).
     ObjectStore store;
     ObjectWarp objectWarp;
+    LensGlow lensGlow;
     const async::CpuScene* traceScene = nullptr;
     std::function<bool(const async::RenderResult&)> onStage;
     bool objectDrawn = false;  // the last warp was drawn from the store
