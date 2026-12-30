@@ -98,13 +98,23 @@ class CoarseRenders(unittest.TestCase):
         self.assertIn('if (firstOptions.mode == 2) firstOptions.mode = 1;', session)
         self.assertIn('firstOptions.cutShortOnCancel = true;', session)
         render = (XPU2 / 'async_render.h').read_text(encoding='utf-8')
-        self.assertIn('if (cancelled && failure.empty() && useGpu && (o.abandonOnCancel ? o.cutOnAbandon : o.cutShortOnCancel)) {', render)
+        self.assertIn('if (cancelled && failure.empty() && useGpu && (o.abandonOnCancel ? o.cutOnAbandon : o.cutShortOnCancel || o.cutOnCancel)) {', render)
         # One launch out, not two, where a stop cuts it short; and in Rhea's passes in order (2026-12-23), a new drag
         # waiting for the one that is out.
         self.assertIn('gpu_->ready() && !((o.cutShortOnCancel || (full && state.inOrder())) && gpu_->inFlight())', render)
         gpu = (XPU2 / 'async_gpu.h').read_text(encoding='utf-8')
         self.assertIn('void cutShort() {', gpu)
         self.assertIn('driver.cuEventQuery_p(cutDone_->value);', gpu)
+        # Nor are the samples in hand waited for, as many as the card has threads (2026-12-30: up to half a second through a lens and
+        # glass): each path ends at the next surface it comes to, as one whose texture is not there yet, which reaches no film.
+        material = (XPU2 / 'async_material.cu').read_text(encoding='utf-8')
+        self.assertIn('return params.mode == 0 && *const_cast<const volatile U32*>(&params.state->claimed[params.slot]) >= 0x80000000u;', material)
+        self.assertLess(material.index('if (cutShort()) return tex::Miss;'), material.index('return shade::shadeMaterial('))
+        # (And a shadow ray's way through glass and leaves, where a sample may spend most of its time.)
+        self.assertIn('if (cutShort()) return tex::Miss;\n    return shade::materialPresence(', material)
+        self.assertIn('*static_cast<U32*>(cutPast_->host()) = 0x80000000u;', gpu)
+        self.assertIn('parkedTail_ = cut_ ? parkedIssued_ : state.parkedTail;', gpu)
+        self.assertIn('parkedTail_ = parkedIssued_ = 0;\n        cut_ = false;', gpu)
         scene = (XPU2 / 'cpu_scene.h').read_text(encoding='utf-8')
         self.assertIn('const bool cage=cageOn&&coarseTessellation()&&paths&&subdGeometry', scene)
         self.assertIn('if(cage){displacementShader=nullptr;objectDisplaced=false;}', scene)

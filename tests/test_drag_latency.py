@@ -98,8 +98,10 @@ class Pressed(unittest.TestCase):
     def follow(self, down, modo=True, drags=True, following=True, step=0.016):
         """The window's look at the mouse, 62 times a second, with the button held as told: when the renderer was told."""
         told, clock = [], [100.0]
+        self.firsts, self.let = [], []
+        at = lambda to: to.append(round(clock[0] - 100.0, 3))
         panel = SimpleNamespace(disposed=False, _following=following, _xpu2_drags=lambda: drags,
-                                renderer=SimpleNamespace(pressed=lambda: told.append(round(clock[0] - 100.0, 3))))
+                                renderer=SimpleNamespace(pressed=lambda first=False: (at(told), first and at(self.firsts)), let_go=lambda: at(self.let)))
         poll = function('panel.py', '_poll_press')
         from moonray_modo import interaction
         with mock.patch('time.monotonic', lambda: clock[0]), mock.patch.object(interaction, 'in_modo', lambda: modo):
@@ -115,14 +117,45 @@ class Pressed(unittest.TestCase):
         self.assertTrue(all(0.099 < b - a < 0.13 for a, b in zip(told, told[1:])), told)
         self.assertLess(told[-1], 2.09)
         self.assertGreater(len(told), 15)
+        # Down so long that no drag is coming: as if let go, once.
+        self.assertEqual((self.firsts, len(self.let)), ([0.08], 1))
+        self.assertGreater(self.let[0], 2.07)
         # Let go and pressed again: told again.
         again = self.follow([True] * 10 + [False] * 3 + [True] * 2)
         self.assertEqual(len(again), 3)
+        self.assertEqual((self.firsts, self.let), ([0.0, 0.208], [0.16]))
 
     def test_not_of_another_programs_mouse_nor_where_no_drag_is_followed(self):
-        self.assertEqual(self.follow([True] * 40, modo=False), [])
+        self.assertEqual((self.follow([True] * 40 + [False], modo=False), self.let), ([], []))
         self.assertEqual(self.follow([True] * 40, drags=False), [])
         self.assertEqual(self.follow([True] * 40, following=False), [])
+
+    def test_nothing_more_is_begun_at_rest_until_something_is_sent(self):
+        """What the graphics card has in hand cannot be taken back: the looks at the scene between the press and the first move ended the
+        hold, and the piece begun then had the drag's first picture wait 0.27 s through a lens (2026-12-30)."""
+        asks = []
+        r = SimpleNamespace(session_serial=4, writer=None, pending=None, session=SimpleNamespace(press=lambda: asks.append('press'), hold_work=asks.append))
+        for name in ('hold_work', '_press_stands', 'pressed', 'let_go'):
+            setattr(r, name, types.MethodType(function('render.py', name), r))
+        said = lambda: (list(asks), asks.clear())[0]
+        r.let_go()                      # (nothing pressed)
+        self.assertEqual(said(), [])
+        r.pressed(True)
+        r.hold_work(False)              # a look with nothing told
+        r.pressed()
+        self.assertEqual(said(), ['press', True, 'press', True])
+        r.session_serial += 1           # the drag's first step sent: XPU2 may draw its steps itself
+        r.pressed()
+        r.hold_work(False)
+        self.assertEqual(said(), ['press', False])
+        r.pressed(True)                 # a click: let go with nothing sent
+        r.let_go()
+        r.let_go()
+        self.assertEqual(said(), ['press', True, False])
+        r.pressed(True)                 # let go as an edit is being written: its own
+        r.writer = object()
+        r.let_go()
+        self.assertEqual(said(), ['press', True])
 
     def test_the_card_is_woken_at_rest_alone_and_can_be_left_asleep(self):
         session = source('xpu2/interactive/xpu2_session.cc')
@@ -294,7 +327,7 @@ class Kept(unittest.TestCase):
     """What a step used to make anew: the outputs its picture has none of, the last picture's depths, the memory of the one before."""
     def test_outputs_are_made_clean_once(self):
         realtime = source('rhea/rhea_realtime.h')
-        self.assertIn('if (!(laidBefore == mine) || out.aov.size() != n * stride || out.counts.size() != n)', realtime)
+        self.assertIn('const bool layAll = !(laidBefore == mine) || out.aov.size() != n * stride || out.counts.size() != n', realtime)
         # Whose are clean goes with them when they are swapped.
         kept = realtime.split('    void keepLast(const cpu::Plan& b) {')[1].split('\n    }\n')[0]
         self.assertIn('last.result.aov.swap(from.aov);', kept)
@@ -307,6 +340,55 @@ class Kept(unittest.TestCase):
         self.assertIn('if (rheaKeepLater && !(rheaDragStep && rheaView.drawsOverLast() && !envOn("XPU2_SESSION_RHEA_KEEP_EACH", false))) {', session)
         # Kept after all where the step was not drawn over it.
         self.assertIn('if (!rheaEarlyDone || rheaStands) rheaView.keepLast(*rheaKeepLater);', session)
+
+    def test_nor_is_what_a_drag_stops(self):
+        """The picture at rest, copied twice with its outputs before the next command was read: for the frame with no move after it, and for
+        an edit's, not for the first step of a drag, which draws its own (30 ms at 800 x 1000)."""
+        session = source('xpu2/interactive/xpu2_session.cc')
+        self.assertIn('const bool stepWaits = cut && x.cancelled && command.enabled() && command.step();', session)
+        self.assertIn('if (cut && !stepWaits) rheaView.screenAsWarp();', session)
+        self.assertIn('if (stepWaits) rheaView.dropScreen();\n                    else if (cut) rheaView.keepScreenPublished(*scene.plan);', session)
+        # Where they are made, on every thread; and a stop is looked for as the learning reads what each pixel is made of.
+        realtime = source('rhea/rhea_realtime.h')
+        self.assertEqual(realtime.count('copied('), 4)
+        matter = realtime.split('    template <class Left> void lightMatterOf(')[1].split('\n    }\n')[0]
+        self.assertIn('if (left(y)) return;', matter)
+        # And as its cells are made ready to be looked up: those not come to are made with the next picture's, none forgotten.
+        warp = source('rhea/object_warp.h')
+        publish = warp.split('    bool publish(const std::function<bool()>* stop = nullptr) {')[1].split('\n    }\n')[0]
+        self.assertIn('for (const std::uint32_t i : at->second) light.changed[i] = 1;', publish)
+        self.assertIn('if (coming.empty() && !toShow) return true;', warp)
+        self.assertIn('toShow = !publish(stop);', warp)
+        self.assertIn('constexpr size_t Part = Table::PageSlots * 16;', publish)       # (a page's mark is one thread's own)
+
+    def test_the_light_learned_goes_to_the_card_in_large_pieces_and_never_begins_anew(self):
+        """A store grown since its last sending goes whole, 300 MB and more: stopped by a drag, what had gone was given up, and the drag's
+        first step sent all of it again (0.6 s, 2026-12-30)."""
+        lane = source('xpu2/interactive/async_gpu.h')
+        sync = lane.split('    size_t rheaStoreSync(')[1].split('\n    }\n')[0]
+        stopped = sync.split('if (copies.empty() && ((stop && *stop && (*stop)()) || (!patient && left && taken()))) {')[1].split('return sent;')[0]
+        self.assertIn('if (!left) rheaStoreSlots_ = 0, rheaViewReady_ = false;', stopped)
+        self.assertIn('left->emplace_back(from, going[k].second);', stopped)
+        # A room is filled again only once the card has copied it, and each piece is sent off as it is ready.
+        self.assertLess(sync.index('while (!room.gone->ready())'), sync.index('std::memcpy(to + from, c.host + (from - c.at), until - from);'))
+        self.assertIn('static constexpr size_t StoreRoom = size_t(16) << 20;', lane)
+        session = source('xpu2/interactive/xpu2_session.cc')
+        self.assertIn('rheaView.store.cardAgain(rheaCardLeft);', session)
+        # Between a frame's launches a room's worth at a time, nothing waited for, and only once it has learned a quarter more.
+        self.assertIn('if (!waiting()) rheaStoreAhead(false);\n                            if (!rheaCardLeft.empty()) storeDue = true;', session)
+        self.assertIn('rheaView.taught >= 1.25 * rheaCardTaught) rheaSendStore(&rheaStops, patient);', session)
+        # A drag's first step goes by what the card has, where that is most of it; the rest goes behind its picture.
+        self.assertIn('rheaCardSent = rheaFirstStep && rheaCardMost() ? 0 : rheaSendStore();', session)
+        self.assertLess(session.index('rheaFirstStep = rheaDragStep && !rheaWasDragging;'), session.index('if (here && !(rheaFirstStep && rheaCardMost())) rheaSendStore();'))
+        self.assertIn('gpu->rheaFills = [](size_t n, const std::function<void(size_t)>& fill) { rhea::parallel(8, n, fill); };', session)
+        # In the middle of a sending too, a cell not come to yet being there as it was the time before; not where one began it anew.
+        most = session.split('    auto rheaCardMost = [&] {')[1].split('};')[0]
+        self.assertIn('gpu->rheaStoreThere()', most)
+        self.assertNotIn('rheaCardLeft', most)
+        self.assertIn('bool rheaStoreThere() const { return rheaStoreDevice_ && rheaStoreSlots_ && !storePartly_; }', lane)
+        self.assertLess(sync.index('if (all) storePartly_ = true;'), sync.index('leave();'))
+        self.assertNotIn('storePartly_', stopped)
+        self.assertIn('storePartly_ = false;\n        return sent;', sync)
 
     def test_a_lamps_step_starts_the_light_over_and_nothing_else(self):
         self.assertIn('rheaView.startAnew(rheaDragStep);', source('xpu2/interactive/xpu2_session.cc'))

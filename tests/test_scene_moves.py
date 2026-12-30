@@ -176,6 +176,171 @@ class LetGo(unittest.TestCase):
         self.assertNotIn('node_xform', change({'text': text(first)}, request, False)[0])
 
 
+class Remembered(unittest.TestCase):
+    """The same thing pulled again: its first step is known from the drag before (scene_moves.Known)."""
+
+    def written(self, held, name, **more):
+        """The arguments a render's text is written with, its files named anew (render._begin_pass)."""
+        files = {'preview_buffer_files': {'beauty': 'C:/Temp/Kit-1/%s.beauty.exr' % name}, '_rhea_outputs': 'C:/Temp/Kit-1/%s.rhea.exr' % name}
+        return (dict(held, **files, **more), 640, 360, 8, None, None)
+
+    def setUp(self):
+        self.stood = scene()
+        self.first = moved(self.stood, 'lamp')
+        self.places = scene_moves.learn(difference(text(self.stood), text(self.first)), self.first)
+        self.known = scene_moves.Known()
+        self.known.keep(self.places, self.written(self.stood, 'aaaa1111'), self.written(self.first, 'bbbb2222'))
+        self.rest = moved(self.first, 'lamp', by=2.0)       # where it was let go
+
+    def find(self, stood, step, left=None, **more):
+        return self.known.find(self.written(stood, 'cccc3333'), self.written(step, 'dddd4444', **more), left)
+
+    def test_pulled_again(self):
+        again = moved(self.rest, 'lamp', by=-0.5)
+        places = self.find(self.rest, again)
+        self.assertIs(places, self.places)
+        blocks = lambda edit: sorted(match.group(0) for match in scene_moves.BLOCK.finditer(edit))
+        self.assertEqual(blocks(places.text(again)), blocks(difference(text(self.rest), text(again))))
+        # Whatever else was put elsewhere between the two.
+        shifted = moved(self.rest, 'mesh000', 'cam', by=3.0)
+        self.assertIs(self.find(shifted, moved(shifted, 'lamp')), self.places)
+
+    def test_nothing_else(self):
+        again = moved(self.rest, 'lamp')
+        self.assertIsNone(self.find(self.rest, moved(again, 'mesh000')))
+        self.assertIsNone(self.find(self.rest, moved(self.rest, 'light1')))
+        self.assertIsNone(self.known.find(None, self.written(again, 'dddd4444')))
+        # The scene another since, both before and in the drag: what follows from a thing's place may be another too.
+        for what, change in {
+            'a value': lambda s: dict(s, entities=[s['entities'][0], dict(s['entities'][1], parameters={'intensity': 9.0})]),
+            'its points': lambda s: dict(s, meshes=[dict(s['meshes'][0], vertices=[list(v) for v in s['meshes'][0]['vertices']] * 9), s['meshes'][1]]),
+            'an object more': lambda s: dict(s, meshes=s['meshes'] + [quad('c')]),
+            'a setting': lambda s: dict(s, scene_scale=0.25),
+        }.items():
+            self.assertIsNone(self.find(change(self.rest), change(again)), what)
+        # Another size of picture, other files of it.
+        small = self.written(again, 'dddd4444')[:1] + (320, 180, 8, None, None)
+        self.assertIsNone(self.known.find(self.written(self.rest, 'cccc3333'), small))
+        more = {'preview_buffer_files': {'beauty': 'C:/Temp/Kit-1/dddd4444.beauty.exr', 'depth': 'C:/Temp/Kit-1/dddd4444.depth.exr'}}
+        self.assertIsNone(self.known.find(self.written(self.rest, 'cccc3333'), (dict(self.written(again, 'dddd4444')[0], **more),) + small[1:]))
+
+    def test_what_other_steps_left_elsewhere(self):
+        """A drag of one thing begun before another's release was written: the session has that where its last step was."""
+        again = moved(self.rest, 'lamp')
+        other = moved(self.rest, 'mesh000')
+        others = scene_moves.learn(difference(text(self.rest), text(other)), other)
+        self.assertIsNone(self.find(self.rest, again, others))
+        self.assertIs(self.find(self.rest, again, self.places), self.places)
+
+    def test_a_scene_that_is_no_more_is_let_go(self):
+        self.known.trim(self.written(self.rest, 'eeee5555'))
+        self.assertEqual(len(self.known.held), 1)
+        bent = dict(self.rest, meshes=[dict(self.rest['meshes'][0], vertices=[list(v) for v in self.rest['meshes'][0]['vertices']] * 9), self.rest['meshes'][1]])
+        self.known.trim(self.written(bent, 'ffff6666'))
+        self.assertEqual(self.known.held, [])
+        # One of each kind, and a few kinds.
+        for k in range(20):
+            self.known.keep(scene_moves.Places([('Lamp("%d")' % (k % 11), 'entities', k % 11)]), ({},), ({},))
+        self.assertEqual(len(self.known.held), self.known.MOST)
+        self.assertEqual(self.known.held[-1][0].entries[0][2], 19 % 11)
+
+    def test_the_first_step_goes_so(self):
+        source = (PACKAGE / 'render.py').read_text(encoding='utf-8')
+        begin = source[source.index('                # The first step of a drag of lights or objects, nothing but places') - 400:source.index('            if self.using_session:\n                # A render by the MoonRay kept loaded')]
+        self.assertIn("getattr(self.session,'sent',None) is None", begin)       # (an edit still on its way is not in the text)
+        self.assertIn('written=stood,places=places)', begin)
+        self.assertIn('self.moves=(self.session_serial,places)', begin)
+        submit = (PACKAGE / 'persistent.py').read_text(encoding='utf-8')
+        self.assertIn("if (prepared or {}).get('places') is not None:request['places']=prepared['places']", submit)
+
+
+class Supposed(unittest.TestCase):
+    """The very first drag of a thing: what its first step moves told from the two scenes and the text that stands, and never said where
+    the scene written whole would say more."""
+
+    ARGUMENTS = (640, 360, 8, None, None)
+
+    def suppose(self, stood, step, words=None):
+        return scene_moves.supposed((stood,) + self.ARGUMENTS, (step,) + self.ARGUMENTS, text(stood) if words is None else words)
+
+    def check(self, stood, *what, by=0.4):
+        """The Places supposed, or None; where there are any, they are the whole of what a writing of the step finds changed."""
+        step = moved(stood, *what, by=by)
+        places, delta = self.suppose(stood, step), difference(text(stood), text(step))
+        if places is not None:
+            blocks = lambda edit: sorted(match.group(0) for match in scene_moves.BLOCK.finditer(edit))
+            self.assertIsNotNone(delta, what)
+            self.assertEqual(blocks(places.text(step)), blocks(delta), what)
+        return places
+
+    def test_what_is_pulled(self):
+        for what in (('mesh001',), ('light1',), ('lamp',), ('soft',), ('mesh000', 'mesh001', 'light1', 'lamp')):
+            places = self.check(scene(), *what)
+            self.assertIsNotNone(places, what)
+            self.assertEqual(len(places.entries), len(what))
+
+    def test_a_mesh_that_shines_goes_with_its_light(self):
+        places = self.check(scene(production={'objects': {'mesh001': {'mesh_light': True}}}), 'mesh001')
+        self.assertEqual([entry[0] for entry in places.entries], ['RdlMeshGeometry("/modo/mesh/1")', 'RdlMeshGeometry("/modo/meshLight/geometry/1")'])
+
+    def test_a_light_with_something_of_its_own_is_written_whole(self):
+        """Its filters stand where it does (light_filters, ies_lights), its shape too (a Mesh Light's), and an object's steps through the shutter."""
+        held = scene()
+        for name in ('/modo/light/light1/cookie', '/modo/light/light1/geometry'):
+            words = text(held) + '\nCookieLightFilter("%s") {\n  ["node_xform"] = Mat4(1),\n}\n' % name
+            self.assertIsNone(self.suppose(held, moved(held, 'light1'), words), name)
+            self.assertIsNotNone(self.suppose(held, moved(held, 'lamp'), words))
+        words = text(held) + '\nUserData("/modo/mesh/1/steps") {\n}\n'
+        self.assertIsNone(self.suppose(held, moved(held, 'mesh001'), words))
+        self.assertIsNotNone(self.suppose(held, moved(held, 'mesh000'), words))
+        shape = dict(quad('shape'), matrix=at(2, 1))
+        lit = scene(lights=[dict(scene()['lights'][0], kind='MeshLight', shape=shape)])
+        self.assertIsNone(self.check(lit, 'light1'))
+
+    def test_a_sun_that_rain_or_clouds_go_by(self):
+        sun = dict(scene()['lights'][0], kind='DistantLight')
+        self.assertIsNotNone(self.check(scene(lights=[sun]), 'light1'))
+        cloud = {'identity': 'fog', 'name': 'Fog', 'class': 'FogVolume', 'matrix': at(0), 'parameters': {}}
+        held = scene(lights=[sun])
+        self.assertIsNone(self.suppose(dict(held, entities=held['entities'] + [cloud]), moved(dict(held, entities=held['entities'] + [cloud]), 'light1'), text(held)))
+
+    def test_not_where_anything_else_is_another(self):
+        held = scene()
+        step = moved(held, 'lamp')
+        self.assertIsNone(self.suppose(held, dict(step, scene_scale=0.5)))
+        self.assertIsNone(self.suppose(held, dict(step, entities=[dict(step['entities'][0], parameters={'intensity': 6.0}), step['entities'][1]])))
+        self.assertIsNone(self.suppose(held, held))
+        self.assertIsNone(scene_moves.supposed((held,) + self.ARGUMENTS, (step, 320, 180, 8, None, None), text(held)))
+        # Nor where the text that stands has it otherwise than the scene, or not at all.
+        self.assertIsNone(self.suppose(held, step, text(moved(held, 'lamp', by=9))))
+        self.assertIsNone(self.suppose(held, step, ''))
+        self.assertIsNone(self.suppose(held, step, text(held) * 2))
+        cloud = {'identity': 'fog', 'name': 'Fog', 'class': 'FogVolume', 'matrix': at(0), 'parameters': {}}
+        volume = dict(held, entities=held['entities'] + [cloud])
+        self.assertIsNone(self.suppose(volume, moved(volume, 'fog'), text(held)))
+
+    def test_known_from_then_on_and_looked_over_at_the_release(self):
+        known, held = scene_moves.Known(), scene()
+        written = lambda one: (one,) + self.ARGUMENTS
+        step, words = moved(held, 'lamp'), text(held)
+        places = known.find(written(held), written(step), None, words)
+        self.assertEqual([entry[0] for entry in places.entries], ['SphereLight("/modo/entity/lamp")'])
+        self.assertIs(known.find(written(held), written(step)), places)         # (the next drag needs no text)
+        self.assertIsNone(known.find(written(held), written(moved(held, 'soft')), places, words))       # another's last step still stands
+        rest = moved(held, 'lamp', by=3.0)
+        known.look_over(places, difference(words, text(rest)), written(rest))
+        self.assertIs(known.find(written(rest), written(moved(rest, 'lamp'))), places)
+        # More was another than where it stands: written whole from then on, until the scene is another.
+        followed = dict(rest, lights=[dict(rest['lights'][0], intensity=9.0)])
+        known.look_over(places, difference(words, text(followed)), written(followed))
+        self.assertIsNone(known.find(written(followed), written(moved(followed, 'lamp')), None, text(followed)))
+        known.trim(written(followed))
+        self.assertIsNone(known.find(written(followed), written(moved(followed, 'lamp')), None, text(followed)))
+        edited = dict(followed, scene_scale=0.5)
+        known.trim(written(edited))
+        self.assertIsNotNone(known.find(written(edited), written(moved(edited, 'lamp')), None, text(edited)))
+
+
 class Handed(unittest.TestCase):
     """render.Renderer.step and its way there."""
 

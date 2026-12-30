@@ -1022,15 +1022,20 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _poll_press(self):
         """The mouse going down in Modo, its viewports included, while XPU2 RT follows drags: a drag may come, for which the renderer
-        wakes its graphics card (Renderer.pressed). Told again while it is down, for two seconds."""
+        wakes its graphics card and begins nothing more at rest (Renderer.pressed). Told again while it is down, for two seconds."""
         from .interaction import dragging,in_modo
-        if self.disposed or not getattr(self,'_following',False) or not dragging():self._press_from=None;return
+        begun=getattr(self,'_press_from',None)
+        if self.disposed or not getattr(self,'_following',False) or not dragging():
+            self._press_from=None
+            if begun is not None and begun>0 and not self.disposed:self.renderer.let_go()
+            return
         import time
-        now=time.monotonic();begun=getattr(self,'_press_from',None)
-        if begun is None:
+        now=time.monotonic();first=begun is None
+        if first:
             begun=self._press_from=now if in_modo() and self._xpu2_drags() else -3600.0
             self._press_told=0.0
-        if now-begun<2.0 and now-self._press_told>=0.1:self._press_told=now;self.renderer.pressed()
+        if begun>0 and now-begun>=2.0:self._press_from=-3600.0;self.renderer.let_go()
+        elif begun>0 and now-self._press_told>=0.1:self._press_told=now;self.renderer.pressed(first)
 
     def _poll_alt_click(self):
         """While MoonLightIPR's picture is held at its first samples (Hold at first samples), an Alt+click anywhere (Modo's
