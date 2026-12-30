@@ -345,6 +345,17 @@ class Steps(unittest.TestCase):
         self.assertLess(events.index('self.transform_tool.event_of(event)'), events.index('self._click_select(event)'))
         self.assertIn('self.transform.paint(painter)', (package / 'viewer.py').read_text(encoding='utf-8'))
 
+    def test_the_preview_waits_from_the_press_on(self):
+        """The first step of a drag does not wait for samples the graphics card has in hand: they are held as the button goes down,
+        and go on where it was let go with nothing moved."""
+        package = ROOT / 'kit/MoonRayForModo/python/moonray_modo'
+        panel, tool = ((package / name).read_text(encoding='utf-8') for name in ('panel.py', 'transform_tool.py'))
+        navigation = panel[panel.index('    def _navigation_event(self,event):'):panel.index('    def _fit_selected(self):')]
+        self.assertLess(navigation.index('self._pull_begins(True)'), navigation.index('self._pull_begins(False)'))
+        take, end = tool[tool.index('    def _take('):tool.index('    def _to(')], tool[tool.index('    def _end('):tool.index('    # Its picture')]
+        self.assertIn('self.panel._pull_begins(True)', take)
+        self.assertLess(end.index('self.panel._pull_begins(False)'), end.index('drag.end(kept)'))
+
 
 if __name__ == '__main__':
     unittest.main()

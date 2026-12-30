@@ -833,6 +833,12 @@ class Panel(Tools, QtWidgets.QWidget):
         """Whether the picture follows the scene, as RT's does and a draft's."""
         return bool(self.draft.isChecked() or (self.ipr_mode.isChecked() and getattr(self,'_following',False)))
 
+    def _pull_begins(self,on):
+        """A drag begun in the picture (the camera's, or at a transform handle), or let go with nothing moved (off): the preview's work
+        at rest waits from now on, not once the first step is there, which else waited for what the graphics card had in hand."""
+        hold=getattr(getattr(self,'renderer',None),'hold_work',None)
+        if hold is not None and getattr(self,'_following',False):hold(on)
+
     def _navigating(self):
         """Whether an Alt drag in the picture moves the render camera: Camera Navigation on, and the picture following the scene."""
         return bool(self.preferences.get('rt_camera_navigation')) and self._picture_follows()
@@ -869,6 +875,7 @@ class Panel(Tools, QtWidgets.QWidget):
             except Exception:pivot=None
             self._nav={'kind':move,'start':event.pos(),'last':event.pos(),'matrix':world_matrix(camera),'distance':distance,'fov':fov,'camera':camera.id,'pivot':pivot,
                        'sent':0.0,'pending':False,'moved':False,'drag':None}
+            self._pull_begins(True)
             return True
         if nav is None:return False
         if kind==QtCore.QEvent.MouseMove:
@@ -887,6 +894,7 @@ class Panel(Tools, QtWidgets.QWidget):
             if nav['drag'] is not None:
                 try:nav['drag'].end()
                 except Exception as exc:self.status.setText('Camera navigation stopped: %s'%exc)
+            else:self._pull_begins(False)
             # An Alt click that moved nothing: MoonLightIPR's held picture refined, as before navigation.
             if not nav['moved'] and getattr(self,'renderer',None) is not None and self.renderer.moonlightipr_first_held():
                 self.renderer.moonlightipr_refine()

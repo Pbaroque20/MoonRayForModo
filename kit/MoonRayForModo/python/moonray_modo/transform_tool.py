@@ -288,6 +288,7 @@ class TransformTool(QtCore.QObject):
             start = [(h.identity, (h.position if 'position' in kinds else None, h.rotation if 'rotation' in kinds else None, h.scale if 'scale' in kinds else None)) for h in self.helds]
             self.drag = Drag(lx.eval, start, makes_new(items, kinds))
             self.pull, self.over, self.sent = widget.Pull(self.frame, handle, x, y), handle, 0.0
+            self.panel._pull_begins(True)
         except Exception as exc:
             self.pull = self.drag = None
             self.panel.status.setText('Cannot move this: %s' % exc)
@@ -325,6 +326,8 @@ class TransformTool(QtCore.QObject):
         drag, self.drag, self.pull = self.drag, None, None
         QtWidgets.QToolTip.hideText()
         if drag is not None:
+            if drag.last is None:  # (nothing was moved)
+                self.panel._pull_begins(False)
             try:
                 drag.end(kept)
             except Exception as exc:
