@@ -4440,7 +4440,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 others=[identity for identity in items if identity not in carried]
                 fast=move_only(modo.Scene(),self._kept_capture,others,
                                camera_moved=bool(carried),camera_matrix=getattr(self,'_camera_place',None) if carried else None,loose=(self._geometry_cache or {}).get('_loose_items') or (),
-                               watched=next(iter(carried),None))
+                               watched=next(iter(carried),None),skies=xdrag)
                 # The viewport's camera alone moved, nothing else Modo told of: XPU2 RT's step is the camera's place alone
                 # (rdla.camera_delta), the scene not written again.
                 camera_alone=fast is not None and not others and bool(carried)
@@ -4467,7 +4467,7 @@ class Panel(Tools, QtWidgets.QWidget):
             if (fast is None and not held and xdrag and not blurred and not full and not changed and reuse in (True,'transforms') and items
                     and not ocean_plane and getattr(self,'_drag_scene',None) is not None and getattr(self,'_kept_capture',None) is not None):
                 from .incremental import move_only
-                fast=move_only(modo.Scene(),self._kept_capture,list(items),loose=(self._geometry_cache or {}).get('_loose_items') or ())
+                fast=move_only(modo.Scene(),self._kept_capture,list(items),loose=(self._geometry_cache or {}).get('_loose_items') or (),skies=True)
                 # Checked by a reading the usual way at the next tick (moved), but where only cameras and lights moved
                 # (reuse True): what move_only cannot tell of it refuses, and that reading found nothing new, holding Modo
                 # about a second after every camera drag of the Christmas Tree (2026-12-14).

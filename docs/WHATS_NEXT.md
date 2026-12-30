@@ -12,6 +12,11 @@
   ![A coffee maker while its lamp is dragged, starting over and keeping its light, and the finished picture](images/light-drag-warm.jpg)
   <p align="right"><i>While the lamp is dragged: starting over at each step, and keeping the light. On the right the finished picture. Coffee maker by cekuhnen, CC BY.</i></p>
 
+- **Turn an HDRI and watch the light turn in XPU2 RT:** drag the *Rotation* of an environment picture's Texture Locator, with the slider or the Transform tool, and the light, the reflections and the background follow your hand. They used to change only once you let go. This is for *XPU2 RT follows drags* in Preview Preferences.
+
+  ![The bonnet and windscreen of an AC Cobra three times, with other reflections on them each time](images/hdri-turned.jpg)
+  <p align="right"><i>Three steps of one drag: the HDRI turned by 15, 35 and 50 degrees.</i></p>
+
 - **Shadows while you drag in XPU2 RT:** move an object or a light, and its shadows move with it. They start out a little grainy, leave a short trail and settle, as in games. Until now everything the move changed was shown with a rough estimate until you let go. This is for *XPU2 RT follows drags* in Preview Preferences.
 
   ![A coffee maker while it is dragged, before and now, and the finished picture](images/drag-shadows.jpg)

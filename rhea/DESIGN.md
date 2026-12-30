@@ -2707,3 +2707,28 @@ preview resolution* has the answer already: with *Fit to window* the picture has
 **Tried and not kept:** every second of those pixels asked for, as on a chequered board, each one between made of the two across from each other
 that show one surface and differ least. 78 ms for 94, the light the same to a thousandth, and the edges jagged: the windscreen's frame, the
 wheel's arch, the lines of the bonnet. Asking for the edges after all would have left 10 ms of the 16.
+
+## 65. An environment's picture turned in a drag (2026-12-30)
+
+The user: "see if you can make the environment hdri rotations also draggable instead of updating on release". An environment is a light like
+another to the session: with its picture's rotation pulled in Modo (its Texture Locator's), a step is that light's `node_xform` alone. The plan
+takes it in 0.3 ms (`cpu::updateLights`), the store lets go of the light it had learned, and phase one draws the step by rays of its own (59),
+what is mirrored from the picture as it stands. All that kept it from being seen was the kit, which held such a step back for the release, and
+one thing here.
+
+**What a step waited for.** 251 ms round the AC Cobra at 1080 x 608, and 200 of them were the environment blurred anew for rough surfaces
+(50: `RoughSky`, 256 x 128 texels gathered for each of six roughnesses, and the sun in it looked for). Lights that are turned are the same
+lights. Where all of the environment's are as they were but for one turn that they share (`turnedAlone`), what was made of them is turned
+(`turnBy`, a millisecond), each time from what was made, so that nothing is blurred twice. Read between its texels once more, such a map is
+off by 3 % of its light at the most, texel by texel, against one made anew, 1.4 % as a whole, and the sun is where it is
+(tests/test_rhea_shadows.py).
+
+**After:** 51 ms a step at that size, the pictures off by .0008 from those with the environment blurred anew, their light within .07 %. In
+Modo's window at 1920 x 1080, beside a compile, 7.4 pictures a second where it was 3.3: about what a drag of the camera shows there (61).
+
+**In the kit** (`incremental.environments_turned`, `environments.placement`): a plain picture, and one in layers that turn as one with it. Not a
+gradient or a sky among them, which stand upright, layers placed apart, or another projection than the spherical one: those are baked anew for
+each turn and wait for the release, as before.
+
+**The light learned is let go of at each step**, as it was at the release. Of a lamp, the light that stands is kept but for what the lamp
+gave (60); an environment gives nearly all there is, and from everywhere.

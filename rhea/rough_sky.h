@@ -26,8 +26,9 @@ namespace rhea {
 class RoughSky {
 public:
     static constexpr int Levels = 6;
-    double seconds = 0;  // the last making's
+    double seconds = 0;  // the last making's, or turning's
     size_t made = 0;     // how many times
+    size_t turned = 0;   // so many of them by turning what was made (update)
 
     bool any() const { return any_; }
     // A level's texels (three floats each), its size in w and h (rhea_light_core.h's SkyMap).
@@ -56,8 +57,11 @@ public:
             if (l.type == L::Env) mix(&l, sizeof l), ++skies;
         if (key == key_ && skies == skies_ && apart == apart_) return;
         const auto began = std::chrono::steady_clock::now();
+        const bool alike = any_ && apart == apart_ && skies == skies_;
         key_ = key, skies_ = skies, apart_ = apart, any_ = skies > 0;
-        if (any_) make(plan, std::max(1u, threads));
+        float turn[9];
+        if (alike && turnedAlone(plan, turn)) turnBy(turn), ++turned;
+        else if (any_) make(plan, std::max(1u, threads));
         ++made;
         seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
     }
@@ -80,6 +84,66 @@ public:
 
 private:
     static constexpr double Pi = 3.14159265358979323846;
+    // The environment lights the maps were made of, and the maps as made. An environment's picture pulled round in Modo is the same lights
+    // turned, all by one turn: what was made is turned with them, from what was made each time (blurring them anew takes 0.2 s, which each
+    // step of the pull would wait for).
+    std::vector<xpu2::interactive::lights::Light> from_;
+    // A light without the way it stands.
+    static xpu2::interactive::lights::Light rested(xpu2::interactive::lights::Light l) {
+        const surface::V3 none{0, 0, 0};
+        l.direction = l.axis = none, l.planeOffset = 0;
+        for (int k = 0; k < 3; ++k) l.local2Render[k] = l.render2Local[k] = l.render2LocalRot[k] = none;
+        return l;
+    }
+    // turn: the way that was seen where one looks now, three rows. False where more is another than one turn of all of them.
+    bool turnedAlone(const xpu2::interactive::cpu::Plan& plan, float turn[9]) const {
+        namespace L = xpu2::interactive::lights;
+        size_t k = 0;
+        for (const L::Light& l : plan.lights) {
+            if (l.type != L::Env) continue;
+            if (k >= from_.size()) return false;
+            const L::Light was = from_[k], a = rested(was), b = rested(l);
+            if (std::memcmp(&a, &b, sizeof a) != 0) return false;
+            float own[9];  // (a way to the light's own space as it stands now, and back as it stood: its axes, all an environment has)
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 3; ++c) {
+                    float sum = 0;
+                    for (int e = 0; e < 3; ++e) sum += part(was.local2Render[e], r) * part(l.local2Render[e], c);
+                    own[3 * r + c] = sum;
+                }
+            for (int r = 0; r < 3; ++r)
+                for (int c = 0; c < 3; ++c) {
+                    float unit = 0;  // (a turn, and no more: its rows square to each other and one long)
+                    for (int e = 0; e < 3; ++e) unit += own[3 * r + e] * own[3 * c + e];
+                    if (std::fabs(unit - (r == c ? 1.0f : 0.0f)) > 1e-3f) return false;
+                }
+            for (int e = 0; e < 9; ++e)
+                if (k && std::fabs(own[e] - turn[e]) > 1e-4f) return false;
+            if (!k) std::copy(own, own + 9, turn);
+            ++k;
+        }
+        return k > 0 && k == from_.size();
+    }
+    static float part(const surface::V3& v, int k) { return k == 0 ? v.x : k == 1 ? v.y : v.z; }
+    void turnBy(const float turn[9]) {
+        for (int k = 0; k <= Levels; ++k) {
+            const Map& was = k < Levels ? made_[k] : madeBare_;
+            Map& now = k < Levels ? map_[k] : bare_;
+            now = was;
+            if (was.rgb.empty()) continue;
+            for (int j = 0; j < was.h; ++j)
+                for (int i = 0; i < was.w; ++i) {
+                    float d[3], o[3];
+                    toward((i + 0.5) / was.w, (j + 0.5) / was.h, d);
+                    for (int r = 0; r < 3; ++r) o[r] = turn[3 * r] * d[0] + turn[3 * r + 1] * d[1] + turn[3 * r + 2] * d[2];
+                    double rgb[3];
+                    was.at(0.5 + std::atan2(double(o[0]), -double(o[2])) / (2 * Pi), std::acos(std::clamp(double(o[1]), -1.0, 1.0)) / Pi, rgb);
+                    for (int c = 0; c < 3; ++c) now.rgb[(size_t(j) * was.w + i) * 3 + c] = float(rgb[c]);
+                }
+        }
+        sun_ = madeSun_;
+        for (int c = 0; c < 3; ++c) sun_.way[c] = turn[c] * madeSun_.way[0] + turn[3 + c] * madeSun_.way[1] + turn[6 + c] * madeSun_.way[2];
+    }
     struct Map {
         int w = 0, h = 0;
         std::vector<float> rgb;
@@ -283,9 +347,14 @@ private:
         for (int k = 0; k < Levels; ++k) blur(k < 2 ? fine : coarse, Rough[k], wide[k], threads, map_[k]);
         sun_ = Sun{};
         if (apart_ && sunIn(plan, fine, sun_)) halve(fine, coarse), blur(coarse, 0.5f, 64, threads, bare_);
+        from_.clear();
+        for (const auto& l : plan.lights)
+            if (l.type == xpu2::interactive::lights::Env) from_.push_back(l);
+        for (int k = 0; k < Levels; ++k) made_[k] = map_[k];
+        madeBare_ = bare_, madeSun_ = sun_;
     }
-    Map map_[Levels], bare_;
-    Sun sun_;
+    Map map_[Levels], bare_, made_[Levels], madeBare_;
+    Sun sun_, madeSun_;
     std::uint64_t key_ = 0;
     size_t skies_ = 0;
     bool any_ = false, apart_ = false;

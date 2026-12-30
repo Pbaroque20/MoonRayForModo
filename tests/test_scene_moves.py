@@ -8,6 +8,7 @@ import sys
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / 'kit/MoonRayForModo/python/moonray_modo'
@@ -252,6 +253,61 @@ class Remembered(unittest.TestCase):
         self.assertIn('self.moves=(self.session_serial,places)', begin)
         submit = (PACKAGE / 'persistent.py').read_text(encoding='utf-8')
         self.assertIn("if (prepared or {}).get('places') is not None:request['places']=prepared['places']", submit)
+
+
+class Skies(unittest.TestCase):
+    """An environment's picture turned (incremental.environments_turned): its light's place alone, as the scene written whole has it."""
+
+    LAYER = {'kind': 'image', 'layer_identity': 'picture', 'effect': 'envColor', 'path': 'sky.exr', 'image_channel': 'ignore', 'opacity': 1.0, 'blend': 'normal', 'matrix': at(0, turn=15)}
+    ALONE = dict(LAYER, identity='env', name='Environment', intensity=3.0)
+    STACK = {'kind': 'stack', 'identity': 'env', 'name': 'Environment', 'intensity': 2.0,
+             'layers': [dict(LAYER, opacity=.5), {'kind': 'color', 'layer_identity': 'plain', 'effect': 'envColor', 'color': [.2, .2, .2], 'opacity': 1.0, 'blend': 'normal'}]}
+    ARGUMENTS = (640, 360, 8, None, None)
+
+    def setUp(self):
+        from moonray_modo import environments
+        self.made = mock.patch.object(environments, '_guarded', lambda make, environment, what: 'made of %s' % what)
+        self.made.start()
+        self.addCleanup(self.made.stop)
+
+    def turned(self, held, degrees):
+        out = []
+        for environment in held['environments']:
+            if environment['kind'] == 'stack':
+                out.append(dict(environment, layers=[dict(layer, matrix=at(0, turn=degrees)) if 'matrix' in layer else layer for layer in environment['layers']]))
+            else:
+                out.append(dict(environment, matrix=at(0, turn=degrees)) if 'matrix' in environment else environment)
+        return dict(held, environments=out)
+
+    def test_told_from_the_scenes_and_written_as_the_whole_scene_has_it(self):
+        for environment in (self.ALONE, self.STACK):
+            stood = scene(environments=[{'kind': 'constant', 'identity': 'dome', 'intensity': 1.0, 'zenith': [1, 1, 1]}, environment])
+            step = self.turned(stood, 40)
+            places = scene_moves.supposed((stood,) + self.ARGUMENTS, (step,) + self.ARGUMENTS, text(stood))
+            self.assertIsNotNone(places, environment['kind'])
+            self.assertEqual(places.entries, (('EnvLight("/modo/environment/scene/1")', 'environments', 1),))
+            blocks = lambda edit: sorted(match.group(0) for match in scene_moves.BLOCK.finditer(edit))
+            delta = difference(text(stood), text(step))
+            self.assertEqual(blocks(places.text(step)), blocks(delta))
+            self.assertEqual(scene_moves.learn(delta, step).entries, places.entries)
+            # The next step goes on from this one, one with a brighter lamp does not.
+            after = self.turned(step, 65)
+            self.assertTrue(places.alone(step, after))
+            self.assertNotEqual(places.text(after), places.text(step))
+            self.assertFalse(places.alone(step, dict(after, environments=[after['environments'][0], dict(after['environments'][1], intensity=9.0)])))
+
+    def test_a_stack_turned_through_its_rest_keeps_its_place(self):
+        """At rest it is written with no place at all (environment_layers.held_placement): in a step it has one."""
+        stood = scene(environments=[self.STACK])
+        self.assertNotIn('node_xform', text(self.turned(stood, 0)).split('EnvLight("/modo/environment/scene/0") {')[1].split('})')[0])
+        places = scene_moves.supposed((stood,) + self.ARGUMENTS, (self.turned(stood, 5),) + self.ARGUMENTS, text(stood))
+        self.assertIn('Mat4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)', places.text(self.turned(stood, 0)))
+
+    def test_one_that_is_baked_anew_is_written_whole(self):
+        sky = dict(self.STACK, layers=[self.STACK['layers'][0], {'kind': 'grad4', 'layer_identity': 'sky', 'effect': 'envColor', 'opacity': 1.0, 'blend': 'normal', 'zenith': [0, 0, 1], 'sky': [0, 0, 1],
+                                                                 'ground': [0, 0, 0], 'nadir': [0, 0, 0], 'sky_exponent': 4.0, 'ground_exponent': 4.0}])
+        stood = scene(environments=[sky])
+        self.assertIsNone(scene_moves.supposed((stood,) + self.ARGUMENTS, (self.turned(stood, 40),) + self.ARGUMENTS, text(stood)))
 
 
 class Supposed(unittest.TestCase):

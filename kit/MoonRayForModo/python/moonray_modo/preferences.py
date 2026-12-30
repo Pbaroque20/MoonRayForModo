@@ -421,8 +421,9 @@ class Dialog(QtWidgets.QDialog):
                           'at once from the light XPU2 has already rendered on the surfaces, XPU2\'s own picture fading in over '
                           'it; or XPU2\'s realtime frames as before. Render is XPU2\'s either way')
         rt_drags = check('xpu2/follow_drags', 'XPU2 RT follows drags',
-                         'MoonRay XPU2 only. Realtime (RT on) follows a drag of the viewport\'s camera as it happens, each step '
-                         'rendered as it comes. Off, the picture is rendered once the mouse is let go')
+                         'MoonRay XPU2 only. Realtime (RT on) follows a drag as it happens, each step rendered as it comes: of the '
+                         'camera, a light, an object, or the rotation of an environment\'s picture (its Texture Locator). Off, the '
+                         'picture is rendered once the mouse is let go')
         form.addRow('XPU2 RT engine', rt_engine)
         form.addRow('', rt_drags)
         # Rhea's outlines are part of the Vector gradient style alone (the user, 2026-12-03: no separate switch for them;

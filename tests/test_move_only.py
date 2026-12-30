@@ -2,6 +2,7 @@
 # Copyright 2026 Raphael Tobar
 """A drag that only moves things is followed from the scene sent last, its matrices made new and nothing else read
 (incremental.move_only); anything it cannot vouch for is read the usual way (None)."""
+import math
 import sys
 import types
 import unittest
@@ -9,7 +10,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'kit/MoonRayForModo/python'))
-from moonray_modo.incremental import move_only
+from moonray_modo.incremental import REFUSED, move_only  # noqa: E402
 
 
 def where(item):
@@ -75,7 +76,6 @@ class MoveOnly(unittest.TestCase):
         scene = self.scene(owner='other')
         scene.item('other').type = 'txtrLocator'
         self.assertIsNone(move_only(scene, self.snapshot(environments=[{'layers': [{'rotation': 144.9}]}]), ['move']))
-        from moonray_modo.incremental import REFUSED
         self.assertEqual(REFUSED[0], 'a texture locator')
 
     def test_a_light_moved_is_given_its_place(self):
@@ -128,6 +128,68 @@ class MoveOnly(unittest.TestCase):
         volume = self.snapshot(meshes=[{'identity': 'mesh|0|uv', 'matrix': [], 'volumetric': True}])
         self.assertIsNone(move_only(self.scene(), volume, ['move']))
         self.assertIsNone(move_only(self.scene(), self.snapshot(dicing_camera={'identity': 'cam'}), [], camera_moved=True))
+
+
+
+def turn(degrees):
+    c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+    return [c, 0.0, -s, 0.0, 0.0, 1.0, 0.0, 0.0, s, 0.0, c, 0.0, 0.0, 0.0, 0.0, 1.0]
+
+
+class Skies(unittest.TestCase):
+    """An environment's picture turned by its Texture Locator, followed step by step where the renderer takes it as a move (XPU2 RT; the user,
+    2026-12-30: "see if you can make the environment hdri rotations also draggable instead of updating on release")."""
+
+    def setUp(self):
+        fake = types.ModuleType('moonray_modo.host')
+        self.places = {'locator': turn(35), 'second': turn(0)}
+        fake.world_matrix = lambda item: list(self.places[item.id])
+        self.patch = patch.dict(sys.modules, {'moonray_modo.host': fake})
+        self.patch.start()
+
+    def tearDown(self):
+        self.patch.stop()
+
+    def scene(self, top='environment'):
+        """An environment (or a material group) whose layers 'picture' and 'pattern' are placed by two locators, the first of them turned."""
+        parent = SimpleNamespace(id='env', type=top, parent=None)
+        layers = {'locator': SimpleNamespace(id='picture', type='imageMap', parent=parent), 'second': SimpleNamespace(id='pattern', type='grid', parent=parent)}
+        items = {name: SimpleNamespace(id=name, type='txtrLocator', children=Mock(return_value=[]), itemGraph=lambda _, held=layer: SimpleNamespace(reverse=lambda: [held]))
+                 for name, layer in layers.items()}
+        items['turned'] = SimpleNamespace(id='turned', type='rotation', itemGraph=lambda _: SimpleNamespace(forward=lambda: [items['locator']]))
+        return SimpleNamespace(items=Mock(return_value=[]), item=lambda identity: items[identity])
+
+    def snapshot(self, *environments):
+        return {'camera': {'identity': 'cam', 'matrix': turn(0)}, 'meshes': [{'identity': 'mesh|0', 'matrix': turn(0)}], 'environments': list(environments), 'width': 640}
+
+    PICTURE = {'kind': 'image', 'layer_identity': 'picture', 'path': 'sky.exr', 'matrix': turn(0)}
+    PLAIN = {'kind': 'color', 'layer_identity': 'plain', 'color': [1, 1, 1]}
+
+    def test_a_picture_turned(self):
+        before = self.snapshot(dict(self.PICTURE, identity='env', intensity=3.0), {'kind': 'constant', 'zenith': [1, 1, 1]})
+        after = move_only(self.scene(), before, ['turned'], skies=True)
+        self.assertEqual(after['environments'], [dict(before['environments'][0], matrix=turn(35)), before['environments'][1]])
+        self.assertIs(after['environments'][1], before['environments'][1])
+        self.assertIs(after['meshes'], before['meshes'])      # (nothing else of the scene is looked at)
+        self.assertEqual(before['environments'][0]['matrix'], turn(0))
+        # The other engines read it anew at the release.
+        self.assertIsNone(move_only(self.scene(), before, ['turned']))
+        self.assertEqual(REFUSED[0], 'a texture locator')
+
+    def test_one_in_layers_that_turn_as_one(self):
+        stack = {'kind': 'stack', 'identity': 'env', 'layers': [dict(self.PICTURE, opacity=.5), self.PLAIN]}
+        after = move_only(self.scene(), self.snapshot(stack), ['turned'], skies=True)
+        self.assertEqual(after['environments'][0]['layers'], [dict(stack['layers'][0], matrix=turn(35)), self.PLAIN])
+        # Not where its layers are baked anew: with a sky or a gradient, which stand upright, or a layer placed apart.
+        for other in ({'kind': 'grad4', 'layer_identity': 'sky'}, {'kind': 'procedural', 'layer_identity': 'pattern', 'matrix': turn(0)},
+                      dict(self.PLAIN, projection={'type': 'planar'})):
+            self.assertIsNone(move_only(self.scene(), self.snapshot(dict(stack, layers=[stack['layers'][0], other])), ['turned'], skies=True), other)
+            self.assertEqual(REFUSED[0], 'a texture locator')
+
+    def test_a_texture_on_a_surface_is_read_the_usual_way(self):
+        self.assertIsNone(move_only(self.scene('polyRender'), self.snapshot(self.PICTURE), ['turned'], skies=True))
+        # As is a picture the scene sent does not have (its environment switched off, or covered by another).
+        self.assertIsNone(move_only(self.scene(), self.snapshot(dict(self.PICTURE, layer_identity='another')), ['turned'], skies=True))
 
 
 if __name__ == '__main__':

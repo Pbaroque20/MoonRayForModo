@@ -47,6 +47,33 @@ def environment_locator(item):
     except (RuntimeError,LookupError,AttributeError):return False
 
 
+def environments_turned(scene, snapshot, located):
+    """The environments of the scene sent last with the pictures these texture locators place standing where they now do, for a step of
+    turning an HDRI (move_only's skies). None where a locator places more than environments' pictures, or turning one is more for the
+    renderer than its light's place (environments.placement: layers placed apart, a gradient or a sky among them, another projection)."""
+    from .environment_layers import whole
+    from .environments import placement
+    from .host import world_matrix
+    from .textures import known_files
+    if not all(environment_locator(scene.item(held)) for held in located):return None
+    places={layer.id:world_matrix(scene.item(held)) for held in located for layer in scene.item(held).itemGraph('shadeLoc').reverse()}
+    turned=set()
+
+    def stands(entry):
+        if entry.get('layer_identity') not in places or 'matrix' not in entry:return entry
+        turned.add(entry['layer_identity'])
+        return dict(entry,matrix=list(places[entry['layer_identity']]))
+    result=[]
+    with known_files():
+        for environment in snapshot.get('environments') or []:
+            before=len(turned)
+            now=stands(environment) if environment.get('kind')!='stack' else dict(environment,layers=[stands(layer) for layer in environment.get('layers') or []])
+            if len(turned)==before:result.append(environment);continue
+            if placement(whole(now),True) is None:return None
+            result.append(now)
+    return result if turned else None
+
+
 def touches_particles(scene, identities, cache):
     """Whether an edit moves or changes a Blob or Sprite, or what their particles come from or hang from
     (particles.particle_items, kept in the reading): their mesh and fog are then made again from a full reading."""
@@ -640,7 +667,7 @@ def camera_moves_only(scene,snapshot,identities):
     except (RuntimeError,LookupError,AttributeError):return None
 
 
-def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matrix=None,watched=None):
+def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matrix=None,watched=None,skies=False):
     """The scene sent last (snapshot) with only where things stand made new, for a drag that moves the camera rendered
     through or items that hang meshes: the transforms moved (identities) and every mesh and camera they carry asked
     where they now stand, nothing else read; a light or MoonRay item it moves is given its new place too (placed_records).
@@ -648,7 +675,8 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
     a sky's sun, a scene reference: named_by_place), is a light placed by more than its matrix (a Mesh Light, a sun by
     its Sun Position), is a volume or a dicing camera, or Modo moves more than can be told (instances, replicators,
     channel modifiers; transform_targets). watched: the camera navigated (the panel's _camera_moved), when it is a MoonRay
-    camera item chosen to render through rather than the scene's camera (Modo's render camera). Reading a heavy car again for
+    camera item chosen to render through rather than the scene's camera (Modo's render camera). skies: an environment's picture
+    turned is a move as well (environments_turned), for a renderer that takes it as one. Reading a heavy car again for
     each step of a camera drag held Modo ~150 ms a step; this asks it only for matrices."""
     from .host import world_matrix
     camera=snapshot.get('camera') or {}
@@ -667,13 +695,17 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
         # locator's name, so named_by_place below did not catch it: each step of turning an HDRI went out with the
         # environment as it was, XPU2 RT redrawing the same light, and the release too, until a value was typed (a
         # tester, 2026-12-21: "It doesn't pick up the changes when dragging, but when entering values they are used").
-        if any(scene.item(held).type=='txtrLocator' for held in carried):return _refused('a texture locator')
+        # Its new place among them is what a step of it is, for XPU2 RT (the user, 2026-12-30: "see if you can make the environment
+        # hdri rotations also draggable instead of updating on release").
+        located={held for held in carried if scene.item(held).type=='txtrLocator'}
+        environments=environments_turned(scene,snapshot,located) if located and skies else None
+        if located and environments is None:return _refused('a texture locator')
         known=transform_targets(scene,identities) if identities else set()
         targets=carried if known is None else known
         if identity in targets:camera_moved=True
         # A dicing camera may be the camera moved, which tessellates the meshes from where it stands.
         if camera_moved and snapshot.get('dicing_camera'):return _refused('dicing camera')
-        targets=set(targets)-{identity}
+        targets=set(targets)-{identity}-located
         # An item named elsewhere in the scene: refused where that names it by where it stands (named_by_place: a texture
         # locator, an environment's sun); else its own record (a light, a MoonRay item) is given its new place below.
         # Up to 0.5.7.1 any light or MoonRay item dragged was refused, each step read the usual way: lights and MoonRay
@@ -690,6 +722,7 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
             cutting.update([str(cutter.get('identity')),str(cutter.get('surface'))]+[str(cut).split('|')[0] for cut in cutter.get('cuts') or ()])
         if targets&cutting:return _refused('a Render Boolean or what it cuts')
         result=dict(snapshot)
+        if environments is not None:result['environments']=environments
         # A MoonRay camera item chosen to render through (camera_choice) is not the scene's camera, which stays Modo's
         # render camera: the viewport navigated through it moves its own record (entities.render_camera), which every
         # engine renders through, and leaves the Modo camera where it stands. Its place was put on the Modo camera

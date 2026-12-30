@@ -528,6 +528,42 @@ int main() {
         for (int i = 0; i < w * h * 3; ++i) most = std::max(most, double(bare[i]));
         std::printf("%s_off %.6g\n%s_light %.6g\n%s_bare %.6g\n", s.name, std::acos(c) * 180 / Pi, s.name, sun.light[1] / sky.given, s.name, most);
     }
+    // A sky pulled round: what was made of it is turned with it, and is as one made anew of the sky as it stands.
+    V3 way;
+    surface::normalize(V3{0.45f, 0.62f, -0.64f}, way);
+    Sky sky(way, 1.2 * Pi / 180, 4000);
+    cpu::Plan plan;
+    plan.lights.push_back(sky.light);
+    rhea::RoughSky pulled;
+    pulled.update(plan, 8, true);
+    double off = 0, about = 0, sunOff = 0;
+    for (const auto& by : {std::pair<double, double>{5, 0}, {140, 0}, {-75, 25}}) {
+        const double a = by.first * Pi / 180, b = by.second * Pi / 180, ca = std::cos(a), sa = std::sin(a), cb = std::cos(b), sb = std::sin(b);
+        lights::Light& l = plan.lights[0];
+        // (Its axes, as an environment's record has them: cpu_scene.h fills in nothing else of where it stands.)
+        l.local2Render[0] = {float(ca), 0, float(-sa)}, l.local2Render[1] = {float(sa * sb), float(cb), float(ca * sb)}, l.local2Render[2] = {float(sa * cb), float(-sb), float(ca * cb)};
+        l.direction = l.local2Render[2];
+        pulled.update(plan, 8, true);
+        rhea::RoughSky anew;
+        anew.update(plan, 8, true);
+        for (int k = 0; k <= rhea::RoughSky::Levels; ++k) {
+            int w = 0, h = 0, w2 = 0, h2 = 0;
+            const float *x = k < rhea::RoughSky::Levels ? pulled.texels(k, w, h) : pulled.bare(w, h), *y = k < rhea::RoughSky::Levels ? anew.texels(k, w2, h2) : anew.bare(w2, h2);
+            if (!x || !y || w != w2 || h != h2) return 2;
+            double apart = 0, whole = 0;
+            for (int i = 0; i < w * h * 3; ++i) apart += std::fabs(double(x[i]) - y[i]), whole += y[i];
+            off = std::max(off, apart / whole);
+            double sum = 0;
+            for (int i = 0; i < w * h * 3; ++i) sum += x[i];
+            about = std::max(about, std::fabs(sum / whole - 1));
+        }
+        const auto &p = pulled.sun(), &q = anew.sun();
+        sunOff = std::max(sunOff, std::acos(std::min(1.0, double(p.way[0]) * q.way[0] + double(p.way[1]) * q.way[1] + double(p.way[2]) * q.way[2])) * 180 / Pi);
+    }
+    std::printf("pulled_turned %zu\npulled_off %.6g\npulled_mean %.6g\npulled_sun %.6g\n", pulled.turned, off, about, sunOff);
+    plan.lights[0].radiance = {2, 2, 2};      // brighter: made anew
+    pulled.update(plan, 8, true);
+    std::printf("brighter_turned %zu\nbrighter_made %zu\n", pulled.turned, pulled.made);
 }
 '''
 
@@ -734,6 +770,12 @@ class Shadows(unittest.TestCase):
             self.assertLess(found[sky + '_off'], 0.1, said.stdout)
             self.assertAlmostEqual(found[sky + '_light'], 1.0, delta=0.05, msg=said.stdout)
             self.assertLess(found[sky + '_bare'], 1.0, said.stdout)     # the sky is under 1 but for its sun
+        # The user, 2026-12-30: "see if you can make the environment hdri rotations also draggable instead of updating on release". Blurred anew
+        # at each step of that, 0.2 s went by.
+        self.assertEqual((found['pulled_turned'], found['brighter_turned'], found['brighter_made']), (3, 3, 5), said.stdout)
+        self.assertLess(found['pulled_off'], 0.05, said.stdout)      # (the smallest map has 32 x 16 texels)
+        self.assertLess(found['pulled_mean'], 0.02, said.stdout)
+        self.assertLess(found['pulled_sun'], 0.2, said.stdout)
         # An even sky, one whose sun gives next to nothing, and one that shines through a portal alone have none.
         for sky in ('none', 'faint', 'portal'):
             self.assertEqual(found[sky + '_half'], 0, said.stdout)

@@ -18,15 +18,22 @@ PLACE = re.compile(r'  \["node_xform"\] = (.*),\n')
 # in memory, and the release names them again.
 OWN = re.compile(r'(?:  \["(?:image_width|image_height|file_name|output_file|checkpoint_file|resume_file)"\] = .*,\n)+')
 # The scene's lists of records that stand somewhere, and what of a record says where.
-LISTS = ('meshes', 'lights', 'entities', 'extra_geometry')
+LISTS = ('meshes', 'lights', 'entities', 'extra_geometry', 'environments')
 WHERE = ('matrix', 'matrix_close', 'matrix_frame', 'matrix_steps')
 # What of a scene is no part of its text: how a step is marked, and what is kept of its reading.
 ASIDE = ('_xpu2_drag', '_drag', '_camera_delta', '_moved_alone', '_evaluated_data')
 
 
 def written(kind, record):
-    """Where a record stands, as the scene's text has it."""
-    from .rdla import node_matrix
+    """Where a record stands, as the scene's text has it; None for an environment whose light is not placed alone."""
+    from .rdla import matrix, node_matrix
+    if kind == 'environments':
+        from .environment_layers import whole
+        from .environments import placement
+        from .textures import known_files
+        with known_files():
+            place = placement(whole(record), True)
+        return matrix(place) if place is not None else None
     if kind in ('lights', 'entities'):
         from .entities import round_light
         name = record.get('class') if kind == 'entities' else record.get('kind')
@@ -39,6 +46,9 @@ def _record(scene, name):
     found = re.fullmatch(r'/modo/(mesh|meshLight/geometry)/(\d+)', name)
     if found:
         return ('meshes', int(found.group(2))) if int(found.group(2)) < len(scene.get('meshes') or ()) else None
+    found = re.fullmatch(r'/modo/environment/scene/(\d+)', name)
+    if found:
+        return ('environments', int(found.group(1))) if int(found.group(1)) < len(scene.get('environments') or ()) else None
     for start, kind in (('/modo/entity/', 'entities'), ('/modo/light/', 'lights'), ('/modo/extra/', 'extra_geometry')):
         if name.startswith(start):
             identity = name[len(start):]
@@ -82,7 +92,8 @@ class Places:
         out = []
         try:
             for owner, kind, index in self.entries:
-                block = camera_delta(scene) if kind == 'camera' else '%s {\n  ["node_xform"] = %s,\n}\n' % (owner, written(kind, scene[kind][index]))
+                place = None if kind == 'camera' else written(kind, scene[kind][index])
+                block = camera_delta(scene) if kind == 'camera' else place and '%s {\n  ["node_xform"] = %s,\n}\n' % (owner, place)
                 if not block:
                     return None
                 out.append(block)
@@ -159,7 +170,10 @@ def _names(kind, record, index, scene):
     that something else may go by."""
     if kind == 'meshes':
         return ['/modo/mesh/%d' % index, '/modo/meshLight/geometry/%d' % index]
-    from .entities import catalog
+    from .entities import catalog, replaces_environment
+    if kind == 'environments':
+        # (With a MoonRay light in their place, those left are numbered anew.)
+        return [] if replaces_environment(scene) else ['/modo/environment/scene/%d' % index]
     entities = scene.get('entities') or ()
     lit = kind == 'lights' or (kind == 'entities' and catalog()[record['class']]['category'] == 'light')
     # (Rain and clouds are lit by the sun's direction, written into them.)
@@ -289,6 +303,10 @@ def _same(held, record, but=()):
     for key, value in record.items():
         had = held.get(key)
         if had is value or key in but:
+            continue
+        # (An environment's layers, each placed by itself.)
+        if key == 'layers' and 'matrix' in but and had is not None and len(had) == len(value) and all(
+                isinstance(a, dict) and isinstance(b, dict) and _same(a, b, but) for a, b in zip(had, value)):
             continue
         # (Copies' places are listed anew at each step, each the same where it has not moved.)
         if key in ('instances', 'instances_close', 'instances_frame', 'instances_steps') and had is not None and len(had) == len(value):

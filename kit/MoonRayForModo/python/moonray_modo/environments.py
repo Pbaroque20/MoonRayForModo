@@ -438,6 +438,28 @@ def _guarded(make, environment, what):
     return None
 
 
+def placement(environment, turning=False):
+    """Where an environment's light stands, as emit writes it (environment_layers.whole's own); None for one written without a place.
+    turning: for one that is being turned (incremental.environments_turned), whose place alone goes to the renderer: a stack at rest has
+    one then too, and None says that turning it is more than that (its layers baked anew)."""
+    if environment['kind']=='stack' and 'matrix' not in environment:
+        from .environment_layers import IDENTITY,held_placement,turns_whole
+        held=held_placement(environment)
+        return held[1] if held else list(IDENTITY) if turning and turns_whole(environment) else None
+    if 'matrix' not in environment or turning and (environment['kind']!='image' or environment.get('projection')):return None
+    placed=environment['matrix']
+    if environment['kind']=='image':
+        # A plain image's file was laid out as Modo shows it (environment_layout.laid_out: its column u holds
+        # what Modo shows at 0.5 - u; the Backplate's photo environments are made in that layout too,
+        # backplate.latlong_direction). Turned half a turn about the vertical in its own space, as here, MoonRay's
+        # EnvLight shows a latitude-longitude image's middle at -Z, u growing toward +X, which shows that file
+        # as Modo shows the original; then placed and turned as Modo's Texture Locator is. A turn cannot mirror:
+        # the mirror between MoonRay's layout and Modo's is undone in the file (up to 0.5.6.2, without it, the
+        # picture was Modo's mirrored front to back).
+        placed=[-v for v in placed[0:4]]+list(placed[4:8])+[-v for v in placed[8:12]]+list(placed[12:16])
+    return placed
+
+
 def emit(environments, lines):
     from .rdla import string,number,vector,matrix
     from .working_space import color as working_color,texture as working_texture
@@ -455,10 +477,9 @@ def emit(environments, lines):
             held=held_placement(environment) if 'matrix' not in environment else None
             if held:
                 # Baked at rest once; turning it turns the light (environment_layers.held_placement).
-                baked,placement=held
+                baked=held[0]
                 size = NATIVE_SIZE if native_layers(baked['layers']) else (512, 256)
                 made = _guarded(lambda: textures.register(working_texture(texture(baked, *size))), environment, 'layers')
-                attributes['node_xform'] = matrix(placement)
             else:
                 # Laid by the adapter, at the size a render shows (MoonRay's renders and its preview alike).
                 size = NATIVE_SIZE if native_layers(environment['layers']) else (512, 256)
@@ -483,18 +504,8 @@ def emit(environments, lines):
                 attributes['texture_filter']='1'
             else:
                 attributes['color']=vector(working_color(_average(environment)),'Rgb')
-        if 'matrix' in environment:
-            placed=environment['matrix']
-            if environment['kind']=='image':
-                # A plain image's file was laid out as Modo shows it (environment_layout.laid_out: its column u holds
-                # what Modo shows at 0.5 - u; the Backplate's photo environments are made in that layout too,
-                # backplate.latlong_direction). Turned half a turn about the vertical in its own space, as here, MoonRay's
-                # EnvLight shows a latitude-longitude image's middle at -Z, u growing toward +X, which shows that file
-                # as Modo shows the original; then placed and turned as Modo's Texture Locator is. A turn cannot mirror:
-                # the mirror between MoonRay's layout and Modo's is undone in the file (up to 0.5.6.2, without it, the
-                # picture was Modo's mirrored front to back).
-                placed=[-v for v in placed[0:4]]+list(placed[4:8])+[-v for v in placed[8:12]]+list(placed[12:16])
-            attributes['node_xform']=matrix(placed)
+        placed=placement(environment)
+        if placed is not None:attributes['node_xform']=matrix(placed)
         lines.append('table.insert(lights, EnvLight("/modo/environment/scene/%d") {' % index)
         lines.extend('  [%s] = %s,' % (string(k),v) for k,v in attributes.items())
         lines.append('})')

@@ -186,6 +186,11 @@ lamp's drag as XPU2 drew it alone, and as Rhea draws it through the lens (rhea/D
 
 Drawn with the graph editor of `tools/check_graph_drop_images.py` and images made for it; the inputs also with 0.6.5.3's editor.
 
+## An HDRI turned in a drag (`hdri-turned.jpg`)
+
+An AC Cobra in XPU2's realtime, drawn by Rhea at 1080 x 608 outside Modo: the third, seventh and tenth step of its HDRI's rotation, five degrees
+each and 0.15 s apart. Cut to the windscreen and the bonnet, and made smaller.
+
 ## Lights selected in the picture (`select-lights.jpg`)
 
 The coffee maker (cekuhnen, CC BY) in MoonLightIPR's realtime, in the preview window in Modo at 550 x 687, after 14 seconds: its lamp clicked,

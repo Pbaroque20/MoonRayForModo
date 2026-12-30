@@ -144,7 +144,7 @@ def whole(environment):
         return environment
     key = (top['path'], top.get('size'), top.get('mtime'))
     held = _WHOLE.get(key)
-    if held is None or held and not Path(held['path']).is_file():
+    if held is None or held and not textures.files_known() and not Path(held['path']).is_file():
         from .environment_layout import laid_out
         try:
             made = laid_out(top) if solid(top) else {}
@@ -463,6 +463,14 @@ def held_placement(environment):
     rested = dict(environment, layers=[dict(layer, matrix=IDENTITY) if layer.get('kind') in PLACED_KINDS else layer for layer in layers])
     # The bake reads a placed layer through the inverse of its placement; the light, to show the same, is turned by it.
     return rested, coordinates.inverse(placement)
+
+
+def turns_whole(environment):
+    """Whether turning a stack's placed layers all together is a turn of its light and nothing more (held_placement), also from rest."""
+    layers = environment.get('layers') or []
+    placed = [layer for layer in layers if layer.get('kind') in PLACED_KINDS]
+    return bool(placed and all(layer.get('kind') in PLACED_KINDS + UNPLACED_KINDS and not layer.get('projection') for layer in layers)
+                and len({json.dumps(layer.get('matrix', IDENTITY)) for layer in placed}) == 1)
 
 
 def texture(environment, width=512, height=256, renderer=True):
