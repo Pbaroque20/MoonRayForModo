@@ -30,7 +30,15 @@
   <p align="right"><i>A color correction dropped on the wire between an image and its material.</i></p>
 
 - **One image for all fields:** right-click an image field on a node that has several, such as the six sides of a *ProjectTriplanarMap*, to use its image in all of them or only in the empty ones.
+
+  ![The menu of an image field, with "Use This Image in All Image Fields"](images/one-image-all-fields.png)
+  <p align="right"><i>Right-click an image field of a ProjectTriplanarMap.</i></p>
+
 - **Main inputs first:** MoonShine's nodes list what they work on at the top, such as *input* on a color correction or the image on an image node. Numbered inputs come in counting order.
+
+  ![A ColorCorrectMap node, before and now: its "input" is at the top](images/main-inputs-first.png)
+  <p align="right"><i>A color correction's inputs, in 0.6.5.3 and now.</i></p>
+
 - **What you hide in Modo stays out of the picture:** objects, copies, lights and polygons hidden with *H* or *Render Hide Selected* are left out of the preview and of renders in every engine, as in Modo's own renderer. Undo and Redo are followed too. Modo shows everything hidden with *H* again when it opens a scene. Only polygons hidden with *Render Hide Selected* are saved as hidden, so a scene that has some now renders without them.
 - **Big scenes start sooner:** the kit works out the smoothed normals of heavy meshes itself, on every core of the processor. Modo hands them over one after another.
 
@@ -40,6 +48,9 @@
   <p align="right"><i>The button is greyed while there is nothing to reset.</i></p>
 
 - **Select from Diagnostics:** the objects, lights and volumes listed under *Scene* light up under the pointer, and a click selects them in Modo. *Shift* adds to the selection, *Ctrl* takes away. An object also shows its orange outline in the picture.
+
+  ![The scene's objects and lights in the Diagnostics, one of them lit under the pointer](images/select-from-diagnostics.png)
+  <p align="right"><i>The object under the pointer lights up; a click selects it in Modo.</i></p>
 
 - **Finer images in Diagnostics:** the noise and sample images have a dot for every 4 × 4 pixels, where it was 8 × 8. The light images of *Measure Light* are twice as fine with XPU2 and one and a half times with MoonRay, so that button takes a few seconds longer. The noise and sample images now appear as soon as a render ends; for a picture of 1920 × 1080 they used to take a second more.
 
