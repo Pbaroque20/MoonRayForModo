@@ -24,3 +24,4 @@
 - **Fixed:** clicking an object in the preview answers at once in heavy scenes. The first click near a mesh of millions of polygons could take many seconds, and such a mesh got no orange outline.
 - **Fixed:** the *Geometry* section of the Diagnostics said "Faces rendered: 0" after a render by MoonRay.
 - **Fixed:** XPU2 renders materials with a *ProjectTriplanarMap* or a *ProjectTriplanarNormalMap*. It used to leave the whole scene to MoonRay XPU, and asked for the nodes' newer versions. The graph keeps the nodes it has.
+- **Fixed:** a mesh that holds nothing but curves stopped a scene set to *As modeled* from rendering at all. This came with 0.6.4.2.

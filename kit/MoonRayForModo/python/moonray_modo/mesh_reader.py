@@ -71,7 +71,9 @@ class _Memory:
         data, run = self._next()
         if run.bytes != values.itemsize * count:
             raise ValueError('The geometry adapter gave other numbers than it said')
-        values.frombytes(data)
+        # (None, for a mesh of curves alone: Modo's Python takes no run of no numbers, and the scene could not be read.)
+        if count:
+            values.frombytes(data)
         return values, '%016x%016x' % tuple(run.mark)
 
     def text(self):

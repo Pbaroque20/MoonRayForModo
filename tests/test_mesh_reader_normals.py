@@ -111,6 +111,19 @@ class InMemory(unittest.TestCase):
         self.assertEqual((mesh.uv_names, mesh.tags, mesh.lines), (['Größe'], ['Paint', ''], 3))
         self.assertEqual(list(mesh.normal_valid), [1, 0], 'the adapter has left the second out')
 
+    def test_a_mesh_of_curves_alone(self):
+        # Modo's Python (3.9) takes no run of no numbers: a scene with such a mesh, hair to be, could not be read at all.
+        from unittest import mock
+
+        class Older(array):
+            def frombytes(self, data):
+                if not len(data):
+                    raise TypeError('a bytes-like object is required')
+                array.frombytes(self, data)
+        with mock.patch.object(mesh_reader, 'array', Older):
+            mesh = self.read([self.POINTS, b'', b'', b'', b''], (4, 0, 0, 0, 0, 0, 2, 0))
+        self.assertEqual((len(mesh.vertices), len(mesh.counts), mesh.lines), (4, 0, 2))
+
     def test_a_mark_differs_where_the_numbers_do(self):
         first, again = self.read(self.runs()), self.read(self.runs())
         moved = self.read(self.runs(points=self.POINTS[:-4] + array('f', [2]).tobytes()))
