@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: Apache-2.0
 // Generated from stocks.py
 // Each layer's exposure to R, G and B; its print and its density at 41 exposures; how much its development holds back
 // the layer beside it and the one beyond.

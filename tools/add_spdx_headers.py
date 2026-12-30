@@ -17,7 +17,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 COPYRIGHT = 'Copyright 2026 Raphael Tobar'
 IDENTIFIER = 'SPDX-License-Identifier: Apache-2.0'
-FOLDERS = ('moonlightipr/', 'xpu2/', 'rhea/', 'kit/', 'native-port/', 'native-modo/', 'tools/', 'tests/')
+FOLDERS = ('moonlightipr/', 'xpu2/', 'rhea/', 'kit/', 'native-port/', 'native-modo/', 'vintage/', 'rainbow/', 'rounding/',
+           'booleans/', 'tools/', 'tests/')
 FILES = ('kit/MoonRayForModo/python/moonray_modo/rhizome_window.py',)
 SKIP = ('moonlightipr/third_party/', 'xpu2/interactive/vendor/')
 SLASHES = {'.cu', '.cuh', '.h', '.hpp', '.c', '.cc', '.cpp', '.inc', '.ispc', '.isph'}

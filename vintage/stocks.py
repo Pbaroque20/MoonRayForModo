@@ -115,7 +115,7 @@ def develop(rgb,index):
 
 def stock_header(out):
     def array(rows):return '{'+','.join(f'{x:.10f}f' for row in rows for x in row)+'}'
-    lines=['// Generated from stocks.py',
+    lines=['// SPDX-License-Identifier: Apache-2.0','// Generated from stocks.py',
            "// Each layer's exposure to R, G and B; its print and its density at 41 exposures; how much its development holds back",
            '// the layer beside it and the one beyond.',
            'struct FilmStock { float layers[9],prints[123],densities[123],beside,beyond; };',
