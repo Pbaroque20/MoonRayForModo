@@ -59,6 +59,10 @@ Work on the next version goes on in the [MoonLightIPR branch](https://github.com
 
 *Cellular automata scheduling in XPU2. Both CPU/GPU contribute asynchronously towards the image. Footage provided by Pixelwerk.*
 
+https://github.com/user-attachments/assets/a8dbc13a-ab14-4112-a186-23514b1bdbe4
+
+<p align="right"><i>XPU2 Rhea, realtime performance</i></p>
+
 - **MoonRay XPU2**: a new hybrid renderer for previews. The processor and the graphics card work on the same picture at once, samples go where the picture is still noisy, and its pictures settle to MoonRay's own. Final renders come from MoonRay. *XPU2: Asynchronous Monte Carlo Path Tracer designed by Raphael Tobar. Not affiliated with or endorsed by DreamWorks Animation.* (Core architecture information can be found in [xpu2-foundation](https://github.com/Pbaroque20/xpu2-foundation).)
 - **XPU2 Rhea** (new in 0.5.6): the realtime part of MoonRay XPU2, made to keep XPU2 smooth in any dense scene. Rhea keeps the light XPU2 renders on the scene's surfaces and projects it into each new view, so a camera move starts at once from a biased render and becomes XPU2's unbiased one as its samples come in, without avoiding MoonRay's expensive shaders. Its look since 0.6.4.2, Live materials, draws textures, metal, reflections and glass anew for every view. With XPU2 RT follows drags (Preview Preferences), every step of a viewport camera drag shows a picture. *XPU2 Rhea: a surface radiance cache projector designed by Raphael Tobar. Not affiliated with or endorsed by DreamWorks Animation.*
 - **Backplate and shadow catchers** (new in 0.5.6.1): an HDRI and the photo shot with it, in one item. The HDRI lights the scene, the photo is seen behind it, in reflections and through glass, and the ground catches the scene's shadows; any mesh can be a shadow catcher. MoonRay, XPU2 and MoonLightIPR alike.
