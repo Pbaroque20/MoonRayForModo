@@ -284,6 +284,101 @@ static void room() {
     steps(12), judge("after");
     std::printf("cubes %u\n", used);
 }
+// The same floor whose light stands (Settings::stood) while a lamp is moved: its cells hold the light of the lamp where it was and
+// of all the others; the moved one's is told at both places. The plate's own shadows move with it, and nothing else changes.
+static void changed() {
+    at.seed(60);
+    Room b;
+    lights::Light fixed{}, lamp{};
+    for (lights::Light* L : {&fixed, &lamp}) L->type = lights::Sphere, L->sidedness = lights::Regular, L->fallback = V3{1, 1, 1}, L->visibilityMask = ~0u, L->spread = 1, L->direction = V3{0, 0, 1};
+    fixed.radiance = V3{20, 20, 20}, fixed.position = V3{1.5f, 2.5f, 0}, frame(fixed, 0.3f), ball(fixed, 0.3f);
+    lamp.radiance = V3{400, 400, 400}, lamp.position = V3{-2, 3, 1}, frame(lamp, 0.05f), ball(lamp, 0.05f);
+    const lights::Light was = lamp;
+    b.all = {fixed, lamp};
+    const int W = 64;
+    const float eye = 6, wide = 4.0f / W;
+    auto light = [&](const lights::Light& L, const V3& p, int many) {
+        double sum = 0;
+        const V3 n{0, 1, 0}, from{p.x, 1e-4f, p.z};
+        for (int k = 0; k < many; ++k) {
+            const float r[3] = {U(), U(), U()};
+            V3 wi;
+            lights::Hit h{};
+            float pdf = 0;
+            if (!lights::sample(L, p, &n, r, wi, h)) continue;
+            const V3 li = lights::eval(L, p, wi, h, pdf);
+            if (pdf > 0 && dot3(n, wi) > 0 && b.visible(from, wi, 0, h.distance * 0.999f)) sum += dot3(n, wi) * li.x / (3.14159265 * pdf) / many;
+        }
+        return sum;
+    };
+    // The store as it stood: a cell of two pixels' width each, the floor's light in it (0.5 of a sky besides).
+    rl::Settings s{};
+    s.lamps = 2, s.lights = 2, s.guessRays = 24, s.first = 1, s.diffuses = 0;
+    s.store.kind = 0, s.store.angle = wide / eye, s.store.scale = 1, s.store.levels = 4;
+    const double m[4][4] = {{1, 0, 0, 0}, {0, 0, 1, 0}, {0, -1, 0, 0}, {0, 0, -eye, 1}};
+    std::memcpy(s.store.toCamera, m, sizeof m);
+    std::vector<rheastore::Entry> cells(1u << 15);
+    const int level = rheastore::levelOf(wide * 1.0);
+    const double size = std::ldexp(1.0, level);
+    const double up[3] = {0, 1, 0};
+    unsigned char bins[2];
+    rheastore::binsOf(up, bins);
+    for (int z = int(-2.4 / size); z < int(2.4 / size); ++z)
+        for (int x = int(-2.4 / size); x < int(2.4 / size); ++x) {
+            const V3 p{float((x + 0.5) * size), 0, float((z + 0.5) * size)};
+            const float v = float(light(fixed, p, 24) + light(was, p, 24) + 0.5);
+            for (int y = -1; y < 1; ++y) {
+                unsigned long long i = rheastore::hashOf(x, y, z, level, bins[0], 0) & (cells.size() - 1);
+                while (cells[i].full) i = (i + 1) & (cells.size() - 1);
+                rheastore::Entry& e = cells[i];
+                e.x = x, e.y = y, e.z = z, e.level = short(level), e.bin = bins[0], e.full = 1;
+                for (int ch = 0; ch < 3; ++ch) e.v[ch] = v;
+                e.v[rheastore::VW] = 1;
+            }
+        }
+    s.stood = s.store, s.stood.slots = cells.data(), s.stood.mask = cells.size() - 1;
+    std::vector<rl::Told> told(1u << 16), before, gone(1u << 16);
+    unsigned used = 0, goneUsed = 0;
+    s.told = told.data(), s.tolds = unsigned(told.size()), s.toldUsed = &used, s.lampRays = 4, s.farRays = 4, s.grain = 1;
+    s.gone = &was, s.goneLamps = s.freshLamps = 1, s.goneAs[0] = s.fresh[0] = 1, s.goneTold = gone.data(), s.goneUsed = &goneUsed;
+    std::vector<rl::Own> own(W * W);
+    auto camera = [&](int x, int y) {
+        const V3 to{(x + 0.5f - W / 2) * wide, 0, (y + 0.5f - W / 2) * wide};
+        const float d = std::sqrt(to.x * to.x + eye * eye + to.z * to.z);
+        surface::Ray r{};
+        r.origin = V3{0, eye, 0}, r.direction = V3{to.x / d, -eye / d, to.z / d}, r.farT = 1e30f, r.mask = 1;
+        return r;
+    };
+    auto step = [&](const char* name, float x) {
+        b.all[1].position.x = x;
+        before = told, s.before = before.data(), s.keep = 0.5f;
+        std::fill(told.begin(), told.end(), rl::Told{}), used = 0, ++s.turn;
+        for (int k = 0; k < W * W; ++k) rl::ownOf(b, s, camera(k % W, k / W), rl::Ask{k % W + 0.5f, k / W + 0.5f, 0u}, own[k]);
+        double err = 0, is = 0, got = 0;
+        int count = 0, missed = 0;
+        for (int y = 1; y < W; y += 4)
+            for (int x1 = 1; x1 < W; x1 += 4) {
+                const resume::Hit hit = b.trace(camera(x1, y));
+                if (hit.geom != 0) continue;
+                const rl::Own& o = own[size_t(y) * W + x1];
+                missed += (o.asked & (rl::HereAsked | rl::ChangeAsked)) != (rl::HereAsked | rl::ChangeAsked);
+                float out[3];
+                rl::changedLight(b, s, hit, hit.normal, &o, o.was, out);
+                const double now = light(fixed, hit.point, 200) + light(b.all[1], hit.point, 200) + 0.5;
+                is += now, got += out[1], err += (out[1] - now) * (out[1] - now), ++count;
+            }
+        std::printf("%s_points %d %s_missed %d %s_light %.4f %s_off %.4f\n", name, count, name, missed, name, got / is, name, std::sqrt(err * count) / is);
+    };
+    step("still", -2.0f), step("near", -1.8f), step("on", -1.4f), step("far", 1.0f), step("back", -2.0f);
+    // A place seen in a mirror alone, nothing told of it: as much of the lamp comes now as came then.
+    std::fill(told.begin(), told.end(), rl::Told{}), std::fill(gone.begin(), gone.end(), rl::Told{});
+    b.all[1].position.x = -1.4f;
+    resume::Hit hit = b.trace(camera(4, 4));
+    const float stood[3] = {float(light(fixed, hit.point, 400) + light(was, hit.point, 400) + 0.5), 0, 0};
+    float out[3];
+    rl::changedLight(b, s, hit, hit.normal, nullptr, stood, out);
+    std::printf("mirror %.4f\n", out[0] / (light(fixed, hit.point, 400) + light(b.all[1], hit.point, 400) + 0.5));
+}
 // A wall by an open court: left of its edge one ray in twenty finds the sky (100, so 5 as a mean), right of it, under the eaves, a
 // sunlit wall (1 as a mean). Told by points five pixels apart, four rays each, and read a cube of 32 pixels or less from the edge.
 static void eaves() {
@@ -322,6 +417,7 @@ int main() {
     together();
     room();
     eaves();
+    changed();
 }
 '''
 
@@ -548,6 +644,13 @@ class Shadows(unittest.TestCase):
                 self.assertAlmostEqual(found['%s_%s' % (when, lamp)], 1.0, delta=0.03, msg=said.stdout)
                 self.assertLess(found['%s_%s_off' % (when, lamp)], 0.15, said.stdout)
         self.assertLess(found['after_sun_off'], 0.03, said.stdout)
+        # While a lamp is moved the light learned before stands but for it: unmoved, it is that very light; moved, the lamp's own
+        # light and its shadows go with it, and what the others give stays.
+        for when, off in (('still', 0.03), ('near', 0.05), ('on', 0.05), ('far', 0.06), ('back', 0.03)):
+            self.assertEqual(found[when + '_missed'], 0, said.stdout)
+            self.assertAlmostEqual(found[when + '_light'], 1.0, delta=0.02, msg=said.stdout)
+            self.assertLess(found[when + '_off'], off, said.stdout)
+        self.assertAlmostEqual(found['mirror'], 1.0, delta=0.05, msg=said.stdout)
         # Sponza's gallery had the light of the court it looks on, 41 % too much in the darkest third of the picture (1.70 here, and
         # 0.79 at the court's edge). Nor may the cure be seen as grain: 0.19 in the open court with all of the finest cubes' word.
         self.assertLess(found['eaves'], 1.5, said.stdout)

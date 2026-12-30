@@ -209,17 +209,22 @@ public:
     // The live store set aside with its key (an edit, a new scene), the newest of those kept in memory (at most
     // KeptStores, KeptBytes between them: the oldest let go). On disk it is written at once only where none was written
     // for 10 s (an item dragged in realtime sets a store aside at every step); else when the session quits (saveAll).
+    // Where it goes: what it was set aside as, for its light to stand while lamps change (Realtime::lampsChanged); with no
+    // key it is that alone, if the caller wants it so (stands), else left where it is (null).
     static constexpr size_t KeptStores = 4, KeptBytes = size_t(1) << 30;
-    void park(ObjectStore& live) {
-        if (!on() || live.empty() || liveKey.empty()) return;
+    std::shared_ptr<ObjectStore> park(ObjectStore& live, bool stands = false) {
+        const bool aside = on() && !live.empty() && !liveKey.empty();
+        if (!aside && (!stands || live.empty())) return nullptr;
         Kept k;
         k.key = liveKey;
         k.saved = live.cells() == savedCells;
-        if (mode == Disk && !k.saved && sinceSave() >= 10.0) k.saved = save(live, liveKey);
-        k.store = std::make_unique<ObjectStore>(std::move(live));
+        if (aside && mode == Disk && !k.saved && sinceSave() >= 10.0) k.saved = save(live, liveKey);
+        k.store = std::make_shared<ObjectStore>(std::move(live));
         live = ObjectStore{};
         live.clear();
         savedCells = 0;
+        const std::shared_ptr<ObjectStore> held = k.store;
+        if (!aside) return held;
         for (auto it = kept.begin(); it != kept.end(); ++it)
             if (it->key == k.key) {
                 kept.erase(it);
@@ -236,6 +241,7 @@ public:
             } else
                 ++it;
         }
+        return held;
     }
     // The session quitting: on disk, the live store and those set aside written where they have not been.
     void saveAll(const ObjectStore& live) {
@@ -245,14 +251,16 @@ public:
             if (!k.saved && k.key != liveKey) k.saved = save(*k.store, k.key);
     }
     // The store of this key taken back into the live one, which is empty: one kept in memory, or its file. Where it
-    // came from ("" none).
-    std::string restore(const std::string& key, ObjectStore& live) {
+    // came from ("" none). letGo: told of one kept in memory before it is taken, for whoever reads it on (park) to stop.
+    std::string restore(const std::string& key, ObjectStore& live, const std::function<void(const ObjectStore*)>& letGo = {}) {
         if (!on() || key.empty() || !live.empty()) return std::string();
         for (auto it = kept.begin(); it != kept.end(); ++it) {
             // (Of the kind asked for, as on disk: the light alone, or the surfaces' colours, by Rhea's look.)
             if (it->key != key || it->store->shapeFlags() != live.shapeFlags()) continue;
             const ObjectStore::Options op = live.op;
-            live = std::move(*it->store);
+            if (letGo) letGo(it->store.get());
+            if (it->store.use_count() > 1) live = *it->store;
+            else live = std::move(*it->store);
             const bool saved = it->saved;
             kept.erase(it);
             live.op.threads = op.threads;
@@ -293,7 +301,7 @@ public:
 private:
     struct Kept {
         std::string key;
-        std::unique_ptr<ObjectStore> store;
+        std::shared_ptr<ObjectStore> store;
         bool saved = false;  // written to its file as it is
     };
     std::vector<Kept> kept;  // set aside, the newest first

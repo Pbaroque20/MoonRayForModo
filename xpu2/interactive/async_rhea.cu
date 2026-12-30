@@ -72,6 +72,6 @@ extern "C" __global__ void __raygen__rheaShadows() {
             p = rhealight::Spot{};
         }
         const resume::Hit hit = backend.trace(ray);
-        busy = rhealight::spotTake(backend, L.s, L.asks[at], p, ray, hit);
+        busy = rhealight::spotTake(backend, L.s, L.asks[at], p, ray, hit, L.own[at]);
     }
 }

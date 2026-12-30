@@ -2416,3 +2416,60 @@ where it was 39 % too dark: what is left of the leak below. A camera's drag ther
   wall. Now by how much the rays differed.
 - *The store asked for at every size by the rays about the normal*: a place it has nothing of goes through all of them, and a few such
   points held a launch up for 7 ms. One cell, of four sizes.
+
+## 60. The warm cache kept while a lamp is dragged (2026-12-30)
+
+The user: "is it possible to decouple rhea's warming up cache with light drags? the moving light would screen over the already projected
+radiance". Light adds up, so it is: a lamp's own part taken out of the light there is, and put back where the lamp is now.
+
+**What it was.** A cell of the store holds one sum, the light of everything. A lamp moved made it wrong everywhere, so each step emptied
+the store, all of the view was an estimate (59), and after the release Rhea was cold: "Warming light cache", until XPU2 had been over the
+view again.
+
+**How it works now** (`Realtime::lampsChanged`, `Settings::stood`; `XPU2_SESSION_RHEA_LIGHT_STANDS`).
+- *The store is set apart, not emptied*, with the lamps it was learned under. Its copy on the card goes with it (`GpuLane::rheaStands`):
+  none of it is sent again.
+- *A place it knows* has that light, less what the changed lamps gave it then, and with what they give it now. Both are told by the rays of
+  59, by the same random numbers: where a lamp has hardly moved the two hardly differ, and a drag begins from the picture on screen.
+- *What is told of the lamps as they were stays* from step to step, in a table of its own: they do not move. Always from the light that
+  was learned, never from the step before, so nothing adds up.
+- *What the change does to the light from about a place* is told by the rays about it: at the surface each meets, the lamps as they are less
+  the lamps as they were, and what is told of that place's own change.
+- *A surface seen in a mirror alone, and hair*: as much of the lamp comes now as came then.
+- *XPU2's samples* teach a store of their own from the release on. Where it has no cell yet, the light that stands goes on. Once it has four
+  samples a pixel, or a whole frame's, it is the light that stands for the next lamp pulled.
+
+Any setting of a lamp will do: its place, its size, its brightness and color. Not the environment, a portal, or more than eight lamps at
+once: the store goes then, as before.
+
+**The rest where the lamp gave most of the light** (`RestKind`, `restOf`). What stood at a place less a lamp's part is small beside what a
+cell is off by where that lamp gave nearly all of it: once the lamp had moved on, dark specks stayed on the backdrop. There the rest is the
+mean about the place, over cubes of 8 or of 32 pixels.
+
+**Glass** (`goesOn`, `oneMore`). A lamp's shadow ray ends at glass, in the path tracer too: what stands behind it is lit by paths that go
+out through it and come to a lamp. The rays about a place do that now, and the view's own go on to the place behind the glass, which had no
+light in a drag, or had it in patches (the user: "there also seems be shadow artifacting inside the coffemaker as well"). Two of the path
+tracer's own limits are kept to, or the light is another:
+- through glass a path goes on past the scene's bounces in all, as far as its mirror bounces (`mirrorOutsideTotal`): the plate under the jar
+  lies behind four surfaces, and ended by the first limit no light came to it at all (.06 where .27 is right);
+- a path brings no more than the clamp lets it, the colour of the place in it and the number of paths it is one of. A small lamp is met by
+  one ray in two hundred, and brings that one a lot: held too loosely, the plate was .67.
+
+**Measured** (i7-4930K, RTX 3090; the user's coffee maker at 661 x 826, its lamp pulled .04 m a step, steps .12 s apart; the last step
+against 47 samples a pixel of XPU2 with the lamp where it ends).
+
+| | pixels off by | blocks of 12 | light | darkest third | a step |
+|---|---|---|---|---|---|
+| the shadows of 59 | .0219 | .0146 | .966 | .998 | 64 ms |
+| the lamp put on the card before the first picture, the store emptied | .0141 | .0090 | .964 | .942 | 67 ms |
+| the store left standing | .0126 | .0067 | .991 | .997 | 91 ms |
+
+The time is not in the new part: with all of it left out of the card's program a step took as long. It is what a look into a full store
+costs, which a camera's drag pays as well (75 to 86 ms here).
+
+A second pull of the lamp 2.5 s after the first is off by .0061 (blocks) against the picture that follows it, a turn of the camera by 24
+degrees right after a pull by .0109.
+
+**Why so.** From the light that was learned, not each step from the one before it: what one is off by would stay in all that follow. And
+added, not laid over the picture as a screen, as the question had it: light adds up, and where the lamp has gone something is to be taken
+away.

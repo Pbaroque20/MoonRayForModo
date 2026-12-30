@@ -2548,6 +2548,17 @@ public:
             }
         return sent;
     }
+    // The store's copy set apart, as the store itself is (Realtime::lampsChanged), for the light that stands while lamps change
+    // (rhea/DESIGN.md 60); made: that light's own number. A drag's first step has it here then, and need not send it again.
+    void rheaStands(U64 made) {
+        RheaLight& r = rheaLight_;
+        if (!rheaStoreDevice_ || !rheaStoreSlots_) return;  // (sent when it is asked for: rheaLaunch)
+        for (B* b : {&r.stood, &r.stoodGrads})
+            if (*b) rheaOutgrown_.push_back(std::move(*b));
+        r.stood = std::move(rheaStoreDevice_), r.stoodGrads = rheaStoreGrads_ ? std::move(rheaGradsDevice_) : nullptr;
+        rheaStoreDevice_ = nullptr, rheaGradsDevice_ = nullptr;
+        rheaStoreSlots_ = 0, rheaViewReady_ = false, r.stoodMade = made;
+    }
     // A view's lookup settings (the slots and mask filled in here); false where no store is on the card.
     bool rheaStoreView(const rheastore::View& v) {
         rheaViewReady_ = false;
@@ -2932,8 +2943,9 @@ public:
             L.s.plain = reinterpret_cast<rhealight::Plain*>(r.plain->pointer);
             L.s.worn = job.s.tolds ? L.s.plain + job.s.plains : nullptr;
         }
-        // What a launch counts: the points taken, the patches made, the points taken ahead, the cubes told of.
-        constexpr size_t Counts = 4;
+        // What a launch counts: the points taken, the patches made, the points taken ahead, the cubes told of, and those of lamps
+        // as they were.
+        constexpr size_t Counts = 5;
         if (room(r.counts, Counts * sizeof(U32))) gpu::Driver::check(driver.cuMemsetD8Async_p(r.counts->pointer, 0, Counts * sizeof(U32), stream_));
         ensure(r.countsHost, Counts * sizeof(U32));
         if (job.s.guesses) {
@@ -2968,6 +2980,48 @@ public:
             gpu::Driver::check(driver.cuMemsetD8Async_p(r.counts->pointer + 2 * sizeof(U32), 0, sizeof(U32), stream_));
         } else
             L.s.tolds = 0;
+        // The light that stands while lamps change, and those lamps as they were (rhea/DESIGN.md 60).
+        L.s.stood.slots = nullptr, L.s.stood.grads = nullptr, L.s.stood.extras = nullptr, L.s.gone = nullptr, L.s.goneTold = nullptr, L.s.goneUsed = nullptr;
+        if (ahead && job.s.stood.slots) {
+            std::vector<lights::Light> gone(job.s.gone, job.s.gone + job.s.goneLamps);
+            bool all = true;
+            for (lights::Light& l : gone) {  // (their tables are the scene's, on the card already)
+                const auto mesh = lightTables_.find(l.mesh), image = lightTables_.find(l.image);
+                all = all && (!l.mesh || mesh != lightTables_.end()) && (!l.image || image != lightTables_.end()) && !l.ref;
+                if (l.mesh && all) l.mesh = static_cast<const lights::MeshLightData*>(mesh->second);
+                if (l.image && all) l.image = static_cast<const lights::Image*>(image->second);
+            }
+            if (all) {
+                const size_t slots = size_t(job.s.stood.mask) + 1, slopes = job.s.stood.grads ? slots * sizeof(rheastore::Grad) : 0;
+                if (r.stoodMade != job.stoodMade || !r.stood) {
+                    room(r.stood, slots * sizeof(rheastore::Entry));
+                    gpu::Driver::check(driver.cuMemcpyHtoDAsync_v2_p(r.stood->pointer, job.s.stood.slots, slots * sizeof(rheastore::Entry), stream_));
+                    if (slopes) {
+                        room(r.stoodGrads, slopes);
+                        gpu::Driver::check(driver.cuMemcpyHtoDAsync_v2_p(r.stoodGrads->pointer, job.s.stood.grads, slopes, stream_));
+                    }
+                    r.stoodMade = job.stoodMade;
+                }
+                L.s.stood.slots = reinterpret_cast<const rheastore::Entry*>(r.stood->pointer);
+                L.s.stood.grads = slopes && r.stoodGrads ? reinterpret_cast<const rheastore::Grad*>(r.stoodGrads->pointer) : nullptr;
+                if (!gone.empty()) {
+                    room(r.gone, gone.size() * sizeof(lights::Light));
+                    copyIn(r.gone, gone.data(), gone.size() * sizeof(lights::Light));
+                    L.s.gone = reinterpret_cast<const lights::Light*>(r.gone->pointer);
+                }
+                const size_t bytes = size_t(job.s.tolds) * sizeof(rhealight::Told);
+                const bool full = r.done && static_cast<const U32*>(r.countsHost->host())[4] > job.s.tolds / 2;
+                if (room(r.goneTold, bytes) || r.goneMade != job.goneMade || full) {
+                    gpu::Driver::check(driver.cuMemsetD8Async_p(r.goneTold->pointer, 0, bytes, stream_));
+                    gpu::Driver::check(driver.cuMemsetD8Async_p(r.counts->pointer + 4 * sizeof(U32), 0, sizeof(U32), stream_));
+                    r.goneMade = job.goneMade;
+                }
+                L.s.goneTold = reinterpret_cast<rhealight::Told*>(r.goneTold->pointer);
+                L.s.goneUsed = reinterpret_cast<U32*>(r.counts->pointer) + 4;
+            }
+        } else if (!job.stoodMade)
+            for (B* b : {&r.stood, &r.stoodGrads, &r.goneTold})  // (that light let go: 300 MB for the coffee maker)
+                if (*b) rheaOutgrown_.push_back(std::move(*b)), *b = nullptr, r.stoodMade = r.goneMade = 0;
         if (job.s.soft) {
             const size_t bytes = size_t(job.s.softW) * size_t(job.s.softH) * sizeof(rhealight::Soft);
             if (room(r.soft, bytes) || r.softMade != job.softMade) copyIn(r.soft, job.s.soft, bytes), r.softMade = job.softMade;
@@ -5215,7 +5269,7 @@ private:
         rheaLight_.pipeline = nullptr, rheaLight_.raygen = nullptr, rheaLight_.ahead = nullptr, rheaLight_.module = nullptr;
         for (B* b : {&rheaLight_.record, &rheaLight_.asksHost, &rheaLight_.asks, &rheaLight_.litHost, &rheaLight_.lit, &rheaLight_.launch, &rheaLight_.camera,
                      &rheaLight_.facings, &rheaLight_.sky, &rheaLight_.angles, &rheaLight_.angled, &rheaLight_.plain, &rheaLight_.guess, &rheaLight_.soft, &rheaLight_.counts, &rheaLight_.countsHost,
-                     &rheaLight_.told, &rheaLight_.before, &rheaLight_.own})
+                     &rheaLight_.told, &rheaLight_.before, &rheaLight_.own, &rheaLight_.stood, &rheaLight_.stoodGrads, &rheaLight_.gone, &rheaLight_.goneTold})
             b->reset();
         rheaLight_.read = {}, rheaLight_.done.reset(), rheaLight_.landed.reset();
         rheaMatter_ = {};
@@ -5245,7 +5299,9 @@ private:
         // A launch's buffers each way, the view's tables on the card and which making each is of; what a launch counts.
         B asksHost, asks, litHost, lit, launch, camera, facings, sky, plain, guess, soft, angles, angled, counts, countsHost, told, before, own;
         bool keeps = false;  // before: the table until something moved
-        U64 facingsMade = 0, skyMade = 0, guessMade = 0, plainMade = 0, softMade = 0, anglesMade = 0, toldMade = 0;
+        // The light that stands while lamps change (rheaStands): its cells, those lamps as they were, what is told of them.
+        B stood, stoodGrads, gone, goneTold;
+        U64 facingsMade = 0, skyMade = 0, guessMade = 0, plainMade = 0, softMade = 0, anglesMade = 0, toldMade = 0, stoodMade = 0, goneMade = 0;
         Readback read;
         std::shared_ptr<gpu::Event> done, landed;
         size_t tiles = 0;  // texture tiles its launches asked for

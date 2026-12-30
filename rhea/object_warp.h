@@ -1882,6 +1882,16 @@ public:
     // either; null: not taken.
     std::function<const xpu2::interactive::rhealight::Met*(const xpu2::interactive::rhealight::Job&, const xpu2::interactive::rhealight::Ask*, size_t)> cardMet;
     // The last view's: the points it shaded, its calls and their time.
+    // The light that stands while lamps change (rhea/DESIGN.md 60; Realtime::lampsChanged): the store as it was before, those
+    // lamps as they were then, and which of the scene's lights they are now. made, told: the numbers of its cells and of these
+    // lamps (what is told of them stays as long as they are the same).
+    struct Standing {
+        const ObjectStore* store = nullptr;  // none: no light stands
+        std::vector<xpu2::interactive::lights::Light> gone;
+        std::vector<unsigned> changed;       // those lamps' numbers among the scene's lights
+        std::uint64_t made = 0, told = 0;
+        bool seen = true;  // no material was edited since: the colours some objects were seen in are still theirs
+    } standing;
     size_t lightPoints = 0, lightCalls = 0;
     std::uint64_t lightRays = 0, lightMatters = 0;  // what the points took in all, and the most rays of one in each call added up
     unsigned lightLongest = 0;
@@ -2829,7 +2839,7 @@ public:
                         to = 5;  // (5: and all about it known)
                         for (const Node* o : four)
                             if (o->kind == 1 && o->share >= 0 && o->share < 0.999f) to = 3;
-                            else if (o->kind == 1 && !o->seen && to == 5) to = 1;
+                            else if (o->kind == 1 && (!o->seen || o->kept) && to == 5) to = 1;
                     }
                 });
                 // A cell's pixels one after another, not a row's: the card's threads side by side are then at one surface.
@@ -3061,8 +3071,9 @@ private:
         // Its colour taken apart (Options::light): the light the store gives it (lit) and its object's gradient's (fit), what
         // they are multiplied by (mul, its diffuse colour) and what is added (add: glow, reflections, what is seen through
         // it). seen: lit is the store's own.
-        // guessed: fit is the estimate already (guessAt), nothing to ease into it later.
-        bool light = false, seen = false, guessed = false;
+        // guessed: fit is the estimate already (guessAt), nothing to ease into it later. kept: lit is the light that stood and
+        // what lamps changed of it (ObjectWarp::standing), which a pixel beside it asks for itself.
+        bool light = false, seen = false, guessed = false, kept = false;
         float lit[3] = {0, 0, 0}, fit[3] = {0, 0, 0}, mul[3] = {0, 0, 0}, add[3] = {0, 0, 0};
         // Its broad reflections apart (rough: their roughness, 0: none): the light they gather (wide; soft: smoothed over
         // the surface, wideGrid) and how much of it they give back (tint). at: its raster place (-1: none), phase: phaseOf.
@@ -4438,7 +4449,9 @@ private:
     unsigned toldTurn_ = 0, coreTolds_ = 0;
     size_t toldMeshes_ = 0, toldLights_ = 0;
     bool toldKept_ = false;
-    std::vector<xpu2::interactive::rhealight::Told> coreTold_, coreBefore_;
+    std::vector<xpu2::interactive::rhealight::Told> coreTold_, coreBefore_, coreGone_;
+    std::uint64_t coreGoneMade_ = 0;
+    unsigned coreGones_ = 0;
     std::vector<xpu2::interactive::rhealight::Own> coreOwn_;
     bool asksAhead() const { return op.lightShadows && op.lightGuess > 0 && op.lightFirst; }
     // The view's settings and the tables its points are shaded by.
@@ -4458,10 +4471,26 @@ private:
             v.slots = store.cardSlots().data(), v.mask = store.cardSlots().size() - 1;
             if (store.cardGrads().size() == store.cardSlots().size()) v.grads = store.cardGrads().data();
         }
+        // The light that stands, looked up as the store's own is, and what lamps have changed of it since asked for by rays.
+        job_.stoodMade = job_.goneMade = 0;
+        if (standing.store && asksAhead() && !standing.store->cardSlots().empty() && standing.changed.size() <= rl::ChangedMost) {
+            const auto& cells = standing.store->cardSlots();
+            const auto& slopes = standing.store->cardGrads();
+            s.stood = v;
+            standing.store->cardView(s.stood);
+            s.stood.slots = cells.data(), s.stood.mask = cells.size() - 1, s.stood.extras = nullptr;
+            s.stood.grads = slopes.size() == cells.size() ? slopes.data() : nullptr;
+            s.gone = standing.gone.data(), s.goneLamps = s.freshLamps = unsigned(standing.changed.size());
+            for (unsigned k = 0; k < s.goneLamps; ++k) s.goneAs[k] = s.fresh[k] = standing.changed[k];
+            s.stoodSeen = standing.seen ? 1 : 0;
+            job_.stoodMade = standing.made, job_.goneMade = standing.told;
+        }
         s.flat = float(nv.flatBy());
         // Each object's light by the way it faces: two an object, its light and its colour as seen.
         facingNow_.assign((plan.meshes.size() + 1) * 2, rl::Facing{});
-        for (const auto& [obj, one] : store.allFacings()) {
+        // (While the store has learned nothing of lamps as they are now, by what stood: hair is lit so where no cell is.)
+        const ObjectStore& faces = store.allFacings().empty() && standing.store ? *standing.store : store;
+        for (const auto& [obj, one] : faces.allFacings()) {
             const std::uint32_t mesh = obj & ~ObjectStore::SeenAs;
             if (mesh > plan.meshes.size()) continue;
             rl::Facing& to = facingNow_[size_t(mesh) * 2 + (obj & ObjectStore::SeenAs ? 1 : 0)];
@@ -4492,6 +4521,8 @@ private:
         s.strength = float(std::clamp(op.lightStrength, 0.0, 1.0)), s.glint = float(op.lightGlint), s.plainFrom = float(op.lightPlain);
         s.bounces = op.lightBounces, s.panes = op.lightPanes, s.lobes = op.lightLobes, s.spread = op.lightSpread, s.wide = op.lightWide;
         s.diffuses = int(std::min({plan.maxDepth, plan.maxDiffuseDepth, 8u}));
+        s.depth = int(std::min(plan.maxDepth, 64u)), s.mirrors = int(std::min(plan.maxMirrorDepth, 64u)), s.beyond = plan.mirrorOutsideTotal ? 1 : 0;
+        s.most = plan.clampDepth <= 1 ? plan.clampValue * float(plan.bsdfSamples) : 0.0f;
         s.guessRays = op.lightGuess, s.first = op.lightFirst ? 1 : 0, s.glints = op.lightGlints ? 1 : 0, s.glintLeast = float(op.lightGlintLeast);
         for (const auto& l : plan.lights) ++(l.type == xpu2::interactive::lights::Env ? s.skiesLit : s.lamps);
         s.lights = unsigned(plan.lights.size());
@@ -4511,6 +4542,11 @@ private:
                 }
                 s.told = coreTold_.data(), s.toldUsed = &coreTolds_, s.worn = s.plain + s.plains;
                 s.before = coreBefore_.size() == Tolds ? coreBefore_.data() : nullptr;
+                if (s.stood.slots) {
+                    if (coreGone_.size() != Tolds || coreGoneMade_ != job_.goneMade || coreGones_ > Tolds / 2)
+                        coreGone_.assign(Tolds, rl::Told{}), coreGoneMade_ = job_.goneMade, coreGones_ = 0;
+                    s.goneTold = coreGone_.data(), s.goneUsed = &coreGones_;
+                }
             }
             if (coreGuess_.size() != Guesses || coreGuessMade_ != guessMade_) coreGuess_.assign(Guesses, rl::Guess{}), coreGuessMade_ = guessMade_;
             s.guess = coreGuess_.data(), s.guessesUsed = &coreGuessed_;
@@ -4652,7 +4688,7 @@ private:
         const D3 nn = nv.toward(D3{l.normal[0], l.normal[1], l.normal[2]}, p);
         o.n[0] = float(nn.x), o.n[1] = float(nn.y), o.n[2] = float(nn.z);
         o.back[0] = l.backX, o.back[1] = l.backY, o.back[2] = l.backZ;
-        o.light = true, o.seen = (l.flags & rl::Seen) != 0, o.guessed = (l.flags & rl::Guessed) != 0;
+        o.light = true, o.seen = (l.flags & rl::Seen) != 0, o.guessed = (l.flags & rl::Guessed) != 0, o.kept = (l.flags & rl::Kept) != 0;
         for (int ch = 0; ch < 3; ++ch) {
             o.lit[ch] = l.lit[ch], o.fit[ch] = l.fit[ch], o.mul[ch] = l.mul[ch], o.add[ch] = l.add[ch], o.a[ch] = l.mul[ch];
             o.wide[ch] = o.soft[ch] = l.wide[ch], o.tint[ch] = l.tint[ch];

@@ -186,8 +186,8 @@ class Session(unittest.TestCase):
         self.assertIn('rheaView.store.forget(of, rheaKeptWeight);', text)
         self.assertIn('if (!scene.cameraEdit) {', text)
         # (Its store set aside under the scene's key first: Rhea's radiance cache, rhea/rhea_cache.h, test_rhea_cache.)
-        self.assertIn('rheaPutBy();\n                        rheaView.reset();', text)
-        self.assertIn('rheaCache.park(rheaView.store);', text[text.index('auto rheaPutBy = [&] {'):][:300])
+        self.assertIn('rheaPutBy();\n                            rheaView.reset();', text)
+        self.assertIn('const auto held = rheaCache.park(rheaView.store, stands);', text[text.index('auto rheaPutBy = [&]('):][:300])
         # What it last showed is kept through the reset: a frame with nothing to warp fades XPU2 in over it.
         self.assertIn('rheaView.screenWarp(*scene.plan);', text)
         self.assertIn('MoonRay XPU2: realtime by Rhea (', text)
@@ -205,7 +205,7 @@ class Session(unittest.TestCase):
         self.assertIn('if (!rheaPassing && rheaCache.on() &&', text)
         self.assertIn('if (rheaPassing || rheaKeyLater) rheaView.storeOptions();', text)
         self.assertIn('rheaPassing = false, rheaKeyLater = true;', text)
-        self.assertIn('const bool rheaMoveHeld = rheaFilling && scene.placementEdit && rheaMoveWait > 0;', text)
+        self.assertIn('const bool rheaMoveHeld = (rheaFilling || rheaView.stood) && scene.placementEdit && rheaMoveWait > 0;', text)
         self.assertIn('if (rheaEarlyDone && rheaDragStep && rheaDragAlone && (!rheaFilling || rheaMoveHeld)) {', text)
 
     def test_a_materials_value_pulled_lets_the_light_cache_go_once(self):
