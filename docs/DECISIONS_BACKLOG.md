@@ -16,7 +16,7 @@ objects cannot be asked for: Modo tells nobody which they are, so the kit would 
 - **Option B:** leave it. Whoever hides things only to get at others keeps seeing the whole scene in the preview.
 
 ### 14. Less grain through a lens that parts the colours? (2026-12-27)
-With *RGB dispersion* on, each ray through a dwVintageCamera carries one of the three colours, in turn. Of a pixel's 16 samples
+With *RGB dispersion* on, each ray through a \*dwVintageCamera carries one of the three colours, in turn. Of a pixel's 16 samples
 one colour gets six and the others five, so that even a plain wall has faint red, green and blue grain. Weighing each colour by the
 samples it really had takes that away. XPU2's RT does it since today: its frames have few samples and nothing is made from them
 afterwards. Finished renders do not yet. Tried on XPU2's renders of your coffee maker with the Helios-44-2 at f/4 and no lens hood:
@@ -33,7 +33,7 @@ fault of XPU2's own from 29 October on: it enlarged such early pictures twice, s
 part of the view. That may be some of what you saw. It is mended, and the pictures come far quicker: in my test scene at
 1920 x 1080 a clean picture 0.3 to 0.4 seconds after a move, and a frame at rest in 20 seconds instead of 80. Nobody sees any of
 it today, as the kit does not offer the view there.
-- **Option A (recommended):** offer it where XPU2 draws RT itself (motion blur, a dwVintageCamera, or XPU2 chosen as RT's engine)
+- **Option A (recommended):** offer it where XPU2 draws RT itself (motion blur, a \*dwVintageCamera, or XPU2 chosen as RT's engine)
   and a Denoiser is chosen, picked by hand; Beauty stays what RT starts with. Rhea keeps its own look. It wants a round on your
   scenes first.
 - **Option B:** leave RT with the beauty and the films.

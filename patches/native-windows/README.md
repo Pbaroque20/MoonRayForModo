@@ -3,6 +3,8 @@
 These patches are applied to OpenMoonRay's own source to build MoonRay natively on Windows with MinGW-w64 (UCRT64)
 for the MoonRay for Modo plugin. This file explains the ones whose reason is not obvious from the diff.
 
+\* Names with an asterisk are proposed candidates for extending MoonRay: classes written for this kit, not DreamWorks' own.
+
 ## The patches
 
 - `features/progressive-xpu.moonray.patch` captures native XPU beauty images only
@@ -26,7 +28,7 @@ for the MoonRay for Modo plugin. This file explains the ones whose reason is not
   (`native-port/modo_rainbow.cc`, `rainbow/rain_overlay.h`) whether the ray met
   nothing (`ray.geomID == -1`, `Scene::intersectRay`'s own test). An Infinite
   Depth curtain is part of the sky: only such a ray gains its light, so what
-  stands in front, an infinite dwOcean among them, hides it. Under the Rainbow
+  stands in front, an infinite \*dwOcean among them, hides it. Under the Rainbow
   override's switch, as the overlay is.
 - `features/cross-isa.cmake_modules.patch` permits cross-building the AVX2 DSOs
   without running the target metadata exporter on a processor that lacks AVX2.
@@ -267,7 +269,7 @@ advises cleaning the guides with filters of their own and setting `cleanAux` for
 With the switch on, each guide is cleaned first by an `RT` filter of its own, in place, and the beauty's filter is
 told the guides are clean (`cleanAux`). Off, the guides are used as rendered. OptiX has no such mode: with it the switch
 changes nothing in `denoise.exe`. The kit itself cleans the albedo guide for OptiX where a picture was taken through a
-`dwVintageCamera`'s traced glass, whose haze makes that guide noisy, and only where it is noisy (`denoising.cleaned_guide`):
+`*dwVintageCamera`'s traced glass, whose haze makes that guide noisy, and only where it is noisy (`denoising.cleaned_guide`):
 OptiX printed the guide's noise into the picture. The switch turns that off as well.
 
 ### How it was checked
@@ -1134,7 +1136,7 @@ for where the ray started. That is where a pinhole camera stands. Scalar mode lo
 
 ### Why that fails
 
-- **Rays that start elsewhere.** With depth of field or a dwVintageCamera a ray starts at a point of the lens, with an
+- **Rays that start elsewhere.** With depth of field or a \*dwVintageCamera a ray starts at a point of the lens, with an
   orthographic camera at its own place on the image plane, with a stereo camera at the eye. The light stood in the wrong
   place: in a coffee maker scene through a Helios 44-2 at f/5.5, six pixels of 280 to the left, its edge 34 to 48 percent too
   bright. An orthographic camera did not show the light at all.
