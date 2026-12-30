@@ -505,7 +505,7 @@ class WorkHeldForAnEdit(unittest.TestCase):
         heard = _function('panel.py', '_edit_heard')
         for following, disposed, asked in ((True, False, [True]), (False, False, []), (True, True, [])):
             asks = []
-            heard(SimpleNamespace(_following=following, disposed=disposed, renderer=SimpleNamespace(hold_work=asks.append)))
+            heard(SimpleNamespace(_following=following, disposed=disposed, renderer=SimpleNamespace(hold_work=asks.append), _look_soon=lambda: None))
             self.assertEqual(asks, asked)
 
 

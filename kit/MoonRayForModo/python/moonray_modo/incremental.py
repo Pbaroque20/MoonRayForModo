@@ -515,8 +515,9 @@ def out_of_place(scene,snapshot,loose=()):
     return dict(snapshot,meshes=meshes,camera=camera),moved
 
 
-# What a scene sent holds that may name an item, beside its meshes, its extra geometry and its camera (move_only).
-_NAMED={'key':None,'names':frozenset()}
+# What each part of a scene sent names, beside its meshes, its extra geometry and its camera (move_only): the part itself, and the
+# names in it. A part that is the same object is not walked again.
+_NAMED={}
 
 
 # Geometry held outside the meshes (a Mesh Light's Prototype shape, lights' 'shape': its 'vertices' and 'faces'): numbers
@@ -535,36 +536,44 @@ def _names(value,found):
             if isinstance(entry,(str,dict,list,tuple)):_names(entry,found)
 
 
+def _named_in(snapshot,aside=()):
+    """The names in each part of a snapshot but its meshes, extra geometry and camera, and those left aside: a set a part. Found once
+    while a part is the same object, as all but the lists that hold what a drag moves stay through it (move_only): a lamp's step
+    walked the whole of the scene again, its list of lights being a new one each time."""
+    out=[]
+    for name,value in snapshot.items():
+        if name in ('meshes','extra_geometry','camera') or name in aside:continue
+        held=_NAMED.get(name)
+        if held is None or held[0] is not value:
+            found=set();_names(value,found)
+            held=_NAMED[name]=(value,frozenset(found))
+        out.append(held[1])
+    return out
+
+
 def named_elsewhere(snapshot):
     """Every string a snapshot holds outside its meshes, extra geometry and camera (identities among them): an item
-    named there (a light, a texture locator, a MoonRay item, a dicing camera) renders by more than its matrix. Found
-    once while those parts are the same objects, as they stay through a drag made by move_only."""
-    parts=sorted(key for key in snapshot if key not in ('meshes','extra_geometry','camera'))
-    key=tuple((name,id(snapshot[name])) for name in parts)
-    if _NAMED['key']!=key:
-        found=set()
-        for name in parts:_names(snapshot[name],found)
-        _NAMED.update(key=key,names=frozenset(found),held=[snapshot[name] for name in parts])
-    return _NAMED['names']
+    named there (a light, a texture locator, a MoonRay item, a dicing camera) renders by more than its matrix."""
+    return frozenset().union(*_named_in(snapshot))
+
+
+def named_among(snapshot,identities,aside=()):
+    """Those of some items that a snapshot names elsewhere (named_elsewhere), but for the parts left aside."""
+    if not identities:return set()
+    parts=_named_in(snapshot,aside)
+    return {identity for identity in identities if any(identity in names for names in parts)}
 
 
 # Parts of a scene sent that name items only as who they are, never by where they stand, or that are the items' own
 # records made new by a drag (placed_records): a light's light links, an object's settings and Cryptomatte name, a
 # MoonRay item naming another (a filter its light, a mesh light its mesh: written from that one's record).
 NAMES_ONLY=('lights','entities','asset_owners','production','native_light_links','cryptomatte_objects','motion_policies','warnings','_notices_again','_left_out')
-_PLACED={'key':None,'names':frozenset()}
 
 
-def named_by_place(snapshot):
-    """Every string a snapshot holds outside its meshes, extra geometry and camera and outside NAMES_ONLY: an item named
-    there (a texture locator, an environment's sun, a scene reference, a dicing camera) renders by more than its matrix."""
-    parts=sorted(key for key in snapshot if key not in ('meshes','extra_geometry','camera')+NAMES_ONLY)
-    key=tuple((name,id(snapshot[name])) for name in parts)
-    if _PLACED['key']!=key:
-        found=set()
-        for name in parts:_names(snapshot[name],found)
-        _PLACED.update(key=key,names=frozenset(found),held=[snapshot[name] for name in parts])
-    return _PLACED['names']
+def named_by_place(snapshot,identities):
+    """Those of some items that a snapshot names outside its meshes, extra geometry and camera and outside NAMES_ONLY: named there (a
+    texture locator, an environment's sun, a scene reference, a dicing camera), an item renders by more than its matrix."""
+    return named_among(snapshot,identities,NAMES_ONLY)
 
 
 def placed_records(scene,snapshot,result,identities,camera):
@@ -669,8 +678,8 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
         # locator, an environment's sun); else its own record (a light, a MoonRay item) is given its new place below.
         # Up to 0.5.7.1 any light or MoonRay item dragged was refused, each step read the usual way: lights and MoonRay
         # items dragged slowly, and under XPU2 RT not at all until the release (the user, 2026-11-29).
-        named=targets&named_elsewhere(snapshot)
-        if named&named_by_place(snapshot):return _refused('named elsewhere: '+','.join(sorted(named&named_by_place(snapshot))[:4])+'')
+        named=named_among(snapshot,targets);by_place=named_by_place(snapshot,named)
+        if by_place:return _refused('named elsewhere: '+','.join(sorted(by_place)[:4]))
         meshes=snapshot.get('meshes') or []
         if any(mesh.get('volumetric') and (mesh.get('source_item') or mesh['identity'].split('|')[0]) in targets for mesh in meshes):return _refused('a volume')
         if targets&set(snapshot.get('particle_items') or ()):return _refused('particles')

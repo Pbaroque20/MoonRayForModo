@@ -10,7 +10,8 @@
 //
 // Eight by eight pixels at a time, since a softbox may fill half the picture: a tile outside a flat lamp's four corners is
 // passed over, one whose own corners all meet a lamp of one brightness is filled between them (every such lamp is convex), and
-// only the others are looked at pixel by pixel. Kept as long as neither the camera nor a lamp has moved.
+// only the others are looked at pixel by pixel. Each kept until it or the camera moves: with one lamp pulled, the three
+// softboxes of the user's coffee maker took 12 ms of every step to be found where they had been (2026-12-30).
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -26,6 +27,7 @@ struct LampsSeen {
         std::vector<float> seen;                  // four each: its light, and how far it is (View::depthOf; 0: not there)
         double corner[4][2] = {};                 // a flat one's corners in the picture, in turn
         bool flat = false;
+        std::uint64_t key = 0;                    // what it was looked at as: the view, and the light itself (0: not to be kept)
     };
     std::vector<Lamp> lamps;
     static constexpr unsigned Tile = 8;
@@ -34,31 +36,46 @@ struct LampsSeen {
     template <class View, class Lights, class Width, class Each>
     void look(const View& view, const Lights& lights, unsigned w, unsigned h, const Width& widthOf, const Each& each) {
         namespace L = xpu2::interactive::lights;
-        std::uint64_t key = 1469598103934665603ull;
-        const auto mix = [&key](const void* p, size_t n) {
+        const auto mixed = [](std::uint64_t key, const void* p, size_t n) {
             const unsigned char* b = static_cast<const unsigned char*>(p);
             for (size_t i = 0; i < n; ++i) key = (key ^ b[i]) * 1099511628211ull;
+            return key;
         };
+        const std::uint64_t seenFrom = mixed(mixed(mixed(1469598103934665603ull, &w, sizeof w), &h, sizeof h), &view.lens(), sizeof view.lens());
+        std::uint64_t key = seenFrom;
+        std::vector<std::uint64_t> own;  // each one's (0: not a lamp the camera sees)
         size_t shown = 0;
-        for (const L::Light& l : lights)
-            if (l.visibleInCamera && l.type != L::Env && l.type != L::Distant) mix(&l, sizeof l), ++shown;
+        for (const L::Light& l : lights) {
+            const bool lamp = l.visibleInCamera && l.type != L::Env && l.type != L::Distant;
+            own.push_back(lamp ? std::max<std::uint64_t>(1, mixed(seenFrom, &l, sizeof l)) : 0);
+            if (lamp) key = mixed(key, &l, sizeof l), ++shown;
+        }
         if (!shown) {
             lamps.clear(), key_ = 0;
             return;
         }
-        mix(&w, sizeof w), mix(&h, sizeof h), mix(&view.lens(), sizeof view.lens());
         if (key == key_) return;
         key_ = key, ++looked;
-        std::vector<std::vector<float>> spare;  // (their memory, used again)
-        for (Lamp& o : lamps) spare.push_back(std::move(o.seen));
-        lamps.clear();
+        std::vector<Lamp> before;
+        before.swap(lamps);
+        std::vector<std::vector<float>> spare;  // (the memory of those that are not as they were, used again)
+        for (Lamp& o : before)
+            if (!o.key || std::find(own.begin(), own.end(), o.key) == own.end()) spare.push_back(std::move(o.seen)), o.key = 0;
         size_t room = 4 * size_t(w) * h;  // (pixels in all: many lamps as large as the picture are not looked at)
+        size_t at = 0;
         for (const L::Light& l : lights) {
             Lamp o;
+            const std::uint64_t mine = own[at++];
             if (!l.visibleInCamera || !about(view, l, w, h, o)) continue;
             const unsigned wide = o.x1 - o.x0, tall = o.y1 - o.y0;
             if (size_t(wide) * tall > room) continue;
             room -= size_t(wide) * tall;
+            o.key = mine;
+            const auto same = std::find_if(before.begin(), before.end(), [&](const Lamp& b) { return b.key && b.key == mine; });
+            if (same != before.end()) {
+                lamps.push_back(std::move(*same)), same->key = 0, ++kept;
+                continue;
+            }
             if (!spare.empty()) o.seen = std::move(spare.back()), spare.pop_back();
             o.seen.resize(size_t(wide) * tall * 4);  // (each tile clears its own)
             const auto meets = [&](double x, double y, float out[4]) {
@@ -123,6 +140,12 @@ struct LampsSeen {
     }
     bool any() const { return !lamps.empty(); }
     // Their light over a pixel's colour whose surface is so far.
+    // Whether one lies in these rows of the picture.
+    bool within(unsigned y0, unsigned y1) const {
+        for (const Lamp& o : lamps)
+            if (o.x0 < o.x1 && o.y0 < y1 && o.y1 > y0) return true;
+        return false;
+    }
     void over(unsigned x, unsigned y, float depth, float rgb[3]) const {
         for (const Lamp& o : lamps) {
             if (x < o.x0 || x >= o.x1 || y < o.y0 || y >= o.y1) continue;
@@ -132,8 +155,12 @@ struct LampsSeen {
         }
     }
     // The scene is another, or its lamps were edited: a picture on one, or a lamp's shape, may be another under the same address.
-    void forget() { key_ = 0; }
+    void forget() {
+        key_ = 0;
+        for (Lamp& o : lamps) o.key = 0;
+    }
     size_t looked = 0;  // how often the lamps were looked at anew
+    size_t kept = 0;    // how many of them were then as they had been
 
 private:
     std::uint64_t key_ = 0;

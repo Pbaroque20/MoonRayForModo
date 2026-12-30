@@ -51,10 +51,15 @@ namespace resume = xpu2::interactive::resume;
 
 // Workers kept for the process: a pass hands them its items and takes part itself. Starting a dozen threads for each
 // of a pass's steps cost more than the steps' work (about 4 ms a step on Windows).
+//
+// A pass is over when its items are, not when every worker has been heard from: one still asleep is not waited for, and finds
+// nothing left. And a worker done with a pass looks out for the next for a moment (Linger) before it goes to sleep: a drag's
+// step is some thirty passes one after another, many of a tenth of a millisecond, and waking a dozen threads for each took as long
+// again (rhea/DESIGN.md 61).
 class Pool {
 public:
-    // low: its workers below the normal priority (background work beside a GPU frame, sequence pipelining).
-    explicit Pool(unsigned workers, bool low = false) {
+    // low: its workers below the normal priority (background work beside a GPU frame, sequence pipelining), and none lingers.
+    explicit Pool(unsigned workers, bool low = false) : linger(low ? std::chrono::microseconds(0) : Linger) {
         for (unsigned i = 0; i < workers; ++i)
             threads.emplace_back([this, low] {
                 if (low) lowerPriority();
@@ -75,47 +80,86 @@ public:
         for (auto& t : threads) t.join();
     }
     void run(size_t n, const std::function<void(size_t)>& f) {
-        if (n == 0) return;
         std::lock_guard<std::mutex> one(caller);  // one job at a time
-        {
-            std::lock_guard<std::mutex> l(m);
-            job = &f;
-            count = n;
-            next = 0;
-            busy = threads.size();
-            ++generation;
+        // (More items than a ticket counts: in parts. No pass has them.)
+        for (size_t from = 0; from < n; from += Most) {
+            const std::uint32_t some = std::uint32_t(std::min(n - from, Most));
+            if (!from && some == n) pass(some, f);
+            else pass(some, [&](size_t k) { f(from + k); });
         }
-        wake.notify_all();
-        work();
-        std::unique_lock<std::mutex> l(m);
-        done.wait(l, [&] { return busy == 0; });
-        job = nullptr;
     }
 
 private:
+    static constexpr unsigned Bits = 20;  // of an item's number, and of how many there are
+    static constexpr size_t Most = (size_t(1) << Bits) - 1;
+    static constexpr std::chrono::microseconds Linger{60};
     std::vector<std::thread> threads;
     std::mutex m, caller;
-    std::condition_variable wake, done;
-    const std::function<void(size_t)>* job = nullptr;
-    size_t count = 0, busy = 0;
-    uint64_t generation = 0;
-    std::atomic<size_t> next{0};
+    std::condition_variable wake;
+    const std::chrono::microseconds linger;
     bool stop = false;
-    void work() {
-        for (size_t k; (k = next.fetch_add(1)) < count;) (*job)(k);
+    std::atomic<unsigned> asleep{0};
+    // A pass in one word: its number, how many items it has, and the next of them. An item is taken by the word being still as it was
+    // read; the pass is then not over, and its job, read before, stands until it is. (With how many there are kept beside it, a
+    // thread late from the pass before took one more of that, between the two being written.)
+    alignas(64) std::atomic<std::uint64_t> ticket{0};
+    std::atomic<const std::function<void(size_t)>*> job{nullptr};
+    alignas(64) std::atomic<std::uint32_t> finished{0};
+    static std::uint32_t numberOf(std::uint64_t t) { return std::uint32_t(t >> 2 * Bits); }
+
+    static void rest() {
+#if defined(__x86_64__) || defined(__i386__)
+        __builtin_ia32_pause();
+#endif
+    }
+    void pass(std::uint32_t n, const std::function<void(size_t)>& f) {
+        if (!n) return;
+        const std::uint64_t t = (((ticket.load(std::memory_order_relaxed) >> 2 * Bits) + 1) << Bits | n) << Bits;  // (the number goes round)
+        const std::uint32_t number = numberOf(t);
+        job.store(&f, std::memory_order_relaxed), finished.store(0, std::memory_order_relaxed);
+        ticket.store(t, std::memory_order_seq_cst);
+        if (n > 1 && asleep.load(std::memory_order_seq_cst)) {
+            { std::lock_guard<std::mutex> l(m); }  // (one between its last look and its sleep hears of it too)
+            wake.notify_all();
+        }
+        work(number);
+        for (unsigned turns = 0; finished.load(std::memory_order_acquire) != n;)
+            if (++turns < 4096) rest();
+            else std::this_thread::yield();
+    }
+    void work(std::uint32_t number) {
+        for (;;) {
+            std::uint64_t t = ticket.load(std::memory_order_acquire);
+            const std::uint64_t next = t & Most;
+            if (numberOf(t) != number || next >= (t >> Bits & Most)) return;
+            const std::function<void(size_t)>* f = job.load(std::memory_order_relaxed);
+            if (!ticket.compare_exchange_weak(t, t + 1, std::memory_order_acq_rel)) continue;
+            (*f)(size_t(next));
+            finished.fetch_add(1, std::memory_order_release);
+        }
     }
     void loop() {
-        uint64_t seen = 0;
+        std::uint32_t seen = 0;
         for (;;) {
-            {
-                std::unique_lock<std::mutex> l(m);
-                wake.wait(l, [&] { return stop || generation != seen; });
-                if (stop) return;
-                seen = generation;
+            // The next pass looked out for, then waited for.
+            const auto until = std::chrono::steady_clock::now() + linger;
+            std::uint32_t now = seen;
+            for (unsigned turns = 0;; ++turns) {
+                now = numberOf(ticket.load(std::memory_order_acquire));
+                if (now != seen) break;
+                if ((turns & 63) == 63 && std::chrono::steady_clock::now() >= until) break;
+                rest();
             }
-            work();
-            std::lock_guard<std::mutex> l(m);
-            if (--busy == 0) done.notify_one();
+            if (now == seen) {
+                std::unique_lock<std::mutex> l(m);
+                asleep.fetch_add(1, std::memory_order_seq_cst);
+                wake.wait(l, [&] { return stop || numberOf(ticket.load(std::memory_order_seq_cst)) != seen; });
+                asleep.fetch_sub(1, std::memory_order_relaxed);
+                if (stop) return;
+                now = numberOf(ticket.load(std::memory_order_acquire));
+            }
+            seen = now;
+            work(now);
         }
     }
 };

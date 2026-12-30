@@ -3183,6 +3183,24 @@ int session(const Args& args, const fs::path& directory) {
     // The picture is about to be out of date, and beside them Modo's thread read the user's Hyundai in 0.50 s in place of
     // 0.28 (2026-12-23). XPU2_SESSION_HOLD=0: never.
     const bool holds = envOn("XPU2_SESSION_HOLD", true);
+    // The card woken as the mouse goes down in Modo, for the drag that may come. XPU2_SESSION_WAKE=0: never.
+    const bool wakes = envOn("XPU2_SESSION_WAKE", true);
+    // And kept awake from one of its steps to the next, the processor's cores with it. A step has the card busy a third of the time or
+    // less, and them as well, too little for a driver and for Windows: half a second into a drag an RTX 3090's clock went down by a third,
+    // up again and down, and what took twelve threads 1.9 ms took them 5; the quicker the steps had become, the more of them were slow.
+    // Memory cleared between them (GpuLane::stir) is work to the card, a fifth of a millisecond's turn to each core. For so many seconds
+    // after a step (0: never), with so many milliseconds' rest after each round, and turns so long in microseconds (0: none).
+    const double stirsFor = std::getenv("XPU2_SESSION_STIR") ? std::atof(std::getenv("XPU2_SESSION_STIR")) : 1.5;
+    const unsigned stirRest = std::getenv("XPU2_SESSION_STIR_REST") ? unsigned(std::max(0, std::atoi(std::getenv("XPU2_SESSION_STIR_REST")))) : 0u;
+    const unsigned stirCores = std::getenv("XPU2_SESSION_STIR_CORES") ? unsigned(std::max(0, std::atoi(std::getenv("XPU2_SESSION_STIR_CORES")))) : 200u;
+    auto turnCores = [&] {
+        const unsigned cores = std::max(1u, std::thread::hardware_concurrency());
+        if (stirCores)
+            rhea::parallel(cores, cores, [&](size_t) {
+                const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(stirCores);
+                while (std::chrono::steady_clock::now() < until) {}
+            });
+    };
     auto event = [](const char* kind, const std::string& id) { modoProtocolLine(std::string("@@MODO_SESSION ") + kind + " " + id); };
     std::string id = std::getenv("MOONRAY_MODO_GENERATION") ? std::getenv("MOONRAY_MODO_GENERATION") : "0";
     const bool useShared = std::getenv("MOONRAY_MODO_SHARED") != nullptr;
@@ -3533,7 +3551,12 @@ int session(const Args& args, const fs::path& directory) {
     bool rheaDraftRegionOn = false;
     std::string rheaDraftText;
     // draft.txt read again; true where it changed.
+    // (A drag's step a quarter of a second after the last reading at the most takes the look as it was: twenty steps a second.)
+    std::chrono::steady_clock::time_point rheaDraftRead{};
     auto rheaReadDraft = [&]() -> bool {
+        const auto asked = std::chrono::steady_clock::now();
+        if (rheaDragStep && asked - rheaDraftRead < std::chrono::milliseconds(250)) return false;
+        rheaDraftRead = asked;
         std::string text;
         {
             std::ifstream f(directory / "draft.txt");
@@ -4044,6 +4067,7 @@ int session(const Args& args, const fs::path& directory) {
         if (!ringsShown) rheaView.op.objectRings = 1;
         rheaView.objectWarp.op.stepHalf = rheaDragStep && rheaStepHalf ? 1 : 0;
         rheaView.depthsLater = rheaDragStep;
+        rhea::stepLaps()("looks read");
         const async::RenderResult* first = rheaView.warpTo(*scene.plan);
         rheaView.depthsLater = false;
         rheaView.objectWarp.op.stepHalf = 0;
@@ -4057,6 +4081,7 @@ int session(const Args& args, const fs::path& directory) {
         }
         show(*first);
         rheaView.publishedWarp();
+        rhea::stepLaps()("handed over");
         if (key == "denoised_beauty" && first->rgba.size() == n * 4) {
             std::lock_guard<std::mutex> lock(denoisedMutex);
             lastDenoised.rgb.resize(n * 3);
@@ -4370,8 +4395,11 @@ int session(const Args& args, const fs::path& directory) {
         fallback(std::string("the scene did not load: ") + e.what());
         return 0;
     }
+    rhea::stepLaps().on = envOn("XPU2_SESSION_STEP_LAPS", false);
     for (;;) {
         event("APPLIED", id);
+        if (rheaDragStep) rhea::stepLaps()("applied");
+        else rhea::stepLaps().begin();
         bool complete = false;
         bool loaded = false;  // the scene made ready: past here the lanes are at work, and a failure is not one to go on from
     renderFrame:
@@ -4409,6 +4437,7 @@ int session(const Args& args, const fs::path& directory) {
                 rheaKeyed();
                 scene.prepare();
                 scene.alongside = nullptr;
+                rhea::stepLaps()("scene prepared");
                 if (fresh) gpuButLook = gpuPlan && (gpuPlan == planBefore || gpuButLook) && (scene.cameraFrom || !scene.materialsGone.empty());
                 // XPU2 RT (Rhea): an edit other than the camera alone forgets what Rhea holds (its meshes or light may differ).
                 // The camera alone whose plan had to be made again (geometry tessellated for the camera: the user's dragon
@@ -4478,7 +4507,7 @@ int session(const Args& args, const fs::path& directory) {
                             const bool here = taught && gpu && gpuUsable && rheaCardStore && rheaCardHits;
                             if (here) rheaSendStore();
                             const std::shared_ptr<rhea::ObjectStore> was = rheaPutBy(taught);
-                            rheaView.startAnew();
+                            rheaView.startAnew(rheaDragStep);
                             const bool stands = rheaView.lampsChanged(taught ? was : nullptr, planBefore, *scene.plan);
                             if (here && stands) gpu->rheaStands(rheaView.objectWarp.standing.made);
                             if (taught || !stands)
@@ -4579,14 +4608,20 @@ int session(const Args& args, const fs::path& directory) {
                 if (!rheaStands && rheaWanted && rheaItemMoves() && scene.plan && scene.plan->realtime && rheaView.op.light && rheaCardStore && rheaCardHits &&
                     gpu && gpuUsable && gpuPlan && gpuPlan == scene.placedFrom && gpu->rheaLightReady() &&
                     (!scene.editedLights.empty() || !async::CpuScene::sameGeometry(*gpuPlan, *scene.plan)) && envOn("XPU2_SESSION_RHEA_PLACE_FIRST", true)) {
+                    rhea::stepLaps()("looked at");
                     drainGpu();
                     placedOnCard();
+                    rhea::stepLaps()("placed on the card");
                 }
                 if (rheaStands) rheaEarlyDone = true;
                 else if (rheaWanted && !rheaCardFirst && scene.plan && scene.plan->realtime && envOn("XPU2_SESSION_RHEA_EARLY", true) &&
                     (rheaView.movedSince(*scene.plan) || rheaItemMoves()) &&
                     rhea::unsupported(*scene.plan).empty())
                     rheaEarlyDone = rheaEarlyPhaseOne(rheaKeeps);
+                if (rheaKeepLater) {  // the picture before this step: drawn over, or kept now
+                    if (!rheaEarlyDone || rheaStands) rheaView.keepLast(*rheaKeepLater);
+                    rheaKeepLater = nullptr;
+                }
                 // The live store's scene, for it to be set aside under and taken back (rhea_cache.h), on a thread beside XPU2's
                 // frame: joined before anything edits the scene it reads, or asks for the key (rheaKeyed).
                 if (rheaKeyLater && rheaCache.on() && scene.plan && scene.plan->source && scene.plan->source->routing)
@@ -4657,7 +4692,24 @@ int session(const Args& args, const fs::path& directory) {
                                     std::chrono::duration<double>(Clock::now() - afterPicture).count() * 1e3,
                                     std::chrono::duration<double>(Clock::now() - held).count() * 1e3);
                         if (!pulled && !rheaMoveHeld) rheaLearnDrag();  // the card's idle time: XPU2's samples of this view into the store (once a step)
-                        while (!waiting() && std::chrono::duration<double>(Clock::now() - held).count() < rheaHeldFor) pause(2);
+                        rhea::stepLaps()("after it");
+                        for (double since = 0; !waiting() && (since = std::chrono::duration<double>(Clock::now() - held).count()) < rheaHeldFor;)
+                            if (!(wakes && since < stirsFor && gpu && gpuUsable && gpu->stir())) pause(2);
+                            else {
+                                turnCores();
+                                if (stirRest) pause(stirRest);
+                            }
+                        if (rhea::StepLaps& laps = rhea::stepLaps(); laps.on) {  // (in lines the harness and the kit's probes keep whole)
+                            laps("waited");
+                            for (size_t from = 0; from < laps.told.size();) {
+                                size_t to = std::min(laps.told.size(), from + 200);
+                                if (to < laps.told.size()) to = laps.told.rfind(", ", to) + 2;
+                                std::printf("MoonRay XPU2: step%s: %s\n", from ? " (on)" : "", laps.told.substr(from, to - from).c_str());
+                                from = to;
+                            }
+                            std::fflush(stdout);
+                            laps.begin();
+                        }
                         if (waiting()) {
                             // What is on screen kept too (before keepLast takes its vectors): a release whose scene is made
                             // again (the dragon's sea, tessellated for the camera) fades in over it, not over the picture at
@@ -5433,6 +5485,7 @@ int session(const Args& args, const fs::path& directory) {
                     rheaView.objectWarp.op.backdrop = envOn("XPU2_SESSION_RHEA_BACKDROP", true);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_SPREAD")) rheaView.objectWarp.op.lightSpread = std::clamp(std::atoi(v), 0, 16);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_CONTRAST")) rheaView.objectWarp.op.lightContrast = std::clamp(std::atof(v), 0.0, 1.0);
+                    rheaView.objectWarp.op.lightSorted = envOn("XPU2_SESSION_RHEA_LIGHT_SORT", true);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_GUESS")) rheaView.objectWarp.op.lightGuess = std::clamp(std::atoi(v), 0, 256);
                     rheaView.objectWarp.op.lightFirst = envOn("XPU2_SESSION_RHEA_LIGHT_FIRST", rheaView.objectWarp.op.lightFirst);
                     rheaView.objectWarp.op.lightShadows = envOn("XPU2_SESSION_RHEA_LIGHT_SHADOWS", rheaView.objectWarp.op.lightShadows);
@@ -6711,7 +6764,23 @@ int session(const Args& args, const fs::path& directory) {
         // A render on its own ends with its frame.
         if (standalone().on) return complete ? 0 : 1;
         for (int tick = 0; !waiting(); ++tick) {
-            pause(20);
+            if (!command.enabled()) pause(20);
+            else if (command.waitOrPress(20) == 2 && wakes && gpu && gpuUsable && scene.plan && scene.plan->realtime) {
+                // The mouse went down in Modo: a drag may come, and the card is woken for it (GpuLane::stir) until it does, or until
+                // three tenths of a second after the kit last told of the mouse. The processor's cores too: those that Windows had
+                // put to rest took 40 ms of a drag's first step to come back.
+                const auto from = Clock::now();
+                auto told = from;
+                unsigned rounds = 0;
+                while (!waiting() && std::chrono::duration<double>(Clock::now() - told).count() < 0.3 && gpu->stir()) {
+                    ++rounds;
+                    turnCores();
+                    if (command.waitOrPress(1) == 2) told = Clock::now();
+                }
+                std::printf("MoonRay XPU2: the mouse went down in Modo: graphics card and processor kept awake for %.0f ms (%u rounds)%s\n",
+                            std::chrono::duration<double>(Clock::now() - from).count() * 1e3, rounds, waiting() ? ", a command came" : "");
+                std::fflush(stdout);
+            }
             // The kit's Draft switched (draft.txt) with nothing else changed: phase one drawn again, with or without its
             // lines (XPU2's picture comes again with the next command).
             if (rheaWanted && tick % 5 == 0 && scene.plan && scene.plan->realtime && rheaReadDraft() && rheaView.op.light == rheaLightNot().empty()) {
@@ -6738,11 +6807,15 @@ int session(const Args& args, const fs::path& directory) {
             std::string more;
             rheaDragStep = std::getline(input, more) && (more == "drag" || more == "drag\r");
         }
-        if (rheaKeepLater) {
+        rhea::stepLaps()("command read");
+        // (Not at a drag's next step, which Rhea draws over it and takes nothing of it: Realtime::drawsOverLast. It is kept after
+        // all where that step is not drawn so. XPU2_SESSION_RHEA_KEEP_EACH=1: at every step, as before.)
+        if (rheaKeepLater && !(rheaDragStep && rheaView.drawsOverLast() && !envOn("XPU2_SESSION_RHEA_KEEP_EACH", false))) {
             if (!rheaDragStep) rheaView.keepScreenPublished(*rheaKeepLater);
             rheaView.keepLast(*rheaKeepLater);
             rheaKeepLater = nullptr;
         }
+        rhea::stepLaps()("last kept");
         // A drag's step under Rhea keeps geometry tessellated for the camera (Scene::keepCameraGeometry); the release, any
         // other command, tessellates it again. XPU2_SESSION_RHEA_DRAG_KEEP_TESSELLATION=0: each step tessellates it.
         scene.keepCameraGeometry = rheaDragStep && rheaWanted && envOn("XPU2_SESSION_RHEA_DRAG_KEEP_TESSELLATION", true);

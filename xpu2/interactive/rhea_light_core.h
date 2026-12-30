@@ -15,9 +15,11 @@
 #ifdef __CUDACC__
 #define RHEA_CALL __device__ __noinline__
 #define RHEA_IN __device__ inline
+#define RHEA_EIGHT _Pragma("unroll")
 #else
 #define RHEA_CALL inline
 #define RHEA_IN inline
+#define RHEA_EIGHT
 #endif
 
 namespace xpu2::interactive::rhealight {
@@ -860,14 +862,14 @@ RHEA_CALL void reachTo(const lights::Light& L, float distance, Shadow& j) {
 struct Guessing {
     V3 n{0, 0, 0}, a{0, 0, 0}, b{0, 0, 0};
     float sum[3] = {0, 0, 0};
-    int next = 0, blocked = 0;
+    int count = 1, next = 0, blocked = 0;  // count: its rays to the sky
     unsigned set = 0;
     Guess* patch = nullptr;  // the patch it is worked out for (none: the hit's alone)
     bool on = false;
 };
 template <class B>
 RHEA_CALL bool nextGuess(B& backend, const Settings& s, const resume::Hit& hit, Guessing& g, Shadow& j) {
-    const int count = s.guessRays > 0 ? s.guessRays : 1;
+    const int count = g.count;
     if (g.next < count) {
         const float u = (float(g.next) + 0.5f) / float(count), r = sqrtf(u), c = sqrtf(1.0f - u), f = Golden * float(g.next);
         j.to = plus(scaled(g.n, c), plus(scaled(g.a, r * cosf(f)), scaled(g.b, r * sinf(f))));
@@ -906,7 +908,7 @@ RHEA_CALL void guessTake(const Settings& s, Guessing& g, const Shadow& j, bool o
     float share = 1.0f;
     if (j.sky) {
         if (!roughSkyAt(s, j.to, 0.5f, light)) return;
-        share = 1.0f / float(s.guessRays > 0 ? s.guessRays : 1);
+        share = 1.0f / float(g.count);
     }
     for (int ch = 0; ch < 3; ++ch) g.sum[ch] += share * light[ch];
 }
@@ -915,9 +917,9 @@ RHEA_CALL void guessDone(const Settings& s, const Guessing& g, float out[3]) {
     // The sky alone lights the scene: what stands in the way of it is lit about as the place itself is, and gives two fifths
     // of that back (inside a car a third of every object's light, most of them out in the sun, was three times too much).
     if (g.blocked && !s.lamps)
-        for (int ch = 0; ch < 3; ++ch) sum[ch] /= 1.0f - 0.4f * float(g.blocked) / float(s.guessRays > 0 ? s.guessRays : 1);
+        for (int ch = 0; ch < 3; ++ch) sum[ch] /= 1.0f - 0.4f * float(g.blocked) / float(g.count);
     else if (g.blocked && facingAt(s, 0, g.n, mean))
-        for (int ch = 0; ch < 3; ++ch) sum[ch] += 0.33f * mean[ch] * float(g.blocked) / float(s.guessRays > 0 ? s.guessRays : 1);
+        for (int ch = 0; ch < 3; ++ch) sum[ch] += 0.33f * mean[ch] * float(g.blocked) / float(g.count);
     for (int ch = 0; ch < 3; ++ch) out[ch] = finite(sum[ch]) ? sum[ch] : 0.0f;
 }
 
@@ -951,9 +953,13 @@ RHEA_IN Guess* patchAt(const Settings& s, U64 key, bool claim, bool& mine) {
     }
     return nullptr;
 }
-// The hit's own patch looked for: true where its light must be worked out first (g then on, its rays to come).
-RHEA_CALL bool guessBegin(const Settings& s, const resume::Hit& hit, const V3& way, float foot, float wide, Patches& at, Guessing& g) {
+// The hit's own patch looked for: true where its light must be worked out first (g then on, its rays to come). first: the view's own
+// hit. What is met beyond it, in a mirror or behind glass, takes a quarter of the rays, sent one after another as they are: the
+// picture is as good, and each place of a chain of them was 32 rays that a whole launch waited for (rhea/DESIGN.md 61).
+constexpr int GuessBeyond = 8;
+RHEA_CALL bool guessBegin(const Settings& s, const resume::Hit& hit, const V3& way, float foot, float wide, bool first, Patches& at, Guessing& g) {
     g = Guessing{};
+    g.count = clampTo(s.guessRays, 1, first ? 256 : GuessBeyond);
     g.n = hit.normal;
     if (along(g.n, way) > 0) g.n = scaled(g.n, -1.0f);
     at.obj = hit.geom + 1;
@@ -1319,10 +1325,19 @@ RHEA_CALL bool toldAbout(const Settings& s, const Place& o, int kind, int up, He
     long long base[3];
     float part[3], alike = 0;
     between(o.at, up, base, part);
+    const Told* table = ofGone(kind) ? s.goneTold : s.told;
+    if (!table) return false;
+    // (All eight asked for at once, and what is told of each lies beside its key: one wait for memory in place of eight. The store's
+    // cells, over twice as large, took longer so.)
+    U64 key[8], had[8];
+    RHEA_EIGHT
+    for (int q = 0; q < 8; ++q) key[q] = patchKey(base[0] + (q & 1), base[1] + (q >> 1 & 1), base[2] + (q >> 2 & 1), o.level + up, o.side + kind, o.obj);
+    RHEA_EIGHT
+    for (int q = 0; q < 8; ++q) had[q] = loadOf(&table[unsigned(key[q] >> 20) & (s.tolds - 1)].key);
     for (int q = 0; q < 8; ++q) {
         const float w = ((q & 1) ? part[0] : 1.0f - part[0]) * ((q & 2) ? part[1] : 1.0f - part[1]) * ((q & 4) ? part[2] : 1.0f - part[2]);
-        if (!(w > 1e-3f)) continue;
-        const Told* t = toldSlot(s, ofGone(kind) ? s.goneTold : s.told, patchKey(base[0] + (q & 1), base[1] + (q >> 1 & 1), base[2] + (q >> 2 & 1), o.level + up, o.side + kind, o.obj));
+        if (!(w > 1e-3f) || !had[q]) continue;
+        const Told* t = had[q] == key[q] ? &table[unsigned(key[q] >> 20) & (s.tolds - 1)] : toldSlot(s, table, key[q]);
         if (!t || !(t->much > 0)) continue;
         h.much += w * t->much, h.could += w * t->could, h.square += w * t->square, alike += w * w * t->much;
         for (int ch = 0; ch < 3; ++ch) h.sum[ch] += w * t->sum[ch];
@@ -1984,8 +1999,14 @@ RHEA_CALL bool softAt(const Settings& s, float px, float py, unsigned obj, float
 // each a pass of the same loop (shadePoint; the card's raygen, which gives a thread its next point in the same loop). One
 // place sends every ray and one every shadow ray: OptiX makes the code about each such place anew, and nested as the CPU's
 // own is (35 of them) this module took over five minutes to compile.
+//
+// A launch lasts as long as its longest point's rays, one after another: with glass left out, the 50,000 points of the coffee
+// maker's details took 5 ms in place of 14, for a few in its jar that sent 22 and more. So a point is held to sixteen (Most), those
+// that bring the most of its light first, and beyond the view's own hit one that would bring less than a fiftieth is not sent (Least).
+// (With ten the plate under that jar, which is seen with fourteen, had none of the light on the glass before it.)
 struct Point {
-    enum { Room = 8, Most = 32 };  // the ways waiting at once; the rays followed beside the broad reflection's
+    enum { Room = 8, Most = 16 };  // the ways waiting at once; the rays followed beside the broad reflection's
+    static constexpr float Least = 0.02f, Faint = 0.15f;
     Ask ask;
     Lit o;
     Way now, ways[Room];
@@ -2002,8 +2023,8 @@ RHEA_IN void begin(Point& p, const Ask& ask, const Own* own = nullptr) {
     p = Point{};
     p.ask = ask, p.own = own;
 }
-RHEA_IN void push(Point& p, const Way& w) {
-    if (p.waiting < Point::Room && lum(w.much) > 1e-4f) p.ways[p.waiting++] = w;
+RHEA_IN void push(Point& p, const Way& w, float least = 1e-4f) {
+    if (p.waiting < Point::Room && lum(w.much) > least) p.ways[p.waiting++] = w;
 }
 // The broad reflection's next ray (ObjectWarp::spread): over the lobe, one of the sixteen phases.
 RHEA_CALL bool spreadWay(const Settings& s, Point& p) {
@@ -2029,7 +2050,10 @@ RHEA_CALL bool spreadWay(const Settings& s, Point& p) {
 RHEA_CALL bool nextRay(const Settings& s, Point& p, surface::Ray& ray) {
     for (;;) {
         if (p.waiting > 0 && p.traced < Point::Most) {
-            p.now = p.ways[--p.waiting], p.broadRay = false, ++p.traced;
+            int next = 0;
+            for (int k = 1; k < p.waiting; ++k)
+                if (lum(p.ways[k].much) > lum(p.ways[next].much)) next = k;
+            p.now = p.ways[next], p.ways[next] = p.ways[--p.waiting], p.broadRay = false, ++p.traced;
         } else if (p.spread < p.spreads) {
             p.broadRay = true;
             if (!spreadWay(s, p)) continue;
@@ -2129,12 +2153,12 @@ RHEA_CALL void nextParts(B& backend, const Settings& s, const resume::Hit& hit, 
     if (partly) {
         to.from = hit.below, to.way = w.way, to.cone = w.cone, to.bounces = w.bounces, to.panes = w.panes - 1;
         for (int ch = 0; ch < 3; ++ch) to.much[ch] = w.much[ch] * (1.0f - here);
-        push(p, to);
+        push(p, to, Point::Least);
     }
     if (w.panes > 0 && lum(m.through) > 0.01f && some(m.on)) {
         to.from = hit.below, to.way = m.on, to.cone = w.cone + coneOf(m.throughRough), to.bounces = w.bounces, to.panes = w.panes - 1;
         for (int ch = 0; ch < 3; ++ch) to.much[ch] = much[ch] * m.through[ch];
-        push(p, to);
+        push(p, to, Point::Least);
     }
     // (A paint or a metal is its reflections alone: a ray for them however faint. The scuttle behind the windscreen had the
     // open sky where the finished picture has the mirror hanging over it.)
@@ -2148,7 +2172,7 @@ RHEA_CALL void nextParts(B& backend, const Settings& s, const resume::Hit& hit, 
         if (inside || (w.bounces > 0 && share > least)) {
             to.bounces = inside ? w.bounces : w.bounces - 1, to.panes = inside ? w.panes - 1 : w.panes;
             for (int ch = 0; ch < 3; ++ch) to.much[ch] = much[ch] * k.k[ch];
-            push(p, to);
+            push(p, to, Point::Least);
         } else if (skyAlong(backend, s, hit.point, m.back, to.cone, e)) {
             const float open = lit && m.diffused ? openAt(s, along(hit.normal, w.way) > 0 ? scaled(hit.normal, -1.0f) : hit.normal, light) : 1.0f;
             for (int ch = 0; ch < 3; ++ch) e[ch] *= k.k[ch] * open;
@@ -2191,7 +2215,10 @@ RHEA_IN void take(B& backend, const Settings& s, Point& p, const surface::Ray& r
     const int more = clampTo(int((p.ask.how >> MoreShift) & MoreBits), 1, 4);
     float glint[3] = {0, 0, 0};
     if (!only) {
-        const bool plain = p.broadRay && p.rough >= s.plainFrom;
+        // By its mesh's mean colours: what a broad reflection gathers, and what brings little of the point's light (Faint: what paint, or a
+        // pane, shows of the paving). To read a material with maps is the most a ray can cost, and a launch waits for each that does: of the
+        // 24 ms of the car's details 17 were for them, nearly all of it in reflections, where every ray meets another one.
+        const bool plain = !first && (p.broadRay ? p.rough >= s.plainFrom : lum(p.now.much) < Point::Faint);
         if (!angled(backend, s, ray, hit, first, m, st) && (!plain || !plainOf(s, hit, ray.direction, m))) {
             materialOf(backend, ray, hit, m, st, first && !flakedAt(s, obj)), ++p.matters;
             if (plain) plainLearn(s, hit.geom, m);
@@ -2247,7 +2274,7 @@ RHEA_IN void take(B& backend, const Settings& s, Point& p, const surface::Ray& r
     // (Asked for ahead, by rays alone: the light of such a place is there to be read.)
     float ahead[3];
     const bool asked = guess && s.tolds && toldLight(backend, s, hit, st.N, first ? p.own : nullptr, ahead);
-    const bool work = guess && !asked && guessBegin(s, hit, ray.direction, first ? p.foot : p.now.foot, wide, at, g);
+    const bool work = guess && !asked && guessBegin(s, hit, ray.direction, first ? p.foot : p.now.foot, wide, first, at, g);
     // Every shadow ray of the point: its lamps' glints, then the light of a place the store does not know.
     Shadow j;
     while ((glints.on && (nextGlint(backend, s, st, hit, p.ask.how & PhaseBits, more, beside, glints, j) || (glints.on = false))) || (g.on && nextGuess(backend, s, hit, g, j))) {

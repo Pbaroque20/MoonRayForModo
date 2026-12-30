@@ -11,17 +11,27 @@ class Withdrawn(OSError):
  """A frame the renderer has already taken back: it waits five seconds for a frame to be read, and Modo's thread was
  busy for longer (a fast drag of a heavy scene). Newer frames follow; nothing is wrong with the render."""
 
+_API=None
+
+def _api():
+ """Windows' calls, their arguments told once: told at every picture, they took as long as the picture's copy."""
+ global _API
+ if _API is None:
+  api=ctypes.WinDLL('kernel32',use_last_error=True)
+  api.OpenFileMappingW.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.LPCWSTR];api.OpenFileMappingW.restype=wintypes.HANDLE
+  api.OpenEventW.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.LPCWSTR];api.OpenEventW.restype=wintypes.HANDLE
+  api.MapViewOfFile.argtypes=[wintypes.HANDLE,wintypes.DWORD,wintypes.DWORD,wintypes.DWORD,ctypes.c_size_t];api.MapViewOfFile.restype=ctypes.c_void_p
+  api.UnmapViewOfFile.argtypes=[ctypes.c_void_p];api.CloseHandle.argtypes=[wintypes.HANDLE];api.SetEvent.argtypes=[wintypes.HANDLE]
+  _API=api
+ return _API
+
 def receive(line,pid):
  parts=line.split()
  if len(parts)!=6 or parts[0]!='@@MODO_SHARED':raise ValueError('Malformed image publication')
  _,generation,key,width,height,name=parts
  generation,width,height=int(generation),int(width),int(height)
  if not re.fullmatch(r'Local\\MoonRayForModo_'+str(int(pid))+r'_\d+',name):raise ValueError('Unexpected image mapping owner')
- api=ctypes.WinDLL('kernel32',use_last_error=True)
- api.OpenFileMappingW.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.LPCWSTR];api.OpenFileMappingW.restype=wintypes.HANDLE
- api.OpenEventW.argtypes=[wintypes.DWORD,wintypes.BOOL,wintypes.LPCWSTR];api.OpenEventW.restype=wintypes.HANDLE
- api.MapViewOfFile.argtypes=[wintypes.HANDLE,wintypes.DWORD,wintypes.DWORD,wintypes.DWORD,ctypes.c_size_t];api.MapViewOfFile.restype=ctypes.c_void_p
- api.UnmapViewOfFile.argtypes=[ctypes.c_void_p];api.CloseHandle.argtypes=[wintypes.HANDLE];api.SetEvent.argtypes=[wintypes.HANDLE]
+ api=_api()
  ack=api.OpenEventW(2,False,name+'_ack');mapping=None;view=None
  try:
   # A picture ready to draw (display8_..., MoonLightIPR's drag steps: display_table) is 8-bit RGBA; others three floats.

@@ -1405,6 +1405,10 @@ class Renderer(QtCore.QObject):
         meanwhile (persistent.Session.hold_work). An edit still being written keeps the hold until it is sent."""
         if on or (getattr(self,'writer',None) is None and not self.pending):self.session.hold_work(on)
 
+    def pressed(self):
+        """The mouse went down in Modo, or is still down: the preview session told (persistent.Session.press)."""
+        self.session.press()
+
     def _quitting(self):
         for worker in (getattr(self, 'writer', None), getattr(self, 'checker', None)):
             if worker is not None:

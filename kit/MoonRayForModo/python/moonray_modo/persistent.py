@@ -351,6 +351,11 @@ class Session(QtCore.QObject):
         try:channel.hold(on)
         except (OSError,ValueError):pass
 
+    def press(self):
+        """XPU2's session told that the mouse went down in Modo (session_channel.Channel.press)."""
+        channel=self.command_channel
+        if channel is not None and getattr(self,'xpu2_active',False) and self.running():channel.press()
+
     def submit(self,text,runtime,threads,mode,generation,bucket_size=0,prepared=None,important=False,moonray_mode=None,drag=False):
         """moonray_mode: the mode MoonRay starts in where XPU2 does not render the scene (left to MoonRay, or not chosen),
         in place of mode: scalar for a scene that XPU2 draws rightly and this build of MoonRay only in scalar (a cookie).

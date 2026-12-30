@@ -14,6 +14,7 @@ from PySide2 import QtCore, QtGui, QtWidgets
 
 from . import action_center
 from . import transform_widget as widget
+from .interaction import Paced
 from .transform_widget import Drag, read
 
 # How often Modo's tool, the selection and the camera are looked at, and a pull's steps are sent, in milliseconds.
@@ -161,6 +162,7 @@ class TransformTool(QtCore.QObject):
         self.panel, self.view = panel, panel.preview
         self.stand = self.seen = self.frame = self.over = self.pull = self.drag = None
         self.found, self.stood, self.pointer = [], None, None
+        self.paced = Paced(self._send, STEP_MS, QtCore.QTimer.singleShot)
         self.drawn = None, None, None      # what the handles were drawn from, their picture and where it lies
         self.view.transform = self
         self.timer = QtCore.QTimer(self)
@@ -287,7 +289,7 @@ class TransformTool(QtCore.QObject):
                 kinds = kinds[:1]
             start = [(h.identity, (h.position if 'position' in kinds else None, h.rotation if 'rotation' in kinds else None, h.scale if 'scale' in kinds else None)) for h in self.helds]
             self.drag = Drag(lx.eval, start, makes_new(items, kinds))
-            self.pull, self.over, self.sent = widget.Pull(self.frame, handle, x, y), handle, 0.0
+            self.pull, self.over = widget.Pull(self.frame, handle, x, y), handle
             self.panel._pull_begins(True)
         except Exception as exc:
             self.pull = self.drag = None
@@ -298,22 +300,9 @@ class TransformTool(QtCore.QObject):
     def _to(self, x, y, steps, last=False):
         change = self.pull.to(x, y, steps)
         change.ground = self.stand.ground
-        now = time.monotonic()
-        if last or now - self.sent >= STEP_MS / 1000.0:
-            self.sent = now
-            if self.drag.last is not None or not change.nothing():
-                kept = [start[1] for start in self.drag.start]
-                rows = []
-                for one, begun in zip(self.helds, kept):
-                    values = one.values(change, self.stand.how)
-                    # (Each step says all that the pull may change, so that one that goes back puts it back.)
-                    rows.append((one.identity, tuple(value if value is not None else was for value, was in zip(values, begun))))
-                try:
-                    self.drag.to(rows)
-                except Exception as exc:
-                    self.panel.status.setText('Cannot move this: %s' % exc)
-                    self._end(kept=False)
-                    return
+        self.paced(change, now=last)
+        if self.pull is None:  # (it could not be moved)
+            return
         if change.kind == widget.MOVE:
             self.frame = self._framed([a + b for a, b in zip(self.pull.frame.centre, change.move)])
             self.found = widget.handles(self.frame, widget.TOOLS[self.stood[0]])
@@ -322,7 +311,24 @@ class TransformTool(QtCore.QObject):
             QtWidgets.QToolTip.showText(self.view.mapToGlobal(QtCore.QPoint(int(x) + 18, int(y) + 18)), words, self.view, QtCore.QRect(-9, -9, 1, 1))
         self.view.update()
 
+    def _send(self, change):
+        """The items put where a pull has them."""
+        if self.drag is None or (self.drag.last is None and change.nothing()):
+            return
+        kept = [start[1] for start in self.drag.start]
+        rows = []
+        for one, begun in zip(self.helds, kept):
+            values = one.values(change, self.stand.how)
+            # (Each step says all that the pull may change, so that one that goes back puts it back.)
+            rows.append((one.identity, tuple(value if value is not None else was for value, was in zip(values, begun))))
+        try:
+            self.drag.to(rows)
+        except Exception as exc:
+            self.panel.status.setText('Cannot move this: %s' % exc)
+            self._end(kept=False)
+
     def _end(self, kept=True):
+        self.paced.stop()
         drag, self.drag, self.pull = self.drag, None, None
         QtWidgets.QToolTip.hideText()
         if drag is not None:

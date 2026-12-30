@@ -34,7 +34,7 @@ inline bool modoCommandChanges(const std::string& head){
 }
 
 class ModoSceneCommand {
- HANDLE mapping=nullptr,event=nullptr,lock=nullptr;const char* data=nullptr;
+ HANDLE mapping=nullptr,event=nullptr,lock=nullptr,press=nullptr;const char* data=nullptr;
  public:
  explicit ModoSceneCommand(const char* name){
   if(!name)return;
@@ -47,12 +47,22 @@ class ModoSceneCommand {
   // Its being there tells the kit that a command not taken yet may be written over by a newer one (session_channel.replace),
   // under it: a drag's step then goes on from where the mouse is, not from where it was when the last step was begun.
   lock=CreateMutexA(nullptr,FALSE,(value+"_lock").c_str());
+  press=OpenEventA(SYNCHRONIZE,FALSE,(value+"_press").c_str());  // (none of an older kit's)
  }
- ~ModoSceneCommand(){if(data)UnmapViewOfFile(data);if(mapping)CloseHandle(mapping);if(event)CloseHandle(event);if(lock)CloseHandle(lock);}
+ ~ModoSceneCommand(){if(data)UnmapViewOfFile(data);if(mapping)CloseHandle(mapping);if(event)CloseHandle(event);if(lock)CloseHandle(lock);if(press)CloseHandle(press);}
  bool enabled() const{return event!=nullptr;}
  bool ready() const{return event && WaitForSingleObject(event,0)==WAIT_OBJECT_0;}
  // Until a command is there, milliseconds at most; whether one is.
  bool wait(unsigned milliseconds) const{return event && WaitForSingleObject(event,milliseconds)==WAIT_OBJECT_0;}
+ // Until a command is there, or the mouse goes down in Modo (session_channel.Channel.press, told again while it is down),
+ // milliseconds at most: 1 a command, 2 the mouse, 0 neither. A drag may be about to begin: the graphics card is brought up from its
+ // idle clocks for it (xpu2_session.cc).
+ int waitOrPress(unsigned milliseconds) const{
+  if(!event)return 0;
+  const HANDLE both[2]={event,press};
+  const DWORD got=WaitForMultipleObjects(press?2:1,both,FALSE,milliseconds);
+  return got==WAIT_OBJECT_0?1:got==WAIT_OBJECT_0+1?2:0;
+ }
  // Whether the kit asks for the work on the frame at rest to wait: it reads an edit, which puts the picture out of date
  // (session_channel.Channel.hold). Until a time by Windows' own clock, in the mapping's last eight bytes, which no command
  // reaches; a kit that never writes it never holds.

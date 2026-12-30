@@ -111,6 +111,9 @@ def main():
                    "and XPU2 shows a step it draws itself before it takes the next")
     p.add_argument('--release', type=Path, default=None, help="with --drag: a delta sent after the steps as the mouse's release (no "
                    "fifth line), --stop-after seconds after the last step")
+    p.add_argument('--memory-steps', action='store_true', help="the deltas handed over in shared memory, as the kit's are")
+    p.add_argument('--press', type=float, default=0.0, metavar='SECONDS', help="with --drag: the mouse pressed so long before the first "
+                   "step, as the kit tells of it (session_channel.Channel.press, hold)")
     p.add_argument('--let-go', default='', metavar='N:SECONDS', help="with --drag: the delta of this number is the mouse's release, and the "
                    "next comes this long after it, a drag of its own")
     p.add_argument('--view', default='', help="the buffer the kit shows (its view.txt), e.g. denoised_beauty for realtime's denoised pictures")
@@ -143,9 +146,11 @@ def main():
     held = []
 
     def named(path):
-        """A scene file as the program is given it: its path, or the shared memory a .rdlb is handed over in (--memory-binary)."""
+        """A scene file as the program is given it: its path, or the shared memory a .rdlb is handed over in (--memory-binary), and a
+        drag's step (--memory-steps), as the kit does."""
         path = Path(path)
-        if not a.memory_binary or path.suffix != '.rdlb':
+        step = a.memory_steps and path.suffix == '.rdla' and path.stat().st_size < 65536
+        if not step and (not a.memory_binary or path.suffix != '.rdlb'):
             return str(path.resolve())
         import mmap
         import uuid
@@ -154,7 +159,7 @@ def main():
         mapping = mmap.mmap(-1, len(data), tagname=name, access=mmap.ACCESS_WRITE)
         mapping.write(data)
         held.append(mapping)
-        return 'modo-memory-rdlb:%d:%s' % (len(data), name)
+        return '%s:%d:%s' % ('modo-memory' if step else 'modo-memory-rdlb', len(data), name)
 
     for s in a.scene:
         args += ['-in', named(s)]
@@ -255,6 +260,12 @@ def main():
                 wait(lambda: state['done'] and state['done'][1] == identity, a.timeout)
                 if identity == 1 and a.rest_after:
                     time.sleep(a.rest_after)  # the camera at rest a while after the first frame's end
+            if a.press and channel and number == 1:
+                channel.hold(True)
+                end = time.monotonic() + a.press
+                while time.monotonic() < end:
+                    channel.press()
+                    time.sleep(max(0.0, min(0.1, end - time.monotonic())))
             identity += 1
             with lock:
                 state['done'] = None
