@@ -2995,9 +2995,10 @@ class Panel(Tools, QtWidgets.QWidget):
         else:self.start.setText('Stopping');self.start.setToolTip('The render is stopping, keeping what is rendered.')
 
     def _step_on(self,scene):
-        """A drag's next step of the camera alone (XPU2 RT), handed over as the one before it was (render.Renderer.step).
-        Nothing _submit looks up changes while the camera is dragged: an edit, a setting or the time that does is seen by
-        _live_tick, whose reading goes to _submit. False where no such step went before it, or it cannot be gone on from."""
+        """A drag's next step (XPU2 RT), of the camera alone or of the lights and objects the one before it moved, handed over as
+        that was (render.Renderer.step). Nothing _submit looks up changes while they are dragged: an edit, a setting or the time
+        that does is seen by _live_tick, whose reading goes to _submit. False where no such step went before it, or it cannot be
+        gone on from."""
         before,self._step_before=getattr(self,'_step_before',None),None
         if before is None or not self.renderer.step(scene,before):return False
         self._step_before=scene
@@ -4450,9 +4451,10 @@ class Panel(Tools, QtWidgets.QWidget):
                     if delta:step['_camera_delta']=delta;self._drag_count('camera alone')
                 drag_timing.add('step',drag_timing.now()-stepping)
                 sending=drag_timing.now()
-                if not (step.get('_camera_delta') and self._step_on(step)):
+                if self._step_on(step):self._drag_count('went on from the step before')
+                else:
                     self._submit(step,digest=('live-drag',object()))
-                    if step.get('_camera_delta'):self._step_before=step
+                    self._step_before=step
                 drag_timing.add('send',drag_timing.now()-sending)
             elif fast is not None:
                 self._drag_count('sent')

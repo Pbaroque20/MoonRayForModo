@@ -150,8 +150,13 @@ def _change(applied,request,beside,why=None,booleans=True):
     has none (prepared's heavy)."""
     prepared=request.get('prepared') or {}
     if beside and prepared.get('sink') is not None:
-        return change(applied['text'],request['text'],prepared['sink'],True,why=why,booleans=booleans)
-    return difference(applied['text'],request['text'],prepared.get('heavy'),why=why,booleans=booleans),None
+        delta,lists=change(applied['text'],request['text'],prepared['sink'],True,why=why,booleans=booleans)
+    else:delta,lists=difference(applied['text'],request['text'],prepared.get('heavy'),why=why,booleans=booleans),None
+    if applied.get('places') is not None and request.get('again'):
+        # Right after a drag's steps: what they moved is not where the text has it.
+        from .scene_moves import settled
+        delta=settled(delta,applied,request['again'][0])
+    return delta,lists
 
 
 class _Rediff(QtCore.QThread):
@@ -406,13 +411,14 @@ class Session(QtCore.QObject):
             drag_timing.add('dispatch',drag_timing.now()-sending)
 
     def step(self,generation,prepared):
-        """A drag's next step (submit, drag): the request of the step before it with another place for the camera (prepared), what
-        the process was started with not compared again. False where there is no such request to go on from."""
+        """A drag's next step (submit, drag): the request of the step before it with another place for the camera, or for what the drag
+        moves (prepared), what the process was started with not compared again. False where there is no such request to go on from."""
         latest=self.latest
         if self.closed or self.stopping or not latest or not latest.get('drag') or not self.running():return False
         self.idle.cancel()
         if self.__dict__.get('measuring'):self._measured(False)
-        self.latest=dict(latest,id=generation,prepared=prepared,again=prepared['again'],written=prepared['written'])
+        self.latest=dict(latest,id=generation,prepared=prepared,again=prepared['again'],written=prepared['written'],
+                         places=prepared.get('places') or latest.get('places'))
         steps=self.__dict__.setdefault('steps',[]);steps.append(generation);del steps[:-32]
         from . import drag_timing
         sending=drag_timing.now()

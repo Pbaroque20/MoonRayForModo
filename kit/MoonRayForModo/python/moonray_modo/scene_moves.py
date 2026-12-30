@@ -1,0 +1,155 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
+"""A light or an object pulled while realtime follows it, as the scene's text: where each thing that moves now stands, and nothing
+else, as a camera's drag has long been sent (rdla.camera_delta).
+
+A drag's first step is written and compared whole (render.SceneWriter), and what changed is learned from: which objects' places,
+each found among the scene's records and written again here to the same letters. From then on a step is those places alone. Up to
+2026-12-30 every step of a light or an object was the whole scene written and compared: 65 ms each on a coffee maker, and as each
+step gave up the one still being written, three pictures a second were seen of the seven the graphics card had made."""
+import re
+
+# An object of an edit, as scene_delta.difference writes one.
+BLOCK = re.compile(r'^(\w+\("([^"]*)"\)|SceneVariables) \{\n((?:  \[.*\n)*)\}\n', re.M)
+PLACE = re.compile(r'  \["node_xform"\] = (.*),\n')
+# What of an edit is the render's own: the picture's size, which a drag's first step may set anew (a step has it beside the places,
+# rdla.size_delta), and the names of its files, which a step leaves as they are, as a camera's always has: its picture is handed over
+# in memory, and the release names them again.
+OWN = re.compile(r'(?:  \["(?:image_width|image_height|file_name|output_file|checkpoint_file|resume_file)"\] = .*,\n)+')
+# The scene's lists of records that stand somewhere, and what of a record says where.
+LISTS = ('meshes', 'lights', 'entities', 'extra_geometry')
+WHERE = ('matrix', 'matrix_close', 'matrix_frame', 'matrix_steps')
+# What of a scene is no part of its text: how a step is marked, and what is kept of its reading.
+ASIDE = ('_xpu2_drag', '_drag', '_camera_delta', '_moved_alone', '_evaluated_data')
+
+
+def written(kind, record):
+    """Where a record stands, as the scene's text has it."""
+    from .rdla import node_matrix
+    if kind in ('lights', 'entities'):
+        from .entities import round_light
+        name = record.get('class') if kind == 'entities' else record.get('kind')
+        record = {key: round_light(name, record[key]) for key in ('matrix', 'matrix_close') if record.get(key)}
+    return node_matrix(record)
+
+
+def _record(scene, name):
+    """The list and the place in it of the record an object of the text is written from, by its name; None for any other object."""
+    found = re.fullmatch(r'/modo/(mesh|meshLight/geometry)/(\d+)', name)
+    if found:
+        return ('meshes', int(found.group(2))) if int(found.group(2)) < len(scene.get('meshes') or ()) else None
+    for start, kind in (('/modo/entity/', 'entities'), ('/modo/light/', 'lights'), ('/modo/extra/', 'extra_geometry')):
+        if name.startswith(start):
+            identity = name[len(start):]
+            places = [index for index, record in enumerate(scene.get(kind) or ()) if str(record.get('identity')) == identity]
+            return (kind, places[0]) if len(places) == 1 else None
+    return None
+
+
+def learn(delta, scene):
+    """The Places an edit set, made of the scene it was written from (scene_delta.difference); None where it set anything else, or
+    where one is not found again to the letter."""
+    from .rdla import camera_delta
+    if not delta or ''.join(match.group(0) for match in BLOCK.finditer(delta)) != delta:
+        return None
+    camera, entries = camera_delta(scene), []
+    for match in BLOCK.finditer(delta):
+        owner, name, body = match.groups()
+        if OWN.fullmatch(body):
+            continue
+        if match.group(0) == camera:
+            entries.append((owner, 'camera', None))
+            continue
+        place, at = PLACE.fullmatch(body), _record(scene, name)
+        if not place or at is None or written(at[0], scene[at[0]][at[1]]) != place.group(1):
+            return None
+        entries.append((owner, *at))
+    return Places(entries) if entries else None
+
+
+class Places:
+    """The objects a drag moves: entries, each (its name in the text, the list its record is in, its place there)."""
+
+    def __init__(self, entries):
+        self.entries = tuple(entries)
+        self.moving = {kind: {index for _, held, index in entries if held == kind} for kind in LISTS}
+        self.camera = any(kind == 'camera' for _, kind, _ in entries)
+
+    def text(self, scene):
+        """Where they all stand in a scene, as an edit; None where one is not there."""
+        from .rdla import camera_delta
+        out = []
+        try:
+            for owner, kind, index in self.entries:
+                block = camera_delta(scene) if kind == 'camera' else '%s {\n  ["node_xform"] = %s,\n}\n' % (owner, written(kind, scene[kind][index]))
+                if not block:
+                    return None
+                out.append(block)
+        except (KeyError, IndexError, TypeError):
+            return None
+        return ''.join(out)
+
+    def alone(self, before, now):
+        """Whether a scene differs from the one before it in where these stand, and in nothing else of its text."""
+        if before.keys() - now.keys() - set(ASIDE):
+            return False
+        for key, value in now.items():
+            held = before.get(key)
+            if held is value or key in ASIDE:
+                continue
+            if key in LISTS:
+                if not self._moved(key, held or (), value or ()):
+                    return False
+            elif key == 'camera':
+                if not (self.camera and held and _same(held, value, WHERE)):
+                    return False
+            elif key not in before or held != value:
+                return False
+        return True
+
+    def _moved(self, kind, before, now):
+        """Whether the records of a list are the same but for the places of those that move."""
+        if len(before) != len(now):
+            return False
+        moving = self.moving[kind]
+        for index, (held, record) in enumerate(zip(before, now)):
+            if held is record:
+                continue
+            # (A step has its meshes copied, each the same but for its place: incremental.move_only.)
+            if not _same(held, record, WHERE if index in moving else ()):
+                return False
+        return True
+
+    def added(self, delta, scene):
+        """An edit with these places in it whatever it was compared with: after a drag's steps they are not where the text the
+        session holds has them, and one let go where that has it would stay at the last step."""
+        placed = self.text(scene)
+        if delta is None or placed is None:
+            return delta
+        there = {match.group(1) for match in BLOCK.finditer(delta) if '["node_xform"]' in match.group(3)}
+        return delta + ''.join(match.group(0) for match in BLOCK.finditer(placed) if match.group(1) not in there)
+
+
+def _same(held, record, but=()):
+    """Whether two records hold the same values but for some, their lists the very same or, where short, equal."""
+    if held.keys() != record.keys() and (held.keys() ^ record.keys()) - set(but):
+        return False
+    for key, value in record.items():
+        had = held.get(key)
+        if had is value or key in but:
+            continue
+        # (Copies' places are listed anew at each step, each the same where it has not moved.)
+        if key in ('instances', 'instances_close', 'instances_frame', 'instances_steps') and had is not None and len(had) == len(value):
+            if all(a is b for a, b in zip(had, value)):
+                continue
+            return False
+        if isinstance(value, (list, tuple)) and len(value) > 64 or had != value:
+            return False
+    return True
+
+
+def settled(delta, applied, scene):
+    """An edit made against the text a session holds, right after a drag's steps too (Places.added); applied: what it holds
+    (persistent)."""
+    places = (applied or {}).get('places')
+    return places.added(delta, scene) if places is not None else delta
