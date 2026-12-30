@@ -97,9 +97,9 @@ Install the new kit and runtime together. XPU2's graphics card programs changed:
 
 | | |
 |---|---|
-| ![The deck and tower of a grey spaceship in the dark, soft toward the edges, through a Helios lens](images/vintage-lens-spaceship.jpg) | ![A blue AC Cobra on a paved square, taken through a vintage lens](images/vintage-lens-car.jpg) |
+| <img width="460" alt="The deck and tower of a grey spaceship in the dark, soft toward the edges, through a Helios lens" src="images/vintage-lens-spaceship.jpg" /> | <img width="460" alt="A blue AC Cobra on a paved square, taken through a vintage lens" src="images/vintage-lens-car.jpg" /> |
 | *Swirly Portrait: a Helios-44-2 58.6 mm f/2, in MoonLightIPR's realtime* | *An AC Cobra through a vintage lens* |
-| ![An orange coffee maker, the picture's corners darkened by the lens](images/vintage-lens-coffee-maker.jpg) | ![A hero with a cape, in grainy black and white](images/vintage-film-silver.jpg) |
+| <img width="460" alt="An orange coffee maker, the picture's corners darkened by the lens" src="images/vintage-lens-coffee-maker.jpg" /> | <img width="460" alt="A hero with a cape, in grainy black and white" src="images/vintage-film-silver.jpg" /> |
 | *A coffee maker, with the lens's vignette. Scene by cekuhnen, CC BY* | *dwVintageFilter's Silver monochrome film* |
 
   ![Two places on the edge of the Cobra, four times enlarged: colour fringes along its bright edges, and film grain over the paint](images/vintage-lens-car-close.jpg)
