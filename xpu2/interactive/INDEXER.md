@@ -309,7 +309,8 @@ generations' UserData carries realtime (its ninth value, cpu_scene.h):
   whose shutter changed, prepares as before; a mapped volume's settings are worked out again at the new place.
 - A realtime frame is the GPU's alone, with launches sized to about 15 ms of the GPU's rate across frames (rateHint), and
   its pictures every 33 ms.
-- Every realtime frame XPU2 draws itself starts coarse, at rest, after an edit and in a drag (motion blur, a dwVintageCamera, or
+- Every realtime frame XPU2 draws itself starts coarse, at rest, after an edit and in a drag (motion blur, a \*dwVintageCamera (\* a class proposed for
+  MoonRay, not DreamWorks' own), or
   XPU2 as XPU2 RT's engine; Rhea draws the others) (2026-12-27): the first generation goes over the view in
   three passes, one pixel in each 4 x 4, then the others of one in each 2 x 2, then the rest (`firstLevel`,
   `RenderOptions::coarseFirst`). The first picture waits for the first of them, half a second at most; a pixel without a
@@ -320,7 +321,7 @@ generations' UserData carries realtime (its ninth value, cpu_scene.h):
   picture has it all already, and nothing coarse is seen. XPU2_SESSION_STEP_COARSE: 2 is this, 1 a drag's steps and their release
   alone, 0 none. (An earlier start, a quarter of the pixels then the rest, flashed as scanlines before it settled and is off since
   2026-10-30: XPU2_SESSION_RT_SPARSE=1.)
-- Through a dwVintageCamera whose lens parts the colours (lens_dispersion) a ray has one of the three, at three times its
+- Through a \*dwVintageCamera whose lens parts the colours (lens_dispersion) a ray has one of the three, at three times its
   light: a coarse picture was made of red, green and blue blocks. A drag's steps trace every ray through the glass as the middle
   colour sees it and give it all three (`lenstrace::Table::rays`, `cpu::lensRays`, `Plan::plainLens`; MoonLightIPR's steps too,
   scene_loader.cpp); the release parts them again, also where nothing else moved. XPU2_SESSION_STEP_PLAIN_LENS=0 leaves the

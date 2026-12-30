@@ -2,6 +2,8 @@
 
 Most of these pictures were made while 0.3.50.1 was being checked; the MoonRay Source Overrides' come from the checks in `patches/native-windows/README.md`. They were made on one machine (RTX 3090), at small sizes and low sample counts: they are there to show what was compared, not to show the renderer at its best. The noise in them is the sample count.
 
+\* Names with an asterisk are proposed candidates for extending MoonRay: classes written for this kit, not DreamWorks' own.
+
 ## Imported MoonRay scenes (`rdl-*.jpg`)
 
 Each shows a scene rendered by MoonRay from its own files on the left, and on the right the same scene after **Import MoonRay Scene (RDL)** brought it into Modo and the plugin wrote it back out for MoonRay. Both at 400 pixels wide, 36 samples a pixel. Made by `tools/check_rdl_import.py --compare`.
@@ -134,11 +136,11 @@ The *Check Installed Files* window as it reads after an update from 0.6.3.4, wit
 
 ## Film shapes (`film-gate-shapes.jpg`)
 
-The garden of `experiments/dwVintageCamera/garden.py` through dwVintageCamera's *Twin-Lens Reflex* preset, rendered by MoonRay XPU from one place on three sizes of film, each as wide in pixels as the others and as tall as *Lock film gate* makes it.
+The garden of `experiments/dwVintageCamera/garden.py` through \*dwVintageCamera's *Twin-Lens Reflex* preset, rendered by MoonRay XPU from one place on three sizes of film, each as wide in pixels as the others and as tall as *Lock film gate* makes it.
 
 ## Vintage lenses and film (`vintage-lens-*.jpg`, `vintage-film-silver.jpg`)
 
-Renders with 0.6.5's dwVintageCamera and dwVintageFilter. The spaceship is from the preview window: the *Swirly Portrait* preset (Helios-44-2 58.6 mm f/2) in MoonLightIPR's realtime. The coffee maker is cekuhnen's (CC BY), from the example scenes above. `vintage-lens-car-close.jpg` is two places of `vintage-lens-car.jpg`, four times enlarged.
+Renders with 0.6.5's \*dwVintageCamera and \*dwVintageFilter. The spaceship is from the preview window: the *Swirly Portrait* preset (Helios-44-2 58.6 mm f/2) in MoonLightIPR's realtime. The coffee maker is cekuhnen's (CC BY), from the example scenes above. `vintage-lens-car-close.jpg` is two places of `vintage-lens-car.jpg`, four times enlarged.
 
 ## The preview window in 0.6.5 (`preview-in-modo.jpg`, `diagnostics-recommended.jpg`)
 
@@ -146,7 +148,7 @@ Screenshots of Modo 16.1v9, without its title bar: two renders parted by the *Sp
 
 ## Black squares through a vintage lens (`xpu2-dark-squares.jpg`)
 
-The coffee maker (cekuhnen, CC BY) through a dwVintageCamera, rendered by XPU2 and denoised: with 0.6.5's reading of the noise on the left, with 0.6.5.1's on the right.
+The coffee maker (cekuhnen, CC BY) through a \*dwVintageCamera, rendered by XPU2 and denoised: with 0.6.5's reading of the noise on the left, with 0.6.5.1's on the right.
 
 ## Overlapping glass (`dielectric-priority.jpg`)
 
@@ -154,7 +156,7 @@ A glass cube and a glass ball that overlap, made for this check and rendered by 
 
 ## An iridescent cloud (`iridescent-cloud.jpg`)
 
-A dwIridescentCloud close to the sun, rendered by MoonLightIPR.
+A \*dwIridescentCloud close to the sun, rendered by MoonLightIPR.
 
 ## The editors (`moonshine-editor.png`, `compositor-window.png`)
 

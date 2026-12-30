@@ -1,4 +1,6 @@
-# dwVintageCamera · Vintage primes
+# \*dwVintageCamera · Vintage primes
+
+\* Names with an asterisk are proposed candidates for extending MoonRay: classes written for this kit, not DreamWorks' own.
 
 This experiment contains twenty lens profiles. IDs 18 and 19 are the [Ciro-Flex studies](#ciro-flex-and-120-roll-film). The shipping camera uses its own definitions in [vintage](../../vintage) and the generated Modo catalog. **Keep the experimental kit out of release packages.**
 
@@ -85,7 +87,7 @@ The two 50 mm renders use identical scenes except for `lens_model` (11 and 16). 
 
 ### Ciro-Flex and 120 roll film
 
-In a kit built with these profiles, add **dwVintageCamera** and choose **Vintage optics → Lens model → US TLR Triplet 85 mm f/3.5**. For the nominal 6 × 6 format, use a 56 mm film width, square output and square pixels. The lens menu preserves the current film width and output aspect ratio. Set focus to 1.2192 m for the four-foot study. **US TLR Triplet (scaled) 120 mm f/3.5** retains the original, longer experimental design.
+In a kit built with these profiles, add **\*dwVintageCamera** and choose **Vintage optics → Lens model → US TLR Triplet 85 mm f/3.5**. For the nominal 6 × 6 format, use a 56 mm film width, square output and square pixels. The lens menu preserves the current film width and output aspect ratio. Set focus to 1.2192 m for the four-foot study. **US TLR Triplet (scaled) 120 mm f/3.5** retains the original, longer experimental design.
 
 The [1946 Ciro-Flex manual](https://www.butkus.org/chinon/ciro-flex/ciro-flex-splash.htm) identifies 120 as the film designation. The lower, coated f/3.5 Wollensak Velostigmat makes the exposure. The upper f/3.2 viewing lens serves the finder. The simulation traces only the taking lens. [Thomas Evans’s Ciro-Flex history, pp. 3–5](https://journal.graflex.org/journal-2016-01.pdf#page=3) identifies the 85 mm f/3.5 Velostigmat on Models B and C and describes the triplet construction. Model F used a different 83 mm f/3.2 Raptar. The 120 mm simulation is an imagined alternative, with the same three-foot focus limit and coating assumptions.
 
@@ -232,15 +234,15 @@ These are linear averages over the four 13 × 13 corner patches divided by the 2
 
 **Ring opening** is the clear inside diameter in millimeters. **Lens gap** positions the rear glass face relative to the objective's front vertex or the preceding mount lip. **Mount depth** extends the bore from the glass's front face toward the scene. Each slot adds its gap, glass thickness and lip depth to the assembly. Zero opening disables clipping by that ring. A positive depth still moves the next filter and hood forward.
 
-For a step-down adapter, add a clear dwVintageFilter, leave thickness and diffusion at zero, set the opening to 32 mm and try 20 mm of depth. A second copy in the next slot pushes the outer opening farther from the lens. One ring can clip a small part of the pupil while two can black out the corners.
+For a step-down adapter, add a clear \*dwVintageFilter, leave thickness and diffusion at zero, set the opening to 32 mm and try 20 mm of depth. A second copy in the next slot pushes the outer opening farther from the lens. One ring can clip a small part of the pupil while two can black out the corners.
 
 **Hood length** places an absorbing tube or cone on the front of the last mount, or directly at the objective when no filters are linked. A zero mouth diameter follows the base diameter. Try a 60 mm length with a 40 mm base, then expand the mouth to 80 mm. The hood tests both ends of each outgoing ray, including paths affected by Mie scattering and ghosts. It can cut stray light and vignette the frame. The walls have no reflections, scattering or diffraction of their own.
 
-## dwVintageFilter
+## \*dwVintageFilter
 
 In the isolated kit, run `moonray.entity.add VintageFilter`. **Film input** starts on Beauty. The film output is an additional set of EXR channels named after the filter item. The film stage works with any camera.
 
-For physical filters, link up to four items by name under **dwVintageCamera → Vintage optics → Front filter** through **Front filter 4**. The RDL names are `front_filter`, `front_filter_2`, `front_filter_3` and `front_filter_4`. Order runs from the lens toward the scene. Empty slots are skipped. Repeating a link inserts another copy of the same glass.
+For physical filters, link up to four items by name under **\*dwVintageCamera → Vintage optics → Front filter** through **Front filter 4**. The RDL names are `front_filter`, `front_filter_2`, `front_filter_3` and `front_filter_4`. Order runs from the lens toward the scene. Empty slots are skipped. Repeating a link inserts another copy of the same glass.
 
 Keep **Trace vintage optics** and scene DOF on. Each linked item contributes its own transmission, diffusion, surfaces and mount to the camera rays. Its film controls still apply only to its display output. For an adapter or optical-only item use **Bypass** or zero **Film mix**. Unlink all four items and set **Hood length** to zero to remove the assembly.
 
@@ -353,7 +355,7 @@ $lab = ".\experiments\dwVintageCamera"
 ```
 
 - The standalone test kit is `build/vintage-camera/kit/MoonRayForModo`. Keep it separate from normal installs. Its Modo identifiers overlap the production kit. Use a disposable Modo configuration with only this kit loaded for a future host test. The kit resolves its own native runtime and retains the existing CPU selection and fallback code. No live installation is required for validation.
-- Select **dwVintageCamera** as render camera. The viewport uses the selected prime's nominal focal length. MoonLightIPR supplies approximate perspective framing and generic depth of field only. The glass and scattering run in native MoonRay. XPU2 is outside this experiment.
+- Select **\*dwVintageCamera** as render camera. The viewport uses the selected prime's nominal focal length. MoonLightIPR supplies approximate perspective framing and generic depth of field only. The glass and scattering run in native MoonRay. XPU2 is outside this experiment.
 - `build.py --kit-only` regenerates just the kit scripts and forms. `--stage-only` copies previously built DLLs. Changes to optics, the prescription or the table require a full relink. The script checks baseline hashes and uses Ninja's compilation database for compiler flags and link inputs. It edits temporary copies of the camera, scene factory and integrator. The source substitutions check for drift. Review them on an upstream rebase.
 - `validate.py --isa avx2` requires an AVX2 host. No silent fallback is allowed in this diagnostic command because the test must exercise the requested binary. Tests save RDLA, EXR and logs to `build/vintage-camera/tests/<isa>-<mode>`. The preview command writes matched `preview.png` (f/2) and `preview-f4.png` (compensated f/4) charts plus one wide-open chart per new profile. Compare them before replacing any reference PNG here.
 
@@ -363,7 +365,7 @@ $lab = ".\experiments\dwVintageCamera"
 | --- | --- | --- |
 | Lens model | Helios-44-2 | An integer ID selects one of the profiles above (IDs 18 and 19 require a build with the TLR profiles). |
 | Vignette compensation | 0% | Correct 0–100% of the bare lens's falloff in stops. |
-| Front filter 1–4 | Empty | Up to four dwVintageFilter links, nearest the lens first. Slot one retains its original name. |
+| Front filter 1–4 | Empty | Up to four \*dwVintageFilter links, nearest the lens first. Slot one retains its original name. |
 | Lens gap | 5 mm | On each filter, 0.1–100 mm from the objective or preceding lip. |
 | Ring opening | 0 mm | Clear diameter up to 500 mm. Zero leaves the opening unrestricted. |
 | Mount depth | 0 mm | Lip extending 0–100 mm past the glass. |
