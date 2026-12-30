@@ -2719,7 +2719,7 @@ one thing here.
 **What a step waited for.** 251 ms round the AC Cobra at 1080 x 608, and 200 of them were the environment blurred anew for rough surfaces
 (50: `RoughSky`, 256 x 128 texels gathered for each of six roughnesses, and the sun in it looked for). Lights that are turned are the same
 lights. Where all of the environment's are as they were but for one turn that they share (`turnedAlone`), what was made of them is turned
-(`turnBy`, a millisecond), each time from what was made, so that nothing is blurred twice. Read between its texels once more, such a map is
+(`turnBy`, 4 ms), each time from what was made, so that nothing is blurred twice. Read between its texels once more, such a map is
 off by 3 % of its light at the most, texel by texel, against one made anew, 1.4 % as a whole, and the sun is where it is
 (tests/test_rhea_shadows.py).
 
