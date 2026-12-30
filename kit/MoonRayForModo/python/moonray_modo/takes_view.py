@@ -1114,6 +1114,12 @@ class Board(QtCore.QObject):
         refused = '' if measuring or not facts.measured_by(take.engine) else self.unmeasurable(take)
         return take, facts.sections(take.facts, take.engine, take.counted, take.shares), measuring, refused, take.shares is not None, take.shares_trouble
 
+    def pick(self, item, name, how):
+        """The name of an item of the scene clicked in the Diagnostics (facts_view.Name): selected in Modo, and shown in the picture by
+        its outline where the picture is of the scene as the window has it, not of an earlier render."""
+        own = self.preview.compare.mode is None or self.subject() is self.own
+        self.panel.select_item(item, name, how, own)
+
     def unmeasurable(self, take):
         """Why the light of a render cannot be measured now, '' where it can: it is asked of the renderer that has its scene loaded."""
         panel = self.panel
@@ -1534,8 +1540,9 @@ def _work_out(take, frame, kept, current, processes, counted=None):
         try:
             made.mkdir()
             width, height = take.size
-            found = render_noise.measure(frame['runtime'], frame['files']['beauty'], readings['file'], width, height, made,
-                                         environment=native.environment(frame['runtime']), started=processes.append)
+            found = render_noise.handed(readings['file'], readings['dots']) if readings.get('dots') else render_noise.measure(
+                frame['runtime'], frame['files']['beauty'], readings['file'], width, height, made,
+                environment=native.environment(frame['runtime']), started=processes.append)
             take.samples = found['samples']
             if render_noise.tells_noise(readings['how'], frame['snapshot'], take.engine == 'xpu2'):
                 take.noise, take.worst, take.spots = found['noise'], found['worst'], found['spots']

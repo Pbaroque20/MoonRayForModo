@@ -149,6 +149,18 @@ def display(name):
     return 'dw' + name
 
 
+# The classes written for this kit, proposed candidates for extending MoonRay and not DreamWorks' own (the user, 2026-12-19 and
+# 2026-12-29: "should be made clear with the asterisk"): titled with one wherever the kit names the class. An item's own
+# name has none: files are named by it.
+PROPOSED = ('BackplateEnvironment', 'FogVolume', 'IceCloudVolume', 'IridescentCloudVolume', 'OceanPlaneGeometry', 'RainVolume',
+            'TiltShiftCamera', 'VintageCamera', 'VintageFilter')
+
+
+def titled(name):
+    """A class as the kit's texts name it: *dwOcean, a proposed one, dwEnvLight, one of DreamWorks'."""
+    return ('*' if name in PROPOSED else '') + display(name)
+
+
 # The Source Overrides the kit's own items are part of, by the catalog's "override": the switch and its name in
 # MoonRay Source Overrides.
 OVERRIDES = {'ocean': ('ocean', 'Ocean nodes in MoonShine graphs'), 'backplate': ('backplate', 'Backplate environments'),
@@ -163,7 +175,7 @@ def override_off(name):
     from . import native
     if getattr(native, held[0])():
         return None
-    return 'The %s is part of %s: turn it on in MoonRay Source Overrides first.' % (display(name), held[1])
+    return 'The %s is part of %s: turn it on in MoonRay Source Overrides first.' % (titled(name), held[1])
 
 
 def rainbow_table():
@@ -2190,7 +2202,7 @@ def vintage_lens(entity, among, note):
         if len(found) == 1:
             held['filters'].append({key: value(found[0], key) for key in VINTAGE_GLASS})
         else:
-            note('the front filter %s, %s,' % (name, 'the name of more than one' if found else 'which is not a dwVintageFilter'))
+            note('the front filter %s, %s,' % (name, 'the name of more than one' if found else 'which is not a *dwVintageFilter'))
     return held
 
 

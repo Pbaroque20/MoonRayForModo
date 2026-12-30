@@ -276,7 +276,7 @@ def apply(snapshot, warnings, covered=None):
             elif mode == 'material':
                 tags = mesh.get('face_materials')
                 if tags and len(tags) == len(faces) and not mesh.get('evaluated_geometry'):
-                    per_face = [1.0 if tag == spec['tag'] else 0.0 for tag in tags]
+                    per_face = [1.0 if worn_tags.own(tag) == spec['tag'] else 0.0 for tag in tags]
                     _per_face(mesh, name, faces, per_face)
                 else:
                     _constant(mesh, name, 1.0 if mesh.get('_source_material', mesh.get('material')) == spec['tag'] else 0.0)

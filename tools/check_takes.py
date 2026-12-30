@@ -19,6 +19,7 @@ with PYTHONHOME/PYTHONPATH as moonlight-dev-environment says (this script sets t
 display processor, is the personal kit's unless another is named."""
 import array
 import copy
+import ctypes
 import os
 import pathlib
 import re
@@ -48,7 +49,7 @@ app.setFont(QtGui.QFont('Tahoma', 8))
 SHEET = MODO / 'resrc/style/style.css'
 if SHEET.is_file():
     app.setStyleSheet(SHEET.as_uri())
-from moonray_modo import advice, native, scene_settings, takes, takes_view  # noqa: E402
+from moonray_modo import advice, editor_style as style, facts_view, native, scene_settings, selection_outline, takes, takes_view  # noqa: E402
 from moonray_modo.buffer_cache import BufferCache  # noqa: E402
 from moonray_modo.viewer import SoftwarePreview as Preview  # noqa: E402
 
@@ -122,7 +123,7 @@ class Window(QtWidgets.QWidget):
         super().__init__()
         self.disposed, self.sequence, self._following, self._rendering, self.stores = False, None, False, False, []
         self.preferences, self.stored = preferences, {}
-        self.scene, self.holds = 7, {}
+        self.scene, self.holds, self.picked = 7, {}, []
         self.renderer = Renderer(self)
         self.preview = Preview()
         self.status, self.draft, self.ipr_mode = QtWidgets.QLabel(), QtWidgets.QToolButton(), QtWidgets.QToolButton()
@@ -169,6 +170,9 @@ class Window(QtWidgets.QWidget):
 
     def _xpu2_previews(self):
         return self.renderer.session.xpu2_active
+
+    def select_item(self, *picked):
+        self.picked.append(picked)
 
     def _settings_values_stored(self):
         return copy.deepcopy(self.stored)
@@ -295,6 +299,11 @@ from moonray_modo import render_noise  # noqa: E402
 expected = .2 / luma ** .5 * render_noise.UNIT
 check('its noise', (round(first.noise / expected, 2), round(first.worst / expected, 2)), (1.0, 1.0))
 check('its thumbnail', first.thumbnail is not None, True)
+# Its pictures are finer than what is reckoned with, where the geometry adapter works them out.
+from moonray_modo import dots  # noqa: E402
+check('as fine as they are shown', (first.spots.across, first.spots.fine and (first.spots.fine.across, first.spots.fine.size)),
+      ((WIDTH + 7) // 8, (2 * ((WIDTH + 7) // 8), 4) if dots.here() else None))
+print('The geometry adapter: %s' % ('here' if dots.here() else 'not here, so Python alone is tried'))
 check('the readings are gone', (first.frame['folder'] / 'readings.exr').exists() or 'readings' in first.frame, False)
 check('still nothing to compare', board.modes['split'].isEnabled(), False)
 check('it is B, and in the picture', (lettered(window), outlined(window), board.slots['b'].title.text()), ({1: 'B'}, ([1], 'b'), 'Render 1'))
@@ -868,7 +877,7 @@ thing = lambda name, count, **more: dict({'name': name, 'identity': name, 'verti
 window.holds = {'meshes': [thing('Garden Table with a Rather Long Name', 5200, subdivision='CATMULL_CLARK', subdivision_level=3), thing('Leaves', 90000), thing('Ground', 1)],
                 'materials': {'leaf': {'presence': .5}}, 'environments': [{'type': 'color', 'color': [1, 1, 1], 'radiance': 1.0}],
                 'entities': [{'class': 'RectLight', 'name': 'Window', 'identity': 'lamp1', 'attributes': {}}, {'class': 'FogVolume', 'name': 'Mist', 'identity': 'mist', 'attributes': {}}],
-                '_left_out': [['Old Sun', 'not set to render']]}
+                '_left_out': [['Old Sun', 'not set to render', 'light7']]}
 settled_before = copy.deepcopy(window.stored)
 window._store(render=dict(window.stored.get('render') or {}, max_presence_depth=0, volume_illumination_samples=0))
 window.renderer.session, window.renderer.session_serial = Session(40), 40
@@ -907,6 +916,46 @@ check('with what is recommended for it', ([[key for key, _ in one.changes] for o
 check('what XPU2 counted', any('1.24 M' in words for words in words_in(section('geometry'))), True)
 check('what is left out', any('Old Sun' in words for words in words_in(section('lights'))), True)
 long_picture('scene.png')
+# A name of an item lights up under the pointer, and a click selects it in Modo.
+def name_of(words, key):
+    return next(held for held in section(key).findChildren(facts_view.Name) if held.words == words)
+
+
+def orange(widget):
+    """Whether a name is drawn in the accent: its letters, thin as they are, have more red than blue."""
+    drawn = widget.grab().toImage()
+    colours = [QtGui.QColor(drawn.pixel(x, y)) for x in range(drawn.width()) for y in range(drawn.height())]
+    return max(colour.red() - colour.blue() for colour in colours) > (QtGui.QColor(style.ACCENT).red() - QtGui.QColor(style.ACCENT).blue()) / 2
+
+
+def pointed(widget):
+    """Whether a name is in the accent with the pointer elsewhere, and on it."""
+    found = []
+    for on in (False, True):
+        widget.setAttribute(QtCore.Qt.WA_UnderMouse, on)
+        found.append(orange(widget))
+    widget.setAttribute(QtCore.Qt.WA_UnderMouse, False)
+    return found
+
+
+for words, key in (('Leaves', 'geometry'), ('Window', 'lights'), ('Old Sun', 'lights'), ('Mist', 'volumes')):
+    check('%s lights up' % words, (pointed(name_of(words, key)), name_of(words, key).cursor().shape()), ([False, True], QtCore.Qt.PointingHandCursor))
+check('a count does not', (pointed(name_of('Objects', 'geometry')), name_of('Objects', 'geometry').cursor().shape()), ([False, False], QtCore.Qt.ArrowCursor))
+click(name_of('Leaves', 'geometry'))
+mouse(name_of('Window', 'lights'), QtCore.QEvent.MouseButtonPress, QtCore.QPoint(4, 4), keys=QtCore.Qt.ShiftModifier)
+mouse(name_of('Window', 'lights'), QtCore.QEvent.MouseButtonRelease, QtCore.QPoint(4, 4), held=QtCore.Qt.NoButton, keys=QtCore.Qt.ShiftModifier)
+click(name_of('Objects', 'geometry'))
+drag(name_of('Mist', 'volumes'), QtCore.QPoint(4, 4), QtCore.QPoint(4, 400))
+wait(lambda: len(window.picked) > 1)
+check('and a click picks it', window.picked, [('Leaves', 'Leaves', 'set', True), ('lamp1', 'Window', 'add', True)])
+# The outline a mesh shows: its picture stands on its own, however large it is.
+for wide, high in ((640, 360), (800, 1000), (1600, 900)):
+    row = [0xff000000 | x for x in range(wide)]
+    made = (ctypes.c_uint32 * (wide * high))(*(row * high))
+    with mock.patch.object(selection_outline, 'pixels', lambda *asked: made):
+        pictures = [selection_outline.picture({}, {}, 0, (wide, high)) for _ in range(8)]
+    check('an outline of %d by %d' % (wide, high), {image.pixel(x, y) & 0xffffff for image in pictures for x in (3, wide - 1) for y in (0, high // 2, high - 1)}, {3, wide - 1})
+check('what a click does is said', 'Click to select it in Modo.' in name_of('Leaves', 'geometry').toolTip(), True)
 click(section('geometry').head)
 check('folded', (section('geometry').body, section('lights').body is not None, window.preferences['takes/folded']), (None, True, 'geometry'))
 click(section('geometry').head)

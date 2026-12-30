@@ -10,18 +10,18 @@
 class Hidden {
     static constexpr LXtID4 TAG = LXxID4('H', 'I', 'D', 'E');   // (not among those the SDK names now)
     LXtMarkMode marked = 0;
-    bool tagged = false;
 
 public:
-    explicit Hidden(CLxUser_Mesh& mesh) {
+    // (Not asked of the mesh whether any polygon has the tag: Modo makes a table of all of them to say so, on one thread, 3.4 s
+    // for a scene of 2.4 million polygons.)
+    Hidden() {
         CLxUser_MeshService service;
         service.ModeCompose(LXsMARK_HIDE, nullptr, &marked);
-        tagged = mesh.PTagCount(TAG) > 0;       // its polygons may have had it once
     }
     // The polygon an accessor is at, and the tags of the polygons it is at.
     bool operator()(CLxUser_Polygon& polygon, CLxLoc_StringTag& tags) const {
         if (marked && polygon.TestMarks(marked) == LXe_TRUE) return true;
         const char* tag = nullptr;
-        return tagged && tags.test() && LXx_OK(tags.Get(TAG, &tag)) && tag && *tag;
+        return tags.test() && LXx_OK(tags.Get(TAG, &tag)) && tag && *tag;
     }
 };

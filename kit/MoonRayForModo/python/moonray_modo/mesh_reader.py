@@ -71,11 +71,20 @@ class _Memory:
         data, run = self._next()
         if run.bytes != values.itemsize * count:
             raise ValueError('The geometry adapter gave other numbers than it said')
-        values.frombytes(data)
+        # (None, for a mesh of curves alone: Modo's Python takes no run of no numbers, and the scene could not be read.)
+        if count:
+            values.frombytes(data)
         return values, '%016x%016x' % tuple(run.mark)
 
     def text(self):
         return self._next()[0].raw.decode('utf-8', errors='replace')
+
+    def hidden(self):
+        """The polygons Modo leaves out of a render, after everything else where there are any (mesh_reader.cpp MeshRead)."""
+        values = array('i')
+        if self.at < len(self.runs):
+            values.frombytes(self._next()[0])
+        return values
 
 
 class _File:
@@ -100,6 +109,9 @@ class _File:
         size, = struct.unpack_from('<i', self.data, self.at)
         self.at += 4 + size
         return self.data[self.at - size:self.at].decode('utf-8', errors='replace')
+
+    def hidden(self):
+        return array('i')
 
 
 class Mesh:
@@ -163,6 +175,8 @@ class Mesh:
                         if not (math.isfinite(x) and math.isfinite(y) and math.isfinite(z)):
                             self.normal_valid[bisect_right(starts, corner) - 1] = 0
         self.tags = [held.text() for _ in range(tag_count)]
+        # Which of the polygons Modo leaves out of a render: the first of each row of them, and how many (face_tags.hide).
+        self.hidden = held.hidden()
 
     @staticmethod
     def rows(flat, mark=None, size=3):
@@ -191,6 +205,14 @@ class Mesh:
             mark.update(memoryview(counts))
             self.face_mark = mark.hexdigest()
         return Faces(indices, counts, 'mesh-faces:' + self.face_mark)
+
+    def shown(self):
+        """The polygons Modo renders: those of faces() that are not hidden."""
+        faces = self.faces()
+        if not len(self.hidden):
+            return faces
+        gone = {place for first, count in zip(self.hidden[::2], self.hidden[1::2]) for place in range(first, first + count)}
+        return [face for place, face in enumerate(faces) if place not in gone]
 
     def uv_map(self, name):
         """Which of the mesh's UV maps a name means, as the slow reader chooses: @index:N is the Nth by name; None if there

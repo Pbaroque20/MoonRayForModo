@@ -32,11 +32,18 @@ def plain(text):
     return text.encode('ascii', 'ignore').decode('ascii')
 
 
+def starred(text):
+    """A tooltip's text with the asterisk of the proposed classes it names (entities.PROPOSED)."""
+    import re
+    names = '|'.join(re.escape(entities.display(name)) for name in entities.PROPOSED)
+    return re.sub(r'(?<![*\w])(%s)\b' % names, r'*\1', text)
+
+
 def control(parent, command, label, tip=''):
     item = ET.SubElement(parent, 'list', type='Control', val='cmd ' + command)
     atom(item, 'Label', plain(label))
     if tip:
-        atom(item, 'Tooltip', plain(tip))
+        atom(item, 'Tooltip', starred(plain(tip)))
 
 
 TIP_LENGTH = 90
@@ -208,18 +215,16 @@ for name in sorted(catalog, key=lambda name: (ORDER.index(menu_group(name)[0]), 
     group, label = menu_group(name)
     if group not in categories:
         categories[group] = nested(menu, 'MoonRayEntityMenu_%s:sheet' % group, label, menu=True)
-    if proposal(name):
-        control(categories[group], 'moonray.entity.add ' + name, '*' + entities.display(name),
-                'A proposal: written for this kit, not one of DreamWorks\' MoonRay classes')
-    else:
-        control(categories[group], 'moonray.entity.add ' + name, entities.display(name))
+    assert proposal(name) == (name in entities.PROPOSED), name + ': entities.PROPOSED does not say whose class it is'
+    control(categories[group], 'moonray.entity.add ' + name, entities.titled(name),
+            'A proposed candidate for extending MoonRay: a class written for this kit, not DreamWorks\' own' if proposal(name) else '')
 
 # The forms, each shown only while an item of its type is selected and placed ahead of the
 # locator's own tabs, with a section per group of attributes; all but the first start closed.
 # Every control is the item's own channel, so Modo draws what suits it.
 
 for i, name in enumerate(sorted(catalog)):
-    form = sheet('MoonRayEntity%d:sheet' % i, entities.display(name))
+    form = sheet('MoonRayEntity%d:sheet' % i, entities.titled(name))
     if entities.package_of(name):
         # A MoonRay camera with a view, or a MoonRay light, is Modo's own camera or light with the class's package: its
         # form shows for the package.

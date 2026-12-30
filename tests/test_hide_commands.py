@@ -70,8 +70,6 @@ class HideCommands(unittest.TestCase):
     def test_the_listener_is_made_with_each_panels_changes_and_hears_only_them(self):
         source = (KIT / 'moonray_modo/changes.py').read_text(encoding='utf-8')
         self.assertIn('_LIVE.add(self);watch_hiding()', source)
-        self.assertIn('if name in HIDE_COMMANDS:hidden_changed(name)', source)
-        self.assertIn('if isSandboxed:return', source)
         self.assertIn("_HIDING.update(listener=held,com=quit_release.listen(held))", source)
 
     def test_a_reading_kept_before_is_not_taken_again(self):

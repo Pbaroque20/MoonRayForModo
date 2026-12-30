@@ -38,7 +38,8 @@ def register():
             if made:modo.Scene().select(made)
             for words in said:lx.out('MoonRay: '+words)
             if said:
-                try:modo.dialogs.alert('Convert to MoonRay Light','\n'.join(said),'warning')
+                from moonray_modo import editor_style
+                try:editor_style.say('Convert to MoonRay Light','\n'.join(said),'Warning')
                 except Exception:pass
             try:
                 from moonray_modo import property_notifications

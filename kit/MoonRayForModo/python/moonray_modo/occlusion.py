@@ -190,7 +190,9 @@ def apply(snapshot, warnings, runtime=None):
     # What blocks the rays: every mesh where it is placed, as triangles in the world.
     blockers = []
     for mesh in meshes:
-        vertices, faces = mesh['vertices'], mesh['faces']
+        vertices, faces, left_out = mesh['vertices'], mesh['faces'], face_tags.gone(mesh)
+        if left_out is not None:
+            faces = [face for face, out in zip(faces, left_out) if not out]
         for matrix in placements(mesh):
             world = [placed(matrix, p) for p in vertices]
             for face in faces:

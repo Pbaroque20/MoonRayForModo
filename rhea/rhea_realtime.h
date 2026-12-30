@@ -186,11 +186,47 @@ public:
 
     // Everything forgotten: a new scene, an edit.
     void reset() {
+        standsNot();
+        startAnew();
+    }
+    void startAnew() {
         last = Shown{}, warped = Warped{}, lastKind = 0;
         mesh.clear();
-        store.clear();
-        objectWarp.guessStale = objectWarp.plainStale = true;
+        store.clear(), taught = 0;
+        objectWarp.guessStale = objectWarp.plainStale = objectWarp.lampsStale = true;
     }
+    // Lamps alone moved or edited (DESIGN.md 60): the light the store learned before stands but for what they changed of it, and
+    // that phase one tells by rays. So a lamp pulled is laid over the light there is: no cold cache at each step, nor after it.
+    // light: the store as it was set aside (StoreCache::park), and the scene it learned in; none: what stood already stays. False
+    // where rays cannot tell the change (the environment's, a portal's, more lamps than ChangedMost): let go, as at any edit.
+    std::shared_ptr<const ObjectStore> stood;
+    double taught = 0;  // the samples a pixel the store has learned from since it was empty, over the view
+    bool lampsChanged(const std::shared_ptr<const ObjectStore>& light, const std::shared_ptr<const cpu::Plan>& before, const cpu::Plan& now) {
+        namespace L = xpu2::interactive::lights;
+        ObjectWarp::Standing& st = objectWarp.standing;
+        if (light) stood = light, stoodPlan = before, st.store = light.get(), st.made = ++standings, st.seen = true;
+        const auto alone = [](const L::Light& l) { return l.type != L::Env && l.type != L::Portal && !l.ref && !l.hasPortal && !l.rayTerminator; };
+        bool told = stood && stoodPlan && stoodPlan->lights.size() == now.lights.size() && now.lightMotion.empty();
+        std::vector<L::Light> gone;
+        std::vector<unsigned> changed;
+        for (unsigned i = 0; told && i < now.lights.size(); ++i) {
+            const L::Light &a = stoodPlan->lights[i], &b = now.lights[i];
+            if (std::memcmp(&a, &b, sizeof a) == 0) continue;
+            told = alone(a) && alone(b) && changed.size() < xpu2::interactive::rhealight::ChangedMost;
+            gone.push_back(a), changed.push_back(i);
+        }
+        if (!told) {
+            standsNot();
+            return false;
+        }
+        // (What is told of the lamps as they were stays from step to step, as long as they are the same ones.)
+        if (light || changed != st.changed) st.told = ++standings;
+        st.gone = std::move(gone), st.changed = std::move(changed);
+        return true;
+    }
+    void standsNot() { stood.reset(), stoodPlan.reset(), objectWarp.standing = ObjectWarp::Standing{}; }
+    std::shared_ptr<const cpu::Plan> stoodPlan;  // the scene that light was learned in: its lamps as they were
+    std::uint64_t standings = 0;
     // The look a scene is drawn in (op.light). Another than before, with the scene, an edit or the style chosen: the cells hold
     // the other one's colours, and learning, which takes the store's kind from op.light, would read them as its own. Let go.
     void look(bool light) {
@@ -205,7 +241,7 @@ public:
     void materialsEdited() {
         last = Shown{}, warped = Warped{}, lastKind = 0;
         mesh.clear();
-        objectWarp.plainStale = true;
+        objectWarp.plainStale = true, objectWarp.standing.seen = false;
         forgetSeen();
     }
     // XPU2 at rest (DESIGN.md 24): Rhea draws the camera's moves, XPU2 the camera at rest. Whether the plan's camera, or
@@ -835,19 +871,19 @@ public:
         if (learned.size() != n) learned.assign(n, 0u);
         const auto began = std::chrono::steady_clock::now();
         learnCounts.resize(n), learnDepth.resize(n), learnFar.resize(n);
-        std::atomic<size_t> fresh{0};
+        std::atomic<size_t> fresh{0}, samples{0};
         parallel(std::max(1u, op.threads), b.height, [&](size_t y) {
-            size_t here = 0;
+            size_t here = 0, many = 0;
             for (size_t i = y * b.width; i < (y + 1) * b.width; ++i) {
                 const std::uint32_t c = film.counts[i];
                 learnCounts[i] = c > learned[i] ? c - learned[i] : 0u;
-                if (learnCounts[i]) ++here, learned[i] = c;
+                if (learnCounts[i]) ++here, many += learnCounts[i], learned[i] = c;
                 const float d = film.aov[i * stride + size_t(o.depthMin)];
                 learnDepth[i] = std::isfinite(d) && d > 0 ? d : 0.0f;
                 const float f = o.depthMax >= 0 ? film.aov[i * stride + size_t(o.depthMax)] : 0.0f;
                 learnFar[i] = std::isfinite(f) && f > 0 ? f : 0.0f;
             }
-            fresh.fetch_add(here, std::memory_order_relaxed);
+            fresh.fetch_add(here, std::memory_order_relaxed), samples.fetch_add(many, std::memory_order_relaxed);
         });
         if (!fresh.load() || !op.learning) return 0;
         storeOptions();
@@ -968,6 +1004,7 @@ public:
             colours = &filterRgba, outs.scale = &filterScale;
         }
         store.add(v, b.width, b.height, *colours, learnCounts, learnDepth, learnFar, &outs);
+        taught += double(samples.load()) / double(n);
         learnSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
         ++learnings;
         return fresh.load();

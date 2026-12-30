@@ -110,6 +110,17 @@ class Folders(unittest.TestCase):
         readings.unlink()
         cache.publish({'beauty': self.source}, 'runtime', {}, 'XPU2', readings={'file': str(readings), 'how': 'beside'})
         self.assertNotIn('readings', cache.frame, 'none were written: the picture is shown all the same')
+        # What XPU2 made of them itself goes before the file with them, which it leaves out; MoonRay in its place writes that alone.
+        made = self.source.with_name('render.readings.dots')
+        asked = {'file': str(readings), 'how': 'beside', 'dots': (str(made), 2)}
+        for there, name, dots in (((made,), 'readings.dots', 2), ((made, readings), 'readings.dots', 2), ((readings,), 'readings.exr', None)):
+            for path in there:
+                path.write_bytes(path.name.encode())
+            cache.publish({'beauty': self.source}, 'runtime', {}, 'XPU2', readings=asked)
+            kept = cache.frame['readings']
+            self.assertEqual((kept['file'].name, kept['dots'], kept['file'].read_bytes()), (name, dots, there[0].name.encode()))
+            for path in there:
+                path.unlink()
 
     def test_one_that_cannot_go_yet_goes_later(self):
         cache = self.cache()

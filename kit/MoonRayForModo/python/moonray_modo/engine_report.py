@@ -575,16 +575,15 @@ def show_from_menu():
 def show(panel):
     """The Report a Problem window: the report to read and change, then sent through the browser to GitHub."""
     from PySide2 import QtCore, QtGui, QtWidgets
+    from . import editor_style
     reason, rows, render_log, terminal_log = gather(panel)
     from . import terminal as _terminal
     xpu2_log = redact(xpu2_text(_terminal.entries()))
     scene_rows = [(label, redact(value)) for label, value in scene_summary()]
     engine = next((value.split(',')[0] for label, value in rows if label == 'Preview'), '')
-    dialog = QtWidgets.QDialog(panel)
-    dialog.setWindowTitle('Report a Problem')
-    dialog.resize(820, 640)
-    layout = QtWidgets.QVBoxLayout(dialog)
-    form = QtWidgets.QFormLayout()
+    dialog = editor_style.window(QtWidgets.QDialog(panel), 'Report a Problem', (840, 680))
+    layout, buttons = editor_style.laid(dialog)
+    form = editor_style.form(layout)
     title = QtWidgets.QLineEdit(title_of(reason, engine))
     form.addRow('Title', title)
     doing = QtWidgets.QPlainTextEdit()
@@ -592,15 +591,12 @@ def show(panel):
                              'animation...) Steps to make it happen again help most.')
     doing.setFixedHeight(70)
     form.addRow('What you were doing', doing)
-    layout.addLayout(form)
-    privacy = QtWidgets.QLabel('Report on GitHub opens a new issue on %s in your browser with this report in it, which becomes '
+    privacy = editor_style.words('Report on GitHub opens a new issue on %s in your browser with this report in it, which becomes '
                                'public once you submit it. Email Report opens your e-mail program addressed to %s instead, for '
                                'the plugin\'s author alone. Your user name, computer name and home folder are taken out: read the '
                                'rest, scene and folder names among it, and change anything you would rather not share first. '
                                'Package the Scene puts your whole scene in a file beside the report, to send with it if you '
-                               'choose: nothing leaves your computer by itself.' % (REPOSITORY, REPORT_EMAIL))
-    privacy.setWordWrap(True)
-    privacy.setStyleSheet('QLabel{background-color:#f2e3a3;color:#2b2610;border-radius:3px;padding:6px;}')
+                               'choose: nothing leaves your computer by itself.' % (REPOSITORY, REPORT_EMAIL), 'notice')
     layout.addWidget(privacy)
     text = QtWidgets.QPlainTextEdit()
     text.setFont(QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont))
@@ -617,11 +613,8 @@ def show(panel):
     refill()
     doing.textChanged.connect(refill)
     text.textChanged.connect(lambda: held.update(edited=True))
-    said = QtWidgets.QLabel('')
-    said.setWordWrap(True)
+    said = editor_style.words('', 'said')
     layout.addWidget(said)
-    buttons = QtWidgets.QHBoxLayout()
-    layout.addLayout(buttons)
 
     def full():
         # What the window shows (changed or not), with anything newly typed in it taken out again.
@@ -679,8 +672,7 @@ def show(panel):
         if panel is None or not hasattr(panel, '_render_package_stage'):
             said.setText('Open the preview window (MoonRay > Preview) and Report a Problem from it to package the scene.')
             return
-        busy = QtWidgets.QProgressDialog('Packaging the scene...', None, 0, 0, dialog)
-        busy.setWindowTitle('Package the Scene')
+        busy = editor_style.progress('Package the Scene', 'Packaging the scene...', None, parent=dialog)
         busy.setWindowModality(QtCore.Qt.WindowModal)
         busy.setMinimumDuration(0)
         busy.show()
@@ -727,8 +719,7 @@ def show(panel):
         button.setToolTip(tip)
         button.clicked.connect(action)
         buttons.addWidget(button)
-    buttons.addStretch()
-    close = QtWidgets.QPushButton('Close')
-    close.clicked.connect(dialog.accept)
-    buttons.addWidget(close)
+        if action is send:
+            editor_style.lead(button)
+    editor_style.closing(dialog, buttons)
     dialog.exec_()

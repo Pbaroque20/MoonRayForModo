@@ -112,6 +112,8 @@ class SceneWriter(QtCore.QThread):
         # How long it took to write, in seconds (Renderer._begin_pass).
         self.took = None
         self.applied, self.prepared = applied, None
+        # What a drag's step moved, where that is all it changed (scene_moves.learn): the steps after it are those places alone.
+        self.places = None
         # Set when something newer was asked for before this was written.
         self.abandoned = False
 
@@ -126,6 +128,7 @@ class SceneWriter(QtCore.QThread):
 
     def _write(self):
         from .scene_delta import change, difference
+        from .scene_moves import learn, settled
         if self.check:
             from . import rdlb
             with rdlb.collecting():
@@ -149,18 +152,21 @@ class SceneWriter(QtCore.QThread):
                 text = rdla.scene_text(*self.arguments)
             # Render Booleans' changes let through, marked (scene_delta.LIVE): the session decides (persistent._dispatch).
             delta, lists = change(self.applied['text'], text, sink, self.beside, booleans=True) if self.applied else (None, None)
+            delta = settled(delta, self.applied, self.arguments[0])
             binary = sink.pieces() if sink.objects else None
             # The lists as text (the binary file's), kept with the delta: a delta made again against a newer scene
             # (persistent._dispatch) carries a changed list as this one does, rather than loading the scene again.
             heavy = sink.text_of
         else:
             text = rdla.scene_text(*self.arguments)
-            delta = difference(self.applied['text'], text, booleans=True) if self.applied else None
+            delta = settled(difference(self.applied['text'], text, booleans=True), self.applied, self.arguments[0]) if self.applied else None
             binary = lists = sink = None
             heavy = None
         self.prepared = dict(base=self.applied, delta=delta, full_bytes=text.encode('utf-8'), heavy=heavy,
                              delta_bytes=delta.encode('utf-8') if delta is not None else None, binary=binary,
                              lists=lists, sink=sink, again=self.arguments)
+        if delta and not lists and self.arguments[0].get('_xpu2_drag'):
+            self.places = learn(delta, self.arguments[0])
         if binary is None and not self.applied and native.binary_geometry():
             # A MoonRay that reloads from text alone still starts with the geometry as binary; later changes
             # are found against the full text, as before.
@@ -422,9 +428,10 @@ class Renderer(QtCore.QObject):
             self._begin_pending()
 
     def step(self,snapshot,before):
-        """The next step of a drag of the camera alone under XPU2 RT, handed over as the one before it was (before: the scene
-        that one was submitted with): that step's pass with the camera where it now is, nothing else of it looked at again.
-        False where there is no such pass to go on from: the step is submitted, as any render is.
+        """The next step of a drag under XPU2 RT, of the camera alone or of what the step before it moved, handed over as that one was
+        (before: the scene it was submitted with): its pass with the camera, or the lights and objects (scene_moves), where they now
+        are, nothing else of it looked at again. False where there is no such pass to go on from: the step is submitted, as any
+        render is.
 
         Submitted, each had all that a render is begun with worked out anew (the settings five times over, the runtime's files,
         the buffers, a process's environment): 20 ms of Modo's own thread, which the panel leaves to Modo for twice as long
@@ -433,20 +440,26 @@ class Renderer(QtCore.QObject):
         last=(self.__dict__.get('drag_steps') or {}).get(self.session_serial)
         applied=getattr(session,'applied',None)
         if (self.closed or self.canceled or self.pending or not active or not self.using_session or self.phase!='render' or not applied
-                or last is None or not last.get('_camera_delta') or not snapshot.get('_camera_delta') or not snapshot.get('_xpu2_drag')
+                or last is None or not snapshot.get('_xpu2_drag') or getattr(self,'writer',None) is not None
                 or getattr(self,'writer',None) is not None or getattr(self,'gather',None) is not None
                 or self.process.state()!=QtCore.QProcess.NotRunning or not getattr(session,'xpu2_active',False)):
             return False
         again=(getattr(session,'latest',None) or {}).get('again')      # (what it was prepared as is let go once it is applied)
         if not again:return False
-        # What the two scenes differ in (each made from the one before it, all else the same objects): the camera.
+        serial,places=self.__dict__.get('moves') or (None,None)
+        if last.get('_camera_delta') and snapshot.get('_camera_delta'):delta=snapshot['_camera_delta'];places=None
+        elif places is not None and serial==self.session_serial and places.alone(before,snapshot):delta=places.text(snapshot)
+        else:delta=None
+        if not delta:return False
+        # What the two scenes differ in (each made from the one before it, all else the same objects): what moved.
         moved={key:value for key,value in snapshot.items() if before.get(key) is not value}
         scene=dict(last,**moved)
         # (The size too, the step before's: a step that takes the place of one still waiting must hold all that one did.)
-        prepared=dict(base=applied,delta=snapshot['_camera_delta']+rdla.size_delta(*again[1:3]),delta_bytes=None,full_bytes=None,heavy=None,binary=None,
-                      again=(scene,)+tuple(again[1:]),absolute=True,written=applied.get('written') or applied.get('again'))
+        prepared=dict(base=applied,delta=delta+rdla.size_delta(*again[1:3]),delta_bytes=None,full_bytes=None,heavy=None,binary=None,
+                      again=(scene,)+tuple(again[1:]),absolute=True,written=applied.get('written') or applied.get('again'),places=places)
         if not session.step(self.session_serial+1,prepared):return False
         self.session_serial+=1;self.generation+=1
+        if places is not None:self.moves=(self.session_serial,places)
         self.active=dict(active,snapshot=dict(active['snapshot'],**moved),generation=self.generation)
         self.log=self._held_notes();self.backend_log='';self.bucket_partial=''
         if self.progress_state:self.progress_state.generation=self.session_serial
@@ -805,8 +818,11 @@ class Renderer(QtCore.QObject):
         if self.closed or not self.pending:
             return
         if getattr(self, 'writer', None) is not None:
-            # A scene is being written for the render this one replaces: this one begins when that is done with.
-            self.writer.abandoned = True
+            # A scene is being written for the render this one replaces: this one begins when that is done with. (A drag's step is
+            # sent first, and the newest goes on from it: each given up for the next, none was seen while the hand moved in a
+            # scene that takes longer to write than a step to come.)
+            if not (self.pending['snapshot'].get('_xpu2_drag') and self.writer.context and self.writer.context[1].get('_xpu2_drag')):
+                self.writer.abandoned = True
             return
         self.active, self.pending = self.pending, None
         self.film_late = False
@@ -1468,6 +1484,13 @@ class Renderer(QtCore.QObject):
             # An edit of something else: what followed the camera may be gone with it.
             if not worker.context[1].get('_moved_alone'):self.follows_camera=False
         self._pass_ready(*worker.context, text, prepared=worker.prepared)
+        self.moves = (self.session_serial, worker.places) if worker.places is not None else None
+        # A drag's newer step, asked for while this one was written.
+        if self.pending and self.pending['snapshot'].get('_xpu2_drag'):
+            request, self.pending = self.pending, None
+            if not self.step(request['snapshot'], self.active['snapshot']):
+                self.pending = request
+                self._begin_pending()
 
     def _pass_ready(self, request, snapshot, scene, mode, text, prepared=None):
         """The pass's scene is written: MoonRay is given it."""
@@ -1826,15 +1849,18 @@ class Renderer(QtCore.QObject):
     def _ask_readings(self,request,snapshot):
         """How noisy the picture is in the end, asked of the renderer with a render that becomes a take (takes, render_noise): two or
         three outputs in a file of their own, or, under Safe Denoising, the file that is saved for Continue, which has the same
-        in it. Not with what follows the scene, a draft or a render to files."""
-        snapshot.pop('_readings',None);self.readings=None
+        in it. XPU2 is asked for what is made of them, too, which it hands over itself (dots). Not with what follows the scene, a draft
+        or a render to files."""
+        snapshot.pop('_readings',None);snapshot.pop('_dots',None);self.readings=None
         if request['output'] or request.get('linear_preview') or snapshot.get('_realtime') or snapshot.get('_draft') or snapshot.get('_drag') or self.passes:return
         from . import render_noise
+        if snapshot.get('_xpu2'):snapshot['_dots']=(str(self.current_base.with_suffix('.readings.dots')),render_noise.fineness(request['width'],request['height']))
         if snapshot.get('_safe'):
-            self.readings={'file':snapshot['_safe']['data'],'how':'resumable'};return
+            self.readings={'file':snapshot['_safe']['data'],'how':'resumable','dots':snapshot.get('_dots')};return
         try:how=render_noise.plan(snapshot,outputs.preview(snapshot),xpu2=bool(snapshot.get('_xpu2')))
         except (KeyError,TypeError,ValueError):how=None
-        if how:self.readings=snapshot['_readings']={'file':str(self.current_base.with_suffix('.readings.exr')),'how':how}
+        if how:self.readings=snapshot['_readings']={'file':str(self.current_base.with_suffix('.readings.exr')),'how':how,'dots':snapshot.get('_dots')}
+        else:snapshot.pop('_dots',None)
 
     def _exited(self, code, exit_status):
         self.watchdog.stop()

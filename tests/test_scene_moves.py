@@ -1,0 +1,241 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
+"""A light or an object pulled under realtime: its steps are where it now stands and nothing else (scene_moves.py). Up to 2026-12-30
+each was the whole scene written and compared, and gave up the one still being written."""
+import copy
+import math
+import sys
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = ROOT / 'kit/MoonRayForModo/python/moonray_modo'
+sys.path.insert(0, str(PACKAGE.parent))
+from moonray_modo import rdla, scene_moves  # noqa: E402
+from moonray_modo.scene_delta import difference  # noqa: E402
+from test_edits_at_once import _function, quad, snapshot  # noqa: E402
+from test_bucket_settings import persistent_session  # noqa: E402
+
+
+def at(x, y=0.0, z=0.0, size=(1.0, 1.0, 1.0), turn=0.0):
+    c, s = math.cos(math.radians(turn)), math.sin(math.radians(turn))
+    return [c * size[0], 0.0, -s * size[0], 0.0, 0.0, size[1], 0.0, 0.0, s * size[2], 0.0, c * size[2], 0.0, x, y, z, 1.0]
+
+
+def scene(**more):
+    """Two objects, a Modo light, a MoonRay one of uneven scale, a cloud of points."""
+    held = snapshot(0.0, _xpu2_drag=True)
+    for index, mesh in enumerate(held['meshes']):
+        mesh.update(identity='mesh%03d' % index, matrix=at(index))
+    held['lights'] = [{'identity': 'light1', 'name': 'Key', 'kind': 'SphereLight', 'matrix': at(2, 1), 'color': [1, 1, 1], 'intensity': 3.0, 'radius': 0.1}]
+    held['entities'] = [{'identity': 'lamp', 'name': 'Lamp', 'class': 'SphereLight', 'matrix': at(3, 1, 0, (1.0, 2.0, 1.0), 20), 'parameters': {'intensity': 5.0}},
+                        {'identity': 'soft', 'name': 'Soft', 'class': 'RectLight', 'matrix': at(-3, 1, 0, (1.0, 2.0, 1.0), 20), 'parameters': {'intensity': 5.0}}]
+    held.update(more)
+    return held
+
+
+def moved(held, *what, by=0.25, kind='matrix'):
+    """The scene a step reads (incremental.move_only): its meshes copied, what moved with another place, all else the same."""
+    out = dict(held, meshes=[dict(mesh) for mesh in held['meshes']])
+
+    def placed(record):
+        there = list(record['matrix'])
+        there[12] += by
+        return dict(record, matrix=there)
+    for name in what:
+        for key in ('meshes', 'lights', 'entities'):
+            if any(record.get('identity') == name for record in out[key]):
+                out[key] = [placed(record) if record.get('identity') == name else record for record in out[key]]
+        if name == 'cam':
+            out['camera'] = placed(out['camera'])
+    return out
+
+
+def text(held, width=640, height=360):
+    return rdla.scene_text(held, width, height)
+
+
+class Learned(unittest.TestCase):
+    """What a step changed, found again among the scene's records."""
+
+    def step(self, *what):
+        before = scene()
+        now = moved(before, *what)
+        return before, now, difference(text(before), text(now))
+
+    def test_every_kind_of_thing_that_is_pulled(self):
+        for what in (('mesh001',), ('light1',), ('lamp',), ('soft',), ('mesh000', 'mesh001', 'light1', 'lamp'), ('cam', 'lamp')):
+            before, now, delta = self.step(*what)
+            places = scene_moves.learn(delta, now)
+            self.assertIsNotNone(places, (what, delta))
+            self.assertEqual(len(places.entries), len(what))
+            # The next step: what a whole writing of it would find changed, to the letter.
+            after = moved(now, *what, by=0.5)
+            self.assertTrue(places.alone(now, after), what)
+            found, whole = places.text(after), difference(text(now), text(after))
+            blocks = lambda edit: sorted(match.group(0) for match in scene_moves.BLOCK.finditer(edit))
+            self.assertEqual(blocks(found), blocks(whole), what)
+
+    def test_the_pictures_size_with_it(self):
+        before = scene()
+        now = moved(before, 'lamp')
+        places = scene_moves.learn(difference(text(before), text(now, 700, 400)), now)
+        self.assertEqual([entry[0] for entry in places.entries], ['SphereLight("/modo/entity/lamp")'])
+
+    def test_the_renders_own_file_names_are_no_change(self):
+        """Each pass names its files anew (render._begin_pass): in Modo's window no drag was learned from at first."""
+        before = scene()
+        now = moved(before, 'lamp')
+        now['preview_buffer_files'] = {'beauty': 'C:/Temp/Kit-1/bbbb2222.beauty.exr'}
+        delta = difference(text(before), text(now))
+        self.assertIn('bbbb2222', delta)
+        self.assertEqual([entry[0] for entry in scene_moves.learn(delta, now).entries], ['SphereLight("/modo/entity/lamp")'])
+
+    def test_not_where_anything_else_changed(self):
+        before = scene()
+        now = moved(before, 'lamp')
+        now['entities'] = [dict(now['entities'][0], parameters={'intensity': 6.0}), now['entities'][1]]
+        self.assertIsNone(scene_moves.learn(difference(text(before), text(now)), now))
+        bent = moved(before, 'mesh000')
+        bent['meshes'][0]['vertices'] = [[v[0], v[1], v[2] + 1.0] for v in bent['meshes'][0]['vertices']]
+        self.assertIsNone(scene_moves.learn(difference(text(before), text(bent)), bent))
+        self.assertIsNone(scene_moves.learn(None, now))
+        self.assertIsNone(scene_moves.learn('', now))
+        # A place that is not written again to the letter is not sent as though it were.
+        self.assertIsNone(scene_moves.learn('SphereLight("/modo/entity/lamp") {\n  ["node_xform"] = Mat4(1),\n}\n', now))
+        self.assertIsNone(scene_moves.learn('SphereLight("/modo/entity/nobody") {\n  ["node_xform"] = Mat4(1),\n}\n', now))
+
+
+class Alone(unittest.TestCase):
+    """Whether a step differs from the one before in those places, and in nothing else."""
+
+    def setUp(self):
+        self.before = scene()
+        self.now = moved(self.before, 'lamp', 'mesh001')
+        self.places = scene_moves.learn(difference(text(self.before), text(self.now)), self.now)
+
+    def test_a_step(self):
+        self.assertTrue(self.places.alone(self.now, moved(self.now, 'lamp', 'mesh001')))
+        self.assertTrue(self.places.alone(self.now, moved(self.now, 'lamp')))
+        self.assertTrue(self.places.alone(self.now, dict(moved(self.now, 'lamp'), _evaluated_data={'surfaces': []}, warnings=self.now.get('warnings', [])) if 'warnings' in self.now else moved(self.now, 'lamp')))
+        # What is equal, though made anew, is no change.
+        self.assertTrue(self.places.alone(dict(self.now, display={'view': 'aces'}), dict(moved(self.now, 'lamp'), display={'view': 'aces'})))
+
+    def test_anything_else(self):
+        step = moved(self.now, 'lamp')
+        others = {
+            'another object': moved(step, 'mesh000'), 'another light': moved(step, 'light1'), 'the camera': moved(step, 'cam'),
+            'a value': dict(step, entities=[dict(step['entities'][0], parameters={'intensity': 9.0}), step['entities'][1]]),
+            'its points': dict(step, meshes=[step['meshes'][0], dict(step['meshes'][1], vertices=[list(v) for v in step['meshes'][1]['vertices']] * 8)]),
+            'an object more': dict(step, meshes=step['meshes'] + [quad('c')]), 'an object less': dict(step, meshes=step['meshes'][:1]),
+            'the display': dict(step, display={'view': 'aces'}), 'something gone': {key: value for key, value in step.items() if key != 'lights'},
+        }
+        for what, other in others.items():
+            self.assertFalse(self.places.alone(self.now, other), what)
+
+    def test_copies_stand_where_they_did(self):
+        """An object's copies are listed anew at each step (incremental.refresh_transforms)."""
+        places = [at(0), at(1)]
+        held = dict(self.now, meshes=[dict(self.now['meshes'][0], instances=places, instance_ids=['a', 'b']), self.now['meshes'][1]])
+        still = moved(held, 'lamp')
+        still['meshes'][0]['instances'] = list(places)
+        self.assertTrue(self.places.alone(held, still))
+        still['meshes'][0]['instances'] = [places[0], at(5)]
+        self.assertFalse(self.places.alone(held, still))
+
+
+class LetGo(unittest.TestCase):
+    """The release, compared with the text there was before the steps."""
+
+    def test_where_it_was_let_go_goes_whatever_the_text_says(self):
+        before = scene()
+        first = moved(before, 'lamp')
+        places = scene_moves.learn(difference(text(before), text(first)), first)
+        applied = {'text': text(first), 'places': places}
+        # Let go exactly where the first step had it: no difference between the texts, and the session at the last step.
+        delta = difference(applied['text'], text(first))
+        self.assertNotIn('node_xform', delta)
+        self.assertEqual(scene_moves.settled(delta, applied, first).strip(), places.text(first).strip())
+        # Elsewhere: once, not twice.
+        last = moved(first, 'lamp')
+        settled = scene_moves.settled(difference(applied['text'], text(last)), applied, last)
+        self.assertEqual(settled.count('["node_xform"]'), 1)
+        # With no steps before it, and where the whole scene goes, nothing is added.
+        self.assertEqual(scene_moves.settled('x', {'text': ''}, last), 'x')
+        self.assertIsNone(scene_moves.settled(None, applied, last))
+
+    def test_the_session_makes_it_so_too(self):
+        """persistent._change: an edit made against the scene applied since the writer began."""
+        change = _function('persistent.py', '_change', difference=difference, change=None)
+        first = moved(scene(), 'lamp')
+        places = scene_moves.learn(difference(text(scene()), text(first)), first)
+        request = {'text': text(first), 'again': (first, 640, 360)}
+        delta, lists = change({'text': text(first), 'places': places}, request, False)
+        self.assertIn('SphereLight("/modo/entity/lamp")', delta)
+        self.assertNotIn('node_xform', change({'text': text(first)}, request, False)[0])
+
+
+class Handed(unittest.TestCase):
+    """render.Renderer.step and its way there."""
+
+    def renderer(self, **more):
+        before = scene()
+        first = moved(before, 'lamp')
+        places = scene_moves.learn(difference(text(before), text(first)), first)
+        handed = []
+        session = SimpleNamespace(applied={'id': 6, 'written': ('before the drag',)}, latest={'id': 7, 'again': (first, 640, 360)}, xpu2_active=True,
+                                  step=lambda serial, prepared: handed.append((serial, prepared)) or True)
+        r = SimpleNamespace(closed=False, canceled=False, pending=None, using_session=True, phase='render', writer=None, gather=None, session=session,
+                            session_serial=7, generation=20, active={'snapshot': first, 'width': 640, 'generation': 20}, drag_steps={7: first},
+                            process=SimpleNamespace(state=lambda: 0), progress_state=None, session_files={}, current_base='base', moves=(7, places),
+                            _held_notes=lambda: 'notes', _started=lambda: None)
+        r.__dict__.update(more)
+        step = _function('render.py', 'step', QtCore=SimpleNamespace(QProcess=SimpleNamespace(NotRunning=0)), rdla=rdla)
+        return r, first, places, handed, lambda held, earlier: step(r, held, earlier)
+
+    def test_where_it_now_stands(self):
+        r, first, places, handed, step = self.renderer()
+        second = moved(first, 'lamp')
+        self.assertTrue(step(second, first))
+        serial, prepared = handed[0]
+        self.assertEqual((serial, prepared['delta'], prepared['absolute'], prepared['places']), (8, places.text(second) + rdla.size_delta(640, 360), True, places))
+        self.assertIs(prepared['again'][0]['entities'], second['entities'])     # what a whole writing would take
+        self.assertEqual(r.moves, (8, places))
+        third = moved(second, 'lamp')
+        self.assertTrue(step(third, second))
+        self.assertEqual(handed[1][1]['delta'], places.text(third) + rdla.size_delta(640, 360))
+
+    def test_the_long_way_where_anything_else_moves(self):
+        r, first, places, handed, step = self.renderer()
+        self.assertFalse(step(moved(first, 'mesh000'), first))
+        self.assertFalse(step(dict(moved(first, 'lamp'), _xpu2_drag=False), first))
+        for name, value in (('moves', None), ('moves', (6, places)), ('writer', object())):
+            r, first, _, handed, step = self.renderer(**{name: value})
+            self.assertFalse(step(moved(first, 'lamp'), first), name)
+        self.assertEqual(handed, [])
+
+    def test_a_step_being_written_is_not_given_up_for_the_next(self):
+        begin = _function('render.py', '_begin_pending')
+        for asked, writing, given_up in ((True, True, False), (True, False, True), (False, True, True), (False, False, True)):
+            writer = SimpleNamespace(abandoned=False, context=({}, {'_xpu2_drag': writing}))
+            begin(SimpleNamespace(closed=False, pending={'snapshot': {'_xpu2_drag': asked}}, writer=writer))
+            self.assertEqual(writer.abandoned, given_up, (asked, writing))
+        source = (PACKAGE / 'render.py').read_text(encoding='utf-8')
+        written = source[source.index('    def _written(self):'):source.index('    def _pass_ready(self')]
+        self.assertLess(written.index('self._pass_ready(*worker.context'), written.index("if not self.step(request['snapshot'], self.active['snapshot']):"))
+
+    def test_the_session_keeps_what_the_steps_moved(self):
+        Session = persistent_session()
+        state = SimpleNamespace(closed=False, stopping=False, running=lambda: True, idle=SimpleNamespace(cancel=lambda: None), latest={'id': 7, 'drag': True, 'text': 't'},
+                                sent={'id': 7}, command_channel=None, scene_memory=True, applied={'id': 6})
+        prepared = {'delta': 'here', 'again': ('scene',), 'written': ('whole',), 'absolute': True, 'places': 'these'}
+        self.assertTrue(Session.step(state, 8, prepared))
+        self.assertEqual(state.latest['places'], 'these')
+        # (The camera's step after it in the same drag: what was moved before it still is not where the text has it.)
+        self.assertTrue(Session.step(state, 9, dict(prepared, places=None)))
+        self.assertEqual(state.latest['places'], 'these')
+
+
+if __name__ == '__main__':
+    unittest.main()

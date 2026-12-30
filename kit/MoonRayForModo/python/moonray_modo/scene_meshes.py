@@ -10,6 +10,8 @@ whose surfaces it lists otherwise than they were read is loaded from it as befor
 
 A mesh edited later is read so again, with no render cache made at all (geometry_cache.bypass)."""
 import ctypes
+import math
+import os
 from array import array
 
 from .geometry_cache import adapter_text
@@ -21,6 +23,10 @@ UV = 0x54585556
 BATCH = 8000000
 # How many threads read them; 0: as many as the processor has.
 THREADS = 0
+# A new material's weighting, normals and creasing (by angle, smoothing groups and hard edges), as Modo holds them.
+AS_MODO_MAKES_THEM = [0, 0, 11]
+# Shader Tree layers that may set smoothing themselves.
+SMOOTHING_SHADERS = ('AxFShader', 'unityShader', 'unrealShader', 'glTFShader')
 
 
 class _Run(ctypes.Structure):
@@ -122,6 +128,52 @@ def splitting(scene):
             for identity in meshes:
                 alone.setdefault(identity, set()).update(lines)
     return everyone, alone
+
+
+def smoothing(scene, channels):
+    """What the adapter needs to work out Modo's own normals (native-modo/smoothing.h), as lines of Named: for each of the
+    scene's materials, from the top of the Shader Tree down, N, its place, its Smoothing Angle (-1 where it smooths otherwise
+    than Modo makes a material, or where it is not plain which polygons it is for: their meshes are left to Modo), and the
+    tags it is for. In that order when sorted. One that is switched off, or in a group that is, is not gone by; opacity and
+    a group's Invert change nothing, and one above the Base Shader counts too (tools/probe_cl_own_normals.py). None at all
+    where a layer of another kind may smooth, or with MOONRAY_MODO_OWN_NORMALS=0."""
+    import lx
+    from .layers import ordered
+    from .mask_types import mask_items, tag_kind
+    if os.environ.get('MOONRAY_MODO_OWN_NORMALS') == '0':
+        return set()
+    lines = set()
+    for place, layer in enumerate(ordered(scene.renderItem)):
+        if layer.type in SMOOTHING_SHADERS:
+            return set()
+        raw = lx.object.Item(layer)
+        try:
+            angle = channels.Double(raw, raw.ChannelLookup('smAngle'))
+        except (LookupError, RuntimeError):
+            continue        # no material
+        value = lambda item, name: channels.Integer(item, item.ChannelLookup(name))
+        on = value(raw, 'enable')
+        plain = channels.Double(raw, raw.ChannelLookup('smooth')) == 1.0 and 0.0 <= angle <= math.pi and [
+            value(raw, name) for name in ('smoothWeight', 'normalMethod', 'smoothCrease')] == AS_MODO_MAKES_THEM
+        asked, mask = [b''], layer.parent
+        while on and mask is not None and mask.type == 'mask':
+            on = value(lx.object.Item(mask), 'enable')
+            tag = str(mask.channel('ptag').get() or '')
+            letter = {'material': b'M', 'part': b'P', 'selection set': b'S', 'pick': b'S'}.get(tag_kind(mask.channel('ptyp').get()) or 'material')
+            if mask_items(mask):
+                plain = False
+            if tag and tag != '(all)':
+                if letter is None or '\n' in tag or '\t' in tag:
+                    plain = False
+                else:
+                    asked = [b'%s\t%s%s' % (one, letter, spelled) for one in asked for spelled in sorted(_spelled(tag))]
+            mask = mask.parent
+        if not on:
+            continue
+        lines |= {b'N%06d %.17g%s' % (place, angle if plain else -1.0, one) for one in asked}
+        if asked == [b'']:
+            break           # it is for everything: none beneath it is gone by
+    return lines
 
 
 def _reach(scene, layers):
@@ -245,6 +297,10 @@ def read(identities, time, displacing=()):
         return {}
     channels = lx.object.Scene(scene).Channels(None, float(time))
     everyone, alone = splitting(scene)
+    try:
+        everyone |= smoothing(scene, channels)
+    except (AttributeError, LookupError, RuntimeError, TypeError, ValueError):
+        pass        # asked of Modo
     if cut_by_the_view(scene):
         everyone.add(b'V')
     common = b'\n'.join(sorted(everyone))

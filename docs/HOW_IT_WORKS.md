@@ -285,7 +285,15 @@ or a mix of morphs, is left to the cache), and asks the cache only for what it a
   normal asked for. The order matters. At a mesh's first normal Modo decides how its material groups smooth, by the
   groups it has counted by then, and looks at the item its sampler has in hand, of which there is one for the whole
   program: asked for on a thread while another mesh was being sampled, that normal crashed Modo.
-- **Threads then read plain polygons,** each mesh by one: its points, Modo's own normal at every corner, every UV map.
+- **The normals of a mesh with Modo's ordinary smoothing are the kit's own work** (`native-modo/smoothing.h`), on all threads:
+  readying a mesh was what a first reading waited for, as Modo smooths one mesh after another on its main thread (4.4 to 4.9 of
+  the 6.2 s Sponza's meshes took). Modo's rule, found by comparing corner by corner: a polygon's normal is the cross product at
+  its first corner, and it goes by the topmost material of the Shader Tree that is for it, of those that are on and in groups that
+  are on. Where a point's polygons all go by one material and each lies within its Smoothing Angle of the first of them, all are
+  averaged, one vote each; else, for each corner, those within the angle of its own polygon's material. Another smoothing
+  weighting, normal method or crease, Smoothing under 100 %, a normal map, subdivided polygons and materials masked by item stay
+  Modo's. `tools/probe_cl_own_normals.py` holds the two against each other; `MOONRAY_MODO_OWN_NORMALS=0` leaves all of them to Modo.
+- **Threads then read plain polygons,** each mesh by one: its points, a normal at every corner, every UV map.
   They cut a polygon as Modo does (`Cutter`): along the axis its first corner faces most, one ear after another, always
   from the first corner on. A polygon whose cut hangs on rounding is left to Modo.
 - **A mesh that is most of the scene's work is read by all of them,** a thousand polygons at a time, once one thread has

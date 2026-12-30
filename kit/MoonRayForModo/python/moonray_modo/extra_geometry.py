@@ -456,13 +456,15 @@ def grown(scene,item,strands,settings,warnings):
 
 def polylines(mesh,polygons,points,id_tag,item):
     """Strands that are already lines: their points as they stand, with nothing to evaluate.
-    This is how hair guides and imported strands arrive, thousands at a time."""
+    This is how hair guides and imported strands arrive, thousands at a time. Without those hidden in Modo, which its own
+    renderer neither draws nor grows fur by."""
     import lx,lxu.utils
-    tags=lx.object.StringTag(polygons);positions={};found=[]
+    from .host import polygon_hidden
+    tags=lx.object.StringTag(polygons);positions={};found=[];hidden=polygon_hidden(polygons,tags)
     code=lxu.utils.lxID4(id_tag) if id_tag else None
     for i in range(mesh.PolygonCount()):
         polygons.SelectByIndex(i)
-        if lxu.utils.decodeID4(polygons.Type())!='LINE':continue
+        if lxu.utils.decodeID4(polygons.Type())!='LINE' or hidden():continue
         strand=[]
         for v in range(polygons.VertexCount()):
             point=polygons.VertexByIndex(v);place=positions.get(point)
@@ -479,15 +481,17 @@ def sampled(mesh,polygons,samples,id_tag,item,lines,refine=None):
     line polygons among its curves too; those keep the points they have. refine: Modo's Curve Refinement Angle (degrees),
     the splines sampled finely and drawn through the points where they turn by more than it (refined)."""
     import lx,lxu.utils
-    kinds=[]
+    from .host import polygon_hidden
+    kinds=[];hidden=polygon_hidden(polygons,lx.object.StringTag(polygons))
     for i in range(mesh.PolygonCount()):
         polygons.SelectByIndex(i);kind=lxu.utils.decodeID4(polygons.Type())
-        if kind in ('CURV','BEZR','BSPL','LINE') and (kind!='LINE' or polygons.VertexCount()>1):kinds.append(kind)
+        if kind in ('CURV','BEZR','BSPL','LINE') and (kind!='LINE' or polygons.VertexCount()>1):kinds.append('' if hidden() else kind)
     group=lx.object.CurveGroup(lx.service.Mesh().CurveGroupFromMesh(mesh,((1.,0.,0.,0.),(0.,1.,0.,0.),(0.,0.,1.,0.),(0.,0.,0.,1.))))
     code=lxu.utils.lxID4(id_tag) if id_tag else None;found=[]
     # The curves come in the order of their polygons; if they do not match up, evaluate them all.
     ordered=group.Count()==len(kinds);ready=iter(lines)
     for i in range(group.Count()):
+        if ordered and not kinds[i]:continue    # hidden in Modo
         if ordered and kinds[i]=='LINE':
             found.append(next(ready));continue
         curve=lx.object.Curve(group.ByIndex(i))
@@ -655,11 +659,12 @@ def fur_guides(scene,item,mesh,polygons,points,layer,wanted):
             # The curves of the chosen tag: read again by that tag where it is not their material.
             if kind!='MATR':
                 import lxu.utils
-                tags=lx.object.StringTag(source_polygons);chosen=[]
+                from .host import polygon_hidden
+                tags=lx.object.StringTag(source_polygons);chosen=[];hidden=polygon_hidden(source_polygons,tags)
                 for i in range(source_mesh.PolygonCount()):
                     source_polygons.SelectByIndex(i)
                     # The curves polylines() keeps, in its order.
-                    if lxu.utils.decodeID4(source_polygons.Type())!='LINE' or source_polygons.VertexCount()<2:continue
+                    if lxu.utils.decodeID4(source_polygons.Type())!='LINE' or hidden() or source_polygons.VertexCount()<2:continue
                     try:value=tags.Get(lxu.utils.lxID4(kind)) or ''
                     except (LookupError,RuntimeError):value=''
                     chosen.append(tag in value.split(';') if kind=='PICK' else value==tag)
@@ -744,7 +749,8 @@ def fur_entries(scene,item,mesh,polygons,points,warnings):
             triangles,worn,varied,guides=native
             if not len(triangles):continue
         else:
-            tags=lx.object.StringTag(polygons);places={};faces=[]
+            from .host import polygon_hidden
+            tags=lx.object.StringTag(polygons);places={};faces=[];hidden=polygon_hidden(polygons,tags);bald=[]
             for i in range(mesh.PolygonCount()):
                 polygons.SelectByIndex(i)
                 if lxu.utils.decodeID4(polygons.Type()) not in ('FACE','SUBD','PSUB') or polygons.VertexCount()<3:continue
@@ -755,8 +761,8 @@ def fur_entries(scene,item,mesh,polygons,points,warnings):
                     if point not in places:
                         points.Select(point);places[point]=tuple(points.Pos())
                     corners.append(point)
-                faces.append((corners,strand_tag(tags,lx.symbol.i_POLYTAG_MATERIAL)))
-            if not faces:continue
+                faces.append((corners,strand_tag(tags,lx.symbol.i_POLYTAG_MATERIAL)));bald.append(hidden())
+            if all(bald):continue
             # The surface's normal at each point: its faces' normals together, so fur on a round thing stands out all round.
             normals={}
             for corners,_ in faces:
@@ -768,6 +774,8 @@ def fur_entries(scene,item,mesh,polygons,points,warnings):
                     held=normals.get(point,(0.0,0.0,0.0));normals[point]=(held[0]+x,held[1]+y,held[2]+z)
             for point,(x,y,z) in normals.items():
                 size=math.sqrt(x*x+y*y+z*z) or 1.0;normals[point]=(x/size,y/size,z/size)
+            # (No fur grows on a hidden polygon; it still turns the normals beside it.)
+            faces=[face for face,out in zip(faces,bald) if not out]
             triangles=[(places[c[0]],places[c[k]],places[c[k+1]],normals[c[0]],normals[c[k]],normals[c[k+1]]) for c,_ in faces for k in range(1,len(c)-1)]
             # Each fibre takes the material of the polygon it stands on.
             worn=[tag for c,tag in faces for k in range(1,len(c)-1)]
@@ -918,7 +926,8 @@ def collect(scene,warnings,controls,tubes=None):
         settings=objects.get(item.id,{})
         mesh=modo.meshgeometry.MeshProvider.meshFromMeshChannel(item._item,'deformed')
         polygons=lx.object.Polygon(mesh.PolygonAccessor());points=lx.object.Point(mesh.PointAccessor())
-        splines=lines=0;point_ids=set()
+        from .host import polygon_hidden
+        splines=lines=0;point_ids=set();hidden=polygon_hidden(polygons,lx.object.StringTag(polygons))
         # A heavy mesh the scene reader has just found to hold only surface polygons has no curves or loose points to look for.
         from . import mesh_reader
         known=mesh_reader.SURFACES_ONLY.get(item.id)==(mesh.PolygonCount(),mesh.PointCount())
@@ -930,6 +939,7 @@ def collect(scene,warnings,controls,tubes=None):
                 mesh_reader.SURFACES_ONLY[item.id]=(mesh.PolygonCount(),mesh.PointCount());known=True
         for i in range(0 if known else mesh.PolygonCount()):
             polygons.SelectByIndex(i);kind=lxu.utils.decodeID4(polygons.Type())
+            if kind in ('CURV','BEZR','BSPL','LINE','OPNT') and hidden():continue
             splines+=kind in ('CURV','BEZR','BSPL');lines+=kind=='LINE'
             if kind=='OPNT':point_ids.update(int(polygons.VertexByIndex(v)) for v in range(polygons.VertexCount()))
         shape=curve_shape(item,settings)

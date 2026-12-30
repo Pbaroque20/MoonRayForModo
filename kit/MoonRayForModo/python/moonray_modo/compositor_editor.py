@@ -228,18 +228,15 @@ class PassChooser(QtWidgets.QDialog):
     None is ticked to begin with."""
     def __init__(self, parent, title, intro, options, ticked):
         super().__init__(parent)
-        self.setWindowTitle(title)
+        editor_style.window(self, title)
         # Slim, and no taller than the choices need.
-        self.setFixedWidth(300)
-        layout = QtWidgets.QVBoxLayout(self)
-        words = QtWidgets.QLabel(intro)
-        words.setWordWrap(True)
-        layout.addWidget(words)
+        self.setFixedWidth(320)
+        layout, foot = editor_style.laid(self)
+        layout.addWidget(editor_style.words(intro))
         # A checkbox each, as Modo draws them: a list's own check marks are drawn by Modo's style only when ticked, so
         # with none ticked there was nothing to show that they can be.
         self.boxes = []
-        holder = QtWidgets.QWidget()
-        rows = QtWidgets.QVBoxLayout(holder)
+        holder, rows = editor_style.leaf((4, 4, 4, 4), 4)
         for index, (label, name, expression) in enumerate(options):
             box = QtWidgets.QCheckBox(label)
             box.setChecked(index in ticked)
@@ -248,25 +245,17 @@ class PassChooser(QtWidgets.QDialog):
             rows.addWidget(box)
             self.boxes.append(box)
         rows.addStretch(1)
-        rows.setContentsMargins(4, 4, 4, 4); rows.setSpacing(2)
         scroll = QtWidgets.QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setWidget(holder)
         scroll.setFixedHeight(min(holder.sizeHint().height() + 4, 280))
         layout.addWidget(scroll)
-        row = QtWidgets.QHBoxLayout()
         for label, state in (('Select All', QtCore.Qt.Checked), ('Select None', QtCore.Qt.Unchecked)):
             button = QtWidgets.QPushButton(label)
             button.setAutoDefault(False)
             button.clicked.connect(lambda checked=False, s=state: self.tick_all(s))
-            row.addWidget(button)
-        row.addStretch(1)
-        layout.addLayout(row)
-        self.buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
-        self.buttons.button(QtWidgets.QDialogButtonBox.Ok).setText('Build')
-        self.buttons.accepted.connect(self.accept)
-        self.buttons.rejected.connect(self.reject)
-        layout.addWidget(self.buttons)
+            foot.addWidget(button)
+        self.buttons = editor_style.answers(self, foot, 'Build')
         self.check()
 
     def tick_all(self, state):

@@ -7,6 +7,10 @@
 //
 // As many threads as a frame's launch has, each with a frame's thread's scratch, and each taking points until there are
 // no more. Every ray leaves from one place and every shadow ray from one (rhea_light_core.h, take).
+//
+// And ahead of it, where the store has not seen all of the view, a program of rays alone (rhea/DESIGN.md 59): the shadow rays
+// of what it does not know, and a few for what comes from about it. No material is read there: a point that asks for many
+// rays among others that read theirs waits for them at each one.
 #include "async_gpu_device.h"
 #include "rhea_light_core.h"
 
@@ -28,7 +32,7 @@ extern "C" __global__ void __raygen__rheaLight() {
             }
             at = atomicAdd(L.next, 1u);
             if (at >= L.count) break;
-            rhealight::begin(p, L.asks[at]);
+            rhealight::begin(p, L.asks[at], L.own ? L.own + at : nullptr);
             busy = true;
             if (surface::cameraSampleAt(*L.camera, p.ask.x, p.ask.y, 0.0f, 0.0f, ray) != surface::CameraResult::Made) {
                 if (L.met) L.met[at].obj = rhealight::NoRay;
@@ -44,5 +48,30 @@ extern "C" __global__ void __raygen__rheaLight() {
             busy = false;
         } else
             rhealight::take(backend, L.s, p, ray, hit);
+    }
+}
+
+extern "C" __global__ void __raygen__rheaShadows() {
+    const rhealight::Launch& L = *static_cast<const rhealight::Launch*>(params.rheaStore);
+    GpuBackend backend;
+    backend.setTime(0.0f);
+    rhealight::Spot p;
+    surface::Ray ray;
+    U32 at = 0;
+    bool busy = false;
+    for (;;) {
+        if (!busy || !rhealight::spotRay(L.s, p, ray)) {
+            if (busy) rhealight::spotDone(L.s, p, L.own[at]);
+            busy = false;
+            at = atomicAdd(L.nextOwn, 1u);
+            if (at >= L.count) break;
+            L.own[at].asked = 0u;
+            const rhealight::Ask& ask = L.asks[at];
+            if ((ask.how & rhealight::Sure) || surface::cameraSampleAt(*L.camera, ask.x, ask.y, 0.0f, 0.0f, ray) != surface::CameraResult::Made) continue;
+            ray.mask = 1u;
+            p = rhealight::Spot{};
+        }
+        const resume::Hit hit = backend.trace(ray);
+        busy = rhealight::spotTake(backend, L.s, L.asks[at], p, ray, hit, L.own[at]);
     }
 }

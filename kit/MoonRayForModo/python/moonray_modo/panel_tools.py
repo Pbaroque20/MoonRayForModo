@@ -8,7 +8,7 @@ import contextlib
 from pathlib import Path
 from PySide2 import QtCore, QtGui, QtWidgets
 import lx
-from . import properties, rdla
+from . import editor_style, properties, rdla
 from .preferences import moonlightipr_render_samples
 
 
@@ -76,7 +76,7 @@ class Tools:
 
     def _texture_manager(self):
         """MoonLightIPR's Texture Manager: the scene's images and how large realtime is given each (texture_manager_dialog)."""
-        from .assets import paths
+        from .assets import images
         from .textures import source_tiles
         from .texture_manager_dialog import TextureManager
         try:
@@ -86,7 +86,7 @@ class Tools:
             from .moonlightipr_textures import relief_keys, texture_key
             relief = relief_keys(scene)
             entries = [{'path': name, 'files': list(source_tiles(name).values()), 'relief': texture_key(name) in relief}
-                       for name in paths(scene)]
+                       for name in images(scene)]
         except Exception as exc:
             self.status.setText("Cannot read the scene's textures: " + str(exc))
             return
@@ -113,13 +113,10 @@ class Tools:
             entries = inventory(scene)
             text = '\n'.join(('%s | %d file(s) | %.1f MB | %s' % ('MISSING' if v['missing'] else 'Found', v['tiles'], v['bytes'] / 1048576, v['path'])) for v in entries)
             text += '\n\nScene notices:\n' + '\n'.join(scene.get('warnings', []))
-            dialog = QtWidgets.QDialog(self)
-            dialog.setWindowTitle('Scene asset report')
-            dialog.resize(900, 480)
-            layout = QtWidgets.QVBoxLayout(dialog)
-            view = QtWidgets.QPlainTextEdit(text)
-            view.setReadOnly(True)
-            layout.addWidget(view)
+            dialog = editor_style.window(QtWidgets.QDialog(self), 'Scene asset report', (900, 480))
+            layout, foot = editor_style.laid(dialog)
+            layout.addWidget(editor_style.log(text))
+            editor_style.closing(dialog, foot)
             dialog.exec_()
         except Exception as exc:
             self._failed(str(exc))
@@ -279,14 +276,12 @@ class Tools:
         if len(chosen) != 1:
             self.status.setText('Select the one mesh to bake, then choose Bake Selected Mesh to Texture again.')
             return
-        dialog = QtWidgets.QDialog(self)
-        dialog.setWindowTitle('Bake %s to a texture' % chosen[0].name)
-        form = QtWidgets.QFormLayout(dialog)
-        note = QtWidgets.QLabel('MoonRay renders the lighting and materials on this mesh into a picture laid out by its UVs.\n'
-                                'The outputs ticked in the render settings are baked with it.')
-        note.setWordWrap(True)
-        form.addRow(note)
-        size = QtWidgets.QComboBox()
+        dialog = editor_style.window(QtWidgets.QDialog(self), 'Bake %s to a texture' % chosen[0].name)
+        body, foot = editor_style.laid(dialog)
+        body.addWidget(editor_style.words('MoonRay renders the lighting and materials on this mesh into a picture laid out by its UVs.\n'
+                                          'The outputs ticked in the render settings are baked with it.'))
+        form = editor_style.form(body)
+        size = editor_style.roomy(QtWidgets.QComboBox())
         for value in bake.SIZES:
             size.addItem('%d x %d' % (value, value), value)
         size.setCurrentIndex(max(0, size.findData(int(self.settings.value('bake/size', 2048)))))
@@ -295,7 +290,7 @@ class Tools:
         udim.setRange(1001, 1999)
         udim.setToolTip('Which tile of the UVs is baked. 1001 is the first: U and V from 0 to 1.')
         form.addRow('UDIM tile', udim)
-        mode = QtWidgets.QComboBox()
+        mode = editor_style.roomy(QtWidgets.QComboBox())
         for label, value in bake.MODES:
             mode.addItem(label, value)
         mode.setCurrentIndex(mode.findData(3))
@@ -315,11 +310,9 @@ class Tools:
             rounding.setChecked(False)
             rounding.setEnabled(False)
             rounding.setToolTip('Rounded edges are off: turn on Rounded edges in Preferences > MoonRay > Source Overrides to bake them.')
-        form.addRow(rounding)
-        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
-        buttons.accepted.connect(dialog.accept)
-        buttons.rejected.connect(dialog.reject)
-        form.addRow(buttons)
+        form.addRow('', rounding)
+        body.addStretch(1)
+        editor_style.answers(dialog, foot, 'Bake...')
         if dialog.exec_() != QtWidgets.QDialog.Accepted:
             return
         path = self._save_path('Bake to OpenEXR', 'bake', 'exr', 'OpenEXR (*.exr)')
@@ -462,8 +455,7 @@ class Tools:
         if not found:
             return True
         question, detail = overwrite_question(directory, prefix, found)
-        asked = QtWidgets.QMessageBox(self)
-        asked.setWindowTitle('Render Animation')
+        asked = editor_style.window(QtWidgets.QMessageBox(self), 'Render Animation')
         asked.setIcon(QtWidgets.QMessageBox.Warning)
         asked.setText(question)
         asked.setInformativeText(detail)
@@ -617,8 +609,7 @@ class Tools:
     def _ask_png_alpha(self):
         """Asks whether Save Image's PNG holds the alpha: 'straight', 'premultiplied' or 'none'; None where cancelled.
         The answer given last is the one offered first next time."""
-        box = QtWidgets.QMessageBox(self)
-        box.setWindowTitle('Save Image')
+        box = editor_style.window(QtWidgets.QMessageBox(self), 'Save Image')
         box.setIcon(QtWidgets.QMessageBox.Question)
         box.setText('Embed the alpha in the PNG?')
         box.setInformativeText('Straight: the colour kept whole and the background transparent, with clean edges, as Photoshop '
@@ -1085,19 +1076,13 @@ class Tools:
             self.status.setText('Cannot make the report: %s' % exc)
 
     def show_log(self):
-        dialog = QtWidgets.QDialog(self)
-        dialog.setWindowTitle('MoonRay render log')
-        dialog.resize(820, 500)
-        layout = QtWidgets.QVBoxLayout(dialog)
-        row = QtWidgets.QHBoxLayout()
-        layout.addLayout(row)
+        dialog = editor_style.window(QtWidgets.QDialog(self), 'MoonRay render log', (820, 500))
+        layout, footer = editor_style.laid(dialog)
         search = QtWidgets.QLineEdit()
         search.setPlaceholderText('Find in render log')
-        row.addWidget(search, 1)
         find = QtWidgets.QPushButton('Find next')
-        row.addWidget(find)
-        text = QtWidgets.QPlainTextEdit(self.renderer.log or 'No renderer output yet.')
-        text.setReadOnly(True)
+        layout.addLayout(editor_style.row((search, 1), find))
+        text = editor_style.log(self.renderer.log or 'No renderer output yet.')
         layout.addWidget(text)
 
         def find_next():
@@ -1111,8 +1096,6 @@ class Tools:
                 text.find(search.text())
         find.clicked.connect(find_next)
         search.returnPressed.connect(find_next)
-        footer = QtWidgets.QHBoxLayout()
-        layout.addLayout(footer)
         copy = QtWidgets.QPushButton('Copy log')
         copy.clicked.connect(lambda: QtWidgets.QApplication.clipboard().setText(text.toPlainText()))
         footer.addWidget(copy)

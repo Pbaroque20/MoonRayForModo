@@ -43,9 +43,12 @@ inline const MapClass* mapClass(const std::string& cls) {
         }
         m.emplace("SwitchColorMap", sc);
         m.emplace("SwitchFloatMap", sf);
-        m.emplace("ProjectTriplanarMap_v2", MapClass{shade::MapProjectTriplanar, {}});
+        // Both versions of the projections that have two: ProjectCameraMap's first gives an ImageMap its coordinates.
+        for (const char* n : {"ProjectTriplanarMap", "ProjectTriplanarMap_v2"}) m.emplace(n, MapClass{shade::MapProjectTriplanar, {}});
+        for (const char* n : {"ProjectTriplanarNormalMap", "ProjectTriplanarNormalMap_v2"})
+            m.emplace(n, MapClass{shade::MapProjectTriplanarNormal, {}});
+        m.emplace("ProjectCameraMap", MapClass{shade::MapProjectCameraUv, {}});
         m.emplace("ProjectCameraMap_v2", MapClass{shade::MapProjectCamera, {}});
-        m.emplace("ProjectTriplanarNormalMap_v2", MapClass{shade::MapProjectTriplanarNormal, {}});
         m.emplace("ProjectPlanarNormalMap", MapClass{shade::MapProjectPlanarNormal, {}});
         m.emplace("ProjectCameraNormalMap", MapClass{shade::MapProjectCameraNormal, {}});
         m.emplace("RgbToNormalMap", MapClass{shade::MapRgbToNormal, {{"input", shade::MapAttrRgb}}});
@@ -978,8 +981,8 @@ struct MapProgramBuilder {
             listed.insert("object_space");
             listed.insert("camera");
             const int space = get<rdl::Int>(m, "space");
-            need(space == 0 || space == 1 || space == 2 || space == 4 || space == 6 || space == 7,
-                 m.getName() + ": screen, reference and hair spaces are not shaded yet");
+            need(space == 0 || space == 1 || space == 2 || (space >= 4 && space <= 7), m.getName() + ": screen and hair spaces are not shaded yet");
+            referenceSpace(space == shade::SpaceReference);
             need(space != 1 || !get<rdl::SceneObject*>(m, "camera"), m.getName() + ": a custom camera space is not shaded yet");
             need(!bound.count("translation") && !bound.count("rotation") && !bound.count("scale"),
                  m.getName() + ": bound noise transforms are not shaded yet");
@@ -996,14 +999,14 @@ struct MapProgramBuilder {
             for (int i = 0; i < 64 && !listed.made; ++i) listed.insert("input" + std::to_string(i));
         if (c->kind == shade::MapCombineNormal) listed.insert({"input_1", "input_2"});
         if (c->kind == shade::MapProjectTriplanar || c->kind == shade::MapProjectTriplanarNormal || c->kind == shade::MapProjectCamera ||
-            c->kind == shade::MapProjectPlanarNormal || c->kind == shade::MapProjectCameraNormal)
+            c->kind == shade::MapProjectPlanarNormal || c->kind == shade::MapProjectCameraNormal || c->kind == shade::MapProjectCameraUv)
             for (auto i = m.getSceneClass().beginAttributes(); i != m.getSceneClass().endAttributes(); ++i) listed.insert((*i)->getName());
         const bool projection =
             c->kind == shade::MapProjectPlanar || c->kind == shade::MapProjectSpherical || c->kind == shade::MapProjectCylindrical;
         if (projection) {
             for (const char* n : {"projection_mode", "projector", "projection_matrix", "TRS_order", "rotation_order", "translate", "rotate", "scale"})
                 listed.insert(n);
-            need(!get<rdl::Bool>(m, "use_reference_space"), m.getName() + ": reference space (ref_P) is not shaded yet");
+            referenceSpace(get<rdl::Bool>(m, "use_reference_space"));
         }
         if (!listed.made) moreListed(c->kind, m, listed.names);
         listed.made = true;
@@ -1123,8 +1126,8 @@ struct MapProgramBuilder {
         if (c->kind == shade::MapGradient || c->kind == shade::MapRamp) {
             const int space = get<rdl::Int>(m, "space");
             const bool coords = c->kind == shade::MapRamp && get<rdl::Int>(m, "texture_coordinates") == 1;
-            need(coords || (space >= 0 && space <= 6 && space != shade::SpaceScreen && space != shade::SpaceReference),
-                 m.getName() + ": screen and reference spaces are not shaded yet");
+            need(coords || (space >= 0 && space <= 6 && space != shade::SpaceScreen), m.getName() + ": screen space is not shaded yet");
+            referenceSpace(!coords && space == shade::SpaceReference);
             if (c->kind == shade::MapRamp) need(!get<rdl::SceneObject*>(m, "camera"), m.getName() + ": a custom camera space is not shaded yet");
             const rdl::SceneObject* object = get<rdl::SceneObject*>(m, "object");
             if (object && space == shade::SpaceObject && !coords) {
@@ -1175,17 +1178,19 @@ struct MapProgramBuilder {
                      c->kind == shade::MapCombineNormal || bound.count("choice"),
                  m.getName() + ": negative choice");
         }
-        if (c->kind == shade::MapProjectCamera || c->kind == shade::MapProjectCameraNormal) params = projectCameraParams(m, h);
+        if (c->kind == shade::MapProjectCamera || c->kind == shade::MapProjectCameraNormal || c->kind == shade::MapProjectCameraUv)
+            params = projectCameraParams(m, h);
         if (c->kind == shade::MapUVTransform) {
             // UVTransformMap::update's rotation: about the axis in world, object and reference space, else about the
-            // centre in the plane. Screen and reference spaces are not shaded yet.
+            // centre in the plane. Screen space is not shaded yet.
             namespace sm = scene_rdl2::math;
             const int space = get<rdl::Int>(m, "space");
-            need(space == 0 || space == 1 || space == 2 || space == 4 || space == 6, m.getName() + ": screen and reference spaces are not shaded yet");
+            need(space >= 0 && space <= 6 && space != shade::SpaceScreen, m.getName() + ": screen space is not shaded yet");
+            referenceSpace(space == shade::SpaceReference);
             const float theta = sm::deg2rad(get<rdl::Float>(m, "rotation_angle"));
             sm::Xform3f x(sm::one);
             if (!sm::isZero(theta)) {
-                if (space == 2 || space == 4) {
+                if (space == 2 || space == 4 || space == 5) {
                     const auto a = get<rdl::Vec3f>(m, "rotation_axis");
                     x = x.rotate(sm::Vec3f(a.x, a.y, a.z), theta);
                 } else {
@@ -1203,8 +1208,7 @@ struct MapProgramBuilder {
             params.insert(params.end(), rows, rows + 12);
         }
         if (c->kind == shade::MapProjectPlanarNormal) {
-            // ProjectPlanarNormalMap::update: its texture linear, wrapped or clamped; transition width 0.5; P and N only.
-            need(!get<rdl::Bool>(m, "use_reference_space"), m.getName() + ": reference space (ref_P) is not shaded yet");
+            // ProjectPlanarNormalMap::update: its texture linear, wrapped or clamped; transition width 0.5.
             const int encoding = get<rdl::Int>(m, "normal_encoding");
             need(encoding == 0 || encoding == 1, m.getName() + ": invalid normal encoding");
             h.texture = textureIndex(m);
@@ -1218,6 +1222,7 @@ struct MapProgramBuilder {
             q.transitionWidthPower = twp * 100.0f;
             q.normalEncoding = float(encoding);
             q.wrap = float(h.wrap);
+            q.reference = referenceSpace(get<rdl::Bool>(m, "use_reference_space"));
             rdl::Mat4d M;
             if (projectorMatrix(m, M)) {
                 const auto w = M.inverse();
@@ -1319,17 +1324,28 @@ struct MapProgramBuilder {
         registers[&m] = h.reg;
         return h.reg;
     }
-    // ProjectTriplanarMap_v2's prepared data (projection::updateTriplanarMap, TriplanarTexture's composeTransform2D
-    // with its random seed, calculateTransitionWidthPower, fillTriplanarTextureIndices). Positions from P and N only.
+    // A map's reference space, 1 for a projection's parameters where it is asked for: ref_P is then required, as MoonRay has it.
+    float referenceSpace(bool asked) {
+        if (asked) required.push_back(shade::primKey("ref_P", shade::PrimVec3f));
+        return asked ? 1.0f : 0.0f;
+    }
+    // ProjectTriplanarMap's prepared data (projection::updateTriplanarMap, TriplanarTexture's composeTransform2D with its
+    // random seed, calculateTransitionWidthPower, fillTriplanarTextureIndices). The first version says use_reference_space
+    // where the second has input_position_source, and is the same but for that and its normal map's way out of it.
     std::vector<float> triplanarParams(const rdl::SceneObject& m, shade::MapNodeHeader& h) {
         namespace sm = scene_rdl2::math;
-        need(get<rdl::Int>(m, "input_position_source") == 0, m.getName() + ": ref_P and input positions are not shaded yet");
-        const bool normalMap = m.getSceneClass().getName() == "ProjectTriplanarNormalMap_v2";
+        const std::string cls = m.getSceneClass().getName();
+        const bool normalMap = h.kind == shade::MapProjectTriplanarNormal;
+        const bool first = cls == "ProjectTriplanarMap" || cls == "ProjectTriplanarNormalMap";
+        const int source = first ? int(get<rdl::Bool>(m, "use_reference_space")) : get<rdl::Int>(m, "input_position_source");
+        need(source == 0 || source == 1, m.getName() + ": input positions are not shaded yet");
         // A normal map reads its textures linear (TEXTURE_GAMMA_OFF), as ImageNormalMap does.
         const int count = get<rdl::Int>(m, "number_of_textures"), gamma = normalMap ? 0 : get<rdl::Int>(m, "gamma");
         need(count == 1 || count == 3 || count == 6, m.getName() + ": invalid number of textures");
         need(gamma >= 0 && gamma <= 2, m.getName() + ": invalid gamma mode");
         shade::MapTriplanarParams q{};
+        q.reference = referenceSpace(source == 1);
+        q.byObject = first ? 1.0f : 0.0f;
         if (normalMap) {
             const int encoding = get<rdl::Int>(m, "normal_encoding");
             need(encoding == 0 || encoding == 1, m.getName() + ": invalid normal encoding");
@@ -1404,22 +1420,24 @@ struct MapProgramBuilder {
     }
     // ProjectCameraMap_v2's prepared data (its update and shading::Xform's render-to-screen): the window from the
     // texture's aspect ratio (its pixels' and their own) or a custom one, the projector's perspective or orthographic
-    // projection (computeProjectionMatrix, no stereo), its texture clamped. P and N only (no reference space).
+    // projection (computeProjectionMatrix, no stereo), its texture clamped. The first version's (MapProjectCameraUv):
+    // no texture, and a square window or the one it is given.
     std::vector<float> projectCameraParams(const rdl::SceneObject& m, shade::MapNodeHeader& h) {
         namespace sm = scene_rdl2::math;
-        need(!get<rdl::Bool>(m, "use_reference_space"), m.getName() + ": reference space (ref_P) is not shaded yet");
         // ProjectCameraNormalMap: always black outside, its texture linear, its normal encoding.
-        const bool normalMap = m.getSceneClass().getName() == "ProjectCameraNormalMap";
-        need(normalMap || (!get<rdl::Bool>(m, "alpha_only") && !get<rdl::Bool>(m, "unpremultiply")),
-             m.getName() + ": alpha lookups are not shaded yet");
-        const int gamma = normalMap ? 0 : get<rdl::Int>(m, "gamma");
-        need(gamma >= 0 && gamma <= 2, m.getName() + ": invalid gamma mode");
-        h.texture = textureIndex(m);
-        need(h.texture != shade::MapNoTexture, m.getName() + ": a camera projection without a texture");
-        const auto& file = *(*textures.textures)[h.texture];
-        h.gamma = (gamma != 0 && file.eightBit) ? tex::eightBitGamma() : 0;
-        h.wrap = 0;
+        const bool normalMap = h.kind == shade::MapProjectCameraNormal, coordinates = h.kind == shade::MapProjectCameraUv;
+        if (!coordinates) {
+            need(normalMap || (!get<rdl::Bool>(m, "alpha_only") && !get<rdl::Bool>(m, "unpremultiply")),
+                 m.getName() + ": alpha lookups are not shaded yet");
+            const int gamma = normalMap ? 0 : get<rdl::Int>(m, "gamma");
+            need(gamma >= 0 && gamma <= 2, m.getName() + ": invalid gamma mode");
+            h.texture = textureIndex(m);
+            need(h.texture != shade::MapNoTexture, m.getName() + ": a camera projection without a texture");
+            h.gamma = (gamma != 0 && (*textures.textures)[h.texture]->eightBit) ? tex::eightBitGamma() : 0;
+            h.wrap = 0;
+        }
         shade::MapProjectCameraParams q{};
+        q.reference = referenceSpace(get<rdl::Bool>(m, "use_reference_space"));
         q.projectOnBackFaces = get<rdl::Bool>(m, "project_on_back_faces") ? 1.0f : 0.0f;
         q.blackOutsideProjection = normalMap || get<rdl::Bool>(m, "black_outside_projection") ? 1.0f : 0.0f;
         if (normalMap) {
@@ -1428,57 +1446,40 @@ struct MapProgramBuilder {
             q.normalEncoding = float(encoding);
         }
         const rdl::SceneObject* projector = get<rdl::SceneObject*>(m, "projector");
+        // The first version takes a camera alone, any camera, and is without a projector where it is given something else.
+        if (coordinates && projector && !projector->isA<rdl::Camera>()) projector = nullptr;
         if (projector) {
             const std::string cls = projector->getSceneClass().getName();
-            const bool vintage = vintageCamera(*projector);  // a perspective camera of its prime's focal length
-            need(cls == "PerspectiveCamera" || cls == "OrthographicCamera" || vintage, m.getName() + ": its projector is not a perspective or orthographic camera");
-            float aspect;
-            if (get<rdl::Int>(m, "aspect_ratio_source") == 0) {
-                OIIO::ImageSpec spec;
-                need(file.system->get_imagespec(file.name, spec), m.getName() + ": its texture's size is unknown");
-                aspect = float(spec.width) / float(spec.height) * spec.get_float_attribute("PixelAspectRatio", 1.0f);
+            // (Of the cameras with a projection matrix cameraToScreen lacks the tilt-shift one's.)
+            need(coordinates ? cls != "TiltShiftCamera" : cls == "PerspectiveCamera" || cls == "OrthographicCamera" || vintageCamera(*projector),
+                 m.getName() + ": its projector is not a perspective or orthographic camera");
+            float window[4] = {-1.0f, -1.0f, 1.0f, 1.0f};
+            if (coordinates) {
+                if (get<rdl::Bool>(m, "use_custom_window_coordinates")) {
+                    window[0] = get<rdl::Float>(m, "window_x_min");
+                    window[1] = get<rdl::Float>(m, "window_y_min");
+                    window[2] = get<rdl::Float>(m, "window_x_max");
+                    window[3] = get<rdl::Float>(m, "window_y_max");
+                }
             } else {
-                aspect = get<rdl::Float>(m, "custom_aspect_ratio");
-            }
-            float window[4];
-            if (aspect >= 1.0f) {
-                aspect = 1.0f / aspect;
-                window[0] = -1.0f; window[1] = aspect; window[2] = 1.0f; window[3] = -aspect;
-            } else {
-                window[0] = -aspect; window[1] = 1.0f; window[2] = aspect; window[3] = -1.0f;
-            }
-            // computeProjectionMatrix (interocular offset 0)
-            const bool perspective = cls != "OrthographicCamera";
-            const float minimum = perspective ? 0.00001f : 0.01f;
-            const float focal = perspective ? sm::max(vintage ? vintageFocal(*projector) : get<rdl::Float>(*projector, "focal"), 0.00001f) : 1.0f;
-            const float halfFilmWidth = sm::max(get<rdl::Float>(*projector, "film_width_aperture"), minimum) * 0.5f;
-            const float near = sm::max(get<rdl::Float>(*projector, "near"), minimum), far = sm::max(get<rdl::Float>(*projector, "far"), minimum);
-            const float offsetX = get<rdl::Float>(*projector, "horizontal_film_offset"), offsetY = get<rdl::Float>(*projector, "vertical_film_offset");
-            float par = get<rdl::Float>(*projector, "pixel_aspect_ratio");
-            if (sm::isEqual(par, 0.0f)) par = 1.0f;
-            const float factor = perspective ? near / focal : 1.0f;
-            const float w0 = (window[0] * halfFilmWidth + offsetX) * factor, w1 = (window[1] * halfFilmWidth + offsetY) * factor / par,
-                        w2 = (window[2] * halfFilmWidth + offsetX) * factor, w3 = (window[3] * halfFilmWidth + offsetY) * factor / par;
-            sm::Mat4f c2s(sm::zero);
-            if (perspective) {
-                c2s[0][0] = (2.0f * near) / (w2 - w0);
-                c2s[1][1] = (2.0f * near) / (w3 - w1);
-                c2s[2][0] = (w2 + w0) / (w2 - w0);
-                c2s[2][1] = (w3 + w1) / (w3 - w1);
-                c2s[2][2] = -(far + near) / (far - near);
-                c2s[2][3] = -1.0f;
-                c2s[3][2] = -(2.0f * far * near) / (far - near);
-            } else {
-                c2s[0][0] = 2.0f / (w2 - w0);
-                c2s[1][1] = 2.0f / (w3 - w1);
-                c2s[2][2] = -2.0f / (far - near);
-                c2s[3][0] = -(w2 + w0) / (w2 - w0);
-                c2s[3][1] = -(w3 + w1) / (w3 - w1);
-                c2s[3][2] = -(far + near) / (far - near);
-                c2s[3][3] = 1.0f;
+                float aspect;
+                if (get<rdl::Int>(m, "aspect_ratio_source") == 0) {
+                    const auto& file = *(*textures.textures)[h.texture];
+                    OIIO::ImageSpec spec;
+                    need(file.system->get_imagespec(file.name, spec), m.getName() + ": its texture's size is unknown");
+                    aspect = float(spec.width) / float(spec.height) * spec.get_float_attribute("PixelAspectRatio", 1.0f);
+                } else {
+                    aspect = get<rdl::Float>(m, "custom_aspect_ratio");
+                }
+                if (aspect >= 1.0f) {
+                    aspect = 1.0f / aspect;
+                    window[0] = -1.0f; window[1] = aspect; window[2] = 1.0f; window[3] = -aspect;
+                } else {
+                    window[0] = -aspect; window[1] = 1.0f; window[2] = aspect; window[3] = -1.0f;
+                }
             }
             const rdl::Mat4d c2w = get<rdl::Mat4d>(*projector, "node_xform");
-            const sm::Mat4f w2s = sm::toFloat(c2w.inverse()) * c2s;
+            const sm::Mat4f w2s = sm::toFloat(c2w.inverse()) * cameraToScreen(*projector, window);
             for (int i = 0; i < 4; ++i)
                 for (int j = 0; j < 4; ++j) q.worldToScreen[4 * i + j] = w2s[i][j];
             for (int i = 0; i < 3; ++i)

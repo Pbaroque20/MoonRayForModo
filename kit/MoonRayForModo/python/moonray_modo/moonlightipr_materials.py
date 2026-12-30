@@ -85,6 +85,8 @@ MATERIAL_PRIORITY = 1 << 25
 # Modo's Double Sided off (rdla.double_sided; tools/port_sidedness.py): the camera does not see a face's back. Nothing follows
 # the record.
 MATERIAL_SINGLE_SIDED = 1 << 26
+# On faces left out of the render (face_tags.HIDDEN; moonlightipr_scene.absent): every ray passes them by.
+MATERIAL_ABSENT = 1 << 27
 TOON_STEPS = 256
 
 
@@ -2214,6 +2216,10 @@ class Compiler:
         from .layers import BLENDS
         from .material_groups import merged, supported
         from .material_settings import values as shader_controls
+        absent = material.get('_absent')
+        if absent and displacement(material) is None:
+            # Nothing of it is ever seen: no image is read for it. (A program that does not know the mark lets the camera by.)
+            material = {'presence': 0.0}
         stack = material.get('material_stack')
         # The most a stack of standard rows reflects straight on, which sets its lobe; each row's own amount is then
         # its share of that (the _specShare channel), as MoonRay weighs them.
@@ -2828,6 +2834,8 @@ class Compiler:
         priority = int(material.get('dielectric_priority') or 0) if not source.get('_hair') and not fog else 0
         if priority > 0:
             flags |= MATERIAL_PRIORITY
+        if absent:
+            flags |= MATERIAL_ABSENT
         record = struct.pack('<46f4I', *values, flags | (MATERIAL_HAIR if source.get('_hair') else 0) | (MATERIAL_VOLUME if fog else 0), start, len(self.layers) - start,
                              UV_SLOTS if tangent_slot is None else tangent_slot)
         if toon:

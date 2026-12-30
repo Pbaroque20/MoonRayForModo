@@ -813,7 +813,7 @@ class StepsHandedOn(unittest.TestCase):
         # Submitting begins by forgetting it; the drag's step submitted is what the next goes on from.
         source = (PACKAGE / 'panel.py').read_text(encoding='utf-8')
         self.assertIn("digest=None):\n        self._step_before=None", source)
-        self.assertIn("if step.get('_camera_delta'):self._step_before=step", source)
+        self.assertIn("self._submit(step,digest=('live-drag',object()))\n                    self._step_before=step", source)
 
 
 class NewestCamera(unittest.TestCase):

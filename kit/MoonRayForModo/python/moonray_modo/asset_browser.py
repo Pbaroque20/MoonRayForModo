@@ -4,7 +4,7 @@
 import json
 from pathlib import Path
 from PySide2 import QtCore,QtGui,QtWidgets
-from . import asset_library as library
+from . import asset_library as library, editor_style
 
 # What each kind of asset is for, in the words of the button that does it, and a line saying so. An asset with no
 # purpose here is not listed: the library is for things to use, not for a catalogue of what MoonRay contains.
@@ -102,9 +102,9 @@ def picture(row,size=SIZE):
 
 class Browser(QtWidgets.QDialog):
  def __init__(self,parent=None):
-  super().__init__(parent);self.setWindowTitle('MoonRay Asset Library');self.resize(980,640)
+  super().__init__(parent);editor_style.window(self,'MoonRay Asset Library',(980,640))
   self.settings=QtCore.QSettings('MoonRayForModo','AssetLibrary');self.roots=json.loads(str(self.settings.value('roots','[]')));self.rows=[];self.iterator=None;self.waiting=[]
-  layout=QtWidgets.QVBoxLayout(self)
+  layout,row=editor_style.laid(self)
   self.search=QtWidgets.QLineEdit();self.search.setPlaceholderText('Search by name');self.search.setClearButtonEnabled(True);layout.addWidget(self.search)
   middle=QtWidgets.QHBoxLayout();layout.addLayout(middle,1)
   # The kinds of asset, at the left; the assets of the kind chosen, as pictures; and what is chosen, at the right.
@@ -112,30 +112,26 @@ class Browser(QtWidgets.QDialog):
   self.list=QtWidgets.QListWidget();self.list.setViewMode(QtWidgets.QListView.IconMode);self.list.setIconSize(QtCore.QSize(SIZE,SIZE))
   self.list.setGridSize(QtCore.QSize(SIZE+24,SIZE+40));self.list.setResizeMode(QtWidgets.QListView.Adjust);self.list.setMovement(QtWidgets.QListView.Static)
   self.list.setWordWrap(True);self.list.setSpacing(4);middle.addWidget(self.list,1)
-  # Modo's own lists are light; pictures are judged better on the dark of its viewports.
-  dark='QListWidget { background-color: #2f3136; color: #d8dae0; border: 1px solid #1b1c20; } QListWidget::item { padding: 3px; color: #d8dae0; } QListWidget::item:selected { background-color: #4b6ea8; color: #ffffff; }'
-  self.list.setStyleSheet(dark);self.category.setStyleSheet(dark)
   side=QtWidgets.QVBoxLayout();middle.addLayout(side)
-  self.shown=QtWidgets.QLabel();self.shown.setFixedSize(230,230);self.shown.setAlignment(QtCore.Qt.AlignCenter);self.shown.setStyleSheet('background-color: #2a2c31; border: 1px solid #1b1c20;');side.addWidget(self.shown)
-  self.title=QtWidgets.QLabel();self.title.setWordWrap(True);self.title.setStyleSheet('font-weight: bold;');side.addWidget(self.title)
+  self.shown=QtWidgets.QLabel();self.shown.setFixedSize(230,230);self.shown.setAlignment(QtCore.Qt.AlignCenter);self.shown.setStyleSheet('background-color: %s; border: 1px solid %s; border-radius: 4px;'%(editor_style.FIELD,editor_style.EDGE));side.addWidget(self.shown)
+  self.title=editor_style.words(QtWidgets.QLabel(),'title');side.addWidget(self.title)
   self.details=QtWidgets.QLabel();self.details.setWordWrap(True);self.details.setFixedWidth(230);self.details.setAlignment(QtCore.Qt.AlignTop);side.addWidget(self.details,1)
   # The one thing the chosen asset is for.
-  self.use=QtWidgets.QPushButton('Use');self.use.setMinimumHeight(32);self.use.clicked.connect(self.put_to_use);side.addWidget(self.use)
+  self.use=editor_style.lead(QtWidgets.QPushButton('Use'));self.use.setMinimumHeight(30);self.use.clicked.connect(self.put_to_use);side.addWidget(self.use)
   # A picture opens in a viewer of its own, as large as its window.
   self.open=QtWidgets.QPushButton('Open');self.open.setToolTip('Look at the picture in a viewer: zoom with the wheel, drag to move it, arrow keys for the next');self.open.clicked.connect(self.view_image);side.addWidget(self.open)
   # How an asset is made and how to use what it shows, where its maker wrote it down (notes()).
   self.notes=QtWidgets.QPushButton("Developer's Notes");self.notes.setToolTip('How this asset is made, and how to use what it shows in your own scenes');self.notes.clicked.connect(self.show_notes);side.addWidget(self.notes)
   self.reveal=QtWidgets.QPushButton('Show in Folder');self.reveal.clicked.connect(self.open_source);side.addWidget(self.reveal)
-  row=QtWidgets.QHBoxLayout();layout.addLayout(row)
   for title,callback,tip in [('Add Folder...',self.add_folder,'Show the assets of a folder of your own here: materials you have saved, models, scenes, pictures'),
                              ('Remove Folder...',self.remove_folder,'Stop showing a folder that was added. Its files stay where they are'),('Refresh',self.refresh,'Look through the folders again')]:
    button=QtWidgets.QPushButton(title);button.setToolTip(tip);button.clicked.connect(callback);row.addWidget(button)
   row.addStretch(1)
-  save=QtWidgets.QPushButton('Save Selected Material...');save.setToolTip('Save the MoonRay material selected in the Shader Tree into the library, to use again in other scenes')
+  save=QtWidgets.QPushButton('Save Selected Material...');save.setObjectName('menu');save.setToolTip('Save the MoonRay material selected in the Shader Tree into the library, to use again in other scenes')
   menu=QtWidgets.QMenu(save);menu.addAction('Its Settings Only...',self.save_material);menu.addAction('With Its Graph and Images...',self.save_bundle);save.setMenu(menu);row.addWidget(save)
   more=QtWidgets.QPushButton('More Scenes Online...');more.setToolTip('MoonRay\'s example scenes to download. Add the folder they are unpacked into, and they are shown here')
   more.clicked.connect(lambda:QtGui.QDesktopServices.openUrl(QtCore.QUrl(library.SOURCE)));row.addWidget(more)
-  self.status=QtWidgets.QLabel();layout.addWidget(self.status)
+  self.status=editor_style.words(QtWidgets.QLabel());layout.addWidget(self.status)
   self.search.textChanged.connect(self.filter);self.category.currentRowChanged.connect(self.filter);self.list.itemSelectionChanged.connect(self.selection)
   # A double-click opens a picture to look at, and puts anything else to its use.
   self.list.itemDoubleClicked.connect(lambda item:self.view_image() if self.is_picture(self.selected()) else self.put_to_use())
@@ -206,12 +202,12 @@ class Browser(QtWidgets.QDialog):
   """The chosen asset's developer's notes, in a window of their own."""
   row=self.selected();found=notes(row)
   if found is None:return
-  dialog=QtWidgets.QDialog(self);dialog.setWindowTitle("Developer's Notes: "+row.get('name',''));dialog.resize(640,720)
-  layout=QtWidgets.QVBoxLayout(dialog);view=QtWidgets.QTextBrowser();view.setOpenExternalLinks(True)
+  dialog=editor_style.window(QtWidgets.QDialog(self),"Developer's Notes: "+row.get('name',''),(640,720))
+  layout,foot=editor_style.laid(dialog);view=QtWidgets.QTextBrowser();view.setOpenExternalLinks(True)
   text=found.read_text(encoding='utf-8',errors='replace')
   if hasattr(view,'setMarkdown'):view.setMarkdown(text)
   else:view.setPlainText(text)
-  layout.addWidget(view);close=QtWidgets.QPushButton('Close');close.clicked.connect(dialog.accept);layout.addWidget(close)
+  layout.addWidget(view);editor_style.closing(dialog,foot)
   dialog.exec_()
  def is_picture(self,row):
   from .image_viewer import viewable

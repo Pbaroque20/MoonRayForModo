@@ -11,7 +11,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
 sys.path.insert(0, str(ROOT / 'tools/soak'))
-from moonray_modo import moonshine_support  # noqa: E402
+from moonray_modo import map_library, moonshine_support  # noqa: E402
 import make_moonshine_support  # noqa: E402
 
 
@@ -31,15 +31,32 @@ class Support(unittest.TestCase):
     def test_built_from_the_audit(self):
         entries = [
             {'key': 'input Foo.bar', 'reached': {'moonray': True, 'xpu2': True, 'moonlightipr': False}, 'result': 'only moonray, xpu2'},
-            {'key': 'source OpenVdbMap', 'reached': {'moonray': True, 'xpu2': False, 'moonlightipr': False},
-             'result': 'only moonray (XPU2 lacks OpenVdbMap)'},
+            {'key': 'source NewMap', 'reached': {'moonray': True, 'xpu2': False, 'moonlightipr': False},
+             'result': 'only moonray (XPU2 lacks NewMap)'},
             {'key': 'input Foo.all', 'reached': {'moonray': True, 'xpu2': True, 'moonlightipr': True}, 'result': 'all engines'},
             {'key': 'source modo_environment', 'reached': {}, 'result': 'DEAD'},
         ]
         table = make_moonshine_support.build(entries)
         self.assertEqual(table['inputs'], {'Foo': {'bar': {'moonlightipr': ['not shown', '']}}})
-        self.assertEqual(table['nodes']['OpenVdbMap']['xpu2'][0], 'falls back')
+        self.assertEqual(table['nodes']['NewMap']['xpu2'][0], 'falls back')
         self.assertNotIn('modo_environment', table['nodes'])
+
+    def test_nodes_xpu2_has_taken_on_since_the_audit_are_not_marked(self):
+        for kind in ('ProjectTriplanarMap', 'ProjectTriplanarNormalMap', 'ProjectCameraMap'):
+            entries = [{'key': 'source ' + kind, 'reached': {'moonray': True, 'xpu2': False, 'moonlightipr': False},
+                        'result': 'only moonray (XPU2 lacks %s)' % kind}]
+            self.assertEqual(list(make_moonshine_support.build(entries)['nodes'][kind]), ['moonlightipr'])
+            self.assertEqual(moonshine_support.node(kind, 'xpu2'), ('', ''))
+
+    def test_what_xpu2_has_no_shader_for_is_marked_whatever_the_audit_says(self):
+        # (OpenVdbMap, 2026-12-29: the audit took it for drawn, and a scene with one went to MoonRay XPU.)
+        entries = [{'key': 'source ' + kind, 'reached': {'moonray': True, 'xpu2': True, 'moonlightipr': False}, 'result': 'only moonray, xpu2'}
+                   for kind in ('OpenVdbMap', 'NormalDisplacement', 'UsdPrimvarReader_float', 'ImageMap', 'DwaBaseMaterial')]
+        marked = [kind for kind, engines in make_moonshine_support.build(entries)['nodes'].items() if 'xpu2' in engines]
+        self.assertEqual(marked, ['OpenVdbMap'])
+        # The table the kit has says the same of every node of MoonRay's library.
+        for kind in map_library.catalog():
+            self.assertEqual(moonshine_support.node(kind, 'xpu2')[0], 'falls back' if make_moonshine_support.lacking(kind) else '', kind)
 
     def test_words(self):
         self.assertIn('does not draw this input', moonshine_support.words('not shown', '', 'moonlightipr', 'input'))

@@ -3,6 +3,7 @@
 """Output controls for frame sequence rendering."""
 from pathlib import Path
 from PySide2 import QtWidgets
+from . import editor_style
 from .sequence_plan import DIGITS, frame_name
 
 
@@ -19,7 +20,7 @@ def alpha_choice(held=None):
     as rendered with the sky in it where alpha is 0 (as Octane saves it, transparent with clean edges in Photoshop), or
     Premultiplied, the visible environment taken out of the colour (as After Effects and Nuke read OpenEXR). held: what
     was last chosen; None, nothing yet: Straight."""
-    box=QtWidgets.QComboBox()
+    box=editor_style.roomy(QtWidgets.QComboBox())
     box.addItem(STRAIGHT,False);box.addItem(PREMULTIPLIED,True)
     box.setCurrentIndex(1 if held else 0)
     box.setToolTip('How the beauty and denoised beauty keep their alpha in the OpenEXR. Straight: the colour as rendered, the '
@@ -34,13 +35,15 @@ class AnimationDialog(QtWidgets.QDialog):
         super().__init__(parent)
         # What it opens with: sequence_plan.window_values, the scene's settings and what it last rendered with.
         values=values or {}
-        self.setWindowTitle('Render animation');self.resize(520,300)
-        form=QtWidgets.QFormLayout(self)
+        editor_style.window(self,'Render animation',(600,300))
+        body,foot=editor_style.laid(self)
+        body.addWidget(editor_style.words('Picture','section'))
+        form=picture=editor_style.form(body)
         # Which engine renders the frames: MoonRay (XPU), MoonRay itself in Render Settings' execution mode; MoonRay (XPU2),
         # XPU2 whatever renders the preview (render.xpu2_output); or MoonLightIPR, to Render Samples a pixel (Render
         # Settings, MoonLightIPR). 'moonray', kept before there were two, is the one the preferences render the preview with.
         from . import native
-        self.engine=QtWidgets.QComboBox()
+        self.engine=editor_style.roomy(QtWidgets.QComboBox())
         self.engine.addItem('MoonRay (XPU)','xpu');self.engine.addItem('MoonRay (XPU2)','xpu2');self.engine.addItem('MoonLightIPR','moonlightipr')
         held=values.get('engine') or 'moonray'
         if held=='moonray':held='xpu2' if native.xpu2() else 'xpu'
@@ -57,23 +60,13 @@ class AnimationDialog(QtWidgets.QDialog):
                                'written as an EXR of its own picture, the beauty, with its denoised beauty beside it (frame.denoised.0001.exr) where the Denoiser is on, as MoonRay writes it; no other outputs.')
         self.engine.currentIndexChanged.connect(self.update_summary)
         form.addRow('Engine',self.engine)
-        row=QtWidgets.QHBoxLayout()
-        self.folder=QtWidgets.QLineEdit(str(values.get('folder') or settings.value('output/animation','')))
-        browse=QtWidgets.QPushButton('Browse…');browse.clicked.connect(self.browse)
-        row.addWidget(self.folder,1);row.addWidget(browse);form.addRow('Output folder',row)
-        self.prefix=QtWidgets.QLineEdit(str(values.get('prefix','frame')));form.addRow('File prefix',self.prefix)
-        self.digits=QtWidgets.QSpinBox();self.digits.setRange(1,12);self.digits.setValue(int(values.get('digits',DIGITS)))
-        self.digits.setToolTip('How many digits the frame numbers have, filled out with zeros: 4 names frame 1 frame.0001.exr.')
-        form.addRow('Frame digits',self.digits)
         self.first=QtWidgets.QSpinBox();self.first.setRange(-100000,100000);self.first.setValue(int(values.get('first',1)))
         self.last=QtWidgets.QSpinBox();self.last.setRange(-100000,100000);self.last.setValue(int(values.get('last',1)))
         self.step=QtWidgets.QSpinBox();self.step.setRange(1,100000);self.step.setValue(int(values.get('step',1)))
         self.fps=QtWidgets.QDoubleSpinBox();self.fps.setRange(.001,1000);self.fps.setDecimals(3);self.fps.setValue(float(values.get('fps',24)))
-        form.addRow('First frame',self.first);form.addRow('Last frame',self.last)
-        form.addRow('Frame step',self.step);form.addRow('Frames per second',self.fps)
         # Each frame is an EXR, MoonRay's own file; it may be saved in another picture type beside it as well.
         from .image_formats import FORMATS
-        self.type=QtWidgets.QComboBox();self.type.addItem('OpenEXR only',None)
+        self.type=editor_style.roomy(QtWidgets.QComboBox());self.type.addItem('OpenEXR only',None)
         for key,label,extension,numbers,shown in FORMATS:
             if extension!='exr':self.type.addItem(label+' only',ONLY+key)
         for key,label,extension,numbers,shown in FORMATS:
@@ -81,7 +74,6 @@ class AnimationDialog(QtWidgets.QDialog):
         self.type.setCurrentIndex(max(0,self.type.findData(settings.value('output/animation_type',None))))
         self.type.setToolTip('OpenEXR keeps every output. Another type holds the picture as the preview shows it, denoised where the render is, with its alpha where Alpha is on in Render Settings (JPEG has none). A type on its own leaves no EXR: the other outputs are not kept.')
         self.type.currentIndexChanged.connect(self.update_summary)
-        form.addRow('Frames as',self.type)
         self.settings=settings
         # No motion blur switch of its own (the user, 2026-12-16): each frame is blurred as Render blurs it, by Motion Blur in
         # Render Settings or on the camera rendered through at that frame (animation.scene_motion). What the camera
@@ -90,7 +82,7 @@ class AnimationDialog(QtWidgets.QDialog):
         # The camera the frames are rendered through (the user, 2026-12-17: the preview window has its own camera, so Render
         # Animation chooses too): the render camera, a Camera Sequence's keys kept, or any camera of the scene for every
         # frame (host.through), the scene left as it is.
-        self.through=QtWidgets.QComboBox()
+        self.through=editor_style.roomy(QtWidgets.QComboBox())
         for label,identity in (cameras or [('Render camera', '')]):self.through.addItem(label,identity)
         self.through.setCurrentIndex(max(0,self.through.findData(str(values.get('camera','') or ''))))
         self.through.setToolTip('The camera every frame is rendered through. Render camera: the scene\'s render camera, or a Camera Sequence\'s '
@@ -100,6 +92,23 @@ class AnimationDialog(QtWidgets.QDialog):
         self.camera.setToolTip('The camera the frames are rendered through (a Camera Sequence\'s for each frame) and what it has on. '
                                'Change them on the camera, or Motion Blur in Render Settings for every camera.')
         form.addRow('Camera',self.camera)
+        # The frames, on two lines.
+        body.addWidget(editor_style.words('Frames','section'))
+        form=frames=editor_style.form(body)
+        form.addRow('Frames',editor_style.row((self.first,1),'to',(self.last,1),'every',(self.step,1)))
+        form.addRow('Frames per second',editor_style.row((self.fps,1),2))
+        for control,said in ((self.first,'The first frame'),(self.last,'The last frame'),(self.step,'1 renders every frame, 2 every other one')):control.setToolTip(said)
+        # What is written, and where.
+        body.addWidget(editor_style.words('Files','section'))
+        form=editor_style.form(body)
+        self.folder=QtWidgets.QLineEdit(str(values.get('folder') or settings.value('output/animation','')))
+        browse=QtWidgets.QPushButton('Browse…');browse.clicked.connect(self.browse)
+        form.addRow('Output folder',editor_style.row((self.folder,1),browse))
+        self.prefix=QtWidgets.QLineEdit(str(values.get('prefix','frame')))
+        self.digits=QtWidgets.QSpinBox();self.digits.setRange(1,12);self.digits.setValue(int(values.get('digits',DIGITS)))
+        self.digits.setToolTip('How many digits the frame numbers have, filled out with zeros: 4 names frame 1 frame.0001.exr.')
+        form.addRow('File prefix',editor_style.row((self.prefix,1),'Frame digits',self.digits))
+        form.addRow('Frames as',self.type)
         # Off: the frames with their alpha, the colour as rendered (as Octane saves them), or premultiplied with the visible
         # environment taken out where OpenEXR alpha below says so. On: opaque.
         self.environment=QtWidgets.QCheckBox('Keep environment background in the beauty');self.environment.setChecked(bool(values.get('environment',False)))
@@ -108,19 +117,18 @@ class AnimationDialog(QtWidgets.QDialog):
                                     'in Photoshop and other compositors, with clean edges; the environment is also kept as its own layer in the EXR. '
                                     'For After Effects or Nuke, choose OpenEXR alpha: Premultiplied. '
                                     'The other outputs are saved as MoonRay writes them either way.')
-        form.addRow(self.environment)
         # How the beauty's alpha is saved in the OpenEXR, chosen for each export (the user, 2026-12-17: "for after effects
         # or Nuke, we should have an option for the user to choose when one exports"). It opens on what was last chosen,
         # or else on Straight.
         self.alpha=alpha_choice(values.get('premultiplied'))
         form.addRow('OpenEXR alpha',self.alpha)
+        form.addRow('',self.environment)
         self.environment.toggled.connect(lambda on:self.alpha.setEnabled(not on));self.alpha.setEnabled(not self.environment.isChecked())
-        self.missing=QtWidgets.QCheckBox('Render missing frames / resume sequence');form.addRow(self.missing)
+        self.missing=QtWidgets.QCheckBox('Render missing frames / resume sequence');form.addRow('',self.missing)
         self.missing.setToolTip('Keep recognizable EXR frames and render gaps. Use the same scene and render settings as the original sequence.')
-        self.summary=QtWidgets.QLabel();self.summary.setWordWrap(True);form.addRow(self.summary)
-        buttons=QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok|QtWidgets.QDialogButtonBox.Cancel)
-        buttons.button(QtWidgets.QDialogButtonBox.Ok).setText('Render sequence')
-        buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject);form.addRow(buttons)
+        editor_style.even(picture,frames,form)
+        self.summary=editor_style.words(QtWidgets.QLabel());body.addWidget(self.summary);body.addStretch(1)
+        editor_style.answers(self,foot,'Render sequence')
         for control in (self.first,self.last,self.step,self.digits):control.valueChanged.connect(self.update_summary)
         for control in (self.first,self.last,self.step):control.valueChanged.connect(self.update_camera)
         self.through.currentIndexChanged.connect(self.update_camera)

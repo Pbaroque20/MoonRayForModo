@@ -167,7 +167,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('lx.symbol.fCMD_MODEL | lx.symbol.fCMD_UNDO', command)
         self.assertIn('entities.class_of(item) in entities.CURTAINS', command)
         # It tells nobody how to turn the camera: its only message is for a scene without one to fit to.
-        self.assertEqual(command.count('dialogs.'), 1)
+        self.assertEqual(command.count('editor_style.say('), 1)
         self.assertIn('needs a perspective or orthographic render camera', command)
         # The camera the renderers render through, framed as the reading frames it.
         self.assertIn('host.rendered_view(modo.Scene())', command)

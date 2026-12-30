@@ -7,7 +7,7 @@ from pathlib import Path
 
 from PySide2 import QtCore, QtWidgets
 
-from . import lxo_convert
+from . import editor_style, lxo_convert
 
 STATES = {'waiting': 'Waiting', 'converting': 'Converting...', 'done': 'Done', 'failed': 'Failed', 'stopped': 'Stopped'}
 
@@ -15,15 +15,13 @@ STATES = {'waiting': 'Waiting', 'converting': 'Converting...', 'done': 'Done', '
 class Window(QtWidgets.QWidget):
     def __init__(self, parent=None):
         super().__init__(parent, QtCore.Qt.Window)
-        self.setWindowTitle('Convert LXO to RDL')
-        self.resize(760, 560)
+        editor_style.window(self, 'Convert LXO to RDL', (780, 640))
         self.settings = QtCore.QSettings('MoonRayForModo', 'LxoConvert')
         self.batch = None
-        layout = QtWidgets.QVBoxLayout(self)
-        note = QtWidgets.QLabel("Modo scenes on disk are written as MoonRay scenes by Modo's command-line engine, in the "
+        layout, foot = editor_style.laid(self)
+        note = editor_style.words("Modo scenes on disk are written as MoonRay scenes by Modo's command-line engine, in the "
                                 'background, the scene open here among them (Add Open Scene), and Modo goes on working. Each scene is '
                                 'written as MoonRay reads it, by its own MoonRay render settings.')
-        note.setWordWrap(True)
         layout.addWidget(note)
         self.scenes = QtWidgets.QTreeWidget()
         self.scenes.setHeaderLabels(['Scene', 'State', 'Written'])
@@ -42,22 +40,18 @@ class Window(QtWidgets.QWidget):
             row.addWidget(button)
         row.addStretch(1)
         layout.addLayout(row)
-        form = QtWidgets.QFormLayout()
-        where = QtWidgets.QHBoxLayout()
-        self.beside = QtWidgets.QComboBox()
+        form = editor_style.form(layout)
+        self.beside = editor_style.roomy(QtWidgets.QComboBox())
         self.beside.addItem('Beside each scene', 'beside')
         self.beside.addItem('In this folder:', 'folder')
         self.beside.setCurrentIndex(max(0, self.beside.findData(self.settings.value('where', 'beside'))))
         self.folder = QtWidgets.QLineEdit(str(self.settings.value('folder', '')))
         browse = QtWidgets.QPushButton('Browse...')
         browse.clicked.connect(self.browse)
-        where.addWidget(self.beside)
-        where.addWidget(self.folder, 1)
-        where.addWidget(browse)
         self.beside.currentIndexChanged.connect(self._where_changed)
         self._browse = browse
-        form.addRow('Write', where)
-        self.format = QtWidgets.QComboBox()
+        form.addRow('Write', editor_style.row(self.beside, (self.folder, 1), browse))
+        self.format = editor_style.roomy(QtWidgets.QComboBox())
         for key, label in lxo_convert.FORMATS:
             self.format.addItem(label, key)
         self.format.setCurrentIndex(max(0, self.format.findData(self.settings.value('format', 'rdla'))))
@@ -68,7 +62,6 @@ class Window(QtWidgets.QWidget):
         self.at_once.setToolTip('How many scenes are converted at the same time, each by a Modo command-line engine of its own '
                                 '(each holds its scene in memory, as Modo does).')
         form.addRow('At once', self.at_once)
-        layout.addLayout(form)
         self.outputs = QtWidgets.QCheckBox('Render outputs: AOVs, Cryptomatte and deep beside the beauty')
         self.outputs.setChecked(str(self.settings.value('outputs', 'true')).lower() == 'true')
         self.collect = QtWidgets.QCheckBox('Collect textures into a folder beside each MoonRay scene')
@@ -78,15 +71,13 @@ class Window(QtWidgets.QWidget):
         self.frames = QtWidgets.QCheckBox("Every frame of each scene's frame range, one MoonRay scene each")
         self.frames.setChecked(str(self.settings.value('frames', 'false')).lower() == 'true')
         for box in (self.outputs, self.collect, self.frames):
-            layout.addWidget(box)
-        self.log = QtWidgets.QPlainTextEdit()
-        self.log.setReadOnly(True)
+            form.addRow('', box)
+        self.log = editor_style.log()
         self.log.setPlaceholderText('What the conversion of the selected scene said.')
         self.log.setMaximumHeight(130)
         layout.addWidget(self.log)
-        foot = QtWidgets.QHBoxLayout()
-        self.status = QtWidgets.QLabel()
-        self.convert = QtWidgets.QPushButton('Convert')
+        self.status = editor_style.words(QtWidgets.QLabel())
+        self.convert = editor_style.lead(QtWidgets.QPushButton('Convert'))
         self.convert.clicked.connect(self.start)
         self.stop_button = QtWidgets.QPushButton('Stop')
         self.stop_button.clicked.connect(self.stop)
@@ -94,7 +85,6 @@ class Window(QtWidgets.QWidget):
         foot.addWidget(self.status, 1)
         foot.addWidget(self.convert)
         foot.addWidget(self.stop_button)
-        layout.addLayout(foot)
         self._where_changed()
         self._said()
 

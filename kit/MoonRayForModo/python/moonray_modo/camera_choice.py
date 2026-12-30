@@ -23,7 +23,7 @@ def cameras(scene=None):
 
 
 def label(item):
-    return '%s: %s' % (entities.display(entities.class_of(item) or 'Camera'), item.name)
+    return '%s: %s' % (entities.titled(entities.class_of(item) or 'Camera'), item.name)
 
 
 def choices(scene=None):

@@ -318,7 +318,8 @@ def surface_material(scene, cutter):
     mesh = next((m for m in scene.get('meshes') or [] if item_of(m) == cutter['surface']), None)
     if mesh is None:
         return None
-    return mesh.get('material') or next((m for m in mesh.get('face_materials') or [] if m), None)
+    from .face_tags import first
+    return mesh.get('material') or first(mesh)
 
 
 # ---- Capture (in Modo) --------------------------------------------------------------------------------------------
@@ -489,8 +490,8 @@ def place(result, warnings):
             face = PREFIX + cutter['identity'] + ':' + str(mesh['identity'])
             # Its material: the Render Boolean's own (Local Shader), else the mesh's own, or, one given a material by
             # polygon, its first.
-            material = cutter.get('face_material') or surface_material(result, cutter) or mesh.get('material') or next(
-                (m for m in mesh.get('face_materials') or [] if m), '')
+            from .face_tags import first
+            material = cutter.get('face_material') or surface_material(result, cutter) or mesh.get('material') or first(mesh) or ''
             held = {'name': cutter['name'] + ' cut of ' + str(mesh.get('name')), 'identity': face,
                     'matrix': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 'material': material, 'uvs': [], 'uv_sets': {},
                     'subdivision': False, 'subdivision_level': 1, 'object_override': False, 'geometry_settings': {},

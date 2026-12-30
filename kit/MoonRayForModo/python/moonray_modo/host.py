@@ -403,7 +403,10 @@ def dome_light(item, warnings):
 def render_visible(item):
     """Whether Modo renders the item, as its own renderer goes about it (tools/probe_cl_rendered.py holds this against its
     pictures). Render: Yes or No settles it, for the item alone; left at Default, what a Group it is in says does. Else it
-    renders as it is shown: by its own Visible or, at Default too, unless something above it is hidden with its children."""
+    renders as it is shown: by its own Visible or, at Default too, unless something above it is hidden with its children.
+    What a hide command took out of the view (H; Hide Unselected ...) is not rendered whatever any of these say."""
+    if hidden_by_command(item):
+        return False
     said = channel(item, 'render', 'default')
     if said not in ('on', 'yes', 'off', 'no', False):
         said = _said_by_groups(item)
@@ -422,6 +425,34 @@ def render_visible(item):
             return False
         above = above.parent
     return True
+
+
+def hidden_by_command(item):
+    """Whether one of Modo's hide commands has taken the item out of the view (changes.gone)."""
+    try:
+        from .changes import gone
+    except (ImportError, AttributeError):       # outside Modo
+        return False
+    return gone(item)
+
+
+def polygon_hidden(polygons, tags):
+    """What to ask at each polygon an accessor is at: whether Modo leaves it out of a render, hidden or render hidden (as
+    native-modo/hidden.h has it)."""
+    import lx
+    try:
+        mark = lx.service.Mesh().ModeCompose('hide', '')
+        return lambda: bool(polygons.TestMarks(mark)) or render_hidden(tags)
+    except (AttributeError, LookupError, RuntimeError, TypeError):
+        return lambda: False
+
+
+def render_hidden(tags):
+    """Whether the polygon a mesh's tags are at was hidden for renders (Render Hide Selected: a tag of its own, HIDE)."""
+    try:
+        return bool(tags.Get(0x48494445))
+    except LookupError:
+        return False
 
 
 def _said_by_groups(item):
@@ -482,10 +513,12 @@ def worn_tags(found):
 
 
 def unworn(scene, result, warnings):
-    """Say where a MoonRay material is on nothing: it sits in a group for a material tag that no polygon being
-    rendered carries, as happens when a material is dragged into another group after being assigned. It then renders
-    nowhere, whatever images it has, and nothing else says so."""
+    """Say where a MoonRay material is on nothing: it sits in a group for a material tag that no polygon carries, as
+    happens when a material is dragged into another group after being assigned. It then renders nowhere, whatever images it
+    has, and nothing else says so. (One on what is hidden, or not set to render, is on something.)"""
     from . import properties
+    from .ocean_meshes import mesh_tags
+    everywhere = None
     data = result.get('_evaluated_data')
     if data:
         carried = {surface.get('source_material', surface.get('material')) for surface in data.get('surfaces', [])}
@@ -503,15 +536,15 @@ def unworn(scene, result, warnings):
                 continue
             for child in mask.children():
                 if child.type == 'advancedMaterial' and properties.read(child).get('native_shader') and channel(child, 'enable', 1):
+                    if everywhere is None:
+                        everywhere = {tag for mesh in scene.items('mesh', superType=False) for tag in mesh_tags(mesh)}
+                    if tag in everywhere:
+                        break
                     # The kit's own (a Backplate's ground and backdrop, an Ocean Plane's sea) are no polygons' tags.
                     named = sorted(tag for tag in carried if tag and not tag.startswith('|'))
                     if not named:
-                        # Modo's own account of the surfaces names no tag where no group took them: the meshes are asked.
-                        found = set()
-                        for mesh in scene.items('mesh', superType=False):
-                            polygons = mesh.geometry.polygons
-                            found.update(polygons[index].materialTag for index in range(0, len(polygons), max(1, len(polygons) // 2000)))
-                        named = sorted(tag for tag in found if tag)
+                        # Modo's own account of the surfaces names no tag where no group took them.
+                        named = sorted(tag for tag in everywhere if tag)
                     warnings.append('Material %s is on nothing: its group is for the material tag %s, which no polygon carries. The polygons are tagged %s. '
                                     "Set the group's Polygon Tag to that, or assign the material again."
                                     % (child.name, tag, ', '.join(named[:4]) + (' and others' if len(named) > 4 else '') if named else 'with no material'))
@@ -808,8 +841,9 @@ def mesh_light_shape(light, warnings):
     # it as it was (the check after every camera drag, a light's colour changed) takes the shape read before, the same
     # lists, so that its triangles and binary lists are found again too (lighting.shape_triangles, serialization.array).
     # The adapter's digest of the mesh, tried first, took 0.9 s itself (2026-12-14).
+    from . import changes
     kept = _kept_shapes()
-    time = _now()
+    time = _now(), changes.HIDDEN[0]
     held = kept.get(prototype.id) if kept is not None else None
     if held is not None and held[0] == time:
         vertices, faces = held[1], held[2]
@@ -817,7 +851,8 @@ def mesh_light_shape(light, warnings):
         from . import mesh_reader
         whole = mesh_reader.read(mesh)
         if whole is not None:
-            vertices, faces = whole.vertices, whole.faces()
+            # (Modo lights from no polygon that is hidden.)
+            vertices, faces = whole.vertices, whole.shown()
         else:
             vertices, faces = _mesh_light_shape_slowly(mesh, count)
         if kept is not None and _shape_is_its_own(prototype):
@@ -892,10 +927,11 @@ def _mesh_light_shape_slowly(mesh, count):
         points.SelectByIndex(index)
         vertices.append([float(v) for v in points.Pos()])
     polygons = lx.object.Polygon(mesh.PolygonAccessor())
+    hidden = polygon_hidden(polygons, lx.object.StringTag(polygons))
     faces = []
     for index in range(count):
         polygons.SelectByIndex(index)
-        if polygons.Type() not in (lx.symbol.iPTYP_FACE, lx.symbol.iPTYP_PSUB, lx.symbol.iPTYP_SUBD) or polygons.VertexCount() < 3:
+        if polygons.Type() not in (lx.symbol.iPTYP_FACE, lx.symbol.iPTYP_PSUB, lx.symbol.iPTYP_SUBD) or polygons.VertexCount() < 3 or hidden():
             continue
         corners = []
         for corner in range(polygons.VertexCount()):
@@ -1300,7 +1336,7 @@ def asked_anew(now, then, reading, meshes):
     """What edited materials (now, by tag) ask of the meshes that they were read without, as these materials (then) asked for;
     '' where nothing. reading: the scene the weight maps wanted are asked of (painted_wanted)."""
     from . import coordinates, reference_points, shader_tree_masks
-    # Rest positions come with the meshes: a material that now asks for them (glitter turned on) reads them again.
+    # Rest positions come with the meshes: a material that now asks for them (glitter, a node in reference space) reads them again.
     return ('UVs' if coordinates.asked(now) != coordinates.asked(then)
             else 'rest positions' if reference_points.wanted(now) != reference_points.wanted(then)
             else 'tension or parts' if tension_maps(now) != tension_maps(then)
@@ -1649,7 +1685,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
             except (ValueError, LookupError) as exc:
                 warnings.append('Instance %s: %s.' % (instance.name, exc))
         asking = result['materials'] if reads_meshes else {}
-        # Rest positions, where a material reads its surface in reference space (glitter): reference_points.
+        # Rest positions, where a material reads its surface in reference space (glitter, a graph's node): reference_points.
         from . import reference_points
         rest_wanted = reference_points.wanted(asking)
         # Base-mesh points too where a Tension layer compares the mesh with them: tension.
@@ -1804,6 +1840,9 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
             from .rows import mask_corners as rows_mask, Rows
             from array import array
             whole = mesh_reader.read(mesh)
+            # The polygons Modo leaves out of a render, hidden or render hidden (native-modo/hidden.h): the first of each row of
+            # them among the surface ones, and how many.
+            gone = whole.hidden if whole is not None else array('i')
             if whole is not None:
                 # A heavy mesh, read in one go by the native adapter.
                 vertices = whole.vertices
@@ -1897,6 +1936,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                 uv_maps, firsts = {}, first_uv_maps(mesh)
                 normal_map = first_map(mesh, lx.symbol.i_VMAP_NORMAL)
                 tags = lx.object.StringTag(polygons)
+                left_out = polygon_hidden(polygons, tags)
                 surfaces = 0
                 for index in range(mesh.PolygonCount()):
                     polygons.SelectByIndex(index)
@@ -1909,6 +1949,11 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                         tag = tags.Get(lx.symbol.i_POLYTAG_MATERIAL) or ''
                     except LookupError:
                         tag = ''
+                    if left_out():
+                        if gone and gone[-2] + gone[-1] == surfaces:
+                            gone[-1] += 1
+                        else:
+                            gone.extend((surfaces, 1))
 
                     def uv_of(name, count=count, tag=tag):
                         if mesh_reader.unnamed(name):
@@ -1958,11 +2003,15 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                     whole_normals = [n for values in face_normals for n in values] if all(face_normals) else []
                     whole_sets = {key:[uv for face,values in zip(faces,extras) for uv in values.get(key,[[0,0]]*len(face))]
                                   for key in sorted({k for values in extras for k in values})}
+                face_materials = face_tags.hide(face_materials if isinstance(face_materials, list) else list(face_materials), gone,
+                                                ordinals.get((subdivision, uv_name)))
+                if face_materials is None:
+                    continue    # not one of them is rendered
                 result['meshes'].append({'name': item.name, 'identity':item.id+'|'+str(subdivision)+'|'+uv_name, 'vertices': vertices,
                                          'uv_sets': whole_sets,
                                          # Faces as the adapter handed them over stay the run they came in (rows.Faces).
                                          'faces': faces if isinstance(faces, Faces) else list(faces), 'matrix': transform, 'material': '',
-                                         'face_materials': face_materials if isinstance(face_materials, list) else list(face_materials),
+                                         'face_materials': face_materials,
                                          'uvs': whole_uvs,
                                          'normals': whole_normals,
                                          'geometry_settings': object_settings, 'object_override': object_settings['override'],
@@ -1977,9 +2026,11 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                     if corners:
                         result['meshes'][-1]['corners'] = corners
                 declared = {}
-                for face_tag in face_tags.worn(result['meshes'][-1]):
-                    # Polygons no material is set on wear the scene's base material.
-                    worn = result['materials'].get(face_tag) or result['materials'].get('', {})
+                every_tag = face_tags.run(face_materials)[0]
+                for face_tag in every_tag:
+                    # Polygons no material is set on wear the scene's base material; those left out smooth the ones beside
+                    # them as they do shown.
+                    worn = result['materials'].get(face_tags.own(face_tag)) or result['materials'].get('', {})
                     own, said = smoothing_said(worn) or (False, None)
                     if not own:
                         # Modo's own smoothing angle, as Modo draws the mesh. Working it out takes seconds on a heavy mesh,
@@ -1992,6 +2043,9 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                                 smoothed_whole.append(item.name)
                     if said is not None:
                         declared[face_tag] = said
+                if not declared and native_smoothing and any(map(face_tags.hidden, every_tag)):
+                    # Smooth all over, which a renderer would work out without them.
+                    declared = dict.fromkeys(every_tag, 180.0)
                 if declared:
                     result['meshes'][-1]['material_smoothing'] = declared
                 if map_names:
@@ -2049,12 +2103,12 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
     dome_lights = []
     # Whether a light that is not among result['lights'] shines (a MoonRay light, a Dome Light): for the notice below.
     shining = False
-    # The lights of the scene that are not rendered, and why, for the Diagnostics (facts.lights): [name, why].
+    # The lights of the scene that are not rendered, and why, for the Diagnostics (facts.lights): [name, why, item].
     left_out=result['_left_out']=[]
     told=len(warnings)
     for item in scene.items('light'):
         if not render_visible(item):
-            left_out.append([item.name,'not set to render' if channel(item,'render','default') in ('off','no',False) else 'hidden'])
+            left_out.append([item.name,'not set to render' if channel(item,'render','default') in ('off','no',False) else 'hidden',item.id])
             continue
         # A MoonRay light made a Modo light (its package, entities.NATIVE_LIGHTS) is a MoonRay item, read as one
         # (entities.collect): not again as a Modo light. But a MoonRay MeshLight made a Modo Mesh Light that names no mesh
@@ -2080,7 +2134,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                  'photometryLight': 'SphereLight'}
         if item.type not in types:
             warnings.append('Skipped unsupported light: ' + item.name)
-            left_out.append([item.name,'a kind MoonRay has none of'])
+            left_out.append([item.name,'a kind MoonRay has none of',item.id])
             continue
         try:
             material = item.material
@@ -2090,7 +2144,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
         if material and not channel(material, 'enable', 1):
             # Its material's eye is off in the Shader Tree: in Modo's own renders such a light gives no light.
             warnings.append('Light %s gives no light: its light material is switched off in the Shader Tree.' % item.name)
-            left_out.append([item.name,'its material is off'])
+            left_out.append([item.name,'its material is off',item.id])
             continue
         light = {'kind': types[item.type], 'identity':item.id, 'name':item.name, 'matrix': world_matrix(item),
                  'color': color(material, 'lightCol') if material else [1, 1, 1],

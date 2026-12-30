@@ -4,7 +4,7 @@
 import functools
 
 from PySide2 import QtCore, QtWidgets
-from . import native
+from . import editor_style, native
 
 # Of the previews (MoonRay LS and MoonLightIPR). MoonRay itself renders at the camera's resolution.
 SIZES = (('320 px wide', 320), ('640 px wide', 640), ('960 px wide', 960), ('1280 px wide', 1280))
@@ -41,7 +41,7 @@ KEYS = {
     # 0: an idle renderer is kept until its scene closes (Panel._scene_closed), its GPU given no work meanwhile.
     'idle_release_minutes': (0, int),
     'persistent_preview': (True, bool), 'memory_hud': (True, bool),
-    'ipr': (False, bool), 'show_buckets': (True, bool), 'rt_motion_blur': (True, bool), 'rt_camera_navigation': (False, bool), 'preview_camera': ('', str), 'worker_tiles': (True, bool), 'handoff_tiles': (True, bool), 'clay': ('materials', str),
+    'ipr': (False, bool), 'show_buckets': (True, bool), 'rt_motion_blur': (True, bool), 'rt_camera_navigation': (False, bool), 'transform_handles': (True, bool), 'preview_camera': ('', str), 'worker_tiles': (True, bool), 'handoff_tiles': (True, bool), 'clay': ('materials', str),
     # The kit's own, with no control: XPU2's hand-off tiles (Show Handoff Tiles) drawn over a realtime preview too.
     # Off, they show over renders only: realtime starts again at every edit, and its hand-offs flicker over the picture.
     'handoff_tiles_realtime': (False, bool),
@@ -304,12 +304,23 @@ class Dialog(QtWidgets.QDialog):
     def __init__(self, preferences, parent=None):
         super().__init__(parent)
         self.preferences = preferences
-        self.setWindowTitle('MoonRay Preview Preferences')
-        form = QtWidgets.QFormLayout(self)
+        editor_style.window(self, 'MoonRay Preview Preferences')
+        self.resize(720, min(900, QtWidgets.QApplication.primaryScreen().availableGeometry().height() - 80))
+        body, foot = editor_style.laid(self, (0, 0, 0, 0))
+        area, held = editor_style.page()
+        body.addWidget(area)
         self.widgets = {}
 
+        forms = []
+
+        def section(title):
+            """The rows under a heading."""
+            held.addWidget(editor_style.words(title, 'section'))
+            forms.append(editor_style.form(held))
+            return forms[-1]
+
         def combo(key, entries, tip=''):
-            widget = QtWidgets.QComboBox()
+            widget = editor_style.roomy(QtWidgets.QComboBox())
             for label, value in entries:
                 widget.addItem(label, value)
             widget.setCurrentIndex(max(0, widget.findData(preferences.get(key))))
@@ -324,14 +335,12 @@ class Dialog(QtWidgets.QDialog):
             self.widgets[key] = widget
             return widget
 
+        form = section('Folders')
         self.runtime = QtWidgets.QLineEdit(preferences.get('runtime'))
         self.runtime.setMinimumWidth(320)
         browse = QtWidgets.QPushButton('Browse...')
         browse.clicked.connect(self._browse)
-        row = QtWidgets.QHBoxLayout()
-        row.addWidget(self.runtime, 1)
-        row.addWidget(browse)
-        form.addRow('MoonRay folder', row)
+        form.addRow('MoonRay folder', editor_style.row((self.runtime, 1), browse))
         # Where the kit and its renderers keep what they make once and use again (cache_folder).
         self.cache = QtWidgets.QLineEdit(preferences.get('cache_folder'))
         self.cache.setPlaceholderText('In your profile (%LOCALAPPDATA%\\MoonRayForModo)')
@@ -346,12 +355,8 @@ class Dialog(QtWidgets.QDialog):
                                "next render of a scene takes longer. Nothing else in the folder is touched, nor MoonLightIPR's "
                                'compiled programs.')
         clear_cache.clicked.connect(self._clear_cache)
-        cache_row = QtWidgets.QHBoxLayout()
-        cache_row.addWidget(self.cache, 1)
-        cache_row.addWidget(browse_cache)
-        cache_row.addWidget(clear_cache)
-        form.addRow('Scene cache folder', cache_row)
-        form.addRow(check('scene_cache', 'Scene cache',
+        form.addRow('Scene cache folder', editor_style.row((self.cache, 1), browse_cache, clear_cache))
+        form.addRow('', check('scene_cache', 'Scene cache',
                           "Keeps a scene's prepared meshes in the cache folder (simplified and packed for the realtime previews, "
                           'tessellated), so that a scene opened again, or the same meshes in another, is ready sooner. At most '
                           '10 GB, the least lately used let go. The status says Caching scene... while it keeps what it makes, and Loading scene '
@@ -370,20 +375,39 @@ class Dialog(QtWidgets.QDialog):
         self.erase_images.setToolTip('Deletes every render in the History, of all scenes, and the pictures and working files earlier sessions left in the '
                                      'temporary folder. The picture the preview window shows stays.')
         self.erase_images.clicked.connect(self._erase_images)
-        images_row = QtWidgets.QHBoxLayout()
-        images_row.addWidget(where, 1)
-        images_row.addWidget(self.images_room)
-        images_row.addWidget(self.erase_images)
-        form.addRow('Temporary images', images_row)
+        form.addRow('Temporary images', editor_style.row((where, 1), self.images_room, self.erase_images))
         self.images_looked = QtCore.QTimer(self)
         self.images_looked.setInterval(100)
         self.images_looked.timeout.connect(self._images_seen)
         self._images('Looking...')
+        form = section('Previews')
+        # The same choice as Preferences > MoonRay > XPU2 > Renderer: one setting. Greyed without XPU2's renderer in the kit.
+        engine = combo('xpu2/renderer', [('MoonRay XPU2', 'xpu2'), ('MoonRay XPU', 'xpu')],
+                       "Which renders MoonRay's preview where it would render on the graphics card: MoonRay XPU2, or MoonRay "
+                       "XPU. The same choice as Preferences > MoonRay > XPU2. Final renders are MoonRay's either way")
+        engine.setEnabled((native.xpu2_runtime() / 'moonray_xpu2.exe').is_file())
+        form.addRow('Rendering engine', engine)
+
         form.addRow('Realtime preview resolution', combo('preview_fraction', FRACTIONS,
                     "The realtime previews' size as a share of the render's resolution, tall or wide alike: MoonLightIPR, "
                     "MoonRay LS, and RT with MoonRay XPU2 or XPU. Fit to window makes them as large as the preview window "
                     "shows them (never larger than the render), again each time the window is made larger or smaller. "
                     "Render makes the picture at its full resolution."))
+        # The same choice as Preferences > MoonRay > XPU (graphics card): one setting.
+        form.addRow('Realtime with MoonRay XPU', combo('xpu_realtime_mode', [(label, value) for value, label in XPU_REALTIME_CHOICES],
+                                                        XPU_REALTIME_TIP + '. The same choice as Preferences > MoonRay > XPU (graphics card)'))
+        form.addRow('', check('persistent_preview', 'Keep MoonRay loaded between previews',
+                          'Faster updates; structural edits still reload the scene'))
+        form.addRow('Release idle renderer memory', combo('idle_release_minutes',
+                    [('When the scene closes', 0), ('After 1 minute', 1), ('After 5 minutes', 5), ('After 15 minutes', 15), ('After 30 minutes', 30)],
+                    'A stopped preview keeps its renderer loaded and idle, with no work for the graphics card, so the next one starts at once; '
+                    'it frees its memory when the scene closes, or after this long idle. Cached images are kept; active renders are never interrupted.'))
+        # Motion blur has no switch here: every engine, realtime too, blurs where the camera rendered through or the render
+        # settings say (panel._motion_wanted).
+        form.addRow('', check('memory_hud', 'Memory in the picture',
+                          "What the renderer holds, the machine's free RAM and the graphics card's memory, read once a second "
+                          'and shown at the bottom right of the picture, in colour when it runs short. Off, it is hidden and nothing is read'))
+        form = section('XPU2 realtime')
         self.realtime_held = realtime_share()
         self.realtime_share = QtWidgets.QSpinBox()
         self.realtime_share.setRange(1, 100)
@@ -392,23 +416,6 @@ class Dialog(QtWidgets.QDialog):
         self.realtime_share.setToolTip('MoonRay XPU2 only. While realtime follows the scene (RT), the share of Generation Samples XPU2 takes, in '
                                        "percent: lower settles sooner and noisier. 30 unless changed. The open scene's own, saved with it, the same as in its render settings")
         form.addRow('XPU2 RT Sample %', self.realtime_share)
-        form.addRow(check('persistent_preview', 'Keep MoonRay loaded between previews',
-                          'Faster updates; structural edits still reload the scene'))
-        form.addRow('Release idle renderer memory', combo('idle_release_minutes',
-                    [('When the scene closes', 0), ('After 1 minute', 1), ('After 5 minutes', 5), ('After 15 minutes', 15), ('After 30 minutes', 30)],
-                    'A stopped preview keeps its renderer loaded and idle, with no work for the graphics card, so the next one starts at once; '
-                    'it frees its memory when the scene closes, or after this long idle. Cached images are kept; active renders are never interrupted.'))
-        # Motion blur has no switch here: every engine, realtime too, blurs where the camera rendered through or the render
-        # settings say (panel._motion_wanted).
-        # The same choice as Preferences > MoonRay > XPU2 > Renderer: one setting. Greyed without XPU2's renderer in the kit.
-        engine = combo('xpu2/renderer', [('MoonRay XPU2', 'xpu2'), ('MoonRay XPU', 'xpu')],
-                       "Which renders MoonRay's preview where it would render on the graphics card: MoonRay XPU2, or MoonRay "
-                       "XPU. The same choice as Preferences > MoonRay > XPU2. Final renders are MoonRay's either way")
-        engine.setEnabled((native.xpu2_runtime() / 'moonray_xpu2.exe').is_file())
-        # Above XPU2 RT Sample %, which is XPU2's.
-        form.insertRow(form.getWidgetPosition(self.realtime_share)[0], 'Rendering engine', engine)
-
-        # XPU2 RT's engine and drags, below XPU2 RT Sample %.
         rt_engine = combo('xpu2/rt_engine', [('Rhea', 'rhea'), ('XPU2', 'xpu2')],
                           'MoonRay XPU2 only. What renders realtime (RT on): XPU2 Rhea (the default), which shows a camera move '
                           'at once from the light XPU2 has already rendered on the surfaces, XPU2\'s own picture fading in over '
@@ -416,9 +423,8 @@ class Dialog(QtWidgets.QDialog):
         rt_drags = check('xpu2/follow_drags', 'XPU2 RT follows drags',
                          'MoonRay XPU2 only. Realtime (RT on) follows a drag of the viewport\'s camera as it happens, each step '
                          'rendered as it comes. Off, the picture is rendered once the mouse is let go')
-        at = form.getWidgetPosition(self.realtime_share)[0] + 1
-        form.insertRow(at, 'XPU2 RT engine', rt_engine)
-        form.insertRow(at + 1, rt_drags)
+        form.addRow('XPU2 RT engine', rt_engine)
+        form.addRow('', rt_drags)
         # Rhea's outlines are part of the Vector gradient style alone (the user, 2026-12-03: no separate switch for them;
         # 2026-12-05: none on Radiance projection).
         rhea_style = combo('xpu2/rhea_style', RHEA_STYLE_CHOICES,
@@ -430,7 +436,7 @@ class Dialog(QtWidgets.QDialog):
                            'as they were last seen. Radiance projection: what Rhea has seen, as it is, without the gradient. Vector '
                            'gradient: each object as a clean gradient of its own colours, with black outlines (silhouettes, edges '
                            'between objects, creases) at every distance. Shows at the next picture')
-        form.insertRow(at + 2, 'Rhea style', rhea_style)
+        form.addRow('Rhea style', rhea_style)
         # Rhea's radiance cache (rhea/rhea_cache.h): in memory or on disk, and its button beside it, Flush (in memory) or
         # Clear (on disk) Radiance Cache.
         rhea_cache = combo('xpu2/rhea_cache', RHEA_CACHE_CHOICES,
@@ -442,10 +448,7 @@ class Dialog(QtWidgets.QDialog):
                            'material or a mesh starts afresh (undone, it finds what it knew)')
         self.rhea_button = QtWidgets.QPushButton()
         self.rhea_button.clicked.connect(lambda: self._rhea_cache_button(rhea_cache.currentData()))
-        rhea_row = QtWidgets.QHBoxLayout()
-        rhea_row.addWidget(rhea_cache, 1)
-        rhea_row.addWidget(self.rhea_button)
-        form.insertRow(at + 3, 'Rhea radiance cache', rhea_row)
+        form.addRow('Rhea radiance cache', editor_style.row((rhea_cache, 1), self.rhea_button))
 
         def rhea_cache_chosen(_=None):
             on_disk = rhea_cache.currentData() == 'disk'
@@ -468,30 +471,20 @@ class Dialog(QtWidgets.QDialog):
         engine.currentIndexChanged.connect(engine_chosen)
         rt_engine.currentIndexChanged.connect(engine_chosen)
         engine_chosen()
-        # The same choice as Preferences > MoonRay > XPU (graphics card): one setting.
-        form.addRow('Realtime with MoonRay XPU', combo('xpu_realtime_mode', [(label, value) for value, label in XPU_REALTIME_CHOICES],
-                                                        XPU_REALTIME_TIP + '. The same choice as Preferences > MoonRay > XPU (graphics card)'))
-        form.addRow(check('memory_hud', 'Memory in the picture',
-                          "What the renderer holds, the machine's free RAM and the graphics card's memory, read once a second "
-                          'and shown at the bottom right of the picture, in colour when it runs short. Off, it is hidden and nothing is read'))
-        heading = QtWidgets.QLabel('MoonLightIPR quality')
-        heading.setStyleSheet('font-weight: bold; margin-top: 8px')
-        form.addRow(heading)
+        form = section('MoonLightIPR quality')
         form.addRow('RT pixel samples', combo('moonlightipr/samples', [('%d per pixel' % v, v) for v in MOONLIGHTIPR_SAMPLES],
                                               'How many samples a pixel MoonLightIPR gathers in realtime (RT on) before it rests. Fewer settles sooner and is grainier.'))
-        form.addRow(check('moonlightipr/camera_resolution', "Render at the camera's resolution",
+        form.addRow('', check('moonlightipr/camera_resolution', "Render at the camera's resolution",
                           "Render with MoonLightIPR (RT off) makes the picture at the active camera's resolution, as MoonRay's "
                           'Render does. Realtime keeps Realtime preview resolution, as XPU2 realtime does'))
-        form.addRow(check('moonlightipr/follow_drags', 'Follow drags',
+        form.addRow('', check('moonlightipr/follow_drags', 'Follow drags',
                           "Realtime (RT on) follows a drag of the camera, of items or of a material's value as it happens: the picture stops sampling "
                           'when the mouse is pressed, shows each step of the drag at one sample a pixel, and samples to the end '
                           'once the mouse is let go. Off, the picture is rendered once the mouse is let go'))
-        form.addRow(check('moonlightipr/hold_first', 'Hold at first samples',
+        form.addRow('', check('moonlightipr/hold_first', 'Hold at first samples',
                           'Realtime (RT on) shows each change at its first samples and holds the picture there. Alt-click '
                           'the picture to refine it to its RT pixel samples. Off, the picture refines by itself'))
-        heading = QtWidgets.QLabel('MoonRay LS quality')
-        heading.setStyleSheet('font-weight: bold; margin-top: 8px')
-        form.addRow(heading)
+        form = section('MoonRay LS quality')
         sampling = combo('ipr/sampling', [('Adaptive', 'adaptive'), ('Uniform', 'uniform')],
                          'Adaptive takes more samples where a pixel is still noisy and stops where it is clean enough, by the '
                          'Adaptive error below. Uniform gives every pixel the same samples, for an even grain.')
@@ -510,18 +503,15 @@ class Dialog(QtWidgets.QDialog):
         self.error.setEnabled(sampling.currentData() == 'adaptive')
         sampling.currentIndexChanged.connect(lambda _: self.error.setEnabled(sampling.currentData() == 'adaptive'))
         # The same switch as Preferences > MoonRay > Renderer > Diagnostics: one setting.
-        heading = QtWidgets.QLabel('Diagnostics')
-        heading.setStyleSheet('font-weight: bold; margin-top: 8px')
-        form.addRow(heading)
-        form.addRow(check('pbr_validity', 'PBR validity output (XPU / XPU2 only)',
+        form = section('Diagnostics')
+        form.addRow('', check('pbr_validity', 'PBR validity output (XPU / XPU2 only)',
                           'For MoonRay XPU and XPU2 only: MoonLightIPR does not draw it. While on, their renders hold MoonRay\'s PBR '
                           'validity output in place of the standard outputs, and the preview shows it: green where a material is '
                           'physically plausible, red where it is not, yellow in between. Off, the standard outputs again. The same '
                           'switch as Preferences > MoonRay > Renderer > Diagnostics'))
-        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        form.addRow(buttons)
+        editor_style.even(*forms)
+        held.addStretch(1)
+        editor_style.answers(self, foot)
 
     def _browse(self):
         path = QtWidgets.QFileDialog.getExistingDirectory(self, 'Choose the MoonRay folder', self.runtime.text())

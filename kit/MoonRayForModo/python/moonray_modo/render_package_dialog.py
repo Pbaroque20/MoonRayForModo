@@ -6,7 +6,7 @@ MoonRay runtime goes too and how render.bat renders; Check writes the scenes and
 from pathlib import Path
 from PySide2 import QtCore, QtGui, QtWidgets
 
-from . import render_package
+from . import editor_style, render_package
 
 MODES = (('auto', 'Auto (XPU where there is a graphics card, else Vector)'), ('xpu', 'XPU'), ('vectorized', 'Vector'),
          ('scalar', 'Scalar'))
@@ -18,25 +18,19 @@ class RenderPackageDialog(QtWidgets.QDialog):
         self.panel, self.runtime, self.version = panel, Path(runtime), version
         self.staged = self.checked = None
         self.settings = QtCore.QSettings('MoonRayForModo', 'RenderPackage')
-        self.setWindowTitle('Package for Render')
-        self.resize(760, 640)
-        layout = QtWidgets.QVBoxLayout(self)
-        about = QtWidgets.QLabel('The scene as MoonRay renders it, in one folder to hand to someone to render: every file it '
+        editor_style.window(self, 'Package for Render', (780, 660))
+        layout, buttons = editor_style.laid(self)
+        about = editor_style.words('The scene as MoonRay renders it, in one folder to hand to someone to render: every file it '
                                  'reads copied beside it, named by paths relative to the folder, and a render.bat that renders it '
                                  'there. Check shows what goes in, and what is missing, before anything is packed.')
-        about.setWordWrap(True)
         layout.addWidget(about)
-        form = QtWidgets.QFormLayout()
-        row = QtWidgets.QHBoxLayout()
+        form = editor_style.form(layout)
         self.folder = QtWidgets.QLineEdit(str(self.settings.value('folder', '')))
         self.folder.setToolTip('A new or empty folder: the package is written there.')
         browse = QtWidgets.QPushButton('Browse...')
         browse.setAutoDefault(False)
         browse.clicked.connect(self.browse)
-        row.addWidget(self.folder, 1)
-        row.addWidget(browse)
-        form.addRow('Package folder', row)
-        frames_row = QtWidgets.QHBoxLayout()
+        form.addRow('Package folder', editor_style.row((self.folder, 1), browse))
         self.current = QtWidgets.QRadioButton('Current frame')
         self.range = QtWidgets.QRadioButton('Frames')
         self.first, self.last, self.step = QtWidgets.QSpinBox(), QtWidgets.QSpinBox(), QtWidgets.QSpinBox()
@@ -47,14 +41,8 @@ class RenderPackageDialog(QtWidgets.QDialog):
         self.last.setValue(int(frames[1]))
         self.step.setValue(1)
         (self.range if str(self.settings.value('range', 'false')).lower() == 'true' else self.current).setChecked(True)
-        frames_row.addWidget(self.current)
-        frames_row.addWidget(self.range)
-        for label, box in (('first', self.first), ('to', self.last), ('step', self.step)):
-            frames_row.addWidget(QtWidgets.QLabel(label))
-            frames_row.addWidget(box)
-        frames_row.addStretch(1)
-        form.addRow('Frames', frames_row)
-        self.format = QtWidgets.QComboBox()
+        form.addRow('Frames', editor_style.row(self.current, self.range, self.first, 'to', self.last, 'step', self.step, 1))
+        self.format = editor_style.roomy(QtWidgets.QComboBox())
         from .scene_export import FORMATS
         for key, label in FORMATS:
             self.format.addItem(label, key)
@@ -67,24 +55,21 @@ class RenderPackageDialog(QtWidgets.QDialog):
                                         'MoonRay lacks the kit\'s own classes and its Source Overrides.')
         self.include_runtime.setChecked(str(self.settings.value('runtime', 'true')).lower() == 'true')
         form.addRow('', self.include_runtime)
-        self.mode = QtWidgets.QComboBox()
+        self.mode = editor_style.roomy(QtWidgets.QComboBox())
         for key, label in MODES:
             self.mode.addItem(label, key)
         self.mode.setCurrentIndex(max(0, self.mode.findData(str(self.settings.value('mode', 'auto')))))
         self.mode.setToolTip('How render.bat has MoonRay render: it can be changed in render.bat (set "MODE=...").')
         form.addRow('render.bat renders with', self.mode)
-        layout.addLayout(form)
-        self.view = QtWidgets.QPlainTextEdit()
-        self.view.setReadOnly(True)
+        self.view = editor_style.log()
         self.view.setPlaceholderText('Check writes the scenes and lists every file they read: found, and missing.')
         font = QtGui.QFontDatabase.systemFont(QtGui.QFontDatabase.FixedFont)
         self.view.setFont(font)
         layout.addWidget(self.view, 1)
-        buttons = QtWidgets.QHBoxLayout()
-        self.status = QtWidgets.QLabel()
+        self.status = editor_style.words(QtWidgets.QLabel())
         self.check_button = QtWidgets.QPushButton('Check')
         self.check_button.clicked.connect(self.run_check)
-        self.pack_button = QtWidgets.QPushButton('Package')
+        self.pack_button = editor_style.lead(QtWidgets.QPushButton('Package'))
         self.pack_button.setEnabled(False)
         self.pack_button.clicked.connect(self.run_pack)
         close = QtWidgets.QPushButton('Close')
@@ -93,7 +78,6 @@ class RenderPackageDialog(QtWidgets.QDialog):
         buttons.addWidget(self.check_button)
         buttons.addWidget(self.pack_button)
         buttons.addWidget(close)
-        layout.addLayout(buttons)
         # What the check was made for: another choice needs another check.
         for widget in (self.current, self.range, self.first, self.last, self.step, self.format):
             signal = widget.toggled if isinstance(widget, QtWidgets.QRadioButton) else (
@@ -136,8 +120,7 @@ class RenderPackageDialog(QtWidgets.QDialog):
             self.status.setText(str(exc))
             return
         count = 1 if frames is None else len(frames)
-        dialog = QtWidgets.QProgressDialog('Writing the scenes...', 'Cancel', 0, count, self)
-        dialog.setWindowTitle('Package for Render')
+        dialog = editor_style.progress('Package for Render', 'Writing the scenes...', most=count, parent=self)
         dialog.setWindowModality(QtCore.Qt.WindowModal)
         dialog.setMinimumDuration(0)
 
@@ -194,8 +177,7 @@ class RenderPackageDialog(QtWidgets.QDialog):
         self.settings.setValue('runtime', 'true' if self.include_runtime.isChecked() else 'false')
         self.settings.setValue('mode', self.mode.currentData())
         self.settings.setValue('range', 'true' if self.range.isChecked() else 'false')
-        dialog = QtWidgets.QProgressDialog('Packing...', None, 0, 100, self)
-        dialog.setWindowTitle('Package for Render')
+        dialog = editor_style.progress('Package for Render', 'Packing...', None, 100, self)
         dialog.setWindowModality(QtCore.Qt.WindowModal)
         dialog.setMinimumDuration(0)
 

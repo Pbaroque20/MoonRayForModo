@@ -96,7 +96,8 @@ class Picks(unittest.TestCase):
             if best is None:
                 self.assertIsNone(found)
                 continue
-            self.assertAlmostEqual(found[0], best[0], places=9)
+            # (Points are 32-bit numbers, as Modo has them.)
+            self.assertAlmostEqual(found[0], best[0], places=6)
             self.assertEqual((found[1]['identity'], found[2], found[3]), best[1:])
 
     def test_a_mesh_kept_as_rows_is_read_as_its_lists(self):
@@ -159,7 +160,7 @@ class Outline(unittest.TestCase):
 class Wired(unittest.TestCase):
     def test_picks_read_the_scene_the_picture_came_from(self):
         panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
-        self.assertEqual(panel.count('scene=self._picked_scene()'), 5)
+        self.assertEqual(panel.count('scene=self._picked_scene()'), 6)
         body = panel[panel.index('    def _picked_scene(self):'):panel.index('    def focus_at(self,point):')]
         self.assertIn("if kept and kept.get('camera') and getattr(self,'_kept_reading',0)>getattr(self,'_asset_reading',0):scene=kept", body)
         self.assertIn("self._asset_scene=configured;self._readings=getattr(self,'_readings',0)+1;self._asset_reading=self._readings", panel)

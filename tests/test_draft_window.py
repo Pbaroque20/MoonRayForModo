@@ -59,11 +59,13 @@ class Denoised(unittest.TestCase):
 
 class Navigated(unittest.TestCase):
     def test_in_rt_and_in_draft(self):
-        navigating = function('panel.py', '_navigating')
+        navigating, follows = function('panel.py', '_navigating'), function('panel.py', '_picture_follows')
 
         def window(wanted, draft, rt, following):
-            return SimpleNamespace(preferences=SimpleNamespace(get=lambda key: wanted), draft=SimpleNamespace(isChecked=lambda: draft),
+            held = SimpleNamespace(preferences=SimpleNamespace(get=lambda key: wanted), draft=SimpleNamespace(isChecked=lambda: draft),
                                    ipr_mode=SimpleNamespace(isChecked=lambda: rt), _following=following)
+            held._picture_follows = lambda: follows(held)
+            return held
         self.assertTrue(navigating(window(True, True, False, False)))
         self.assertTrue(navigating(window(True, False, True, True)))
         for one in ((True, False, True, False), (True, False, False, True), (True, False, False, False), (False, True, True, True)):
@@ -111,7 +113,7 @@ class Clicked(unittest.TestCase):
                 return SimpleNamespace(id=identity, name=identity.capitalize())
         rect = SimpleNamespace(left=lambda: 0, top=lambda: 0, width=lambda: 200, height=lambda: 100, isEmpty=lambda: False, contains=lambda p: True)
         window = SimpleNamespace(preview=SimpleNamespace(image_rect=lambda: rect), status=SimpleNamespace(setText=said.append),
-                                 _picked_scene=lambda: scene, _outline_selected=lambda *a: None)
+                                 _picked_scene=lambda: scene, _outline_selected=lambda *a: '')
         modo = types.ModuleType('modo')
         modo.Scene = Scene
         names = {'lx': SimpleNamespace(eval=run), 'QtCore': SimpleNamespace(QPointF=lambda p: p, QTimer=SimpleNamespace(singleShot=lambda *a: None))}
@@ -150,6 +152,53 @@ class Clicked(unittest.TestCase):
 
     def test_what_a_material_names(self):
         self.assertEqual([focus.material_item(self.MATERIALS.get(tag)) for tag in ('red', 'blue', '', 'gone')], ['material1', 'image3', None, None])
+
+
+class Named(unittest.TestCase):
+    """The name of an item in the Diagnostics clicked (panel.select_item): that item selected, and a mesh outlined in the picture."""
+
+    def click(self, identity, mode='set', outlined=True, selected=('before',), gone=()):
+        """(what is selected after it, what was outlined, what is said)."""
+        scene = {'camera': {'identity': 'camera1'}, 'meshes': [
+            pane('chair|False|Texture', 0.0, faces=[[0, 1, 4, 3]]), pane('chair|False|Other', 0.0), pane('stone', 0.0, instance_ids=['stone', 'copy1', 'copy2'], instances=[I] * 3)]}
+        held, seen, said = list(selected), [], []
+
+        def run(command):
+            words = command.replace('{', '').replace('}', '').split()
+            if words == ['select.drop', 'item']:
+                del held[:]
+            elif words[2] == 'add':
+                held.append(words[1])
+            else:
+                held.remove(words[1])
+
+        def item(name):
+            if name in gone:
+                raise LookupError(name)
+            return SimpleNamespace(id=name, name=name.title())
+
+        def outline(scene, mesh, number):
+            seen.append((mesh['identity'], number))
+            return ''
+        window = SimpleNamespace(status=SimpleNamespace(setText=said.append), _picked_scene=lambda: scene, _outline_selected=outline)
+        with mock.patch.dict(sys.modules, {'modo': SimpleNamespace(Scene=lambda: SimpleNamespace(item=item))}):
+            function('panel.py', 'select_item', lx=SimpleNamespace(eval=run))(window, identity, 'As it was called', mode, outlined)
+        return held, seen, said[-1]
+
+    def test_it_is_selected_alone_with_the_others_or_not_at_all(self):
+        self.assertEqual(self.click('lamp'), (['lamp'], [], 'Selected Lamp.'))
+        self.assertEqual(self.click('lamp', 'add'), (['before', 'lamp'], [], 'Selected Lamp.'))
+        self.assertEqual(self.click('before', 'remove'), ([], [], 'Deselected Before.'))
+
+    def test_a_mesh_shows_where_it_is(self):
+        # The larger part of one read as two, and a copy where the copy stands.
+        self.assertEqual(self.click('chair')[1], [('chair|False|Other', 0)])
+        self.assertEqual(self.click('copy1')[1], [('stone', 1)])
+        # Not over the picture of an earlier render.
+        self.assertEqual(self.click('chair', outlined=False), (['chair'], [], 'Selected Chair.'))
+
+    def test_one_that_is_gone_says_so(self):
+        self.assertEqual(self.click('lamp', gone=('lamp',)), (['before'], [], 'As it was called is no longer in the scene.'))
 
 
 if __name__ == '__main__':

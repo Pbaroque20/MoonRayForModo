@@ -332,7 +332,7 @@ class Panel(QtWidgets.QWidget):
 
 class Dialog(QtWidgets.QDialog):
     def __init__(self,item,draft,parent=None):
-        super().__init__(parent);self.setWindowTitle('MoonRay Widget — '+item.name);self.resize(520,620)
+        super().__init__(parent);editor_style.window(self,'MoonRay Widget — '+item.name,(520,640))
         layout=QtWidgets.QVBoxLayout(self);self.panel=Panel(item,draft,self);layout.addWidget(self.panel)
         self.finished.connect(lambda *_:self.panel.shutdown())
     def closeEvent(self,event):

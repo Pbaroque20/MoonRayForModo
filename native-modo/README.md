@@ -14,7 +14,9 @@ service (`InitThread`, `CleanupThread`), kept through a reading of the whole sce
 `mesh_digest.cpp` reads a scene's meshes with them several at a time (`MR_mesh_digests`), each mesh by one, and so does
 `scene_meshes.cpp` (`MR_scene_meshes`; a mesh that is most of the scene by all), which cuts them into triangles as Modo's
 render cache does on one thread
-([How it works](../docs/HOW_IT_WORKS.md), "Plain meshes: read from themselves"). `tools/probe_cl_straight.py` checks its
+([How it works](../docs/HOW_IT_WORKS.md), "Plain meshes: read from themselves"). `smoothing.h` works out the normals of a mesh
+smoothed as Modo does by default, on those threads too; `tools/probe_cl_own_normals.py` holds them against Modo's in Modo, for scenes
+on disk and for meshes and Shader Trees it makes itself. `tools/probe_cl_straight.py` checks its
 surfaces against the render cache's in Modo, triangle by triangle, those of edited meshes too, and
 `tools/probe_cl_edit_places.py` where everything stands after an edit or a move. Build it with
 `tools/build_modo_bridge.py`; the script uses the project's GCC toolchain and writes
@@ -28,6 +30,16 @@ surface for every engine, as `moonray_modo/smooth_positions.py` does in Python w
 meshes' polygons and its Shader Tree, where all of its meshes were read straight; it says why where it cannot.
 `tools/probe_cl_surface_list.py` holds its list against the cache's in Modo, field by field, for scenes on disk and for ones it
 makes itself (`PROBE_MADE=1`) of what is awkward. `hidden.h` tells the polygons Modo leaves out of a render.
+
+`pick.cpp` answers a click in the preview: the nearest surface under the pointer (`MR_pick`) and the outline of its mesh
+(`MR_outline`), every triangle tried on all of the machine's threads, nothing worked out beforehand and nothing kept. A hull of
+2.5 million polygons: 0.03 s and 0.1 s beside a render, where Python took 15 s for its first click and drew no outline.
+
+`dots.cpp` works out the pictures in the preview's Diagnostics, a dot at a time: the noise and samples of a render, the part of
+its light that came some way, and their colours. The Python that did it stands in where there is no adapter, for coarser pictures.
+`readings.cpp` (`MR_render_dots`) makes the numbers behind the noise and samples out of the two OpenEXR files MoonRay writes of a
+render, on several threads; the kit's image tool does it for files of another kind. XPU2 makes the same numbers itself as a render
+ends (`xpu2/interactive/readings_core.h`, which both are built with).
 
 `guard.cpp` makes the calls that evaluate a scene within a quiet command of the adapter's own, `moonray.adapter.call`: Modo leaves
 such a call by a long jump where something in the scene cannot be evaluated, and takes it up around a command. Without it the

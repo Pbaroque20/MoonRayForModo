@@ -187,6 +187,8 @@ class Geometry(unittest.TestCase):
 '''
         count = facts.counted_log(log, {'/modo/mesh/0': 'mesh1', '/modo/mesh/1': 'mesh2'})
         self.assertEqual((count.triangles, count.held, count.curves, count.megabytes, count.by_item), (None, 3667, 1200, 20, {'mesh1': 384, 'mesh2': 3283}))
+        # As the renderer's process hands it over.
+        self.assertEqual(facts.counted_log(log.replace('\n', '\r\n'), {'/modo/mesh/0': 'mesh1', '/modo/mesh/1': 'mesh2'}), count)
         section = look('geometry', scene([mesh(), mesh('ball', 'mesh2')]), 'moonray', count)
         self.assertEqual((lines(section)['faces'].cells, section.tables[1].heads), (('3,667',), ('Level', 'Faces')))
         # A log whose table has been let go of says nothing.
@@ -201,10 +203,10 @@ class Lights(unittest.TestCase):
              {'kind': 'SpotLight', 'identity': 'spot2', 'name': 'Black', 'intensity': 1.0, 'color': [0, 0, 0]}]
 
     def held(self, **more):
-        return scene([mesh()], lights=self.LAMPS, environments=[{'name': 'Sky', 'intensity': 1.0}],
+        return scene([mesh()], lights=self.LAMPS, environments=[{'name': 'Sky', 'identity': 'environment1', 'intensity': 1.0}],
                      entities=[{'identity': 'rect1', 'name': 'Window', 'class': 'RectLight', 'parameters': {}, 'matrix': HERE},
                                {'identity': 'rect2', 'name': 'Shut', 'class': 'RectLight', 'parameters': {'on': False}, 'matrix': HERE}],
-                     _left_out=[['Hidden one', 'hidden']], **more)
+                     _left_out=[['Hidden one', 'hidden', 'light9']], **more)
 
     def test_what_lights_the_scene_and_what_does_not(self):
         section = look('lights', self.held(), stored=settings(environment=0.0))
@@ -228,7 +230,7 @@ class Lights(unittest.TestCase):
 
     def test_a_scene_without_a_light(self):
         self.assertEqual(look('lights', scene([mesh()]), stored=settings(environment=0.0)).notes[0][0], 'No light is in this scene but what shines by itself.')
-        held = scene([mesh()], _left_out=[['Key', 'hidden']])
+        held = scene([mesh()], _left_out=[['Key', 'hidden', 'light9']])
         self.assertEqual(look('lights', held, stored=settings(environment=0.0)).notes[0], ('Every light of this scene is left out.', 'cut'))
 
     def test_a_long_list_is_cut_short(self):
@@ -294,6 +296,41 @@ class Panes(unittest.TestCase):
                          [('enable_max_geometry_resolution', 'geometry'), ('volume_illumination_samples', 'volumes')])
 
 
+class Items(unittest.TestCase):
+    """A line that names an item of the scene knows it, for a click to select it in Modo (the user, 2026-12-29); no other line does."""
+
+    def named(self, section, held, **more):
+        return {row.name: row.item for table in look(section, held, **more).tables for row in table.rows if row.item}
+
+    def test_objects(self):
+        held = scene([mesh('Table', 'mesh1|False|Texture', material='wood'), mesh('Table', 'mesh1|False|Other', material='steel'), mesh('Pipe', 'mesh2|tube|a', source_item='mesh2')],
+                     extra_geometry=[{'kind': 'curves', 'identity': 'mesh3|curves|', 'source_item': 'mesh3', 'name': 'Rug', 'counts': [4] * 90}])
+        self.assertEqual(self.named('geometry', held), {'Table': 'mesh1', 'Pipe': 'mesh2', 'Rug': 'mesh3'})
+
+    def test_lights_and_those_left_out(self):
+        held = Lights().held(production={'objects': {'mesh1': {'mesh_light': True}}})
+        self.assertEqual(self.named('lights', held), {'Sky': 'environment1', 'Key': 'area1', 'Lamp': 'point1', 'Window': 'rect1', 'box': 'mesh1',
+                                                      'Hidden one': 'light9', 'Off': 'spot1', 'Black': 'spot2', 'Shut': 'rect2'})
+        # The fill light is a render setting, and what stands for several lights or for none is no item either.
+        many = scene([mesh()], lights=[dict(Lights.LAMPS[0], identity='area%d' % index, name='Lamp %d' % index) for index in range(40)])
+        shares = light_shares.Shares(lights={'fill': .9}, shining=.05, others=.01)
+        self.assertEqual([row.name for row in look('lights', many, shares=shares, stored=settings(environment=.5)).tables[0].rows if not row.item],
+                         ['Uniform Fill Light', '29 more', 'Lights not told apart', 'Shining surfaces'])
+
+    def test_volumes(self):
+        corners = [[0, 0, 0], [2, 0, 0], [2, 3, 0], [0, 3, 4]]
+        held = scene([mesh('Lamp Fog', 'modo_volumetrics:lamp', vertices=corners, volumetric=True, source_item='lamp'),
+                      mesh('Air', 'modo_volumetrics:envMaterial1', vertices=corners, volumetric=True, source_item=None)], entities=[Volumes.FOG],
+                     extra_geometry=[{'kind': 'vdb', 'identity': 'smoke|vdb', 'source_item': 'smoke', 'name': 'Smoke', 'file': 'C:/smoke/smoke.0001.vdb'},
+                                     {'kind': 'vdb', 'identity': 'modo_particles:sprite|dust', 'source_item': 'dust', 'name': 'Dust', 'file': ''}])
+        self.assertEqual(self.named('volumes', held), {'Lamp Fog': 'lamp', 'Air': 'envMaterial1', 'Mist': 'fog1', 'Smoke': 'smoke', 'Dust': 'dust'})
+
+    def test_a_setting_is_none(self):
+        held = scene([mesh()], entities=[Volumes.FOG])
+        self.assertEqual(self.named('bounces', held), {})
+        self.assertEqual(self.named('volumes', held), {'Mist': 'fog1'})
+
+
 class LeftOut(unittest.TestCase):
     """The lights a scene leaves out are noted for the Diagnostics alone: nothing that asks whether a scene is another one sees them."""
 
@@ -307,7 +344,7 @@ class LeftOut(unittest.TestCase):
         self.assertIn("'_notices_again','_left_out','production'", (kit / 'assets.py').read_text(encoding='utf-8'))
         host = (kit / 'host.py').read_text(encoding='utf-8')
         self.assertIn("left_out=result['_left_out']=[]", host)
-        self.assertEqual(host.count('left_out.append([item.name,'), 3)
+        self.assertEqual((host.count('left_out.append([item.name,'), host.count(',item.id])\n            continue')), (3, 3))
 
 
 class InTheWindow(unittest.TestCase):

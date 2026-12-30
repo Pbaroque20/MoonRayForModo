@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PySide2 import QtCore, QtWidgets
 
-from . import moonlightipr_textures as mt
+from . import editor_style, moonlightipr_textures as mt
 
 HDR = ('.exr', '.hdr', '.tx', '.pfm', '.tif', '.tiff')
 
@@ -48,8 +48,7 @@ class TextureManager(QtWidgets.QDialog):
 
     def __init__(self, entries, settings, preview_width, parent=None, runtime=None):
         super().__init__(parent)
-        self.setWindowTitle('MoonLightIPR Texture Manager')
-        self.resize(860, 640)
+        editor_style.window(self, 'MoonLightIPR Texture Manager', (880, 660))
         self.preview_width = int(preview_width or 0)
         self.sizes = dict((settings or {}).get('texture_sizes') or {})
         self.default = mt.default_for(settings, False)
@@ -60,62 +59,47 @@ class TextureManager(QtWidgets.QDialog):
             measured = image_size(files[0], runtime) if files else None
             rows.append({'key': mt.texture_key(entry['path']), 'path': entry['path'], 'tiles': max(1, len(files)),
                          'size': measured, 'missing': not files, 'relief': bool(entry.get('relief'))})
-        layout = QtWidgets.QVBoxLayout(self)
-        intro = QtWidgets.QLabel("How large each image is in MoonLightIPR's realtime preview. Larger is sharper up close and "
+        layout, foot = editor_style.laid(self)
+        intro = editor_style.words("How large each image is in MoonLightIPR's realtime preview. Larger is sharper up close and "
                                  "takes more of the graphics card. Render and Render Animation always use each image at its full size.")
-        intro.setWordWrap(True)
         layout.addWidget(intro)
         # Each section: its rows, default box, table and the rows' size boxes.
         self.sections = []
         for relief, heading, tip in SECTIONS:
             section = {'relief': relief, 'rows': [row for row in rows if row['relief'] == relief], 'choices': []}
-            title = QtWidgets.QLabel('<b>%s</b>  (%d)' % (heading, len(section['rows'])))
-            layout.addWidget(title)
-            top = QtWidgets.QHBoxLayout()
-            top.addWidget(QtWidgets.QLabel('Default for these textures:'))
-            box = QtWidgets.QComboBox()
+            layout.addWidget(editor_style.words('%s (%d)' % (heading, len(section['rows'])), 'section'))
+            box = editor_style.roomy(QtWidgets.QComboBox())
             for value, label in mt.DEFAULTS:
                 box.addItem(label, value)
             box.setCurrentIndex(max(0, box.findData(self.default_relief if relief else self.default)))
             box.setToolTip(tip)
             box.currentIndexChanged.connect(self._default_changed)
-            top.addWidget(box)
-            top.addStretch(1)
-            layout.addLayout(top)
+            layout.addLayout(editor_style.row('Default for these textures', box, 1))
             section['default_box'] = box
             section['table'] = self._table(section)
             layout.addWidget(section['table'], 1)
             self.sections.append(section)
-        batch = QtWidgets.QHBoxLayout()
-        batch.addWidget(QtWidgets.QLabel('Set the selected rows to:'))
-        self.batch_box = QtWidgets.QComboBox()
+        self.batch_box = editor_style.roomy(QtWidgets.QComboBox())
         for value, label in mt.SIZES:
             self.batch_box.addItem(label, value)
-        batch.addWidget(self.batch_box)
         apply = QtWidgets.QPushButton('Apply to Selected')
         apply.clicked.connect(self._apply_selected)
-        batch.addWidget(apply)
-        batch.addStretch(1)
-        self.total = QtWidgets.QLabel('')
-        batch.addWidget(self.total)
-        layout.addLayout(batch)
-        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
-        buttons.accepted.connect(self._accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        layout.addLayout(editor_style.row('Set the selected rows to', self.batch_box, apply, 1))
+        self.total = editor_style.words(QtWidgets.QLabel())
+        self.total.setWordWrap(False)
+        foot.addWidget(self.total)
+        editor_style.answers(self, foot, accept=self._accept)
         self._refresh()
 
     def _table(self, section):
         table = QtWidgets.QTableWidget(len(section['rows']), len(self.COLUMNS))
         table.setHorizontalHeaderLabels(self.COLUMNS)
-        table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
+        editor_style.table(table)
         table.setSelectionMode(QtWidgets.QAbstractItemView.ExtendedSelection)
         table.setEditTriggers(QtWidgets.QAbstractItemView.NoEditTriggers)
-        table.verticalHeader().setVisible(False)
-        # The image entries in black, the one under the pointer in yellow (the user, 2026-12-02): Modo's theme drew them
-        # pale grey on the pale table, hard to read.
+        # The image entries easy to read, the one under the pointer in yellow (the user, 2026-12-02).
         table.setMouseTracking(True)
-        table.setStyleSheet('QTableWidget::item { color: black; } QTableWidget::item:hover { color: #ffd400; }')
+        table.setStyleSheet('QTableWidget::item { color: %s; } QTableWidget::item:hover { color: %s; }' % (editor_style.TEXT, editor_style.ACCENT))
         table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
         for column in range(1, len(self.COLUMNS)):
             table.horizontalHeader().setSectionResizeMode(column, QtWidgets.QHeaderView.ResizeToContents)
@@ -128,7 +112,7 @@ class TextureManager(QtWidgets.QDialog):
             if row['tiles'] > 1:
                 text += '  (%d tiles)' % row['tiles']
             table.setItem(i, 1, QtWidgets.QTableWidgetItem(text))
-            box = QtWidgets.QComboBox()
+            box = editor_style.roomy(QtWidgets.QComboBox())
             for value, label in mt.SIZES:
                 box.addItem(label, value)
             box.setCurrentIndex(max(0, box.findData(self.sizes.get(row['key'], mt.DEFAULT))))

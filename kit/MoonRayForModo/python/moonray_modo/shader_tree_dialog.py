@@ -25,13 +25,12 @@ class Progress:
             from PySide2 import QtCore, QtWidgets
             if QtWidgets.QApplication.instance() is None:
                 return
-            self.dialog = QtWidgets.QProgressDialog(title, 'Cancel', 0, 1000, None)
-            self.dialog.setWindowTitle('Shader Tree -> MoonShine')
+            from . import editor_style
+            self.dialog = editor_style.progress('Shader Tree -> MoonShine', title, most=1000)
             self.dialog.setWindowModality(QtCore.Qt.ApplicationModal)
             self.dialog.setMinimumDuration(0)
             self.dialog.setAutoClose(False)
             self.dialog.setAutoReset(False)
-            self.dialog.setMinimumWidth(460)
             self.dialog.show()
             self._pump()
         except Exception:
@@ -100,7 +99,8 @@ def summary(lines, title='Shader Tree -> MoonShine'):
         from PySide2 import QtWidgets
         if QtWidgets.QApplication.instance() is None:
             return
-        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Information, title, lines[0] if lines else 'Done.', QtWidgets.QMessageBox.Ok, None)
+        from . import editor_style
+        box = editor_style.box('Information', title, lines[0] if lines else 'Done.', QtWidgets.QMessageBox.Ok)
         if len(lines) > 1:
             box.setInformativeText('\n'.join(lines[1:6]) + ('\n...' if len(lines) > 6 else ''))
             box.setDetailedText('\n'.join(lines))
@@ -116,9 +116,9 @@ def choose():
         from PySide2 import QtWidgets
         if QtWidgets.QApplication.instance() is None:
             return 'current'
-        box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Question, 'Shader Tree -> MoonShine',
-                                    "Move the Shader Tree's image layers into MoonShine graphs, so that Modo no longer holds the images.",
-                                    QtWidgets.QMessageBox.NoButton, None)
+        from . import editor_style
+        box = editor_style.box('Question', 'Shader Tree -> MoonShine',
+                               "Move the Shader Tree's image layers into MoonShine graphs, so that Modo no longer holds the images.")
         current = box.addButton('Convert the Current Scene', QtWidgets.QMessageBox.AcceptRole)
         opening = box.addButton('Open a Scene and Convert...', QtWidgets.QMessageBox.AcceptRole)
         box.addButton(QtWidgets.QMessageBox.Cancel)
@@ -212,9 +212,10 @@ def revert(show=True, ask=True):
         try:
             from PySide2 import QtWidgets
             if QtWidgets.QApplication.instance() is not None:
-                box = QtWidgets.QMessageBox(QtWidgets.QMessageBox.Question, 'MoonShine -> Shader Tree',
-                                            'Put the Shader Tree back as it was before Shader Tree -> MoonShine: Modo materials and '
-                                            'texture layers again, their images loaded.', QtWidgets.QMessageBox.NoButton, None)
+                from . import editor_style
+                box = editor_style.box('Question', 'MoonShine -> Shader Tree',
+                                       'Put the Shader Tree back as it was before Shader Tree -> MoonShine: Modo materials and '
+                                       'texture layers again, their images loaded.')
                 box.setInformativeText('Changes made in the graphs to the converted texture nodes go back onto their layers; '
                                        'other nodes the Shader Tree cannot hold are left out and listed. Ctrl+Z undoes it.')
                 go = box.addButton('Revert to Shader Tree', QtWidgets.QMessageBox.AcceptRole)

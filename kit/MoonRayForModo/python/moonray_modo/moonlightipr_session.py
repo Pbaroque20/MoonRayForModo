@@ -156,7 +156,7 @@ class Packer(QtCore.QThread):
             from .entities import seen_through_vintage, traced_vintage
             # (The first of the three asks little; the last checks every item of the scene.)
             if seen_through_vintage(request['snapshot']) and not traces_glass(request['directory']) and traced_vintage(request['snapshot']):
-                warnings = warnings + ["MoonLightIPR draws the dwVintageCamera's lens as a thin one: its runtime has no program that traces the glass (%s)." % GLASS_PROGRAM]
+                warnings = warnings + ["MoonLightIPR draws the *dwVintageCamera's lens as a thin one: its runtime has no program that traces the glass (%s)." % GLASS_PROGRAM]
             self.path.write_bytes(payload)
             self.ended = time.perf_counter()
             self.outcome = (keys, warnings, '')

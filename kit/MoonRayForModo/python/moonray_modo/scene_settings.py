@@ -171,6 +171,12 @@ SHEET_KEYS = {'XPU2 Sampling': 'MoonRayRenderXPU2', 'MoonLightIPR': 'MoonRayRend
 # Settings kept as commands but shown elsewhere, not in the Render item's form: PBR Validity is a diagnostic in the
 # MoonRay preferences (moonray.pref.pbrValidity).
 NOT_IN_FORM = {'aov_pbr_validity'}
+# The button at the top of the form (moonray.render.reset): its label, and its tooltip.
+RESET = ('Reset Render Settings', 'Every setting on this tab back to its default, as in a new scene, with any keys and channel links on them removed. The Render '
+         'Camera stays, and so does what has a window of its own: light links, light path expressions, texture sizes. Undo brings the old settings back. Greyed '
+         'while there is nothing to reset')
+# What a reset leaves of a group: what is chosen in the Texture Manager.
+RESET_KEEPS = {'moonlightipr': ('texture_sizes', 'texture_default')}
 
 # (group, starts collapsed, fields). A field of kind 'button' runs a command instead, and one of
 # kind 'command' shows a command of its own, named in its tip's place.
@@ -441,3 +447,33 @@ def put(stored, entry, value):
         # Kept for the scenes to come, and for the next time Modo is opened.
         from . import display_memory
         display_memory.remember(path[1], value)
+
+
+def reset(stored):
+    """A scene's stored settings without those its form shows: each is then as in a new scene, not set (the view as last chosen
+    on this machine, MoonLightIPR's clamps MoonRay's). What the form does not show stays: the scene's own outputs, light links,
+    colour spaces, texture sizes, the compositor's graph, the camera sequence. The settings given are not changed."""
+    from .outputs import has_cryptomatte, with_cryptomatte
+    left = _clone(stored)
+    shown = [entry for entry in FIELDS if entry['path'] and entry['key'] not in NOT_IN_FORM]
+    # (The Dicing Camera is chosen by a command of its own; the last is no setting, but the import's mark on one of them.)
+    for name in dict.fromkeys([entry['path'][0] for entry in shown] + ['dicing_camera', 'modo_environment_left_out']):
+        if name not in left:
+            continue
+        held = left.pop(name)
+        ticks = [entry['member'] for entry in shown if entry['path'][0] == name and entry['kind'] == 'member']
+        if ticks and isinstance(held, list):
+            # The form's ticks as a new scene has them, and whatever else the list holds.
+            if name == CRYPTOMATTE_PATH[0]:
+                kept = held
+                for category in ticks:
+                    kept = with_cryptomatte(kept, category, has_cryptomatte(DEFAULTS[name], category))
+            else:
+                kept = DEFAULTS[name] + [member for member in held if member not in ticks]
+            if kept != DEFAULTS[name]:
+                left[name] = kept
+        elif name in RESET_KEEPS and isinstance(held, dict):
+            kept = {key: value for key, value in held.items() if key in RESET_KEEPS[name] and value != DEFAULTS[name].get(key)}
+            if kept:
+                left[name] = kept
+    return left

@@ -13,7 +13,7 @@ import math
 import os
 import uuid
 from PySide2 import QtCore,QtGui,QtWidgets
-from . import editor_style,nodes,materialx,properties,shader_library,node_defaults,node_presets,graph_images
+from . import editor_style,nodes,materialx,properties,shader_library,node_defaults,node_order,node_presets,graph_images
 from .file_inputs import dropped,image_filter,left_out
 from .ramps import parts as ramps_parts
 from .node_widgets import (GraphView,ParameterDelegate,NumericField,RadialField,ChoiceField,ToggleField,toggled,IntegerField,VectorField,TextField,NameField,RampField,MatrixField,ramp_groups,QuickAdd,key_of,describe,hint,COLORS,HEADERS,NODE_BODY,NODE_EDGE,ACCENT,
@@ -42,10 +42,11 @@ def default_folds(kind):
 
 
 def grouped(kind):
-    """A node's properties in its groups, in the order the groups first come among them (as the material forms are laid
-    out): [(key, (group,))]. A node whose properties are all in one group has no group shown, (None,)."""
+    """A node's properties in its groups, what it works on first (node_order), in the order the groups first come among them (as
+    the material forms are laid out): [(key, (group,))]. A node whose properties are all in one group has no group shown, (None,)."""
+    from moonray_modo.node_order import ordered
     specs=nodes.specs(kind)
-    keys=list(specs)
+    keys=ordered(kind,specs,nodes.category(kind)=='material')
     names=[str(specs[key].get('group') or 'Parameters') for key in keys]
     order=list(dict.fromkeys(names))
     if len(order)<2:return [(key,(None,)) for key in keys]
@@ -54,7 +55,11 @@ def grouped(kind):
 
 def socket_category(editor,identity,key):
     kind=editor.graph['nodes'][identity]['type']
-    if key is None:return nodes.category(kind)
+    return nodes.category(kind) if key is None else input_category(kind,key)
+
+
+def input_category(kind,key):
+    """What an input of a kind of node takes: a map, a normal, a displacement or a material."""
     spec=nodes.specs(kind)[key]
     if spec['type']=='SceneObject*':
         return {'INTERFACE_NORMALMAP':'normal','INTERFACE_MAP':'map','INTERFACE_DISPLACEMENT':'displacement'}.get(spec.get('interface'),'material')
@@ -108,7 +113,7 @@ class Socket(QtWidgets.QGraphicsEllipseItem):
         self.setCursor(QtCore.Qt.CrossCursor)
         self.editor,self.identity,self.key=editor,identity,key
         self.setBrush(QtGui.QColor(COLORS[socket_category(editor,identity,key)]));self.setPen(QtGui.QPen(QtGui.QColor(NODE_EDGE),1.5))
-        self.setToolTip('Drag to an input to connect' if key is None else key+': drag a wire here, or drag from here to empty canvas to add a node. Right-click to disconnect.')
+        self.setToolTip('Drag to an input to connect, or to empty canvas to add a node that takes it' if key is None else key+': drag a wire here, or drag from here to empty canvas to add a node. Right-click to disconnect.')
     def mousePressEvent(self,event):
         self.editor.socket(self.identity,self.key)
         event.accept()
@@ -471,7 +476,7 @@ def open_failed(item,exc,parent=None):
         for line in [said]+trace.rstrip().splitlines():lx.out('MoonRay: '+line)
     except Exception:pass
     try:
-        box=QtWidgets.QMessageBox(QtWidgets.QMessageBox.Warning,'MoonShine Graph',said,QtWidgets.QMessageBox.Ok,parent or _modo_window())
+        box=editor_style.box('Warning','MoonShine Graph',said,QtWidgets.QMessageBox.Ok,parent or _modo_window())
         box.setInformativeText('The details are in the Event Log.');box.setDetailedText(trace);box.exec_()
     except Exception:pass
     return said
@@ -599,7 +604,7 @@ class Editor(QtWidgets.QDialog):
         menu_button('Node', [('Add Node...\tTab',lambda:self.quick_add()),('Duplicate\tCtrl+D',self.duplicate),('Delete\tDel',self.remove),
                     (None,None),('Set as Material Output',self.output),('Set / Clear Displacement Output',self.displacement_output),
                     (None,None),('Connect Input...',self.connect_selected),('Disconnect Input...',self.disconnect),
-                    ('Browse Image...',self.browse_image),('Reset Selected Input',self.reset_input)])
+                    ('Browse Image...',self.browse_image),('Texture Set...',self.texture_set),('Reset Selected Input',self.reset_input)])
         menu_button('Presets',[('Save Selected Nodes...',lambda:self.save_preset(False)),('Save Whole Network...',lambda:self.save_preset(True)),
                     (None,None),('Load Preset...',self.load_preset),('Delete Preset...',self.delete_preset)])
         view_menu=menu_button('View',[('Frame Selected\tF',self.frame),('Frame All\tA',lambda:self.frame(everything=True)),('Arrange Nodes',self.arrange_nodes),(None,None)])
@@ -985,6 +990,80 @@ class Editor(QtWidgets.QDialog):
             self.graph['nodes'][made[1]]['inputs']['in']=made[0]
         self.target(identity).setdefault('inputs',{})[key]=made[-1]
         return made
+    def texture_set(self,paths=()):
+        """Node > Texture Set: a list of images, each to the input its name says (texture_set_window), made into nodes and wired to
+        the material's output or the material chosen."""
+        self.commit_inputs()
+        from .texture_set_window import TextureSet
+        window=TextureSet(self,paths or (),self.selected())
+        if window.exec_()==QtWidgets.QDialog.Accepted:self.add_texture_set(*window.result())
+        window.deleteLater()
+    def add_texture_set(self,images,identity=None):
+        """The nodes of a set of images ([(file, the inputs that take it)], texture_set.takers), as one step to undo: each wired to the
+        inputs of a node (identity) as an image dropped on them is, through a Normal Map, a Bump or a displacement node where it is
+        for that, in a column beside it in the order of its inputs; those for nothing beneath them. An image node that feeds such an
+        input alone already is given the file instead. The identities made or changed."""
+        from . import texture_set
+        before=copy.deepcopy(self.graph);made=[];members=self.graph['nodes']
+        try:
+            wanted=[(key,channel,turned,path) for path,takers in images for key,channel,turned in takers] if identity in members else []
+            loose=[path for path,takers in images if identity not in members or not takers]
+            if wanted:
+                kind=members[identity]['type'];order=[key for key,_ in grouped(kind)]
+                wanted.sort(key=lambda entry:order.index(entry[0]) if entry[0] in order else len(order))
+                item=self.items[identity];width,height=self.node_size('image',pictured=True);step=graph_images.COLUMN
+                fresh=[entry for entry in wanted if not self.refile(identity,*entry,made)]
+                if fresh:
+                    through=any(key in (texture_set.DISPLACEMENT,texture_set.BUMP) or graph_images.takes_normal(kind,key) for key,_,_,_ in fresh)
+                    down,beside=((int(size)//GRID+2)*GRID for size in (height,width))
+                    across=max(width+(step if through else 0),beside*len(loose))
+                    place=self.free_place(around(QtCore.QPointF(item.pos().x()-step*(2 if through else 1),item.pos().y())),across,down*(len(fresh)+bool(loose))-2*GRID)
+                    for row,entry in enumerate(fresh):made+=self.feed_from_set(identity,*entry,place+QtCore.QPointF(0,row*down))
+                    made+=[self.new_node('image',place+QtCore.QPointF(index*beside,len(fresh)*down),file=path) for index,path in enumerate(loose)];loose=[]
+            if loose:made+=self.image_nodes(loose,self.view.mapToScene(self.view.viewport().rect().center()))
+            self.validate_draft();self.remember(before);self.rebuild()
+        except (ValueError,KeyError,TypeError) as exc:self.graph=before;self.rebuild();self.error(exc);return []
+        self.select(made);self.bring_into_view(made)
+        self.info.setText('%d images added%s'%(len(images),' and connected' if wanted else ''))
+        return made
+    def refile(self,identity,key,channel,turned,path,made):
+        """An image of a set for an input that an image node feeds already, and nothing else: its file, in place of nodes of its own.
+        Whether that was done; the node noted in made."""
+        from . import texture_set
+        members=self.graph['nodes']
+        def used(name):return sum(list((node.get('inputs') or {}).values()).count(name) for node in members.values())
+        if key==texture_set.DISPLACEMENT:held=members.get(self.graph.get('displacement'));named='height'
+        else:
+            fed=self.target(identity).get('inputs',{}).get(next((name for name in ('input_normal','normal') if name in nodes.specs(members[identity]['type'])),'') if key==texture_set.BUMP else key)
+            held=members.get(fed);named=None
+            if held is not None and held['type'] in ('normalmap','bump'):
+                if (held['type']=='bump')!=(key==texture_set.BUMP) or used(fed)>1:return False
+                named='in' if held['type']=='normalmap' else 'height'
+            elif key==texture_set.BUMP:return False
+        source=(held.get('inputs') or {}).get(named) if held is not None and named else fed if held is not None and key!=texture_set.DISPLACEMENT else None
+        node=members.get(source)
+        if node is None or node['type']!='image' or used(source)>1:return False
+        node.setdefault('parameters',{}).update(file=path,channel=channel,invert=turned);made.append(source)
+        return True
+    def feed_from_set(self,identity,key,channel,turned,path,place):
+        """An image node at a place, and what it goes through, wired to an input of a node (add_texture_set). The identities made."""
+        from . import texture_set
+        kind=self.graph['nodes'][identity]['type'];beside=place+QtCore.QPointF(graph_images.COLUMN,0)
+        colour=key not in (texture_set.DISPLACEMENT,texture_set.BUMP) and not channel and graph_images.reads_colour(kind,key)
+        made=[self.new_node('image',place,file=path,srgb=colour,**({'channel':channel} if channel else {}),**({'invert':True} if turned else {}))]
+        members=self.graph['nodes']
+        if key==texture_set.DISPLACEMENT:
+            # A centimetre either way of the middle grey, which is where such maps have the surface itself.
+            made.append(self.new_node('NormalDisplacement',beside,height_multiplier=.01,zero_value=.5,bound_padding=.01))
+            members[made[1]]['inputs']['height']=made[0];self.graph['displacement']=made[1]
+            return made
+        if key==texture_set.BUMP:
+            key=next(name for name in ('input_normal','normal') if name in nodes.specs(kind))
+            made.append(self.new_node('bump',beside));members[made[1]]['inputs']['height']=made[0]
+        elif graph_images.takes_normal(kind,key):
+            made.append(self.new_node('normalmap',beside));members[made[1]]['inputs']['in']=made[0]
+        self.target(identity).setdefault('inputs',{})[key]=made[-1]
+        return made
     def select(self,identities):
         """Select these nodes and no others; the list of properties is filled once, not for each."""
         self.busy=True
@@ -1348,15 +1427,69 @@ class Editor(QtWidgets.QDialog):
         folded=self.port_folds(kind);folded^={group}
         QtCore.QSettings('MoonRayForModo','GraphEditor').setValue('ports/'+kind,'|'.join(sorted(folded)) or '|')
         self.rebuild()
-    def quick_add(self,scene_point=None,global_point=None,connect=None):
-        """Open the add-node search at a point; connect names the input the new node will feed."""
+    def quick_add(self,scene_point=None,global_point=None,connect=None,feeds=None,between=None):
+        """Open the add-node search at a point. connect names the input the new node will feed; feeds, a node whose output the new
+        one will take; between, the input at the end of a wire that the new one goes into. Of those the list has the nodes that
+        can (the user, 2026-12-30: "when you drag out a noodle from the output and release somewhere in open space it
+        automatically opens the list of nodes so you can already create a node and they are connected")."""
         if scene_point is None:
             centre=self.view.viewport().rect().center();scene_point=self.view.mapToScene(centre);global_point=self.view.viewport().mapToGlobal(centre)
         def chosen(kind):
+            if feeds or between:self.add_wired(kind,scene_point,feeds,between);return
             self.add_at=scene_point
             if connect:self.selected_input=connect
             self.kinds.setCurrentText(kind);self.add(connect=bool(connect))
-        self.popup=QuickAdd(self,nodes.kinds(),chosen,colours={kind:COLORS[nodes.category(kind)] for kind in nodes.kinds()});self.popup.open_at(global_point)
+        kinds=[kind for kind in nodes.kinds() if self.wired_ways(kind,feeds,between)] if feeds or between else nodes.kinds()
+        if not kinds:self.info.setText('No node takes this.');return
+        self.popup=QuickAdd(self,kinds,chosen,colours={kind:COLORS[nodes.category(kind)] for kind in kinds});self.popup.open_at(global_point)
+    def wired_ways(self,kind,feeds=None,between=None):
+        """The inputs of a kind of node that would take a node's output (feeds), or the wire that ends at an input (between), whose
+        end the node has to be able to feed in its place; the one it works on first."""
+        if between:
+            identity,key=between;feeds=(nodes.effective(self.graph)['nodes'][identity].get('inputs') or {}).get(key)
+            if nodes.category(kind)!=input_category(self.graph['nodes'][identity]['type'],key):return []
+        if feeds not in self.graph['nodes']:return []
+        return node_order.takers(kind,self.graph['nodes'][feeds]['type'],input_category)
+    def add_wired(self,kind,point,feeds=None,between=None):
+        """A new node at a point, fed by a node (feeds) or put into a wire (between), as one step to undo."""
+        self.commit_inputs();before=copy.deepcopy(self.graph)
+        ways=self.wired_ways(kind,feeds,between);width,height=self.node_size(kind)
+        try:
+            identity=self.new_node(kind,self.free_place(around(QtCore.QPointF(point.x() if feeds else point.x()-width/2,point.y()-HEADER/2)),width,height))
+            if not self.wire_through(identity,ways,feeds,between):raise ValueError(kind+' does not take this')
+        except (ValueError,KeyError,IndexError) as exc:self.graph=before;self.error(exc);return
+        self.remember(before);self.rebuild();self.select([identity])
+    def wire_through(self,identity,ways,feeds=None,between=None):
+        """A node wired to what it takes, by the first of the inputs that the graph allows, and into the end of the wire where it goes
+        between. Whether it was."""
+        kept=copy.deepcopy(self.graph)
+        for way in ways:
+            try:
+                node=self.graph['nodes'][identity]
+                if between:
+                    end=self.target(between[0]);feeds=(end.get('inputs') or {}).get(between[1])
+                    if feeds is None:return False
+                    end['inputs'][between[1]]=identity
+                node.setdefault('inputs',{})[way]=feeds
+                self.validate_draft();return True
+            except (ValueError,KeyError):self.graph=copy.deepcopy(kept)
+        return False
+    def goes_between(self,identity):
+        """Whether a node that is dragged may go into a wire it is put on: it feeds nothing yet, and has an input free for the wire."""
+        graph=nodes.effective(self.graph);node=graph['nodes'].get(identity)
+        if node is None or identity in (graph.get('root'),graph.get('displacement')) or getattr(self,'pending',None):return False
+        return not any(identity in (other.get('inputs') or {}).values() for other in graph['nodes'].values())
+    def fits_wire(self,identity,connection):
+        """The inputs by which a node could go into a wire (its end: node, input), those that are free; [] for none."""
+        if connection[0]==identity:return []
+        held=nodes.effective(self.graph)['nodes'][identity].get('inputs') or {}
+        source=(nodes.effective(self.graph)['nodes'][connection[0]].get('inputs') or {}).get(connection[1])
+        if source==identity:return []
+        return [key for key in self.wired_ways(self.graph['nodes'][identity]['type'],None,connection) if not held.get(key)]
+    def put_between(self,identity,connection,before):
+        """A node let go on a wire, connected into it, as one step to undo with its move (before: the graph as that began). Whether it was."""
+        if not self.wire_through(identity,self.fits_wire(identity,connection),None,connection):return False
+        self.remember(before);self.rebuild();self.select([identity]);self.info.setText('Connected in between.');return True
     def duplicate(self):
         chosen=self.selected_nodes()
         if not chosen:return
@@ -1544,10 +1677,63 @@ class Editor(QtWidgets.QDialog):
         menu=QtWidgets.QMenu(self)
         for label,what in ([('Browse Files...','browse')] if file_parameter(spec) else [])+[('Reset to Default','reset')]:
             action=QtWidgets.QAction(label,menu);action.setData(what);menu.addAction(action)
-        action=menu.exec_(self.table.viewport().mapToGlobal(point))
+        self.offer_spread(menu,identity,key)
+        action=self.chosen(menu,self.table.viewport().mapToGlobal(point))
         what=action.data() if action is not None else None
         if what=='browse':self.choose_node_file(identity,key)
         elif what=='reset':self.reset_input()
+        elif what in ('all','empty'):self.spread_file(identity,key,what=='empty')
+    def chosen(self,menu,at):
+        """A menu opened, and what was chosen in it."""
+        return menu.exec_(at)
+    @QtCore.Slot(str,str,object,object)
+    def file_menu(self,identity,key,menu,at):
+        """A file's field right-clicked: the menu of its text, and the node's other image fields."""
+        self.offer_spread(menu,identity,key)
+        action=self.chosen(menu,at)
+        what=action.data() if action is not None else None
+        menu.deleteLater()
+        # (The property list is made anew: this field's own menu ends first.)
+        if what in ('all','empty'):QtCore.QTimer.singleShot(0,lambda:self.spread_file(identity,key,what=='empty'))
+    def other_files(self,identity,key):
+        """(a file field's file, the node's other file fields as [(key, its file)]), as the graph draws them. No other: ('', [])."""
+        node=nodes.drawn_nodes(self.graph).get(identity)
+        if node is None:return '',[]
+        specs=nodes.specs(node['type']);held=node.get('parameters',{})
+        if key not in specs or not file_parameter(specs[key]) or specs[key]['type']!='String':return '',[]
+        def file(name):return str(held.get(name,node_defaults.value(specs[name])) or '')
+        return file(key),[(name,file(name)) for name in specs if name!=key and file_parameter(specs[name]) and specs[name]['type']=='String']
+    def offer_spread(self,menu,identity,key):
+        """A file field's menu on a node with others: its file for all of them, or for those with none (the user, 2026-12-30: "a
+        right click context menu if a user wishes to distribute the same file path to the rest of the image fields")."""
+        path,others=self.other_files(identity,key)
+        if not others:return
+        empty=[name for name,held in others if not held]
+        if menu.actions():menu.addSeparator()
+        name=os.path.basename(path.replace('\\','/'))
+        for label,what,on in (('Use This Image in All Image Fields','all',any(held!=path for _,held in others)),
+                              ('Use This Image in the %d Empty Fields'%len(empty) if len(empty)!=1 else 'Use This Image in the Empty Field','empty',0<len(empty)<len(others))):
+            if what=='empty' and not on:continue
+            action=QtWidgets.QAction(label,menu);action.setData(what);action.setEnabled(bool(path) and on);menu.addAction(action)
+            action.setToolTip(name if path else 'Choose an image in this field first.')
+        menu.setToolTipsVisible(True)
+    def spread_file(self,identity,key,empty=False):
+        """A file field's file put in the node's other image fields too, all of them or those with none, as one step to undo; how
+        many took it."""
+        self.commit_inputs()
+        path,others=self.other_files(identity,key)
+        names=[name for name,held in others if held!=path and (not empty or not held)]
+        if not path or not names:return 0
+        before=copy.deepcopy(self.graph)
+        try:
+            target=self.target(identity)
+            for name in names:
+                target.setdefault('parameters',{})[name]=path
+                target.setdefault('inputs',{}).pop(name,None)
+            self.validate_draft();self.remember(before);self.rebuild()
+        except (ValueError,TypeError) as exc:self.graph=before;self.error(exc);return 0
+        self.say('%s used in %d more image field%s'%(os.path.basename(path.replace('\\','/')),len(names),'' if len(names)==1 else 's'))
+        return len(names)
     def check_assets(self):
         self.commit_inputs()
         from .textures import source_tiles
@@ -1997,7 +2183,7 @@ class Editor(QtWidgets.QDialog):
                     field.changed.connect(self.object_changed);self.place_field(row,cell,field)
                 elif spec['type']=='String':
                     field=TextField(identity,key,layer,spec,value,hint(key,spec),self.table,kind=node['type'],connected=connected)
-                    field.changed.connect(self.object_changed);field.browse.connect(self.choose_node_file);self.place_field(row,cell,field)
+                    field.changed.connect(self.object_changed);field.browse.connect(self.choose_node_file);field.asked.connect(self.file_menu);self.place_field(row,cell,field)
                 elif spec['type'] in ('Mat4f','Mat4d') and ramps_parts(value) is not None:
                     # A transform is a move, a turn and a size, not sixteen numbers to type.
                     cell.setText('');cell.setData(QtCore.Qt.DecorationRole,None)

@@ -864,6 +864,7 @@ SceneSettings SceneLoader::apply(const std::string& path) {
         material.worldNormal = (materialFlags & (1u << 23)) != 0;
         material.coatNormal = (materialFlags & (1u << 24)) != 0;
         material.singleSided = (materialFlags & (1u << 26)) != 0;  // Modo's Double Sided off
+        material.absent = (materialFlags & (1u << 27)) != 0;       // on faces that are not rendered
         if (materialFlags & (1u << 22)) {
             // A metal's edge colour (form 'i').
             in.floats(material.edgeColor, 3);

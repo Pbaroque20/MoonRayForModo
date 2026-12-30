@@ -111,6 +111,8 @@ def main():
                    "and XPU2 shows a step it draws itself before it takes the next")
     p.add_argument('--release', type=Path, default=None, help="with --drag: a delta sent after the steps as the mouse's release (no "
                    "fifth line), --stop-after seconds after the last step")
+    p.add_argument('--let-go', default='', metavar='N:SECONDS', help="with --drag: the delta of this number is the mouse's release, and the "
+                   "next comes this long after it, a drag of its own")
     p.add_argument('--view', default='', help="the buffer the kit shows (its view.txt), e.g. denoised_beauty for realtime's denoised pictures")
     p.add_argument('--film', default='', help="the film the kit looks through (its film.txt, film_told.line), e.g. 'displayfilter_film stock=3'")
     p.add_argument('--draft', default='', help="Rhea's outlines and style as the kit writes them (its draft.txt, persistent.write_outlines), "
@@ -244,8 +246,9 @@ def main():
         report['events'].append([round(time.monotonic() - began, 3), 'SENT', identity])
 
     identity = 1
+    let_go, rests = (int(a.let_go.split(':')[0]), float(a.let_go.split(':')[1])) if a.let_go else (0, 0.0)
     try:
-        for delta in a.delta:
+        for number, delta in enumerate(a.delta, 1):
             if a.stop_after and not (a.first_done and identity == 1):
                 time.sleep(a.stop_after)
             else:
@@ -257,9 +260,11 @@ def main():
                 state['done'] = None
             parts = [named(part) for part in delta.split('|')]
             send(identity, 'delta', '|'.join(part if part.startswith('modo-memory') else part.replace('\\', '/') for part in parts),
-                 str(a.scene[0].resolve()).replace('\\', '/'), drag=a.drag)
-            if not (a.drag and channel):
+                 str(a.scene[0].resolve()).replace('\\', '/'), drag=a.drag and number != let_go)
+            if not (a.drag and channel) or number == let_go:
                 wait(lambda: state['applied'] == identity, a.timeout)
+            if number == let_go:
+                time.sleep(rests)
         if a.release:
             # The mouse let go: the release's delta, no fifth line.
             time.sleep(a.stop_after or 0.5)

@@ -8,10 +8,10 @@ from pathlib import Path
 
 from PySide2 import QtCore, QtGui, QtWidgets
 
-from . import links
+from . import editor_style, links
 
 COLUMNS = ('Name', 'State', 'Status', 'Stand-in', 'File')
-# A status's colour: up to date in yellow (his choice), what needs looking at in orange, a missing file in red.
+# A status's colour: up to date in yellow (the user's choice), what needs looking at in orange, a missing file in red.
 COLOURS = {links.OK: '#e8d44d', links.EDITED: '#f0902e', links.CHANGED: '#f0902e', links.BOTH: '#e8601c',
            links.MISSING: '#e05050'}
 TIPS = {
@@ -35,14 +35,12 @@ TIPS = {
 class Window(QtWidgets.QWidget):
     def __init__(self, parent=None):
         super().__init__(parent, QtCore.Qt.Window)
-        self.setWindowTitle('Links')
-        self.resize(900, 480)
+        editor_style.window(self, 'Links', (920, 520))
         self.settings = QtCore.QSettings('MoonRayForModo', 'Links')
-        layout = QtWidgets.QVBoxLayout(self)
-        note = QtWidgets.QLabel('Meshes linked to .lxo files of their own are Scene Proxies, light in the scene. Edit one in '
+        layout, foot = editor_style.laid(self)
+        note = editor_style.words('Meshes linked to .lxo files of their own are Scene Proxies, light in the scene. Edit one in '
                                 'the scene to change it: saving the scene writes it back to its file, and Done Editing makes it '
                                 'a proxy again.')
-        note.setWordWrap(True)
         layout.addWidget(note)
         self.tree = QtWidgets.QTreeWidget()
         self.tree.setHeaderLabels(list(COLUMNS))
@@ -79,17 +77,15 @@ class Window(QtWidgets.QWidget):
         self.with_standins.setChecked(str(self.settings.value('standins', 'true')).lower() == 'true')
         self.with_standins.toggled.connect(lambda on: self.settings.setValue('standins', 'true' if on else 'false'))
         layout.addWidget(self.with_standins)
-        foot = QtWidgets.QHBoxLayout()
         self.embedded = QtWidgets.QCheckBox('Show embedded meshes')
         self.embedded.setChecked(str(self.settings.value('embedded', 'true')).lower() == 'true')
         self.embedded.toggled.connect(self._embedded_toggled)
-        self.status = QtWidgets.QLabel()
+        self.status = editor_style.words(QtWidgets.QLabel())
         refresh = QtWidgets.QPushButton('Refresh')
         refresh.clicked.connect(self.refresh)
         foot.addWidget(self.embedded)
         foot.addWidget(self.status, 1)
         foot.addWidget(refresh)
-        layout.addLayout(foot)
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(3000)
         self.timer.timeout.connect(self._tick)

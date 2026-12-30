@@ -4,7 +4,7 @@
 import json,re
 from pathlib import Path
 from PySide2 import QtCore,QtWidgets
-from . import native,rdl_import
+from . import editor_style,native,rdl_import
 from . import terminal
 
 def bytes_read(pid):
@@ -30,28 +30,27 @@ def megabytes(count):return '%s MB'%format(int(round(count/1048576.0)),',')
 
 class Dialog(QtWidgets.QDialog):
  def __init__(self,parent=None):
-  super().__init__(parent);self.setWindowTitle('Import MoonRay RDL as editable objects');self.resize(700,500)
+  super().__init__(parent);editor_style.window(self,'Import MoonRay RDL as editable objects',(760,520))
   self.data=None;self.output=bytearray();self.errors='';self.path=None;self.auto=False
-  layout=QtWidgets.QVBoxLayout(self)
-  layout.addWidget(QtWidgets.QLabel('Bring a MoonRay scene into the current Modo scene, or a new one: meshes, instances and curves as Modo items, materials as MoonRay materials,\n'
+  layout,row=editor_style.laid(self)
+  layout.addWidget(editor_style.words('Bring a MoonRay scene into the current Modo scene, or a new one: meshes, instances and curves as Modo items, materials as MoonRay materials, '
    'and lights, light filters, volumes and other MoonRay objects as MoonRay items. What cannot be held is listed before anything is made.'))
-  self.report=QtWidgets.QPlainTextEdit();self.report.setReadOnly(True);layout.addWidget(self.report,1)
+  self.report=editor_style.log();layout.addWidget(self.report,1)
   # How far the reading of the scene's files has come: a large scene takes minutes before there is anything to list.
-  self.stage=QtWidgets.QLabel('');self.stage.setVisible(False);layout.addWidget(self.stage)
+  self.stage=editor_style.words('');self.stage.setVisible(False);layout.addWidget(self.stage)
   self.bar=QtWidgets.QProgressBar();self.bar.setRange(0,1000);self.bar.setTextVisible(False);self.bar.setVisible(False);layout.addWidget(self.bar)
   self.ticker=QtCore.QTimer(self);self.ticker.setInterval(400);self.ticker.timeout.connect(self.tick)
   self.began=QtCore.QElapsedTimer();self.size=0;self.told=None;self.pending_error=''
   self.alone=QtWidgets.QCheckBox('Light it only as the RDL scene is lit');self.alone.setChecked(True)
   self.alone.setToolTip("Sets the lights already in the Modo scene not to render and keeps Modo's environment out of MoonRay's picture,\nso that the imported scene renders as it did. Off, the scene's lights are added to what is there.")
   layout.addWidget(self.alone)
-  row=QtWidgets.QHBoxLayout();layout.addLayout(row)
   self.choose=QtWidgets.QPushButton('Choose RDL scene…');self.choose.clicked.connect(lambda:self.load());row.addWidget(self.choose)
-  self.import_button=QtWidgets.QPushButton('Import editable objects');self.import_button.setEnabled(False);self.import_button.clicked.connect(lambda:self.apply());row.addWidget(self.import_button)
+  self.cancel=QtWidgets.QPushButton('Cancel loading');self.cancel.setEnabled(False);self.cancel.clicked.connect(self.abort);row.addWidget(self.cancel);row.addStretch(1)
+  self.import_button=editor_style.lead(QtWidgets.QPushButton('Import editable objects'));self.import_button.setEnabled(False);self.import_button.clicked.connect(lambda:self.apply());row.addWidget(self.import_button)
   self.import_button.setToolTip('Bring the scene into the Modo scene that is open')
   # Into a scene of its own, so that what is open is left as it is.
   self.new_button=QtWidgets.QPushButton('Import into a new scene');self.new_button.setEnabled(False);self.new_button.clicked.connect(lambda:self.apply(True));row.addWidget(self.new_button)
   self.new_button.setToolTip('Make a new Modo scene and bring the MoonRay scene into that; the scene that is open is left as it is')
-  self.cancel=QtWidgets.QPushButton('Cancel loading');self.cancel.setEnabled(False);self.cancel.clicked.connect(self.abort);row.addWidget(self.cancel)
   self.close_button=QtWidgets.QPushButton('Close');self.close_button.clicked.connect(self.close);row.addWidget(self.close_button)
   self.process=QtCore.QProcess(self);terminal.watch(self.process,'RDL reader');self.process.readyReadStandardOutput.connect(self.read);self.process.readyReadStandardError.connect(self.read_error)
   self.process.finished.connect(self.finished);self.process.errorOccurred.connect(self.error)

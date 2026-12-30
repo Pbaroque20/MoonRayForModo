@@ -208,7 +208,7 @@ def polygon_mesh(mesh, triangles, error):
     names, materials = [], None
     if tags is not None:
         from . import face_tags
-        names = sorted(face_tags.worn({'face_materials': tags}))
+        names = sorted(face_tags.run(tags)[0])
         place = {tag: i for i, tag in enumerate(names)}
         placed = face_tags.each(tags, place.__getitem__, 'I')
         if cut is not None:

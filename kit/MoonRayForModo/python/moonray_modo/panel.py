@@ -7,7 +7,7 @@ Render settings live on the scene's Render item and are edited in its MoonRay pr
 preferences.py; output renders, exports and the scene dialogs are in panel_tools.py.
 """
 from PySide2 import QtCore, QtGui, QtWidgets
-from . import host, options, properties, scene_settings
+from . import editor_style, host, options, properties, scene_settings
 import functools
 import html
 import math
@@ -51,8 +51,6 @@ CHOSEN_ENGINE = [None]
 # The Denoisers of Render Settings by name, for what Safe Denoising says it denoises with (denoising.ENGINES).
 DENOISER_NAMES = {'optix': 'OptiX', 'oidn_cpu': 'Open Image Denoise'}
 # Always offered in the buffer list; choosing one adds the output to the scene if it lacks it.
-# Modo's own style draws menu entries hard against the edge.
-MENU_STYLE = 'QMenu::item { padding: 5px 24px 5px 24px; } QMenu::separator { height: 1px; margin: 4px 10px; }'
 CRYPTOMATTES = (('object', 'Cryptomatte: Objects'), ('material', 'Cryptomatte: Materials'))
 NO_COMPOSITE = "Open the scene's compositor (Options > Compositor) and build a non-default node network."
 
@@ -294,6 +292,9 @@ class Panel(Tools, QtWidgets.QWidget):
         # The renders kept, and two of them compared: what they differ in at the right of the picture, the strip under it.
         from .takes_view import Board,SPACING
         self.takes=Board(self)
+        # Modo's transform tools over the picture: the handles of the one that is on, for the items selected.
+        from .transform_tool import TransformTool
+        self.transform_tool=TransformTool(self)
         middle=QtWidgets.QHBoxLayout();middle.setContentsMargins(0,0,0,0);middle.setSpacing(SPACING)
         middle.addWidget(self.preview,1);middle.addWidget(self.takes.differences)
         layout.addLayout(middle,1)
@@ -572,7 +573,7 @@ class Panel(Tools, QtWidgets.QWidget):
         return holder
 
     def _options_menu(self):
-        menu=self.options_menu=QtWidgets.QMenu(self);menu.setStyleSheet(MENU_STYLE)
+        menu=self.options_menu=QtWidgets.QMenu(self);editor_style.dress(menu)
         def checkable(target,label):
             # Made here and then added: in Modo's Qt the action a menu makes for a label cannot
             # be used afterwards (it reports as deleted), which stopped IPR from starting.
@@ -603,8 +604,16 @@ class Panel(Tools, QtWidgets.QWidget):
                                       'Without Alt, a drag pans and zooms the picture as before.')
         self.rt_navigation.setChecked(bool(self.preferences.get('rt_camera_navigation')))
         self.rt_navigation.toggled.connect(lambda on:self.preferences.set('rt_camera_navigation',bool(on)))
+        # Modo's transform tools in the picture (the user, 2026-12-30; transform_tool). On by default: seen only while one is on.
+        self.transform_handles=checkable(menu,'Transform Handles in RT and Draft')
+        self.transform_handles.setToolTip('On: with RT or Draft on and one of Modo\'s transform tools active, its handles are in the picture '
+                                          'too, for the selected items. Your own keys work over the picture (Modo starts with W to move, '
+                                          'E to rotate, R to scale, Y for all three, Q to drop the tool), and so do those of the action '
+                                          'centers. Drag a handle; Ctrl goes in steps, Esc puts it back. Each drag is one step to undo.')
+        self.transform_handles.setChecked(bool(self.preferences.get('transform_handles')))
+        self.transform_handles.toggled.connect(lambda on:self.preferences.set('transform_handles',bool(on)))
         from .clay import CHOICES
-        clay=self.clay_menu=QtWidgets.QMenu('Preview Material',self);clay.setStyleSheet(MENU_STYLE);menu.addMenu(clay);self.clay_group=QtWidgets.QActionGroup(self)
+        clay=self.clay_menu=QtWidgets.QMenu('Preview Material',self);editor_style.dress(clay);menu.addMenu(clay);self.clay_group=QtWidgets.QActionGroup(self)
         for label,key in CHOICES:
             action=checkable(clay,label.replace(' — ',': '));action.setData(key)
             action.setChecked(key==self.preferences.get('clay'));self.clay_group.addAction(action)
@@ -643,7 +652,8 @@ class Panel(Tools, QtWidgets.QWidget):
         return menu
 
     def _image_menu(self,point=None):
-        menu=QtWidgets.QMenu(self);menu.setStyleSheet(MENU_STYLE)
+        # (What opens from it, Solo, Smart Render and Safe Denoising, has its look from it.)
+        menu=QtWidgets.QMenu(self);editor_style.dress(menu)
         # The compositor in probe mode: a note of the values at the pixel under the pointer, which follows the graph and
         # the render.
         from . import compositor_editor
@@ -664,7 +674,7 @@ class Panel(Tools, QtWidgets.QWidget):
         menu.addAction('Actual Size',self.preview.actual_size)
         menu.addSeparator()
         # Smart Render, chosen here as in the scene's render settings.
-        smart=QtWidgets.QMenu('Smart Render',menu);smart.setStyleSheet(MENU_STYLE);smart.setToolTipsVisible(True)
+        smart=QtWidgets.QMenu('Smart Render',menu);smart.setToolTipsVisible(True)
         try:level=self._settings_values()['denoising'].get('smart','off')
         except Exception:level='off'
         from .smart_render import CHOICES as SMART_CHOICES
@@ -686,7 +696,7 @@ class Panel(Tools, QtWidgets.QWidget):
         # method would be driven by render settings"); with that Off, On is greyed, saying so. The foot of the picture
         # says when it is on. (The menu and its actions are made first and then added: what a menu makes for a label
         # cannot be used afterwards in Modo's Qt.)
-        safe=QtWidgets.QMenu('Safe Denoising',menu);safe.setStyleSheet(MENU_STYLE);safe.setToolTipsVisible(True)
+        safe=QtWidgets.QMenu('Safe Denoising',menu);safe.setToolTipsVisible(True)
         try:chosen=self._settings_values()['denoising']
         except Exception:chosen={}
         denoiser=chosen.get('engine','off')
@@ -819,11 +829,19 @@ class Panel(Tools, QtWidgets.QWidget):
         QtWidgets.QToolTip.showText(self.preview.mapToGlobal(point+QtCore.QPoint(18,18)),text,self.preview)
         self.status.setText(text)
 
-    def _navigating(self):
-        """Whether an Alt drag in the picture moves the render camera: Camera Navigation on, and the picture following the scene, as
-        RT's does and a draft's."""
-        if not self.preferences.get('rt_camera_navigation'):return False
+    def _picture_follows(self):
+        """Whether the picture follows the scene, as RT's does and a draft's."""
         return bool(self.draft.isChecked() or (self.ipr_mode.isChecked() and getattr(self,'_following',False)))
+
+    def _pull_begins(self,on):
+        """A drag begun in the picture (the camera's, or at a transform handle), or let go with nothing moved (off): the preview's work
+        at rest waits from now on, not once the first step is there, which else waited for what the graphics card had in hand."""
+        hold=getattr(getattr(self,'renderer',None),'hold_work',None)
+        if hold is not None and getattr(self,'_following',False):hold(on)
+
+    def _navigating(self):
+        """Whether an Alt drag in the picture moves the render camera: Camera Navigation on, and the picture following the scene."""
+        return bool(self.preferences.get('rt_camera_navigation')) and self._picture_follows()
 
     def _navigation_event(self,event):
         """An Alt drag in the picture as a move of the render camera (camera_navigation): its start, its steps (at most one
@@ -857,6 +875,7 @@ class Panel(Tools, QtWidgets.QWidget):
             except Exception:pivot=None
             self._nav={'kind':move,'start':event.pos(),'last':event.pos(),'matrix':world_matrix(camera),'distance':distance,'fov':fov,'camera':camera.id,'pivot':pivot,
                        'sent':0.0,'pending':False,'moved':False,'drag':None}
+            self._pull_begins(True)
             return True
         if nav is None:return False
         if kind==QtCore.QEvent.MouseMove:
@@ -875,6 +894,7 @@ class Panel(Tools, QtWidgets.QWidget):
             if nav['drag'] is not None:
                 try:nav['drag'].end()
                 except Exception as exc:self.status.setText('Camera navigation stopped: %s'%exc)
+            else:self._pull_begins(False)
             # An Alt click that moved nothing: MoonLightIPR's held picture refined, as before navigation.
             if not nav['moved'] and getattr(self,'renderer',None) is not None and self.renderer.moonlightipr_first_held():
                 self.renderer.moonlightipr_refine()
@@ -927,13 +947,16 @@ class Panel(Tools, QtWidgets.QWidget):
         # Focus armed: the distance under the pointer as it moves (_focus_hover), the event left to the picture.
         if watched is self.preview and event.type()==QtCore.QEvent.MouseMove and self.focus_pick.isChecked():
             self._focus_hover_at=event.pos();self.focus_hover_timer.start()
+        # Modo's transform tool over the picture: a pull at one of its handles is the tool's (transform_tool).
+        if watched is self.preview and getattr(self,'transform_tool',None) is not None and self.transform_tool.event_of(event):return True
         # Camera Navigation in RT: an Alt drag in the picture moves the render camera (_navigation_event).
         if watched is self.preview and event.type() in (QtCore.QEvent.MouseButtonPress,QtCore.QEvent.MouseMove,QtCore.QEvent.MouseButtonRelease):
             if self._navigation_event(event):return True
         # And Shift+A fits the view to the selection, as in a Modo viewport (_fit_selected; the user, 2026-12-18): taken
         # before any shortcut of the application's (ShortcutOverride accepted), the picture taking the keyboard when the
         # pointer comes over it, as Modo's viewports do, unless something is being typed into.
-        if watched is self.preview and event.type()==QtCore.QEvent.Enter and (self._navigating() or self.takes.comparing()):
+        # (And for the keys of Modo's tools, which the picture hands on to Modo: transform_tool.)
+        if watched is self.preview and event.type()==QtCore.QEvent.Enter and (self._navigating() or self.takes.comparing() or self.transform_tool.wanted()):
             typing=QtWidgets.QApplication.focusWidget()
             if not isinstance(typing,(QtWidgets.QLineEdit,QtWidgets.QAbstractSpinBox,QtWidgets.QTextEdit,QtWidgets.QPlainTextEdit)):
                 self.preview.setFocus(QtCore.Qt.MouseFocusReason)
@@ -1113,6 +1136,9 @@ class Panel(Tools, QtWidgets.QWidget):
                     lx.eval('select.item {%s} remove'%material)
                 self.status.setText('Deselected %s.'%item.name)
                 return
+            # A click with Camera Navigation on: the mesh outlined in orange for a moment, before Modo is busy with the
+            # selection (in a heavy scene it may show it a second later).
+            outlined=self._outline_selected(scene,mesh,number) if clicked else ''
             if mode!='add':lx.eval('select.drop item')
             # (The material first: Modo shows the properties of what was selected last, the mesh.)
             wearing=''
@@ -1122,30 +1148,49 @@ class Panel(Tools, QtWidgets.QWidget):
                     wearing=' and its material '+modo.Scene().item(material).name
                 except (RuntimeError,LookupError):pass
             lx.eval('select.item {%s} add'%identity)
-            self.status.setText('Selected %s%s.'%(item.name,wearing))
-            # A click with Camera Navigation on: the mesh outlined in orange for a moment (_outline_selected), drawn once
-            # Modo has shown the selection.
-            if clicked:QtCore.QTimer.singleShot(0,lambda:self._outline_selected(scene,mesh,number))
+            self.status.setText('Selected %s%s.%s'%(item.name,wearing,outlined))
         except Exception as exc:
             self.status.setText('Cannot select the mesh: '+str(exc))
 
+    def select_item(self,identity,name,mode='set',outlined=False):
+        """Select in Modo an item the Diagnostics name (takes_view.Board.pick), by its identifier. mode: as of mesh_at. outlined: a mesh
+        shows where it is in the picture, as one clicked on there does."""
+        try:
+            import modo
+            try:item=modo.Scene().item(identity)
+            except LookupError:
+                self.status.setText('%s is no longer in the scene.'%name);return
+            if mode=='remove':
+                lx.eval('select.item {%s} remove'%item.id)
+                self.status.setText('Deselected %s.'%item.name);return
+            missed=''
+            scene=self._picked_scene() if outlined else None
+            if scene and scene.get('camera'):
+                from .focus import of_item
+                found=of_item(scene,item.id)
+                if found:missed=self._outline_selected(scene,*found)
+            if mode!='add':lx.eval('select.drop item')
+            lx.eval('select.item {%s} add'%item.id)
+            self.status.setText('Selected %s.%s'%(item.name,missed))
+        except Exception as exc:
+            self.status.setText('Cannot select %s: %s'%(name,exc))
+
     def _outline_selected(self,scene,mesh,number):
-        """The orange outline around the mesh a click selected (selection_outline), over the picture for a moment, fading
-        in and out (the user, 2026-12-18). Where it cannot be drawn (a mesh too heavy to carry into the picture face by
-        face), the selection stands without it."""
+        """The orange outline around the mesh a click selects (selection_outline), over the picture for a moment, fading
+        in and out (the user, 2026-12-18). Where it cannot be drawn the selection stands without it: what to say of that,
+        else nothing."""
         try:
             from . import selection_outline
             rect=self.preview.image_rect()
-            if rect.isEmpty():return
+            if rect.isEmpty():return ''
             size=(max(1,int(round(rect.width()))),max(1,int(round(rect.height()))))
-            found=selection_outline.screen_mesh(scene,mesh,number,size)
-            if not found:return
-            points,faces=found
-            image=selection_outline.outline_image(faces,size,points=points)
+            image=selection_outline.picture(scene,mesh,number,size)
+            if image is None:return ''
             if getattr(self,'_outline',None) is None:self._outline=selection_outline.overlay_class()(self.preview)
             self._outline.show_outline(image,rect)
+            return ''
         except Exception as exc:
-            self.status.setText(self.status.text()+' (no outline: %s)'%exc)
+            return ' (no outline: %s)'%exc
 
     def volume_at(self,point):
         """Select in Modo the VDB volume under a point of the image, where it is thick (volume_pick): the kit's VDB item,
@@ -1206,7 +1251,7 @@ class Panel(Tools, QtWidgets.QWidget):
         added: what a menu makes for a label cannot be used afterwards in Modo's Qt.)"""
         from . import solo
         state=solo.current()
-        menu=QtWidgets.QMenu('Solo: '+state['label'] if state else 'Solo',parent);menu.setStyleSheet(MENU_STYLE);menu.setToolTipsVisible(True)
+        menu=QtWidgets.QMenu('Solo: '+state['label'] if state else 'Solo',parent);menu.setToolTipsVisible(True)
         for label,call,tip in (('Solo Selected Meshes',self._solo_meshes,'Preview only the selected meshes; the rest of the scene is left out of the preview.'),
                                ('Solo Selected Material',self._solo_material,'Preview only the meshes that wear the selected material.'),
                                ('Stop Solo',self._solo_stop,'Preview the whole scene again.')):
@@ -2958,9 +3003,10 @@ class Panel(Tools, QtWidgets.QWidget):
         else:self.start.setText('Stopping');self.start.setToolTip('The render is stopping, keeping what is rendered.')
 
     def _step_on(self,scene):
-        """A drag's next step of the camera alone (XPU2 RT), handed over as the one before it was (render.Renderer.step).
-        Nothing _submit looks up changes while the camera is dragged: an edit, a setting or the time that does is seen by
-        _live_tick, whose reading goes to _submit. False where no such step went before it, or it cannot be gone on from."""
+        """A drag's next step (XPU2 RT), of the camera alone or of the lights and objects the one before it moved, handed over as
+        that was (render.Renderer.step). Nothing _submit looks up changes while they are dragged: an edit, a setting or the time
+        that does is seen by _live_tick, whose reading goes to _submit. False where no such step went before it, or it cannot be
+        gone on from."""
         before,self._step_before=getattr(self,'_step_before',None),None
         if before is None or not self.renderer.step(scene,before):return False
         self._step_before=scene
@@ -4399,25 +4445,24 @@ class Panel(Tools, QtWidgets.QWidget):
                 # XPU2 RT: a step of the drag rendered as it comes (Rhea's frames), not held at a first sample; the drag's
                 # end is read the usual way once the mouse is let go (its moved items, below).
                 self._drag_count('sent')
-                kept=getattr(self,'_kept_capture',None) or {}
                 self._drag_scene=fast
                 # Marked a drag's step (_xpu2_drag): Rhea shows its first phase alone for it, XPU2 waiting for the
-                # release (the user, 2026-11-22: no XPU2 during drags). Not a step that moves a light or a MoonRay item
-                # (incremental.placed_records): Rhea's light is what such a move changes, and the session forgets it,
-                # so its first phase showed the unlit fill until the release; XPU2 renders the step instead (its
-                # placements-and-lights path, the scene not prepared again).
-                relit=not camera_alone and any(fast.get(part) is not kept.get(part) for part in ('lights','entities','asset_owners'))
-                if relit:self._drag_count('lights or MoonRay items moved: XPU2 renders the step')
-                step=dict(scene) if relit else dict(scene,_xpu2_drag=True)
+                # release (the user, 2026-11-22: no XPU2 during drags). A step that moves a light or a MoonRay item too
+                # (incremental.placed_records), though the session forgets the light Rhea had learned with it: its first
+                # phase sends rays of its own to the lights (rhea/DESIGN.md 59). Sent as an edit, for XPU2 to render, as
+                # long as that phase showed such a step unlit, each was stopped by the next before any of it was seen:
+                # a light pulled under XPU2 RT showed nothing until the release.
+                step=dict(scene,_xpu2_drag=True)
                 if camera_alone:
                     from . import rdla
                     delta=rdla.camera_delta(scene)
                     if delta:step['_camera_delta']=delta;self._drag_count('camera alone')
                 drag_timing.add('step',drag_timing.now()-stepping)
                 sending=drag_timing.now()
-                if not (step.get('_camera_delta') and self._step_on(step)):
+                if self._step_on(step):self._drag_count('went on from the step before')
+                else:
                     self._submit(step,digest=('live-drag',object()))
-                    if step.get('_camera_delta'):self._step_before=step
+                    self._step_before=step
                 drag_timing.add('send',drag_timing.now()-sending)
             elif fast is not None:
                 self._drag_count('sent')
@@ -4507,9 +4552,7 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _render_afresh(self):
         """Let go of the stopped render and render the scene from the start, once the user has said so."""
-        asked=QtWidgets.QMessageBox.question(self,'Restart Render','Are you sure you want to restart render? Current progress will be lost.',
-                                             QtWidgets.QMessageBox.Yes|QtWidgets.QMessageBox.Cancel,QtWidgets.QMessageBox.Cancel)
-        if asked!=QtWidgets.QMessageBox.Yes:return
+        if not editor_style.ask('Restart Render','Are you sure you want to restart render? Current progress will be lost.','Restart','Cancel',parent=self,careful=True):return
         self._continuable=None
         self._set_rendering(self._rendering)
         self.start_render()

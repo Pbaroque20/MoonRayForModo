@@ -250,24 +250,19 @@ def register():
         def basic_Execute(self,msg,flags):
             import modo
             from PySide2 import QtCore,QtWidgets
+            from moonray_modo import editor_style
             items=overridden()
             if not items:return
             held=set(properties.read(items[0]).get('sss_trace_set') or [])
-            dialog=QtWidgets.QDialog();dialog.setWindowTitle('Subsurface neighbours');dialog.resize(360,420)
-            layout=QtWidgets.QVBoxLayout(dialog)
-            note=QtWidgets.QLabel('Light that scatters beneath this material\'s surface is gathered from the surface wearing it alone, which leaves a seam where two objects of one body meet. '
-                                  'Tick the objects that should join in: the one wearing the material and those it meets.')
-            note.setWordWrap(True);layout.addWidget(note)
+            dialog=editor_style.window(QtWidgets.QDialog(),'Subsurface neighbours',(400,460))
+            layout,foot=editor_style.laid(dialog)
+            layout.addWidget(editor_style.words('Light that scatters beneath this material\'s surface is gathered from the surface wearing it alone, which leaves a seam where two objects of one body meet. '
+                                  'Tick the objects that should join in: the one wearing the material and those it meets.'))
             listed=QtWidgets.QListWidget();layout.addWidget(listed,1)
-            # Modo's host style omits item-view check indicators. Draw explicit empty/filled
-            # squares here so artists can see and change membership without guessing.
-            listed.setStyleSheet('QListWidget::indicator { width: 14px; height: 14px; border: 1px solid #333333; background: #eeeeee; } '
-                                 'QListWidget::indicator:checked { background: #168ec4; border: 2px solid #153e52; }')
             for mesh in sorted(modo.Scene().items('mesh',superType=False),key=lambda i:i.name.casefold()):
                 row=QtWidgets.QListWidgetItem(mesh.name,listed);row.setData(QtCore.Qt.UserRole,mesh.id)
                 row.setFlags(row.flags()|QtCore.Qt.ItemIsUserCheckable);row.setCheckState(QtCore.Qt.Checked if mesh.id in held else QtCore.Qt.Unchecked)
-            buttons=QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok|QtWidgets.QDialogButtonBox.Cancel)
-            buttons.accepted.connect(dialog.accept);buttons.rejected.connect(dialog.reject);layout.addWidget(buttons)
+            editor_style.answers(dialog,foot)
             if dialog.exec_()!=QtWidgets.QDialog.Accepted:return
             chosen=[listed.item(i).data(QtCore.Qt.UserRole) for i in range(listed.count()) if listed.item(i).checkState()==QtCore.Qt.Checked]
             updates=[]

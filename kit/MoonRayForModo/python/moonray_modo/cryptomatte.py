@@ -115,6 +115,12 @@ def material_name(tag,scene):
     return (name+' ['+tag+']') if name else tag or 'Base Material'
 
 
+def _of_material(tag,scene):
+    """The matte of a material: (its name, its ID, its tag)."""
+    label=material_name(tag,scene)
+    return label,value(label,'material',scene,tag),tag
+
+
 def entries(geometry,category='object',scene=None,instances=False):
     """The mattes a geometry makes in a category, [(name, ID, what it is of)]: the item for an object, the material's tag
     for a material, and None for an asset, which has no ID of its own to give."""
@@ -129,7 +135,7 @@ def entries(geometry,category='object',scene=None,instances=False):
             tags=geometry.get('face_materials') or [geometry.get('material','')]
             # One entry a polygon, of a few materials: each named and hashed once (a car's 1.5 million polygons
             # were hashed one by one, 50 s of each scene written).
-            known={tag:(material_name(tag,scene),value(material_name(tag,scene),'material',scene,tag),tag) for tag in set(tags)}
+            known={tag:_of_material(face_tags.own(tag),scene) for tag in set(tags)}
             return [known[tag] for tag in tags]
         category='object'
     key=owner_of(geometry) if category=='object' else None
@@ -140,8 +146,7 @@ def entries(geometry,category='object',scene=None,instances=False):
 def labels(geometry,category='object',scene=None,instances=False):
     if instances:return [name(geometry,category,scene,str(identity)) for identity in geometry.get('instance_ids',[])]
     if category=='material' and geometry.get('face_materials'):
-        from .face_tags import worn
-        known={tag:material_name(tag,scene) for tag in worn(geometry)}
+        known={tag:material_name(face_tags.own(tag),scene) for tag in face_tags.run(geometry['face_materials'])[0]}
         return [known[tag] for tag in geometry['face_materials']]
     return [name(geometry,category,scene)]
 
@@ -163,7 +168,8 @@ def ids(geometry,category='object',scene=None,instances=False):
     tags=geometry.get('face_materials') if category=='material' and not instances else None
     fog=not geometry.get('material') and (geometry.get('kind')=='vdb' or geometry.get('volume'))
     if tags and not fog:
-        table={tag:as_float(value(material_name(tag,scene),'material',scene,tag)) for tag in face_tags.run(tags)[0]}
+        # (A face left out of the render has its material's ID: no ray meets it.)
+        table={tag:as_float(_of_material(face_tags.own(tag),scene)[1]) for tag in face_tags.run(tags)[0]}
         key=(id(tags),tuple(sorted(table.items())))
         held=_IDS.get(key)
         if held is not None and held[0] is tags:return held[1]
@@ -220,8 +226,7 @@ def distinct(geometry,category,scene,instances):
     if category=='material' and not instances and geometry.get('face_materials'):
         fog=not geometry.get('material') and (geometry.get('kind')=='vdb' or geometry.get('volume'))
         if not fog:
-            from .face_tags import run
-            return [(material_name(tag,scene),value(material_name(tag,scene),'material',scene,tag),tag) for tag in run(geometry['face_materials'])[0]]
+            return [_of_material(tag,scene) for tag in face_tags.run(geometry['face_materials'])[0] if not face_tags.hidden(tag)]
     return entries(geometry,category,scene,instances)
 
 

@@ -168,6 +168,8 @@ class GraphView(QtWidgets.QGraphicsView):
         # Files dragged over the canvas (dragEnterEvent), None while there are none; what would take them (outline), and the
         # item that outlines it.
         self.dragged=None;self.outlined=None;self.drop_mark=None
+        # The end (node, input) of the wire that the node being dragged lies on and would go into (mark_wire).
+        self.into=None
         self.setRenderHint(QtGui.QPainter.Antialiasing);self.setDragMode(self.RubberBandDrag)
         # The whole view drawn again at each change: Qt's least update left a moved node's wire where it had been on a
         # tester's screen until something drew the whole view (a node deleted). A graph is small enough for it.
@@ -193,6 +195,49 @@ class GraphView(QtWidgets.QGraphicsView):
         try:node=target(identity) if callable(target) else self.editor.graph['nodes'].get(identity)
         except (KeyError,ValueError):return None
         return ((node or {}).get('inputs') or {}).get(key)
+    def wire_at(self,point,near=7):
+        """The end (node, input) of the wire that runs within so many pixels of a point of the view, or None."""
+        best=None
+        for edge in self.editor.links:
+            path=edge.path();last=None
+            for step in range(41):
+                here=QtCore.QPointF(self.mapFromScene(path.pointAtPercent(step/40.0)))
+                if last is not None:
+                    along,away=here-last,QtCore.QPointF(point)-last
+                    long=along.x()**2+along.y()**2
+                    t=max(0.0,min(1.0,(away.x()*along.x()+away.y()*along.y())/long)) if long else 0.0
+                    off=math.hypot(away.x()-t*along.x(),away.y()-t*along.y())
+                    if off<=near and (best is None or off<best[0]):best=(off,edge.connection)
+                last=here
+        return best[1] if best else None
+    def wire_under(self):
+        """The end of the wire a dragged node lies on, where it could go into that (Editor.fits_wire): of several the one that runs
+        through more of it."""
+        goes=getattr(self.editor,'goes_between',None)
+        chosen=[item for item in self.scene().selectedItems() if hasattr(item,'sockets')]
+        if goes is None or len(chosen)!=1 or not goes(chosen[0].identity):return None
+        box,found=chosen[0].sceneBoundingRect(),[]
+        for edge in self.editor.links:
+            path=edge.path()
+            if not path.boundingRect().adjusted(-1,-1,1,1).intersects(box):continue
+            inside=sum(box.contains(path.pointAtPercent(step/40.0)) for step in range(1,40))
+            if inside:found.append((inside,edge.connection))
+        for _,connection in sorted(found,key=lambda entry:-entry[0]):
+            if self.editor.fits_wire(chosen[0].identity,connection):return connection
+        return None
+    def mark_wire(self):
+        """That wire lit while the node is over it. (The wires are drawn anew as the node moves.)"""
+        self.into=self.wire_under()
+        for edge in self.editor.links:
+            # (Over the node, which else hides the wire between two that stand close.)
+            if edge.connection==self.into:edge.setPen(QtGui.QPen(QtGui.QColor(editor_style.ACCENT),4,QtCore.Qt.SolidLine,QtCore.Qt.RoundCap));edge.setZValue(5)
+    def let_go_on_wire(self):
+        """The node let go on a wire (mark_wire) connected into it, by an editor that does that: its move and the wiring are one step to
+        undo, which the editor makes. Whether it was."""
+        into,self.into=self.into,None
+        put=getattr(self.editor,'put_between',None)
+        chosen=[item.identity for item in self.scene().selectedItems() if hasattr(item,'sockets')]
+        return into is not None and put is not None and len(chosen)==1 and put(chosen[0],into,self.move_before)
     def output_socket(self,identity):
         return next((item for item in self.scene().items() if getattr(item,'is_socket',False) and item.identity==identity and item.key is None),None)
     def wheelEvent(self,event):
@@ -272,6 +317,7 @@ class GraphView(QtWidgets.QGraphicsView):
                 valid=self.editor.can_connect(source.identity,target.identity,target.key)
             self.rubber.setPen(QtGui.QPen(QtGui.QColor('#89ce94' if valid else '#a9d7ff' if end is None else '#f08a84'),2,QtCore.Qt.DashLine));event.accept();return
         super().mouseMoveEvent(event)
+        if self.move_before is not None and self.holding:self.mark_wire()
     def mouseReleaseEvent(self,event):
         if event.button()==QtCore.Qt.LeftButton and self.holding:
             self.holding=False;self.editor.selection_settled()
@@ -296,17 +342,24 @@ class GraphView(QtWidgets.QGraphicsView):
             elif end is None and start.key is not None and self.node_at(event.pos()) is None:
                 # An input's wire let go over empty canvas: choose the node to feed it.
                 self.editor.quick_add(self.mapToScene(event.pos()),event.globalPos(),(start.identity,start.key))
+            elif end is None and start.key is None and self.node_at(event.pos()) is None and hasattr(self.editor,'add_wired'):
+                # An output's: the node to take it.
+                self.editor.quick_add(self.mapToScene(event.pos()),event.globalPos(),feeds=start.identity)
             else:self.editor.info.setText('Connection cancelled.')
             event.accept();return
         super().mouseReleaseEvent(event)
         if self.move_before is not None:
             self.editor.snap_selected()
-            # A click moved nothing, and is no step to undo.
-            if self.editor.graph!=self.move_before:self.editor.remember(self.move_before)
+            if not self.let_go_on_wire():
+                # A click moved nothing, and is no step to undo.
+                if self.editor.graph!=self.move_before:self.editor.remember(self.move_before)
             self.move_before=None
     def mouseDoubleClickEvent(self,event):
         if event.button()==QtCore.Qt.LeftButton and self.itemAt(event.pos()) is None:
             self.editor.quick_add(self.mapToScene(event.pos()),event.globalPos());event.accept();return
+        # On a wire: a node to go into it. (A wire's item is all the canvas under its bend: beside the wire, that is empty.)
+        if event.button()==QtCore.Qt.LeftButton and self.node_at(event.pos()) is None and hasattr(self.editor,'add_wired'):
+            self.editor.quick_add(self.mapToScene(event.pos()),event.globalPos(),between=self.wire_at(event.pos()));event.accept();return
         super().mouseDoubleClickEvent(event)
     def keyPressEvent(self,event):
         key=event.key()
@@ -741,6 +794,8 @@ class TextField(QtWidgets.QWidget):
     that opens the file browser."""
     changed=QtCore.Signal(str,str,int,object)
     browse=QtCore.Signal(str,str)
+    # A file's field right-clicked: Qt's own menu for its text, for the editor to put its actions on, and where.
+    asked=QtCore.Signal(str,str,object,object)
     def __init__(self,identity,key,layer,spec,value,hint,parent=None,kind=None,connected=False):
         super().__init__(parent)
         self.identity,self.key,self.layer=identity,key,layer
@@ -754,6 +809,12 @@ class TextField(QtWidgets.QWidget):
             button=QtWidgets.QToolButton();button.setObjectName('browse');button.setText('...');button.setToolTip('Browse for a file')
             # The property list is rebuilt after a file is chosen; let this click finish first.
             button.clicked.connect(lambda:QtCore.QTimer.singleShot(0,lambda:self.browse.emit(self.identity,self.key)));layout.addWidget(button)
+            self.line.setContextMenuPolicy(QtCore.Qt.CustomContextMenu)
+            self.line.customContextMenuRequested.connect(self.ask)
+    @QtCore.Slot(QtCore.QPoint)
+    def ask(self,point):
+        self.publish()  # (what is typed there and not entered yet)
+        self.asked.emit(self.identity,self.key,self.line.createStandardContextMenu(),self.line.mapToGlobal(point))
     def publish(self):
         if self.line.text()==self.held:return
         self.held=self.line.text()
@@ -793,8 +854,9 @@ class MatrixDialog(QtWidgets.QDialog):
     """A transform as a move, a turn and a size. result() gives its sixteen numbers."""
     def __init__(self,title,held,parent=None):
         super().__init__(parent)
-        self.setWindowTitle(title)
-        grid=QtWidgets.QGridLayout(self);self.spins=[]
+        editor_style.window(self,title)
+        body,foot=editor_style.laid(self)
+        grid=QtWidgets.QGridLayout();body.addLayout(grid);self.spins=[]
         for column,name in enumerate('XYZ'):
             head=QtWidgets.QLabel(name);head.setAlignment(QtCore.Qt.AlignCenter);grid.addWidget(head,0,column+1)
         for row,(name,values,step,tip) in enumerate((('Move',held[0],.1,'Where the projection sits'),('Turn',held[1],5.0,'Degrees about each axis, X first, then Y, then Z'),
@@ -806,9 +868,7 @@ class MatrixDialog(QtWidgets.QDialog):
                 grid.addWidget(spin,row+1,column+1);line.append(spin)
             self.spins.append(line)
         reset=QtWidgets.QPushButton('Reset');reset.setAutoDefault(False);reset.clicked.connect(self.reset)
-        buttons=QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok|QtWidgets.QDialogButtonBox.Cancel)
-        buttons.accepted.connect(self.accept);buttons.rejected.connect(self.reject)
-        grid.addWidget(reset,4,0);grid.addWidget(buttons,4,1,1,3)
+        foot.addWidget(reset);editor_style.answers(self,foot)
     def reset(self):
         for line,rest in zip(self.spins,(0.0,0.0,1.0)):
             for spin in line:spin.setValue(rest)

@@ -15,6 +15,7 @@
 // material names and each name (a 32-bit length and its bytes); each triangle's material by its place among them;
 // for each weight map asked, 1 and three doubles a triangle where it was found, else 0; the same for the vector map,
 // with nine doubles a triangle; the number of guides and for each its number of points and its points (doubles).
+#include "hidden.h"
 #include <lx_mesh.hpp>
 #include <lx_value.hpp>
 #include <array>
@@ -81,6 +82,9 @@ void read(void* object, const char* request, const char* path) {
     std::map<std::string, std::int32_t> tagIndex;
     std::vector<std::string> tagNames;
     std::vector<std::vector<std::vector<double>>> guides;
+    // Those hidden in Modo grow no fur and guide none; they still turn the normals beside them.
+    const Hidden hidden;
+    std::vector<char> bald;
     const int polygonCount = mesh.NPolygons();
     for (int i = 0; i < polygonCount; ++i) {
         if (LXx_FAIL(polygons.SelectByIndex(i))) throw std::runtime_error("Polygon unavailable");
@@ -100,7 +104,7 @@ void read(void* object, const char* request, const char* path) {
                     for (std::string one; std::getline(sets, one, ';');) if (one == guideTag) keep = true;
                 } else keep = value == guideTag;
             } else keep = wanted.empty() || tagOf(tag, LXi_POLYTAG_MATERIAL) == wanted;
-            if (keep) {
+            if (keep && !hidden(polygons, tag)) {
                 std::vector<std::vector<double>> strand;
                 for (unsigned k = 0; k < count; ++k) {
                     LXtPointID point = nullptr;
@@ -131,6 +135,7 @@ void read(void* object, const char* request, const char* path) {
         if (named == tagIndex.end()) { named = tagIndex.emplace(material, std::int32_t(tagNames.size())).first; tagNames.push_back(material); }
         faces.push_back(std::move(corners));
         faceTags.push_back(named->second);
+        bald.push_back(hidden(polygons, tag));
     }
 
     // Each point's normal: its polygons' Newell normals summed, a polygon once for each of its corners there.
@@ -155,6 +160,7 @@ void read(void* object, const char* request, const char* path) {
     std::vector<std::int32_t> worn;
     std::vector<std::array<size_t, 3>> trios;
     for (size_t f = 0; f < faces.size(); ++f) {
+        if (bald[f]) continue;
         const auto& c = faces[f];
         for (size_t k = 1; k + 1 < c.size(); ++k) {
             trios.push_back({c[0], c[k], c[k + 1]});

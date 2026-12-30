@@ -48,6 +48,7 @@
 #include <utility>
 #include <vector>
 #include "crew.h"
+#include "smoothing.h"
 #include "hidden.h"
 #include "run_mark.h"
 #include "guard.h"
@@ -138,18 +139,51 @@ template <class T> std::unique_ptr<T[]> room(std::size_t count) { return std::un
 
 // The tags that split a mesh's surfaces: those the Shader Tree has a mask for that can apply to the mesh. The render cache gives a
 // polygon tagged otherwise as one without a tag (Default, which Modo tags its new polygons with, among them). As told: a line for
-// each, M, P or S (a material, a part, a selection set) and the tag. A line V: see viewed.
+// each, M, P or S (a material, a part, a selection set) and the tag. A line V: see viewed; N: smooths.
+using Tags = std::array<std::string, 3>;    // a material, a part, selection sets
 struct Named {
     std::array<std::set<std::string>, 3> known;
     bool viewed = false;            // the renderer cuts subdivision surfaces by their size in the view
+    // What polygons are smoothed by, from the top of the Shader Tree down: a material's Smoothing Angle, less than 0 where it smooths
+    // otherwise than smoothing.h does, and the tags it is for (0, 1 or 2 as in known). None: every mesh's normals are asked of Modo.
+    struct Smooths {
+        int material;
+        double angle;
+        std::vector<std::pair<int, std::string>> asks;
+    };
+    std::vector<Smooths> smooths;
+    std::array<bool, 3> smoothsBy = {false, false, false};
     explicit Named(const char* lines) {
         while (lines && *lines) {
             const char* end = std::strchr(lines, '\n');
             if (!end) end = lines + std::strlen(lines);
             if (*lines == 'V') viewed = true;
+            else if (*lines == 'N') {       // N<its place> <angle>, then a tab, a letter and a tag for each it asks for
+                char* at = nullptr;
+                Smooths one;
+                one.material = int(std::strtol(lines + 1, &at, 10));
+                one.angle = std::strtod(at, &at);
+                while (at < end && *at == '\t') {
+                    const int kind = at[1] == 'M' ? 0 : at[1] == 'P' ? 1 : 2;
+                    const char* tag = at + 2;
+                    at = const_cast<char*>(std::find(tag, end, '\t'));
+                    one.asks.emplace_back(kind, std::string(tag, static_cast<const char*>(at)));
+                    smoothsBy[std::size_t(kind)] = true;
+                }
+                smooths.push_back(std::move(one));
+            }
             else if (end > lines + 1) known[*lines == 'M' ? 0 : *lines == 'P' ? 1 : 2].emplace(lines + 1, end);
             lines = *end ? end + 1 : end;
         }
+    }
+    // The first of smooths that a polygon of these tags goes by; -1 where none is.
+    int smoothed(const Tags& tags) const {
+        const auto bears = [&](const std::pair<int, std::string>& ask) {
+            const std::string& tag = tags[std::size_t(ask.first)];
+            return ask.first == 2 ? (";" + tag + ";").find(";" + ask.second + ";") != std::string::npos : tag == ask.second;
+        };
+        for (std::size_t i = 0; i < smooths.size(); ++i) if (std::all_of(smooths[i].asks.begin(), smooths[i].asks.end(), bears)) return int(i);
+        return -1;
     }
     // Of a polygon's selection sets (one;another), those that split a surface, in one order whatever the polygon's.
     std::string chosen(const std::string& tag) const {
@@ -428,8 +462,6 @@ struct Surface {
     Box box, inner;
 };
 
-using Tags = std::array<std::string, 3>;    // a material, a part, selection sets
-
 // What one thread reads a mesh with, made by the thread that asked.
 struct Hand {
     CLxUser_Point points;
@@ -480,6 +512,9 @@ public:
     std::vector<Surface> surfaces;
     std::vector<SceneSurface> told;
     int sampled = 0;
+    bool own = false;                       // its normals are worked out here, and Modo is asked for none
+    std::vector<std::int32_t> goesBy;       // then: the material each polygon is smoothed by, as smoothing.h has them
+    std::vector<double> least;
 
     Mesh(void* object, const Named& named) : named(named) {
         mesh.set(static_cast<ILxUnknownID>(object));
@@ -495,6 +530,7 @@ public:
     }
     void tagsOf(CLxLoc_StringTag& tags, Tags& own) const;
     int surfaceOf(const Tags& own, bool make);
+    void decide();
     void prepare(ILxUnknownID item, ILxUnknownID channels);
     void ask();
     void read(crew::Crew* crew = nullptr);
@@ -532,6 +568,53 @@ int Mesh::surfaceOf(const Tags& own, bool make) {
         found = byOwn.emplace(own, held->second).first;
     }
     return found->second;
+}
+
+// Whether its normals can be worked out here: those of a mesh of plain polygons, all of materials that smooth as smoothing.h does,
+// with no vertex normals, hard edges or smoothing groups. Any thread's, before Modo is asked for anything of the mesh.
+void Mesh::decide() {
+    if (named.smooths.empty()) return;
+    for (const LXtID4 kind : {LXi_VMAP_NORMAL, LXi_VMAP_HARDEDGE}) {
+        UvMaps list;
+        list.maps = &maps;
+        maps.FilterByType(kind);
+        maps.Enum(&list);
+        if (!list.found.empty()) return;
+    }
+    static const LXtID4 kinds[3] = {LXi_POLYTAG_MATERIAL, LXi_POLYTAG_PART, LXi_POLYTAG_PICK};
+    Hand& hand = *hands[0];
+    const int count = mesh.NPolygons();
+    std::map<Tags, int> met;
+    std::map<int, int> places;              // of each material in least
+    Tags last, tags;
+    int place = -1;
+    std::vector<std::int32_t> by(std::size_t(std::max(count, 0)));
+    for (int i = 0; i < count; ++i) {
+        LXtID4 type = 0;
+        const char* tag = nullptr;
+        if (LXx_FAIL(hand.polygons.SelectByIndex(unsigned(i))) || LXx_FAIL(hand.polygons.Type(&type)) || type != LXiPTYP_FACE) return;
+        if (LXx_OK(hand.tags.Get(LXi_POLYTAG_SMOOTHING_GROUP, &tag)) && tag && *tag) return;
+        for (std::size_t k = 0; k < 3; ++k) {
+            if (!named.smoothsBy[k]) continue;
+            if (LXx_FAIL(hand.tags.Get(kinds[k], &tag)) || !tag) tag = "";
+            tags[k].assign(tag);
+        }
+        if (place < 0 || tags != last) {        // most are as the one before
+            const auto added = met.emplace(tags, 0);
+            if (added.second) {
+                const int which = named.smoothed(tags);
+                if (which < 0 || named.smooths[std::size_t(which)].angle < 0) return;
+                const auto one = places.emplace(named.smooths[std::size_t(which)].material, int(least.size()));
+                if (one.second) least.push_back(std::cos(named.smooths[std::size_t(which)].angle));
+                added.first->second = one.first->second;
+            }
+            place = added.first->second;
+            last = tags;
+        }
+        by[std::size_t(i)] = place;
+    }
+    goesBy = std::move(by);
+    own = true;
 }
 
 // On Modo's own thread, before any other reads the mesh: Modo groups its polygons by the materials that split them, and is asked for
@@ -595,7 +678,7 @@ void Mesh::read(crew::Crew* crew) {
     // Which tags each polygon has among its piece's (a subdivided one's as their complement), and how many triangles they give.
     const int size = 1024;
     const std::int32_t leftOut = std::numeric_limits<std::int32_t>::min();
-    const Hidden hidden(mesh);
+    const Hidden hidden;
     std::vector<Piece> pieces(std::size_t(polygonCount + size - 1) / size);
     auto of = room<std::int32_t>(std::size_t(polygonCount));
     share(polygonCount, size, [&](Hand& hand, int from, int to) {
@@ -670,6 +753,40 @@ void Mesh::read(crew::Crew* crew) {
     const Places placed(ids.get(), std::size_t(pointCount));
     ids.reset();
 
+    smoothing::Normals smooth;
+    if (own) {      // hidden polygons turn their neighbours' normals as in Modo
+        smooth.least = least;
+        smooth.material = std::move(goesBy);
+        smooth.begins.assign(std::size_t(polygonCount) + 1, 0);
+        smooth.flat.resize(std::size_t(polygonCount) * 3);
+        share(polygonCount, size, [&](Hand& hand, int from, int to) {
+            for (int i = from; i < to; ++i) {
+                unsigned sides = 0;
+                LXtVector flat = {0, 0, 0};
+                if (LXx_FAIL(hand.polygons.SelectByIndex(unsigned(i)))) throw std::runtime_error("Polygon unavailable");
+                hand.polygons.VertexCount(&sides);
+                hand.polygons.Normal(flat);
+                smooth.begins[std::size_t(i) + 1] = sides;
+                std::copy(flat, flat + 3, &smooth.flat[std::size_t(i) * 3]);
+            }
+        });
+        for (int i = 0; i < polygonCount; ++i) smooth.begins[std::size_t(i) + 1] += smooth.begins[std::size_t(i)];
+        smooth.corners.resize(std::size_t(smooth.begins.back()));
+        share(polygonCount, size, [&](Hand& hand, int from, int to) {
+            for (int i = from; i < to; ++i) {
+                std::int32_t* into = smooth.corners.data() + smooth.begins[std::size_t(i)];
+                const unsigned sides = unsigned(smooth.begins[std::size_t(i) + 1] - smooth.begins[std::size_t(i)]);
+                if (LXx_FAIL(hand.polygons.SelectByIndex(unsigned(i)))) throw std::runtime_error("Polygon unavailable");
+                for (unsigned k = 0; k < sides; ++k) {
+                    LXtPointID corner = nullptr;
+                    if (LXx_FAIL(hand.polygons.VertexByIndex(k, &corner)) || (into[k] = placed.of(corner)) < 0) throw std::runtime_error("Polygon corner unavailable");
+                }
+            }
+        });
+        smooth.gather(std::size_t(pointCount));
+        share(pointCount, 4096, [&](Hand&, int from, int to) { smooth.points(from, to); });
+    }
+
     share(polygonCount, size, [&](Hand& hand, int from, int to) {
         Piece& piece = pieces[std::size_t(from) / size];
         CLxUser_Polygon& polygons = hand.polygons;
@@ -705,8 +822,10 @@ void Mesh::read(crew::Crew* crew) {
             for (unsigned k = 0; k < sides; ++k) {
                 LXtPointID corner = nullptr;
                 LXtVector direction = {0, 0, 0};
-                if (LXx_FAIL(polygons.VertexByIndex(k, &corner)) || (own[k] = placed.of(corner)) < 0 || LXx_FAIL(hand.points.Select(corner)) ||
-                    LXx_FAIL(hand.points.Normal(id, direction))) throw std::runtime_error("Polygon corner unavailable");
+                if (LXx_FAIL(polygons.VertexByIndex(k, &corner))) throw std::runtime_error("Polygon corner unavailable");
+                if (this->own) smooth.at(i, own[k] = smooth.corners[std::size_t(smooth.begins[std::size_t(i)]) + k], direction);
+                else if ((own[k] = placed.of(corner)) < 0 || LXx_FAIL(hand.points.Select(corner)) || LXx_FAIL(hand.points.Normal(id, direction)))
+                    throw std::runtime_error("Polygon corner unavailable");
                 // A vertex normal map's are as long as it says: made one long, as the render cache makes them.
                 const double length = direction[0] * direction[0] + direction[1] * direction[1] + direction[2] * direction[2];
                 const double by = length > 0 && std::fabs(length - 1) > 1e-6 ? 1 / std::sqrt(length) : 1;
@@ -1029,14 +1148,17 @@ extern "C" __declspec(dllexport) const SceneMeshes* MR_scene_meshes(void* const*
         order.push_back(each.second);
         if (all && each.first >= HEAVY && each.first * all->count() > total) heavy.insert(each.second);
     }
+    crew::each(order, all.get(), [&](int i) { trying(i, [](Mesh& mesh) { mesh.decide(); }); });
+    std::vector<int> theirs;        // whose normals are asked of Modo
+    for (int i : order) if (made->held[std::size_t(i)] && !made->held[std::size_t(i)]->own) theirs.push_back(i);
     step(0);
-    asking(order, [&](int i) {
+    asking(theirs, [&](int i) {
         trying(i, [&](Mesh& mesh) { mesh.prepare(items ? static_cast<ILxUnknownID>(items[i]) : nullptr, static_cast<ILxUnknownID>(channels)); });
     });
     step(1);
     // All of them read before any is sampled: Modo is asked by the threads or by this one, never by both.
     // One that is much of the scene is asked by one thread for its normals, beside the others' reading, and is then read by all.
-    crew::each(order, all.get(), [&](int i) { trying(i, [&](Mesh& mesh) { if (heavy.count(i)) mesh.ask(); else mesh.read(); }); });
+    crew::each(order, all.get(), [&](int i) { trying(i, [&](Mesh& mesh) { if (!heavy.count(i)) mesh.read(); else if (!mesh.own) mesh.ask(); }); });
     for (int i : heavy) trying(i, [&](Mesh& mesh) { mesh.read(all.get()); });
     step(2);
     // This thread samples one mesh after another, for the others to sort out and finish meanwhile, which asks nothing of Modo.

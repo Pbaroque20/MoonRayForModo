@@ -12,7 +12,7 @@ of each of its materials, shared with the others given the same.
 
 MoonRay draws it in its scalar mode only (render.scalar_only); XPU2 and MoonLightIPR draw it themselves."""
 
-from . import options
+from . import face_tags, options
 
 # What a material given a priority holds it under (rdla writes it as MoonRay's "priority").
 KEY = 'dielectric_priority'
@@ -52,8 +52,14 @@ def apply(result, warnings):
                 materials[mine] = dict(base if isinstance(base, dict) else {}, **{KEY: priority})
             return mine
         mesh['material'] = own(mesh.get('material'))
+        # (A face left out of the render is worn by nothing: its tag stays as it is.)
+        worn = lambda tag: tag if face_tags.hidden(tag) else own(tag)
         if mesh.get('face_materials'):
-            mesh['face_materials'] = [own(tag) for tag in mesh['face_materials']]
+            names, places = face_tags.run(mesh['face_materials'])
+            mesh['face_materials'] = face_tags.listed([worn(tag) for tag in names], places)
+        if mesh.get('material_smoothing'):
+            # How each of them smooths its faces goes with it: left under the names they had, the mesh was smoothed all over.
+            mesh['material_smoothing'] = {worn(tag): angle for tag, angle in mesh['material_smoothing'].items()}
         given += 1
     if given:
         result['_dielectrics'] = given

@@ -6,7 +6,7 @@ from functools import partial
 from pathlib import Path
 from PySide2 import QtCore, QtWidgets
 
-from . import image_formats, options
+from . import editor_style, image_formats, options
 
 GROUPS = ('Pictures', 'Light', 'Surface data', 'Mattes', 'Render statistics', 'Denoiser guides')
 STATISTICS = ('sample_count', 'time_per_pixel')
@@ -39,18 +39,13 @@ class ExportAOVs(QtWidgets.QDialog):
     change."""
     def __init__(self, parent, entries, settings, about=''):
         super().__init__(parent)
-        self.setWindowTitle('Export AOVs')
-        self.resize(560, 600)
+        editor_style.window(self, 'Export AOVs', (580, 680))
         self.settings = settings
-        layout = QtWidgets.QVBoxLayout(self)
-        heading = QtWidgets.QLabel(about or 'The outputs of the last finished render.')
-        heading.setWordWrap(True)
-        layout.addWidget(heading)
+        layout, foot = editor_style.laid(self)
+        layout.addWidget(editor_style.words(about or 'The outputs of the last finished render.'))
         # The outputs, under their groups, each a checkbox as Modo draws them; a group's own checkbox ticks all of it.
         self.items, self.groups = [], {}
-        holder = QtWidgets.QWidget()
-        rows = QtWidgets.QVBoxLayout(holder)
-        rows.setContentsMargins(6, 6, 6, 6); rows.setSpacing(2)
+        scroll, rows = editor_style.page((0, 0, 6, 0), 5)
         for group in GROUPS:
             members = [entry for entry in entries if entry[2] == group]
             if not members:
@@ -75,9 +70,6 @@ class ExportAOVs(QtWidgets.QDialog):
             whole.clicked.connect(partial(self.tick_group, group))
             self.groups[group] = (whole, boxes)
         rows.addStretch(1)
-        scroll = QtWidgets.QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(holder)
         layout.addWidget(scroll, 1)
         ticks = QtWidgets.QHBoxLayout()
         for text, state in (('Select All', True), ('Select None', False)):
@@ -87,8 +79,8 @@ class ExportAOVs(QtWidgets.QDialog):
             ticks.addWidget(button)
         ticks.addStretch(1)
         layout.addLayout(ticks)
-        form = QtWidgets.QFormLayout()
-        self.kind = QtWidgets.QComboBox()
+        form = editor_style.form()
+        self.kind = editor_style.roomy(QtWidgets.QComboBox())
         for key, label, extension, numbers, shown in image_formats.FORMATS:
             self.kind.addItem(label, key)
         stored = str(settings.value('output/aov_type', 'png8'))
@@ -99,22 +91,17 @@ class ExportAOVs(QtWidgets.QDialog):
         self.quality.setValue(int(settings.value('output/jpeg_quality', 92)))
         self.quality.setSuffix(' %')
         form.addRow('JPEG quality', self.quality)
-        self.colour = QtWidgets.QLabel()
-        self.colour.setWordWrap(True)
+        self.colour = editor_style.words(QtWidgets.QLabel())
         form.addRow('Colour', self.colour)
-        row = QtWidgets.QHBoxLayout()
         self.folder = QtWidgets.QLineEdit(str(settings.value('output/aovs', '')))
         browse = QtWidgets.QPushButton('Browse...')
         browse.setAutoDefault(False)
         browse.clicked.connect(self.browse)
-        row.addWidget(self.folder, 1)
-        row.addWidget(browse)
-        form.addRow('Folder', row)
+        form.addRow('Folder', editor_style.row((self.folder, 1), browse))
         self.prefix = QtWidgets.QLineEdit(str(settings.value('output/aov_prefix', 'render')))
         self.prefix.setToolTip('What each file\'s name starts with: render gives render_beauty.png, render_albedo.png and so on.')
         form.addRow('Name', self.prefix)
-        self.names = QtWidgets.QLabel()
-        self.names.setWordWrap(True)
+        self.names = editor_style.words(QtWidgets.QLabel())
         self.names.setTextInteractionFlags(QtCore.Qt.TextSelectableByMouse)
         form.addRow('Files', self.names)
         self.layers = QtWidgets.QCheckBox('One multilayer EXR')
@@ -131,11 +118,7 @@ class ExportAOVs(QtWidgets.QDialog):
         self.open_after.setChecked(str(settings.value('output/aov_open', 'false')).lower() == 'true')
         form.addRow('', self.open_after)
         layout.addLayout(form)
-        self.buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
-        self.buttons.button(QtWidgets.QDialogButtonBox.Ok).setText('Export')
-        self.buttons.accepted.connect(self.accept)
-        self.buttons.rejected.connect(self.reject)
-        layout.addWidget(self.buttons)
+        self.buttons = editor_style.answers(self, foot, 'Export')
         self.kind.currentIndexChanged.connect(self.update)
         self.layers.toggled.connect(self.update)
         self.prefix.textChanged.connect(self.update)

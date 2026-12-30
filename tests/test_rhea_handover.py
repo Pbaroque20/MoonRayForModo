@@ -23,13 +23,14 @@ class Handover(unittest.TestCase):
     def test_cold_until_a_whole_frame_has_taught_the_store(self):
         # "Warming light cache" (the user, 2026-12-25; native.RHEA_COLD) for as long as the session says so.
         self.assertIn('"@@MODO_XPU2 RHEA %d %d %d"', self.text)
-        self.assertIn('learning ? 1 : 0, rheaCold ? 1 : 0);', self.text)
+        # (Not while the light learned before a lamp was changed still stands: phase one draws from that.)
+        self.assertRegex(self.text, r'learning \? 1 : 0,\s+rheaCold && !rheaView\.stood \? 1 : 0\);')
         # Cold as it starts, as the store is put by (an edit, another look) and as the kit has it flushed.
         self.assertEqual(self.text.count('bool rheaCold = true;'), 1)
-        put_by = self.text[self.text.index('auto rheaPutBy = [&] {'):]
+        put_by = self.text[self.text.index('auto rheaPutBy = [&](bool stands = false) {'):]
         self.assertIn('rheaCold = true;', put_by[:put_by.index('};')])
         self.assertEqual(self.text.count('rheaCache.park('), 1)  # there alone
-        self.assertIn('rheaCold = true, rheaTaught.clear();', self.text)
+        self.assertIn('rheaCold = true, rheaTaught.clear(), rheaView.standsNot();', self.text)
         # Warm once XPU2's frame at rest came to its own end, and as one is taken back that was taught whole.
         self.assertEqual(self.text.count('rheaCold = false;'), 1)
         self.assertIn('if (!x.cancelled && !x.failed) {', self.text[:self.text.index('rheaCold = false;')][-500:])

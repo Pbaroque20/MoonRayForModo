@@ -212,6 +212,14 @@ License: https://github.com/zeux/meshoptimizer. Its simplifier, index generator 
 (`upstream/meshoptimizer`, from the v0.22 release, is ignored by Git). Its copyright and license notice ship with the kit
 in `licenses/meshoptimizer-LICENSE.md`: Copyright (c) 2016-2024 Arseny Kapoulkine. Thanks to zeux for it.
 
+## libdeflate
+
+The preview's Diagnostics read a finished MoonRay render's noise and samples straight from its OpenEXR files; what is compressed in
+them is unpacked by libdeflate by Eric Biggers, version 1.26, under the MIT License: https://github.com/ebiggers/libdeflate. It is
+linked unchanged, as MSYS2 builds it, into the geometry adapter, `bin/MoonRayGeometry.lx`, which `native-modo/readings.cpp`
+(`MR_render_dots`) calls; the runtime holds it as a library of its own (above). Its copyright and license notice ship with the kit in
+`licenses/libdeflate-LICENSE.txt`: Copyright 2016 Eric Biggers, Copyright 2024 Google LLC.
+
 ## Ocean: Jerry Tessendorf's "Simulating Ocean Water"
 
 The MoonShine graph's Ocean and Ocean Foam nodes are based on Jerry Tessendorf's research paper "Simulating Ocean

@@ -4,7 +4,7 @@
 (camera_sequence.py), and a strip across the scene's frames showing which camera covers which."""
 from PySide2 import QtCore, QtWidgets
 
-from . import camera_sequence
+from . import camera_sequence, editor_style
 
 # Colours a camera's part of the strip is drawn in, in turn; frames no key covers are the render camera's grey.
 SWATCHES = ('#4f8fd0', '#d08a3c', '#5aa86b', '#b05fb8', '#c9c34a', '#4bb0b0', '#c95c5c', '#8a8fd6')
@@ -22,25 +22,21 @@ def cameras(scene):
 class CameraSequence(QtWidgets.QDialog):
     def __init__(self, parent, sequence, scene, frames, current):
         super().__init__(parent)
-        self.setWindowTitle('Camera Sequence')
-        self.resize(620, 460)
+        editor_style.window(self, 'Camera Sequence', (640, 480))
         self.offered = cameras(scene)
         self.frames, self.current = frames, current
-        layout = QtWidgets.QVBoxLayout(self)
-        words = QtWidgets.QLabel('Each key makes a camera the one rendered through from its first frame to its last: in the '
+        layout, foot = editor_style.laid(self)
+        words = editor_style.words('Each key makes a camera the one rendered through from its first frame to its last: in the '
                                  'preview at the current frame, Render to a File, Render Animation and playblasts. Frames no key '
                                  'covers are rendered through the render camera.')
-        words.setWordWrap(True)
         layout.addWidget(words)
         sequence = camera_sequence.normalized(sequence)
         self.enabled = QtWidgets.QCheckBox('Render through the keyed cameras')
         self.enabled.setChecked(sequence['enabled'])
         layout.addWidget(self.enabled)
-        self.table = QtWidgets.QTableWidget(0, 3)
+        self.table = editor_style.table(QtWidgets.QTableWidget(0, 3))
         self.table.setHorizontalHeaderLabels(['Camera', 'First frame', 'Last frame'])
         self.table.horizontalHeader().setSectionResizeMode(0, QtWidgets.QHeaderView.Stretch)
-        self.table.verticalHeader().setVisible(False)
-        self.table.setSelectionBehavior(QtWidgets.QAbstractItemView.SelectRows)
         layout.addWidget(self.table, 1)
         row = QtWidgets.QHBoxLayout()
         for text, act in (('Add Key', self.add), ('Remove Key', self.remove), ('Sort by Frame', self.sort)):
@@ -59,14 +55,9 @@ class CameraSequence(QtWidgets.QDialog):
         self.strip_row.setContentsMargins(0, 0, 0, 0)
         self.strip_row.setSpacing(1)
         layout.addWidget(self.strip)
-        self.notes = QtWidgets.QLabel()
-        self.notes.setWordWrap(True)
+        self.notes = editor_style.words(QtWidgets.QLabel())
         layout.addWidget(self.notes)
-        buttons = QtWidgets.QDialogButtonBox(QtWidgets.QDialogButtonBox.Ok | QtWidgets.QDialogButtonBox.Cancel)
-        buttons.button(QtWidgets.QDialogButtonBox.Ok).setText('Save')
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        editor_style.answers(self, foot, 'Save')
         for key in sequence['keys']:
             self.add_row(key)
         self.enabled.toggled.connect(self.refresh)
@@ -75,7 +66,7 @@ class CameraSequence(QtWidgets.QDialog):
     def add_row(self, key):
         row = self.table.rowCount()
         self.table.insertRow(row)
-        choice = QtWidgets.QComboBox()
+        choice = editor_style.roomy(QtWidgets.QComboBox())
         for words, identity in self.offered:
             choice.addItem(words, identity)
         if choice.findData(key['camera']) < 0:
@@ -157,7 +148,7 @@ class CameraSequence(QtWidgets.QDialog):
             self.strip_row.addWidget(part, end - start + 1)
         for row in range(self.table.rowCount()):
             choice = self.table.cellWidget(row, 0)
-            choice.setStyleSheet('QComboBox { border-left: 6px solid %s; }' % colours.get(choice.currentData(), UNCOVERED))
+            choice.setStyleSheet('QComboBox { border-left: 6px solid %s; border-top-left-radius: 0px; border-bottom-left-radius: 0px; }' % colours.get(choice.currentData(), UNCOVERED))
         notes = []
         if not sequence['enabled']:
             notes.append('Off: everything is rendered through the render camera.')

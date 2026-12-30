@@ -24,6 +24,13 @@ class NetworkAssets(unittest.TestCase):
         self.assertTrue(all(r['missing'] and r['tiles'] == 0 for r in report))
         self.assertEqual(lookup.call_count, 3)
 
+    def test_what_is_no_picture_is_no_texture(self):
+        # The Texture Manager listed the scene's OpenColorIO configuration as one of its textures.
+        named = ['C:/maps/wood.png', 'C:/maps/skin.<UDIM>.psd', 'C:/colour/config.ocio', 'C:/colour/look.cube', 'C:/clouds/one.VDB']
+        scene = {'materials': {'paint': {'file': named[0], 'coat': named[1]}}, 'display': {'config': named[2], 'lut': named[3]}, 'volume': named[4]}
+        self.assertEqual(assets.paths(scene), sorted(named))
+        self.assertEqual(assets.images(scene), sorted(named[:2]))
+
     def test_network_texture_changes_affect_signature(self):
         image = r'\\server\share\image.tx'
         tile = mock.Mock()

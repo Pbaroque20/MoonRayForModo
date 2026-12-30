@@ -6,7 +6,11 @@
 A scene (MOONRAY_PROBE_SCENE) with XPU2 RT on and Follow drags on (the probe's own test preferences, put back at the end),
 the RT engine MOONRAY_PROBE_RT_ENGINE (rhea or xpu2). Phases: the scene's first picture at rest (MOONRAY_PROBE_REST
 seconds), the render camera dragged (moved every 30 ms by MOONRAY_PROBE_STEP along X for MOONRAY_PROBE_SPAN seconds, the
-mouse held as far as the kit can tell), and the release (MOONRAY_PROBE_RELEASE seconds). Recorded: each move, every call
+mouse held as far as the kit can tell), and the release (MOONRAY_PROBE_RELEASE seconds). MOONRAY_PROBE_ITEM drags another
+item, a light or a mesh by its name, along MOONRAY_PROBE_CHANNEL (pos.X; rot.Y turns it); MOONRAY_PROBE_HANDLE=x (y, z) pulls
+it with the mouse at its transform handle in the picture instead (transform_tool), by MOONRAY_PROBE_STEP pixels every 30 ms;
+MOONRAY_PROBE_SET=<item>|<channel>|<value>;... sets channels of the scene as it opens (it is never saved); MOONRAY_PROBE_KEEP=n
+keeps every nth picture the window showed as picture-<seconds>.png. Recorded: each move, every call
 of the preview's tick on Modo's thread (timed and profiled), every render the kit asked for, every picture the session
 handed over (when), and the session's own lines about Rhea, its frames and anything that went wrong. Written to
 test-results/rhea/modo-drag/<MOONRAY_PROBE_TAG>/report.json, then Modo quits."""
@@ -20,7 +24,7 @@ import time
 import traceback
 import lx
 import modo
-from PySide2 import QtCore, QtWidgets
+from PySide2 import QtCore, QtGui, QtWidgets
 
 root = pathlib.Path(os.environ.get('MOONRAY_PROBE_ROOT', r'C:\Users\Raphael Tobar\MoonRayForModo\.claude\worktrees\bvd-realtime-b5ce9a'))
 out = root / 'test-results/rhea/modo-drag' / os.environ.get('MOONRAY_PROBE_TAG', 'run')
@@ -29,6 +33,9 @@ REST = float(os.environ.get('MOONRAY_PROBE_REST', '3'))
 SPAN = float(os.environ.get('MOONRAY_PROBE_SPAN', '4'))
 RELEASE = float(os.environ.get('MOONRAY_PROBE_RELEASE', '5'))
 STEP = float(os.environ.get('MOONRAY_PROBE_STEP', '0.01'))
+CHANNEL = os.environ.get('MOONRAY_PROBE_CHANNEL', 'pos.X')
+HANDLE = os.environ.get('MOONRAY_PROBE_HANDLE', '')
+KEEP = int(os.environ.get('MOONRAY_PROBE_KEEP', '0'))
 T0 = time.perf_counter()
 T0_WALL = time.time()
 result = {'engine': os.environ.get('MOONRAY_PROBE_RT_ENGINE', 'rhea'), 'moves': [], 'ticks': [], 'submits': [], 'pictures': [],
@@ -67,6 +74,22 @@ def begin():
         store = panel.preferences.store
         for key in ('xpu2/rt_engine', 'xpu2/follow_drags', 'xpu2/renderer', 'moonlightipr/follow_drags', 'moonlightipr/hold_first'):
             held['kept'][key] = store.value(key)
+        # An XPU2 of my own (MOONRAY_PROBE_XPU2_RUNTIME), where the kit's folder has none.
+        if os.environ.get('MOONRAY_PROBE_XPU2_RUNTIME'):
+            from moonray_modo import native
+            native.xpu2_runtime = lambda: pathlib.Path(os.environ['MOONRAY_PROBE_XPU2_RUNTIME'])
+            native._XPU2_AVAILABLE[:] = []
+        # MOONRAY_PROBE_CACHE: the Cache folder a test's own (converted textures, scenes), whatever the preferences say.
+        if os.environ.get('MOONRAY_PROBE_CACHE'):
+            from moonray_modo import cache_folder
+            own, usual_forget = pathlib.Path(os.environ['MOONRAY_PROBE_CACHE']), cache_folder.forget
+
+            def forget(*a, **k):
+                usual_forget(*a, **k)
+                cache_folder._HELD['root'] = own
+            own.mkdir(parents=True, exist_ok=True)
+            cache_folder.forget = forget
+            cache_folder._HELD['root'] = own
         # MOONRAY_PROBE_HOLD_FIRST=1: MoonLightIPR's Hold at first samples on, and each release's picture refined
         # (renderer.moonlightipr_refine, as Alt-click on the picture does) MOONRAY_PROBE_REFINE_AFTER seconds after it.
         panel.preferences.set('moonlightipr/hold_first', os.environ.get('MOONRAY_PROBE_HOLD_FIRST') == '1')
@@ -139,6 +162,25 @@ def begin():
         panel.timer.timeout.connect(timed)
         result['tick_interval_ms'] = panel.timer.interval()
         held['camera'] = modo.Scene().renderCamera.id
+        if os.environ.get('MOONRAY_PROBE_ITEM'):
+            held['camera'] = next(i.id for i in modo.Scene().items() if os.environ['MOONRAY_PROBE_ITEM'] in (i.name, i.id))
+        # The pictures as the window has them, each nth: looked at after the tick that brought it.
+        if KEEP:
+            held['pictures'] = 0
+
+            def keep():
+                image = panel.preview.image
+                if image is None or image.isNull() or image.cacheKey() == held.get('last'):
+                    return
+                held['last'] = image.cacheKey()
+                held['pictures'] += 1
+                result.setdefault('seen', []).append(now())
+                if held['pictures'] % KEEP == 0 and len(held.setdefault('kept_pictures', [])) < 60:
+                    held['kept_pictures'].append((now(), image.copy()))
+            held['keeper'] = QtCore.QTimer()
+            held['keeper'].setInterval(8)
+            held['keeper'].timeout.connect(keep)
+            held['keeper'].start()
         if not panel.rt.isChecked():
             panel.rt.click()
         result['rt_on_at'] = now()
@@ -201,6 +243,27 @@ def hook_session():
     result['session_hooked_at'] = now()
 
 
+def mouse(kind, x, y, button=QtCore.Qt.LeftButton, held=QtCore.Qt.LeftButton):
+    """The mouse in the preview's picture."""
+    view, at = panel_widget().preview, QtCore.QPointF(x, y)
+    QtWidgets.QApplication.sendEvent(view, QtGui.QMouseEvent(kind, at, view.mapToGlobal(at.toPoint()), button, held, QtCore.Qt.NoModifier))
+
+
+def take_handle():
+    """The item's arrow taken hold of in the picture: where, and which way it goes on screen."""
+    lx.eval('tool.set TransformMove on')
+    tool = panel_widget().transform_tool
+    tool.look()
+    found = next(h for h in tool.found if h.kind == 'move' and h.axes == ('xyz'.index(HANDLE),) and not h.square)
+    (ax, ay), (x, y) = found.line[0], found.tip
+    long = ((x - ax) ** 2 + (y - ay) ** 2) ** 0.5
+    mouse(QtCore.QEvent.MouseMove, x, y, QtCore.Qt.NoButton, QtCore.Qt.NoButton)
+    mouse(QtCore.QEvent.MouseButtonPress, x, y)
+    result.setdefault('pulled', []).append(['at', x, y, tool.pull is not None, lx.eval('transform.channel pos.X ?'), lx.eval('transform.channel pos.Y ?'), lx.eval('transform.channel pos.Z ?')])
+    panel_widget().preview.grab().toImage().save(str(out / 'handles.png'))
+    return x, y, ((x - ax) / long, (y - ay) / long)
+
+
 def drag():
     try:
         result['phases']['drag_began'] = now()
@@ -209,7 +272,8 @@ def drag():
         from moonray_modo import interaction
         interaction.dragging = lambda: True
         lx.eval('select.item {%s} set' % held['camera'])
-        held['here'] = lx.eval('transform.channel pos.X ?')
+        held['handle'] = take_handle() if HANDLE else None
+        held['here'] = lx.eval('transform.channel %s ?' % CHANNEL)
         held['offset'] = 0.0
         # MOONRAY_PROBE_PROFILE=0: the ticks timed without the profiler, which more than doubled them.
         held['profile'] = cProfile.Profile() if os.environ.get('MOONRAY_PROBE_PROFILE', '1') != '0' else None
@@ -217,7 +281,11 @@ def drag():
         def move():
             started = time.perf_counter()
             held['offset'] += STEP
-            lx.eval('transform.channel pos.X %s' % (held['here'] + held['offset']))
+            if held['handle']:
+                x, y, along = held['handle']
+                mouse(QtCore.QEvent.MouseMove, x + along[0] * held['offset'], y + along[1] * held['offset'], QtCore.Qt.NoButton)
+            else:
+                lx.eval('transform.channel %s %s' % (CHANNEL, held['here'] + held['offset']))
             result['moves'].append([now(), round(1000 * (time.perf_counter() - started), 2)])
         held['mover'] = QtCore.QTimer()
         held['mover'].setInterval(30)
@@ -233,6 +301,10 @@ def release():
     try:
         if held['mover'] is not None:
             held['mover'].stop()
+        if held.get('handle'):
+            x, y, along = held['handle']
+            mouse(QtCore.QEvent.MouseButtonRelease, x + along[0] * held['offset'], y + along[1] * held['offset'], held=QtCore.Qt.NoButton)
+            result.setdefault('pulled', []).append(['to', lx.eval('transform.channel pos.X ?'), lx.eval('transform.channel pos.Y ?'), lx.eval('transform.channel pos.Z ?')])
         # The kit's own drag report (panel._drag_note, drag_timing), taken before the release ends it.
         from moonray_modo import drag_timing
         result['drag_timing'] = {part: [round(v, 2) for v in values] for part, values in drag_timing._times.items()}
@@ -274,6 +346,8 @@ def finish():
     try:
         panel = panel_widget()
         result['frames_shown'] = getattr(panel.renderer, 'frames_shown', None)
+        for when, image in held.get('kept_pictures', []):
+            image.save(str(out / ('picture-%07.3f.png' % when)))
         if held.get('release_profiled') and held['profile'] is not None:
             held['profile'].disable()
             text = io.StringIO()
@@ -313,6 +387,8 @@ try:
         # Its dialogs answered as Modo's defaults would ('!!'): a scene naming a plug-in's items that are not installed
         # (an Octane item) held a minimized test Modo for hours on its popup (2026-12-14).
         lx.eval('!!scene.open {%s} normal' % os.environ['MOONRAY_PROBE_SCENE'])
+        for name, channel, value in (one.split('|') for one in os.environ.get('MOONRAY_PROBE_SET', '').split(';') if one):
+            lx.eval('!item.channel %s %s item:{%s}' % (channel, value, next(i.id for i in modo.Scene().items() if name in (i.name, i.id))))
     lx.eval('moonray.open')
 except Exception:
     result['error'] = traceback.format_exc()

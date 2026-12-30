@@ -141,7 +141,7 @@ class Planned(unittest.TestCase):
         width, height = int(held['image_width']), int(held['image_height'])
         self.assertEqual((width % 8, height % 8), (0, 0))
         self.assertLess(abs(width / height - 16 / 9), .05)
-        self.assertLess(abs(width * height / light_shares.PIXELS - 1), .1)
+        self.assertLess(abs(width * height / light_shares.PIXELS['moonray'] - 1), .1)
         self.assertEqual([held[key] for key in ('sampling_mode', 'pixel_samples', 'light_samples', 'max_depth', 'max_diffuse_depth', 'max_mirror_depth', 'checkpoint_active')],
                          ['0', '2', '1', '8', '6', '8', 'false'])
         # Nothing else of the scene's own is written while it goes on, and XPU2 takes as few samples as MoonRay.
@@ -181,12 +181,20 @@ class Planned(unittest.TestCase):
         self.assertEqual((made.lights['m0'], made.lights['m1']), (['environment:0'], ['sun']))
         self.assertEqual(sum(len(held) for held in made.lights.values()), 105)
 
+    def test_the_quicker_renderer_makes_the_larger_one(self):
+        # (The user, 2026-12-29, of these pictures: "a bit of a higher-res".)
+        dots = {}
+        for engine in ('xpu2', 'moonray', 'another'):
+            made = light_shares.plan(TEXT, KINDS, 'C:/pictures', engine)
+            dots[engine] = made.across * light_shares.FINE, made.up * light_shares.FINE
+        self.assertEqual(dots, {'xpu2': (240, 136), 'moonray': (180, 100), 'another': (180, 100)})
+
     def test_a_render_region_is_measured_alone(self):
         made = self.plan(TEXT.replace('  ["image_height"] = 1080,\n', '  ["image_height"] = 1080,\n  ["sub_viewport"] = {480, 270, 1440, 810},\n'))
         box = [int(part) for part in re.findall(r'\d+', blocks(made.passes[0][0])['SceneVariables']['sub_viewport'])]
         self.assertEqual([side % 8 for side in box], [0] * 4)
         self.assertEqual(((box[2] - box[0]) // 8, (box[3] - box[1]) // 8), (made.across, made.up))
-        self.assertLess(abs((box[2] - box[0]) * (box[3] - box[1]) / light_shares.PIXELS - 1), .1)
+        self.assertLess(abs((box[2] - box[0]) * (box[3] - box[1]) / light_shares.PIXELS['moonray'] - 1), .1)
 
     def test_a_text_that_is_no_scenes_is_refused(self):
         with self.assertRaises(ValueError):

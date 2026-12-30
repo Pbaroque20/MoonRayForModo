@@ -8,6 +8,11 @@ The drags are sent to the window as Qt's Windows side sends them (an enter, move
 move was refused), so it is Qt that finds the widget each goes to. Explorer, the pointer's picture and Modo itself are not
 in it. Nothing is rendered, and the settings and the cache are this script's own.
 
+And the right-click menu of an image field on a node with several (a triplanar projection's sides): its image in the others; and the
+Texture Set window (Node > Texture Set): a list of images made into nodes and wired by their names. And wires: one let go in open
+space opens the list of the nodes that take it, a node put on one goes in between, a double-click on one offers what can.
+CHECK_PICTURES=<folder> keeps pictures.
+
 Run with Modo's Python (PySide2) as tools/check_colour_popup.py says."""
 import atexit
 import copy
@@ -301,6 +306,334 @@ def clear(editor):
     editor.view.resetTransform()
     editor.view.centerOn(200, 260)
     app.processEvents()
+
+
+SIDES = ['%s_%s_texture' % (side, axis) for side in ('negative', 'positive') for axis in 'xyz']
+
+
+def check_spread(editor, where):
+    """A file field's menu, by its label and in the field itself: the image in the node's other fields, one step to undo."""
+    asked = []
+
+    def chosen(what):
+        """A menu that is opened, and the action chosen in it."""
+        def shown(menu, at):
+            asked.append([(action.text(), action.isEnabled()) for action in menu.actions() if action.data() in ('all', 'empty')])
+            return next((action for action in menu.actions() if action.data() == what), None)
+        return mock.patch.object(editor, 'chosen', shown)
+
+    def row_of(key):
+        return next(row for row in range(editor.table.rowCount()) if key in (node_editor.key_of(editor.table, row),))
+
+    def by_field(key, what):
+        field = editor.table.cellWidget(row_of(key), 1)
+        with chosen(what):
+            field.line.customContextMenuRequested.emit(QtCore.QPoint(3, 3))
+        settle()
+
+    def by_label(key, what):
+        with chosen(what):
+            editor.property_menu(editor.table.visualItemRect(editor.table.item(row_of(key), 0)).center())
+        settle()
+
+    def files():
+        held = editor.graph['nodes']['sides']['parameters']
+        return {key: held.get(key, '') for key in SIDES}
+
+    for way, ask in (('its field', by_field), ('its label', by_label)):
+        clear(editor)
+        editor.graph['nodes']['sides'] = {'type': 'ProjectTriplanarMap_v2', 'parameters': {'positive_x_texture': wood, 'negative_y_texture': bump}, 'inputs': {}, 'position': [-60, 200]}
+        editor.rebuild()
+        editor.canvas.clearSelection()
+        editor.items['sides'].setSelected(True)
+        app.processEvents()
+        editor.table.scrollToItem(editor.table.item(row_of('positive_x_texture'), 0))
+        before, steps = copy.deepcopy(editor.graph), len(editor.undo_states)
+        del asked[:], refused[:]
+        ask('positive_x_texture', None)
+        check(asked == [[('Use This Image in All Image Fields', True), ('Use This Image in the 4 Empty Fields', True)]], '%s, %s: what the menu has (%s)' % (where, way, asked))
+        check(editor.graph == before, '%s, %s: the menu closed changes nothing' % (where, way))
+        ask('positive_x_texture', 'empty')
+        check(files() == dict({key: wood for key in SIDES}, negative_y_texture=bump), '%s, %s: the empty fields have it, the other keeps its own (%s)' % (where, way, files()))
+        check(len(editor.undo_states) == steps + 1, '%s, %s: one step to undo' % (where, way))
+        editor.undo()
+        check(editor.graph == before, '%s, %s: undone' % (where, way))
+        ask('positive_x_texture', 'all')
+        check(set(files().values()) == {wood}, '%s, %s: every image field has it (%s)' % (where, way, files()))
+        check(len(editor.undo_states) == steps + 1, '%s, %s: one step to undo' % (where, way))
+        check('4 more' not in editor.info.text() and '5 more image fields' in editor.info.text(), '%s, %s: said (%s)' % (where, way, editor.info.text()))
+        del asked[:]
+        ask('positive_x_texture', None)
+        check(asked == [[('Use This Image in All Image Fields', False)]], '%s, %s: nothing left to do (%s)' % (where, way, asked))
+        editor.undo()
+        # From a field with none, and a path typed there that Enter has not taken yet.
+        del asked[:]
+        ask('positive_z_texture', None)
+        check(all(not on for _, on in asked[0]), '%s, %s: no image, nothing to use (%s)' % (where, way, asked))
+        if way == 'its field':
+            editor.table.cellWidget(row_of('positive_z_texture'), 1).line.setText(old)
+            ask('positive_z_texture', 'all')
+            check(set(files().values()) == {old}, '%s: a path just typed is the one used (%s)' % (where, files()))
+        check(not refused, '%s, %s: no error (%s)' % (where, way, refused))
+    # A node with one image has no such actions.
+    clear(editor)
+    editor.graph['nodes']['one'] = {'type': 'ImageMap', 'parameters': {'texture': wood}, 'inputs': {}, 'position': [-60, 200]}
+    editor.rebuild()
+    editor.canvas.clearSelection()
+    editor.items['one'].setSelected(True)
+    app.processEvents()
+    del asked[:]
+    by_field('texture', None)
+    check(asked == [[]], where + ': one image field alone has none of it (%s)' % asked)
+    clear(editor)
+
+
+def rock(name, kind, side=96):
+    """An image of a made-up rock: its colour, roughness, metallic, normal, height or shade."""
+    import math
+    import random
+    grids = [[[random.Random('%d %d %d' % (octave, x % (4 << octave), y % (4 << octave))).random() for x in range((4 << octave) + 1)] for y in range((4 << octave) + 1)] for octave in range(4)]
+
+    def high(u, v):
+        total = 0.0
+        for octave, grid in enumerate(grids):
+            cells = 4 << octave
+            x, y = u % 1.0 * cells, v % 1.0 * cells
+            i, j = int(x), int(y)
+            fx, fy = (t * t * (3.0 - 2.0 * t) for t in (x - i, y - j))
+            total += ((grid[j][i] * (1 - fx) + grid[j][i + 1] * fx) * (1 - fy) + (grid[j + 1][i] * (1 - fx) + grid[j + 1][i + 1] * fx) * fy) / 2.0 ** (octave + 1)
+        return total / 0.9375
+    image = QtGui.QImage(side, side, QtGui.QImage.Format_RGB32)
+    for y in range(side):
+        for x in range(side):
+            u, v = x / side, y / side
+            h = high(u, v)
+            if kind == 'normal':
+                dx, dy = (high(u + 0.01, v) - high(u - 0.01, v)) * 8.0, (high(u, v + 0.01) - high(u, v - 0.01)) * 8.0
+                long = math.sqrt(dx * dx + dy * dy + 1.0)
+                colour = [127 - 127 * dx / long, 127 + 127 * dy / long, 127 + 127 / long]
+            elif kind == 'colour':
+                colour = [60 + 150 * h, 48 + 125 * h, 40 + 100 * h]
+            else:
+                colour = [{'rough': 150 + 90 * h, 'metal': 12, 'height': 255 * h, 'shade': 150 + 105 * min(1.0, 1.6 * h)}[kind]] * 3
+            image.setPixelColor(x, y, QtGui.QColor(*[max(0, min(255, int(c))) for c in colour]))
+    assert image.save(str(FILES / name), 'PNG'), name
+    return (FILES / name).as_posix()
+
+
+def check_texture_set(editor, where):
+    """The images of a set to a material's inputs at one go: what each goes to, the nodes made, one step to undo."""
+    from moonray_modo import texture_set, texture_set_window
+    names = ('rock_diff_2k.png', 'rock_rough_2k.png', 'rock_metal_2k.png', 'rock_nor_gl_2k.png', 'rock_disp_2k.png', 'rock_ao_2k.png')
+    files = [rock(name, kind) for name, kind in zip(names, ('colour', 'rough', 'metal', 'normal', 'height', 'shade'))]
+    pictures = os.environ.get('CHECK_PICTURES')
+    clear(editor)
+    root = editor.graph['root']
+    editor.graph['nodes'][root]['inputs'] = {}
+    editor.graph['nodes'].pop('held')
+    editor.rebuild()
+    window = texture_set_window.TextureSet(editor, files + [notes, bump])
+    window.show()
+    app.processEvents()
+    window.rows.sort(key=lambda row: (files + [bump]).index(row.path))     # (the window has them by their names)
+    window.fill()
+    goes = {os.path.basename(row.path): [key for key, _, _ in row.takers] for row in window.rows}
+    check(goes == {'rock_diff_2k.png': ['albedo'], 'rock_rough_2k.png': ['roughness'], 'rock_metal_2k.png': ['metallic'], 'rock_nor_gl_2k.png': ['input_normal'],
+                   'rock_disp_2k.png': [texture_set.DISPLACEMENT], 'rock_ao_2k.png': [], 'bump.PNG': []}, '%s, a set: where each goes (%s)' % (where, goes))
+    shown = [window.field(row).currentText() for row in range(window.table.rowCount())]
+    check(shown == ['Albedo (base color)', 'Roughness', 'Metallic', 'Normal', 'Displacement', 'Not connected', 'Not connected'], '%s, a set: as the list says it (%s)' % (where, shown))
+    check(window.make.isEnabled() and not window.twice(), where + ', a set: ready')
+    # Two for one input are not made; the one set by hand keeps its place as another image comes.
+    field = window.field(5)
+    field.setCurrentIndex(next(k for k in range(field.count()) if field.itemText(k) == 'Roughness'))
+    field.activated.emit(field.currentIndex())
+    check(window.twice() == ['roughness'] and not window.make.isEnabled() and 'Roughness' in window.note.text(), '%s, a set: two for one input (%s)' % (where, window.note.text()))
+    window.choose(5, ())
+    window.fill()
+    if pictures:
+        kept, window.rows = window.rows, window.rows[:5]
+        window.resize(640, 500)
+        window.fill()
+        settle(50)      # (the fields there were before go once the events have come round)
+        window.grab().toImage().save(os.path.join(pictures, 'texture-set-window.png'))
+        window.rows = kept
+        window.fill()
+    window.table.selectRow(5)
+    app.processEvents()
+    check('not needed' in window.note.text(), '%s, a set: what is said of the one chosen (%s)' % (where, window.note.text()))
+    window.table.clearSelection()
+    window.table.selectRow(6)
+    window.remove()
+    check(len(window.rows) == 6 and window.make.isEnabled(), where + ', a set: one taken off the list')
+    images, identity = window.result()
+    window.close()
+    before, steps = copy.deepcopy(editor.graph), len(editor.undo_states)
+    del refused[:], written[:]
+    made = editor.add_texture_set(images, identity)
+    graph = editor.graph
+    members, inputs = graph['nodes'], graph['nodes'][root]['inputs']
+    check(not refused, '%s, a set: no error (%s)' % (where, refused))
+    check(len(editor.undo_states) == steps + 1, where + ', a set: one step to undo')
+
+    def fed(name):
+        node = members[inputs[name]]
+        return node['type'], {key: node['parameters'].get(key) for key in ('file', 'srgb')}
+    check(fed('albedo') == ('image', {'file': files[0], 'srgb': True}), '%s, a set: the colour (%s)' % (where, fed('albedo')))
+    check(fed('roughness') == ('image', {'file': files[1], 'srgb': False}), '%s, a set: the roughness, as data (%s)' % (where, fed('roughness')))
+    normal = members[inputs['input_normal']]
+    check(normal['type'] == 'normalmap' and members[normal['inputs']['in']]['parameters']['file'] == files[3], '%s, a set: the normal through its node' % where)
+    moves = members.get(graph.get('displacement')) or {}
+    check(moves.get('type') == 'NormalDisplacement' and members[moves['inputs']['height']]['parameters']['file'] == files[4], '%s, a set: the height moves the surface (%s)' % (where, moves))
+    loose = [node for node in members.values() if node['type'] == 'image' and node['parameters']['file'] == files[5]]
+    check(len(loose) == 1 and len(made) == 8, '%s, a set: the one for nothing is there, unconnected (%d made)' % (where, len(made)))
+    check(not overlaps(editor, made), '%s, a set: no node covers another (%s)' % (where, overlaps(editor, made)))
+    if pictures:
+        editor.frame(everything=True)
+        app.processEvents()
+        editor.view.grab().toImage().save(os.path.join(pictures, 'texture-set-nodes.png'))
+    settle(node_editor.PUBLISH_EVERY + 100)
+    check(len(written) == 1, '%s, a set: the material written once, not %d times' % (where, len(written)))
+    # Another set over it: the same nodes, their files the new ones.
+    others = [picture(name.replace('rock', 'moss'), '#446633') for name in names[:5]]
+    window = texture_set_window.TextureSet(editor, others)
+    again = editor.add_texture_set(*window.result())
+    window.close()
+    check(sorted(editor.graph['nodes']) == sorted(members) and len(again) == 5, '%s, a set over another: no new nodes' % where)
+    check(editor.graph['nodes'][inputs['albedo']]['parameters']['file'] == others[0], where + ', a set over another: the new files')
+    editor.undo()
+    editor.undo()
+    check(editor.graph == before, where + ', a set: undone')
+    # Roughness and metallic packed in one image, and glossiness turned about.
+    packed = [picture('T_Rock_BC.png', '#8a6a4c'), picture('T_Rock_ORM.png', '#ff8000')]
+    window = texture_set_window.TextureSet(editor, packed)
+    editor.add_texture_set(*window.result())
+    window.close()
+    inputs = editor.graph['nodes'][root]['inputs']
+    channels = {key: editor.graph['nodes'][inputs[key]]['parameters'].get('channel') for key in ('roughness', 'metallic')}
+    check(channels == {'roughness': 2, 'metallic': 3}, '%s, a packed image: its green and its blue (%s)' % (where, channels))
+    editor.undo()
+    window = texture_set_window.TextureSet(editor, [picture('wood_GLOSS.png', '#c0c0c0')])
+    editor.add_texture_set(*window.result())
+    window.close()
+    check(editor.graph['nodes'][editor.graph['nodes'][root]['inputs']['roughness']]['parameters'].get('invert') is True, where + ', glossiness: read turned about')
+    editor.undo()
+    # Left unconnected where that is asked for.
+    window = texture_set_window.TextureSet(editor, files[:2])
+    window.connects.setChecked(False)
+    editor.add_texture_set(*window.result())
+    window.close()
+    check(not editor.graph['nodes'][root]['inputs'] and sum(node['type'] == 'image' for node in editor.graph['nodes'].values()) == 2, where + ', not connected: the nodes alone')
+    check(not refused, '%s, a set: no error (%s)' % (where, refused))
+    clear(editor)
+
+
+def check_wires(editor, where):
+    """Nodes added at a wire's end and into a wire, with the mouse."""
+    view = editor.view
+
+    def mouse(kind, at, button=QtCore.Qt.LeftButton, held=QtCore.Qt.LeftButton):
+        point = QtCore.QPointF(view.mapFromScene(at))
+        app.sendEvent(view.viewport(), QtGui.QMouseEvent(kind, point, view.viewport().mapToGlobal(point.toPoint()), button, held, QtCore.Qt.NoModifier))
+
+    def drag(start, end, let_go=True):
+        mouse(QtCore.QEvent.MouseButtonPress, start)
+        for step in range(1, 7):
+            mouse(QtCore.QEvent.MouseMove, start + (end - start) * step / 6.0, QtCore.Qt.NoButton)
+        if let_go:
+            mouse(QtCore.QEvent.MouseButtonRelease, end, held=QtCore.Qt.NoButton)
+
+    def choose(kind):
+        popup, listed = editor.popup, list(editor.popup.kinds)
+        popup.search.setText(kind)
+        popup.accept()
+        app.processEvents()
+        return listed
+
+    def begin(*more):
+        clear(editor)
+        editor.graph['nodes']['held']['position'] = [-400, 0]
+        editor.graph['nodes']['held']['parameters']['file'] = stone
+        for identity, node in more:
+            editor.graph['nodes'][identity] = node
+        editor.rebuild()
+        app.processEvents()
+        editor.view.centerOn(40, 260)
+        return editor.graph['root'], copy.deepcopy(editor.graph), len(editor.undo_states)
+
+    def corrector(x, y, **inputs):
+        return {'type': 'ColorCorrectMap', 'parameters': {}, 'inputs': inputs, 'position': [x, y]}
+
+    stone = rock('rock_diff_2k.png', 'colour')
+    wire = lambda: next(edge for edge in editor.links if edge.connection == (editor.graph['root'], 'albedo')).path()
+    # An output's wire let go over empty canvas: the nodes that take it, and the one chosen fed by it.
+    root, before, steps = begin()
+    spot = QtCore.QPointF(20, 380)
+    drag(editor.items['held'].sockets[None].scenePos(), spot)
+    check(getattr(editor, 'popup', None) is not None and editor.popup.isVisible(), where + ', a wire let go in open space: the list opens')
+    check(editor.graph == before, where + ', a wire let go in open space: nothing is made before one is chosen')
+    listed = choose('ColorCorrectMap')
+    check('ColorCorrectMap' in listed and 'normalmap' in listed and 'image' not in listed and 'texcoord' not in listed,
+          '%s, a wire let go in open space: the nodes that take it (%d of %d)' % (where, len(listed), len(nodes.kinds())))
+    made = [identity for identity in editor.graph['nodes'] if identity not in before['nodes']]
+    check(len(made) == 1 and editor.graph['nodes'][made[0]]['inputs'] == {'input': 'held'}, '%s, a wire let go in open space: connected (%s)' % (where, [editor.graph['nodes'][k] for k in made]))
+    check(editor.items[made[0]].sceneBoundingRect().adjusted(-60, -60, 60, 60).contains(spot), where + ', a wire let go in open space: the node is there')
+    check(len(editor.undo_states) == steps + 1 and editor.selected_nodes() == made, where + ', a wire let go in open space: one step to undo, the node selected')
+    editor.undo()
+    check(editor.graph == before, where + ', a wire let go in open space: undone')
+    # An input's, as before.
+    drag(editor.items[root].sockets['scattering_color'].scenePos() if 'scattering_color' in editor.items[root].sockets else editor.items[root].sockets['albedo'].scenePos(), spot)
+    if getattr(editor, 'popup', None) is not None and editor.popup.isVisible():
+        editor.popup.close()
+    # A node put on a wire goes into it.
+    root, before, steps = begin(('cc', corrector(-60, 320)))
+    settle(400 if os.environ.get('CHECK_PICTURES') else 0)      # (the images' small pictures)
+    middle = wire().pointAtPercent(0.5)
+    item = editor.items['cc']
+    grip = item.scenePos() + QtCore.QPointF(60, 10)
+    target = QtCore.QPointF(middle.x() - 35, middle.y() - 60)
+    drag(grip, target, let_go=False)
+    check(view.into == (root, 'albedo'), '%s, a node over a wire: it is the one it would go into (%s)' % (where, view.into))
+    lit = [edge for edge in editor.links if edge.pen().widthF() > 3]
+    check(len(lit) == 1 and lit[0].connection == (root, 'albedo'), where + ', a node over a wire: that one is lit')
+    if os.environ.get('CHECK_PICTURES'):
+        view.grab().toImage().copy(view.mapFromScene(-430, -100).x(), view.mapFromScene(-430, -100).y(), 940, 420).save(os.path.join(os.environ['CHECK_PICTURES'], 'node-on-wire.png'))
+    mouse(QtCore.QEvent.MouseButtonRelease, target, held=QtCore.Qt.NoButton)
+    members = editor.graph['nodes']
+    check(members[root]['inputs']['albedo'] == 'cc' and members['cc']['inputs'] == {'input': 'held'}, '%s, a node put on a wire: in between (%s, %s)' % (where, members[root]['inputs'], members['cc']['inputs']))
+    check(len(editor.undo_states) == steps + 1, '%s, a node put on a wire: one step to undo, with its move (%d)' % (where, len(editor.undo_states) - steps))
+    check({edge.connection for edge in editor.links} == {(root, 'albedo'), ('cc', 'input')}, where + ', a node put on a wire: the wires drawn')
+    if os.environ.get('CHECK_PICTURES'):
+        settle(400)
+        view.grab().toImage().copy(view.mapFromScene(-430, -100).x(), view.mapFromScene(-430, -100).y(), 940, 420).save(os.path.join(os.environ['CHECK_PICTURES'], 'node-in-wire.png'))
+    editor.undo()
+    check(editor.graph == before, where + ', a node put on a wire: undone, its place too')
+    # Not one that feeds something already, one that takes nothing of it, or one let go beside the wire.
+    root, before, steps = begin(('cc', corrector(-60, 320)), ('after', corrector(200, 420, input='cc')))
+    drag(editor.items['cc'].scenePos() + QtCore.QPointF(60, 10), target)
+    check(editor.graph['nodes'][root]['inputs']['albedo'] == 'held' and view.into is None, where + ', a node in use put on a wire: moved alone')
+    root, before, steps = begin(('other', {'type': 'image', 'parameters': {'file': wood}, 'inputs': {}, 'position': [-60, 320]}))
+    drag(editor.items['other'].scenePos() + QtCore.QPointF(60, 10), target)
+    check(editor.graph['nodes'][root]['inputs']['albedo'] == 'held', where + ', an image put on a wire: moved alone')
+    root, before, steps = begin(('cc', corrector(-60, 320)))
+    drag(editor.items['cc'].scenePos() + QtCore.QPointF(60, 10), QtCore.QPointF(20, 480))
+    check(not editor.graph['nodes']['cc']['inputs'] and len(editor.undo_states) == steps + 1, where + ', a node let go beside the wires: moved alone')
+    # A double-click on a wire: what can go into it; beside it, any node, as before.
+    root, before, steps = begin()
+    middle = wire().pointAtPercent(0.5)
+    mouse(QtCore.QEvent.MouseButtonDblClick, middle)
+    check(editor.popup.isVisible(), where + ', a double-click on a wire: the list opens')
+    listed = choose('ColorCorrectMap')
+    check('normalmap' not in listed and 'multiply' in listed, where + ', a double-click on a wire: what can go into it')
+    made = [identity for identity in editor.graph['nodes'] if identity not in before['nodes']]
+    members = editor.graph['nodes']
+    check(len(made) == 1 and members[root]['inputs']['albedo'] == made[0] and members[made[0]]['inputs'] == {'input': 'held'}, where + ', a double-click on a wire: the node goes in between')
+    editor.undo()
+    check(editor.graph == before, where + ', a double-click on a wire: undone')
+    mouse(QtCore.QEvent.MouseButtonDblClick, QtCore.QPointF(middle.x(), middle.y() + 200))
+    check(editor.popup.isVisible() and len(editor.popup.kinds) == len(nodes.kinds()), where + ', a double-click on empty canvas: every node')
+    editor.popup.close()
+    check(not refused, '%s, wires: no error (%s)' % (where, refused))
+    clear(editor)
 
 
 def check_editor(editor, host, where):
@@ -641,6 +974,9 @@ editor.resize(1500, 1100)
 editor.activateWindow()
 app.processEvents()
 check_editor(editor, types.SimpleNamespace(came=[]), 'its own window')
+check_spread(editor, 'its own window')
+check_texture_set(editor, 'its own window')
+check_wires(editor, 'its own window')
 editor.done(0)
 
 # The compositor's canvas is the same class, and loads no files: a drag over it is what it is over any canvas of Qt's.

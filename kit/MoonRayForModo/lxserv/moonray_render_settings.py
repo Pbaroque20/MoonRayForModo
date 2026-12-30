@@ -171,6 +171,23 @@ def register():
                 properties.write(modo.Scene().renderItem,stored)
         return Browse
 
+    class Reset(property_notifications.Followed,lxu.command.BasicCommand):
+        """The button at the top of the form: every setting it shows as in a new scene again, in one step Undo takes back."""
+        WATCHED=(('select.event','item +d'),(property_notifications.NAME,''))
+        def cmd_Flags(self):return lx.symbol.fCMD_MODEL|lx.symbol.fCMD_UNDO
+        def basic_Enable(self,msg):
+            try:return properties.can_reset(modo.Scene().renderItem)
+            except Exception:return True
+        def basic_Execute(self,msg,flags):
+            try:
+                from moonray_modo import engine_report
+                before=engine_report.changed_settings(properties.scene_settings())
+            except Exception:before=''
+            properties.reset_render_settings(modo.Scene().renderItem)
+            # What they were, in Modo's Event Log.
+            if before:lx.out('MoonRay: Render Settings reset. They were (and are now): '+before)
+    lx.bless(Reset,'moonray.render.reset')
+
     for entry in scene_settings.FIELDS:
         if entry['kind'] in ('button','command'):continue
         lx.bless(command(entry),'moonray.render.'+entry['key'])
