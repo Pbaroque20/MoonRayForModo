@@ -408,7 +408,7 @@ def _path(text, warnings, name, what):
         return None
     path = Path(str(text)).expanduser()
     if not path.is_file():
-        warnings.append('dwBackplate %s: its %s %s is not found.' % (name, what, path))
+        warnings.append('*dwBackplate %s: its %s %s is not found.' % (name, what, path))
         return None
     return path
 
@@ -454,7 +454,7 @@ def environment_entries(entity, value, plate, hdri, projector, warnings):
             made = reflection_environment(projector, plate, under, rotation, float(value('plate_intensity')),
                                           float(value('hdri_intensity')), (projector.projection, entity.get('_projection_key')))
         except (OSError, ValueError) as exc:
-            warnings.append('dwBackplate %s: the environment of its backplate could not be made (%s).' % (name, exc))
+            warnings.append('*dwBackplate %s: the environment of its backplate could not be made (%s).' % (name, exc))
             continue
         stat = made.stat()
         # In the space of Modo's spherical projection (latlong_direction), turned with the HDRI where laid over it:
@@ -490,7 +490,7 @@ def apply(result, warnings, cameras=None):
         return result
     result['entities'] = [e for e in result['entities'] if e.get('class') != CLASS]
     if not native.backplate():
-        warnings.append('dwBackplate is left out: turn on Backplate environments and shadow catchers, in MoonRay Source Overrides.')
+        warnings.append('*dwBackplate is left out: turn on Backplate environments and shadow catchers, in MoonRay Source Overrides.')
         return result
     if len(items) > 1:
         warnings.append('Only one Backplate renders at a time: %s is used.' % items[0].get('name', ''))
@@ -506,7 +506,7 @@ def apply(result, warnings, cameras=None):
     if kind == 'camera' and value('projection_camera'):
         thrower = (cameras or {}).get(str(value('projection_camera')))
         if not thrower:
-            warnings.append('dwBackplate %s: no camera is named %s; the backplate is thrown from the render camera.'
+            warnings.append('*dwBackplate %s: no camera is named %s; the backplate is thrown from the render camera.'
                             % (name, value('projection_camera')))
             thrower = camera
     size = max(float(value('ground_size') or 20.0), 1e-3)
@@ -514,7 +514,7 @@ def apply(result, warnings, cameras=None):
     try:
         projector = Projector(kind, thrower, aspect, place, size)
     except ValueError as exc:
-        warnings.append('dwBackplate %s is left out: %s.' % (name, exc))
+        warnings.append('*dwBackplate %s is left out: %s.' % (name, exc))
         return result
     entity = dict(entity, _projection_key=(kind, [round(float(v), 6) for v in (thrower.get('matrix') or IDENTITY)],
                                            thrower.get('focal_mm'), thrower.get('film_mm'), str(thrower.get('film_offset')),
@@ -552,7 +552,7 @@ def apply(result, warnings, cameras=None):
         # emission, which a shadow catcher shows (tools/port_shadow_catcher.py).
         catching = bool(value('shadow_catcher')) and native.shadow_catcher_runtime()
         if value('shadow_catcher') and not catching:
-            warnings.append('dwBackplate %s: this MoonRay has no shadow catcher; its ground is lit as any surface.' % name)
+            warnings.append('*dwBackplate %s: this MoonRay has no shadow catcher; its ground is lit as any surface.' % name)
         materials[tag] = plate_material(plate, emissive=False, catcher=catching)
         if catching:
             # Left out of the picture as a matte: the alpha holds the shadows alone, to be laid over the photo.
@@ -568,10 +568,10 @@ def apply(result, warnings, cameras=None):
         if chosen:
             found = [mesh for mesh in meshes if mesh.get('name') == chosen and not mesh.get('_backplate')]
             if not found:
-                warnings.append('dwBackplate %s: no mesh is named %s to be its ground.' % (name, chosen))
+                warnings.append('*dwBackplate %s: no mesh is named %s to be its ground.' % (name, chosen))
             for mesh in found:
                 if 'instances' in mesh:
-                    warnings.append('dwBackplate %s: %s is instanced and cannot be its ground.' % (name, chosen))
+                    warnings.append('*dwBackplate %s: %s is instanced and cannot be its ground.' % (name, chosen))
                     continue
                 face_tags.dress(mesh, tag)
                 mesh.pop('uv_sets', None)
@@ -591,5 +591,5 @@ def apply(result, warnings, cameras=None):
         for mesh in grounds:
             mesh['uvs'] = corner_uvs(projector, mesh['vertices'], mesh['faces'], mesh.get('matrix') or IDENTITY)
     elif value('shadow_catcher') and value('ground'):
-        warnings.append('dwBackplate %s has no backplate image: its ground is left out.' % name)
+        warnings.append('*dwBackplate %s has no backplate image: its ground is left out.' % name)
     return result

@@ -207,9 +207,9 @@ def holds(runtime):
 
 # Why an XPU2 built before it traced a dwVintageCamera's lens (native.xpu2_traces_glass) leaves such a scene to MoonRay
 # (vintage_optics).
-VINTAGE_OPTICS="this XPU2 does not trace a dwVintageCamera's lens"
+VINTAGE_OPTICS="this XPU2 does not trace a *dwVintageCamera's lens"
 # What is said of it: nothing has failed, and nothing is to be put right (panel._xpu2_fell_back).
-VINTAGE_SAID="MoonRay XPU renders this preview: this kit's XPU2 does not trace a dwVintageCamera's glass. Look through another camera and XPU2 renders it again."
+VINTAGE_SAID="MoonRay XPU renders this preview: this kit's XPU2 does not trace a *dwVintageCamera's glass. Look through another camera and XPU2 renders it again."
 
 
 def vintage_optics(text):

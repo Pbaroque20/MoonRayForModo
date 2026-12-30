@@ -21,6 +21,7 @@
   ![A part of a coffee maker's noise image, coarse on the left and finer on the right](images/diagnostics-finer.png)
   <p align="right"><i>A part of a noise image, before (left) and now.</i></p>
 
+- **The kit's own MoonRay items keep their asterisk:** \*dwOcean, \*dwVintageCamera and the others that are proposed candidates for extending MoonRay, not DreamWorks' own classes, have it in their tabs, tooltips and notices too, as in the menu.
 - **Fixed:** the question that *Clear Caches* asks was cut off at the right.
 - **Fixed:** the *MoonLightIPR Texture Manager* listed the color management's configuration file as one of the scene's textures.
 - **Fixed:** a render goes on when you maximize the preview's viewport and when you put it back. Modo makes the viewport anew each time, and the kit used to start over with an empty preview.

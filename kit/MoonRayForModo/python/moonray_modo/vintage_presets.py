@@ -113,7 +113,7 @@ CLASSES = {'lens': 'VintageCamera', 'glass': 'VintageFilter', 'film': 'VintageFi
 COMMANDS = {'lens': 'moonray.lens.preset', 'glass': 'moonray.glass.preset', 'film': 'moonray.film.preset'}
 GROUPS = {'lens': 'Vintage optics', 'glass': 'Front filter', 'film': 'Film'}
 _LEAVES = {'lens': 'Its focus, front filters, hood, exposure, RGB dispersion and Lock film gate are left as they are.',
-           'glass': 'It shows where a dwVintageCamera names this filter as a front filter; the film below is left as it is.',
+           'glass': 'It shows where a *dwVintageCamera names this filter as a front filter; the film below is left as it is.',
            'film': "The preview shows the film in this filter's buffer, in plain sRGB whatever the view. The glass, film input, grain motion "
                    'and seed are left as they are.'}
 

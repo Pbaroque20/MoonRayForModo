@@ -818,7 +818,7 @@ class MoonLightIPR(unittest.TestCase):
 
     def test_a_filter_that_is_not_there_is_said(self):
         _, _, warnings = moonlightipr_scene.pack(self.scene(front_filter_2='Gone'), 320, 180, 0.0)
-        self.assertIn('MoonLightIPR leaves out the front filter Gone, which is not a dwVintageFilter, of Lens.', warnings)
+        self.assertIn('MoonLightIPR leaves out the front filter Gone, which is not a *dwVintageFilter, of Lens.', warnings)
 
     def test_an_aperture_no_lens_has_is_brought_to_one(self):
         # As it is written for MoonRay, whose camera takes no other (entities.limits).

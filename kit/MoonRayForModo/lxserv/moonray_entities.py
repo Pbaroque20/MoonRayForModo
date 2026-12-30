@@ -1330,7 +1330,7 @@ def register():
             # The kit's own items (Ocean Plane, Backplate) are each part of a Source Override: offered only while it is on.
             refused=entities.override_off(name)
             if refused:
-                editor_style.say(entities.display(name),refused,'Warning')
+                editor_style.say(entities.titled(name),refused,'Warning')
                 return
             scene=modo.Scene()
             item=entities.make_item(scene,name,entities.display(name))
