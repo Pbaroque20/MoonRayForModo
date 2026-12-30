@@ -110,8 +110,17 @@ class Wired(unittest.TestCase):
         outlined = panel.index("outlined=self._outline_selected(scene,mesh,number) if clicked else ''")
         self.assertLess(outlined, panel.index("lx.eval('select.item {%s} add'%identity)", outlined))
         self.assertIn('image=selection_outline.picture(scene,mesh,number,size)', panel)
-        self.assertIn("self._outline=selection_outline.overlay_class()(self.preview)", panel)
+        self.assertIn("self._outline=selection_outline.outline_class()(self.preview)", panel)
         self.assertIn('self._outline.show_outline(image,rect)', panel)
+
+    def test_the_preview_paints_it_itself(self):
+        """No widget over the picture: with one, all of Modo's window was painted anew beneath it at each step of its fade, and flickered."""
+        outline = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/selection_outline.py').read_text(encoding='utf-8')
+        self.assertNotIn('QtWidgets', outline)
+        viewer = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/viewer.py').read_text(encoding='utf-8')
+        painted = viewer.split('    def paintGL(self):')[1].split('    def _paint_xpu_tiles')[0]
+        self.assertLess(painted.index('self.transform.paint(painter)'), painted.index('self.outline.paint(painter)'))
+        self.assertLess(painted.index('self.outline.paint(painter)'), painted.index('painter.end()'))
 
 
 if __name__ == '__main__':

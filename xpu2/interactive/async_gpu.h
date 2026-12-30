@@ -433,7 +433,7 @@ public:
             }
             // A lens is one block that points nowhere (vintage/lens_trace.h).
             if (plan->lens && config.camera.map) {
-                const auto& lens = plan->lens->rays(plan->plainLens);
+                const auto& lens = plan->lens->rays(plan->plainLens, plan->clearLens);
                 config.camera.map = reinterpret_cast<const void*>(keep(lens.data(), lens.size() * sizeof lens[0]));
             }
         }
@@ -1704,6 +1704,7 @@ public:
         }
         published_ = 0;
         parkedTail_ = parkedIssued_ = 0;
+        cut_ = false;
         // The device's request ring restarts with its state; requested tiles not
         // yet loaded stay pending, and resident ones stay resident across frames.
         fine_.requestHead = 0;
@@ -2001,7 +2002,8 @@ public:
     // Cuts the launches out short, for a frame cancelled whose remaining samples nobody wants (RenderOptions::
     // cutShortOnCancel): each launch's claim counters are pushed past its items from a stream of the cut's own, through
     // the copy engine beside the running launch, so that its threads stop after the samples in hand; a launch queued
-    // behind it the same as it begins (its counters are cleared in the lane's stream just before, launch()). What they
+    // behind it the same as it begins (its counters are cleared in the lane's stream just before, launch()). Those samples end
+    // too at the next surface they come to, set aside in no order and for nobody (async_material.cu, cutShort). What they
     // leave reaches no film: the next frame's begin() clears the device's state, behind the cut in the lane's stream.
     // A heavy dragon's coarse first pass took 11.8 s to finish its two launches out (131K samples each, about 22K a
     // second) after its full geometry was ready (2026-12-13). Not the pass chain's launches (their own counter).
@@ -2030,6 +2032,7 @@ public:
             cut = true;
         }
         if (!cut) return;
+        cut_ = true;
         // What the lane's stream takes next (the next frame's state cleared), after the cut's writes.
         gpu::Driver::check(driver.cuEventRecord_p(cutDone_->value, cutStream_));
         gpu::Driver::check(driver.cuStreamWaitEvent_p(stream_, cutDone_->value, 0));
@@ -2072,7 +2075,7 @@ public:
         float ms = 0;
         gpu::Driver::check(driver.cuEventElapsedTime_p(&ms, f.readback->begun->value, f.readback->ended->value));
         out.deviceSeconds = ms / 1000.0;
-        parkedTail_ = state.parkedTail;
+        parkedTail_ = cut_ ? parkedIssued_ : state.parkedTail;  // (of a launch cut short, none is run again)
         // A frame sized not to park (sizeParked) that did: its small queue may have wrapped, so the frame is not trusted.
         cpu::need(mayPark_ || parkedTail_ - parkedIssued_ <= parkedCapacity_, "A sample parked in a frame sized not to park");
         if (adaptive_) std::copy(state.passDone, state.passDone + MaxPasses, passDone_.begin());
@@ -2520,13 +2523,15 @@ public:
     // sending (none where the whole was to go: the next sends it whole).
     size_t rheaStoreSync(const rheastore::Entry* slots, const rheastore::Extra* extras, size_t count, bool whole,
                          const std::vector<std::pair<size_t, size_t>>& ranges, const rheastore::Grad* grads = nullptr,
-                         const std::function<bool()>* stop = nullptr, std::vector<std::pair<size_t, size_t>>* left = nullptr) {
+                         const std::function<bool()>* stop = nullptr, std::vector<std::pair<size_t, size_t>>* left = nullptr, bool patient = true) {
+        // (patient: a room the card has yet to copy is waited for; else the rest is left for the next call, as at a stop.)
         if (left) left->clear();
         if (!count) {
             rheaStoreSlots_ = 0, rheaViewReady_ = false;
             return 0;
         }
         const Beside beside(*this);
+        const auto began = std::chrono::steady_clock::now();
         size_t sent = 0;
         const bool all = whole || !rheaStoreDevice_ || rheaStoreSlots_ != count || (extras != nullptr) != rheaStoreExtras_ ||
                          (grads != nullptr) != rheaStoreGrads_;
@@ -2548,27 +2553,72 @@ public:
                 p.buffer = device(bytes + std::min<size_t>(bytes, size_t(64) << 20));
             }
         rheaStoreSlots_ = count, rheaStoreExtras_ = extras != nullptr, rheaStoreGrads_ = grads != nullptr;
+        if (all) storePartly_ = true;
+        const auto made = std::chrono::steady_clock::now();
         const std::vector<std::pair<size_t, size_t>> everything{{0, count}};
         const std::vector<std::pair<size_t, size_t>>& going = all ? everything : ranges;
-        constexpr size_t Piece = 16384;
+        // Through page-locked rooms of the lane's own, each filled on several threads (rheaFills) and left behind as the card copies it:
+        // handed over from the store's own memory, half a megabyte at a time, each piece waited for Windows' display driver to have
+        // taken the one before, and a store of 300 MB took 0.3 to 0.6 s of a drag's first step.
+        size_t slot = 0;
+        for (const Part& p : parts) slot += p.size;
+        const size_t piece = std::max<size_t>(1, StoreRoom / slot);
+        std::vector<StoreCopy> copies;
+        size_t filled = 0;
+        const auto taken = [&] {
+            auto& room = storeRooms_[storeNext_ % storeRooms_.size()];
+            return room.host && !room.gone->ready();
+        };
+        const auto leave = [&] {
+            if (copies.empty()) return;
+            auto& room = storeRooms_[storeNext_++ % storeRooms_.size()];
+            if (!room.host) room.host = pinned(StoreRoom), room.gone = std::make_shared<gpu::Event>(driver);
+            else while (!room.gone->ready()) std::this_thread::yield();
+            char* const to = static_cast<char*>(room.host->host());
+            constexpr size_t Share = size_t(1) << 18;
+            const auto fill = [&](size_t k) {   // so much of the room, whatever parts of the store it holds
+                for (const StoreCopy& c : copies) {
+                    const size_t from = std::max(c.at, k * Share), until = std::min(c.at + c.bytes, (k + 1) * Share);
+                    if (from < until) std::memcpy(to + from, c.host + (from - c.at), until - from);
+                }
+            };
+            const size_t shares = (filled + Share - 1) / Share;
+            if (rheaFills && shares > 1) rheaFills(shares, fill);
+            else for (size_t k = 0; k < shares; ++k) fill(k);
+            for (const StoreCopy& c : copies) gpu::Driver::check(driver.cuMemcpyHtoDAsync_v2_p(c.to, to + c.at, c.bytes, stream_));
+            gpu::Driver::check(driver.cuEventRecord_p(room.gone->value, stream_));
+            room.gone->ready();  // (sent off now, not when something next asks after it)
+            sent += filled, filled = 0, copies.clear();
+        };
         for (size_t k = 0; k < going.size(); ++k)
-            for (size_t from = going[k].first; from < going[k].second; from += Piece) {
-                if (stop && *stop && (*stop)()) {
-                    if (all) rheaStoreSlots_ = 0, rheaViewReady_ = false;
-                    else if (left) {
+            for (size_t from = going[k].first; from < going[k].second;) {
+                if (copies.empty() && ((stop && *stop && (*stop)()) || (!patient && left && taken()))) {
+                    // The rest goes with the next sending: what has gone stays (a store grown since the last, begun anew each time it was
+                    // stopped, was sent whole by the step that had stopped it).
+                    if (!left) rheaStoreSlots_ = 0, rheaViewReady_ = false;
+                    else {
                         left->emplace_back(from, going[k].second);
                         left->insert(left->end(), going.begin() + std::ptrdiff_t(k) + 1, going.end());
                     }
                     return sent;
                 }
-                const size_t many = std::min(going[k].second - from, Piece);
-                for (const Part& p : parts) {
-                    gpu::Driver::check(driver.cuMemcpyHtoDAsync_v2_p(p.buffer->pointer + from * p.size, p.host + from * p.size, many * p.size, stream_));
-                    sent += many * p.size;
-                }
+                const size_t many = std::min(going[k].second - from, piece - filled / slot);
+                for (const Part& p : parts) copies.push_back({p.buffer->pointer + from * p.size, p.host + from * p.size, many * p.size, filled}), filled += many * p.size;
+                from += many;
+                if (filled / slot >= piece) leave();
             }
+        leave();
+        if (const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count(); took > 0.05)
+            std::printf("MoonRay XPU2: Rhea: %.0f MB of the light learned sent to the graphics card in %.0f ms%s (room for it made in %.0f ms)\n", double(sent) / 1048576.0, took * 1e3,
+                        storePartly_ ? ", all of it" : "", std::chrono::duration<double>(made - began).count() * 1e3);
+        storePartly_ = false;
         return sent;
     }
+    // Whether the card has a store of light of its own to look things up in, however old: every cell of it, some of them as they were the
+    // time before while a sending is under way. Not where that began it anew, as after the store has grown: the rest is no cell's then.
+    bool rheaStoreThere() const { return rheaStoreDevice_ && rheaStoreSlots_ && !storePartly_; }
+    // So many jobs shared among the session's threads (rheaStoreSync's filling; none: on the caller's own).
+    std::function<void(size_t, const std::function<void(size_t)>&)> rheaFills;
     // The store's copy set apart, as the store itself is (Realtime::lampsChanged), for the light that stands while lamps change
     // (rhea/DESIGN.md 60); made: that light's own number. A drag's first step has it here then, and need not send it again.
     void rheaStands(U64 made) {
@@ -5385,9 +5435,23 @@ private:
     // Rhea's store on the card (rheaStoreSync, rheaStoreView) and its lookups each way (firstHits' looks).
     B rheaStoreDevice_, rheaExtrasDevice_, rheaGradsDevice_, rheaViewDevice_, firstLooksHost_, firstLooksDevice_;
     std::vector<B> rheaOutgrown_;  // the store's buffers it outgrew, let go as the next frame begins (rheaStoreSync)
+    // The rooms the store goes through (rheaStoreSync), and what a room holds: from where, to where, how much and its place there.
+    static constexpr size_t StoreRoom = size_t(16) << 20;
+    struct StoreRoomOf {
+        B host;
+        std::shared_ptr<gpu::Event> gone;
+    };
+    std::array<StoreRoomOf, 3> storeRooms_;
+    size_t storeNext_ = 0;
+    struct StoreCopy {
+        CUdeviceptr to;
+        const char* host;
+        size_t bytes, at;
+    };
     RheaLight rheaLight_;          // the light alone's program (rheaLight)
     size_t rheaStoreSlots_ = 0;
     bool rheaStoreExtras_ = false, rheaStoreGrads_ = false;
+    bool storePartly_ = false;  // begun anew and not all there yet (rheaStoreThere)
     // Rhea's smoothing on the card (rheaSmooth): the nodes, the light each way, each pass's settings.
     B smoothNodes_, smoothA_, smoothB_, smoothHost_;
     std::vector<B> smoothSettings_;
@@ -5425,6 +5489,7 @@ private:
     Fine fine_;
     U32 itemsPerChunk_ = 0, parkedCapacity_ = 0;
     bool mayPark_ = false;  // the frame may park samples (sizeParked)
+    bool cut_ = false;  // its launches were cut short: what they set aside is nobody's (cutShort)
     bool singleLevel_ = false;  // a texture of one level, which partial shading cannot read a level up
     bool adaptive_ = false;  // the card keeps the odd-index samples' sums and counts its passes (begin)
     // The AOV film's channels and closest depths a pixel, a sample's scratch for them, and the clock's seconds a tick.

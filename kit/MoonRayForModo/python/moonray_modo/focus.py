@@ -391,14 +391,19 @@ def hit(scene, u, v, placed=False):
     """The nearest surface under (u, v): (its depth, the mesh, the index of its face in the mesh's faces), or None
     where there is none. The face says what material is there (its tag in the mesh's face_materials). placed: the index
     of the mesh's placement (its instances, 0 for a mesh placed once) at the end as well."""
+    return along(scene, *ray(scene['camera'], scene['width'], scene['height'], u, v), placed=placed)
+
+
+def along(scene, eye, direction, placed=False, but=None):
+    """The nearest surface a ray of the world meets, as hit says it. but: a mesh that it passes through."""
     from . import face_tags
-    eye, direction = ray(scene['camera'], scene['width'], scene['height'], u, v)
     nearest = math.inf
     struck = None
     # What is kept is for the meshes of the scene asked of (_keep_for).
     if _HELD['scene'] is not scene:
         _keep_for(scene)
-    kept = _boolean_filter(scene, eye, direction)
+    cut = _boolean_filter(scene, eye, direction)
+    kept = cut if but is None else lambda mesh, t: mesh is not but and (cut is None or cut(mesh, t))
     found = _by_adapter(scene, eye, direction, kept)
     if found is not None:
         return (found if placed else found[:3]) if found else None

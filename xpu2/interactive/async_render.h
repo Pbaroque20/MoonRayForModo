@@ -116,6 +116,9 @@ struct RenderOptions {
     // waits for the samples in hand alone. For a frame whose film nobody takes once it is cancelled (the session's coarse
     // first pass, its pictures already shown; a step of a drag, once the next one waits).
     bool cutShortOnCancel = false;
+    // The same for a frame at rest, which keeps two launches out as ever: the one behind the running one begins with a sample a
+    // thread in hand, and those end at the next surface they come to (async_material.cu, cutShort).
+    bool cutOnCancel = false;
     // A preview session's watch over the frame (none: the frame runs to its end).
     struct Watch* watch = nullptr;
     // Partial shading: a GPU sample whose fine-detail tile is not resident finishes from the texture's next level up
@@ -217,6 +220,7 @@ struct ResumeState {
 struct RenderResult {
     // A stopped frame: how long its stop took, the CPU's workers leaving their chunks and the GPU's launches out finishing.
     double stopCpuSeconds = 0, stopGpuSeconds = 0;
+    double stopHeardSeconds = 0;  // since the feeder had last looked for it
     std::vector<float> rgba;
     std::vector<U32> counts;  // samples each pixel received
     std::vector<float> odd;   // adaptive frames and aux outputs: odd-index sums over all samples (MoonRay's beauty aux)
@@ -1019,12 +1023,15 @@ public:
         size_t refineLow = ~size_t(0);
         U32 refineStalls = 0;
         std::string failure;
+        double looked = at();
         while (failure.empty()) {
             if (watch) {
                 if (watch->stop && watch->stop()) {
+                    result.stopHeardSeconds = at() - looked;
                     cancelled = true;
                     break;
                 }
+                looked = at();
                 // With resumable checkpoints, a drain first finishes the generations out and saves there (below), so that the
                 // render can be taken up from where it was stopped; then it drains.
                 if (!draining && !drainAfterSave && watch->drain && watch->drain()) {
@@ -1334,7 +1341,7 @@ public:
         // Stopped or drained: no more work is handed out; the workers' chunks in hand and the GPU's queued
         // launches finish (their parked samples are dropped).
         const double stopBegan = at();
-        if (cancelled && failure.empty() && useGpu && (o.abandonOnCancel ? o.cutOnAbandon : o.cutShortOnCancel)) {
+        if (cancelled && failure.empty() && useGpu && (o.abandonOnCancel ? o.cutOnAbandon : o.cutShortOnCancel || o.cutOnCancel)) {
             gpu_->cutShort();
             for (Card& card : cards) {
                 card.lane->use();

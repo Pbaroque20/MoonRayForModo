@@ -34,6 +34,25 @@ class LightSeen(unittest.TestCase):
         self.assertEqual(seen(rect()), 0)
         self.assertEqual(seen(rect(camera_visible=False)), 0)
 
+    def test_the_scenes_own_switch(self):
+        """Lights Seen by the Camera shows every light that is not forced off, as in MoonRay and XPU2 (the user's coffee maker, 2026-12-30:
+        its lamp was in their pictures and not in MoonLightIPR's)."""
+        def shown(light, **scene):
+            _, local = moonlightipr_scene.lights(dict(scene, lights=[light], render_settings={'lights_visible_in_camera': 1}), [])
+            return struct.unpack_from('<I20fiI', local[0])[-1]
+        self.assertEqual(shown(rect()), 1)
+        self.assertEqual(shown(rect(camera_visible=False, camera_hidden=False)), 1)
+        self.assertEqual(shown(rect(camera_hidden=True)), 0)
+        self.assertEqual(shown(rect(kind='PortalLight')), 0)
+        distant, _ = moonlightipr_scene.lights({'lights': [rect(kind='DistantLight')], 'render_settings': {'lights_visible_in_camera': 1}}, [])
+        self.assertEqual(distant[0][7] & 1, 1)
+        for asked, expected in ((0, False), (1, True), (2, True)):
+            made = [{'class': kind, 'name': kind, 'identity': kind, 'matrix': IDENTITY, 'parameters': {'visible_in_camera': asked}} for kind in ('RectLight', 'EnvLight')]
+            scene = {'camera': {'matrix': IDENTITY}, 'lights': [], 'environments': [], 'meshes': [], 'entities': made, 'render_settings': {'lights_visible_in_camera': 1}}
+            preview = entities.preview(scene, [])
+            self.assertEqual(entities.seen_by_camera(preview, preview['lights'][0]), expected, asked)
+            self.assertEqual(preview['environments'][-1]['camera'], expected, asked)
+
     def test_a_portal_is_never_seen(self):
         self.assertEqual(seen(rect(kind='PortalLight', camera_visible=True)), 0)
 

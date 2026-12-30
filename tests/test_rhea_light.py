@@ -141,7 +141,7 @@ class Colours(unittest.TestCase):
         # Never by the colour of what stands before it or behind: a blue ball was dark wherever a white one had hidden it.
         self.assertIn('if (!m.known || (m.hair && !own.hair) || std::fabs(learnDepth[j] - learnDepth[i]) > op.warpJump * learnDepth[i]) continue;', body)
         # An edge's own pixels are not learned from, but those beside them have their colour: it is read before that is settled.
-        matter = learning.split('void lightMatterOf(')[1].split('\n    }\n')[0]
+        matter = learning.split('template <class Left> void lightMatterOf(')[1].split('\n    }\n')[0]
         self.assertLess(matter.index('m.diffuse[c] = float(made.diffuse[c] * made.presence);'), matter.index('m.known = 2;'))
 
     def test_no_rays_for_the_light_of_a_strand(self):

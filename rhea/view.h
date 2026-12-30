@@ -39,41 +39,26 @@ public:
     // A dwVintageCamera's lens (none: another camera's). bent: the place of the pinhole's picture that a place of this one shows;
     // straight: the other way; dims: as much of the light as comes through there (all of it: false, and out as it was), and lands there;
     // whole: with what lands beside it, which is what a finished picture's colour has of its own and of the others' light.
-    const LensView* lensView() const { return glass.get(); }
+    const LensView* lensView() const { return over.glass.get(); }
+    const LensFrame& lensFrame() const { return over; }
     void bent(double& x, double& y) const {
-        if (!glass) return;
-        const double dx = x - axisX, dy = y - axisY, f = glass->bent(slope2(dx, dy));
-        x = axisX + f * dx, y = axisY + f * dy;
+        if (!over.glass) return;
+        const double dx = x - over.axisX, dy = y - over.axisY, f = over.glass->bent(over.slope2(dx, dy));
+        x = over.axisX + f * dx, y = over.axisY + f * dy;
     }
     void straight(double& x, double& y) const {
-        if (!glass) return;
-        const double dx = x - axisX, dy = y - axisY, f = glass->straight(slope2(dx, dy));
-        x = axisX + dx / f, y = axisY + dy / f;
+        if (!over.glass) return;
+        const double dx = x - over.axisX, dy = y - over.axisY, f = over.glass->straight(over.slope2(dx, dy));
+        x = over.axisX + dx / f, y = over.axisY + dy / f;
     }
-    bool dims(double x, double y, float out[3], bool whole = false) const {
-        if (!glass) return false;
-        const double t2 = slope2(x - axisX, y - axisY);
-        glass->through(t2, out);
-        if (whole && glass->spreads) {
-            float open[3];
-            glass->open(t2, open);
-            for (int c = 0; c < 3; ++c) out[c] += open[c] * glass->aside[c];
-        }
-        return true;
-    }
-    // As much as would come through with nothing before the glass (LensView::open).
-    void dimsOpen(double x, double y, float out[3]) const {
-        if (glass) glass->open(slope2(x - axisX, y - axisY), out);
-    }
-    // The slope between two places so far apart, squared (through a lens).
-    double slope2(double dx, double dy) const { return axisPer[0] * dx * dx + axisPer[1] * dx * dy + axisPer[2] * dy * dy; }
+    bool dims(double x, double y, float out[3], bool whole = false) const { return over.dims(x, y, out, whole); }
     // What the graphics card bends a place by (rhea_light_core.h Settings::lens): the axis's place, a slope's square from the way there, the
     // curve, and where it ends.
     void lensOnCard(float at[2], float per[3], float bend[4], float& past) const {
-        at[0] = float(axisX), at[1] = float(axisY);
-        for (int k = 0; k < 3; ++k) per[k] = float(axisPer[k]);
-        for (int k = 0; k < 4; ++k) bend[k] = glass ? float(glass->bend[k]) : k ? 0.0f : 1.0f;
-        past = glass ? float(glass->past) : 0.0f;
+        at[0] = float(over.axisX), at[1] = float(over.axisY);
+        for (int k = 0; k < 3; ++k) per[k] = float(over.per[k]);
+        for (int k = 0; k < 4; ++k) bend[k] = over.glass ? float(over.glass->bend[k]) : k ? 0.0f : 1.0f;
+        past = over.glass ? float(over.glass->past) : 0.0f;
     }
 
     // False for a camera Rhea's probes cannot follow (bake), or a degenerate one.
@@ -81,7 +66,7 @@ public:
         cam = c, width = w, height = h;
         regionX = c.regionX, regionY = c.regionY;
         cam.dof = 0;  // the chief ray: the lens' centre
-        glass = nullptr;
+        over = LensFrame{};
         if (surface::tracesLens(c) && !throughLens()) return false;
         for (int i = 0; i < 4; ++i)
             for (int j = 0; j < 4; ++j) toTrace[i][j] = c.cameraToRender.m[i][j];
@@ -307,8 +292,7 @@ private:
     surface::Camera cam{}, local{};  // local: the camera at the origin, its rays' directions in camera space
     D3 o{0, 0, 0}, ex{0, 0, 0}, ey{0, 0, 0}, fp{0, 0, 0};
     double det = 0, regionX = 0, regionY = 0, K = 1.0;
-    std::shared_ptr<const LensView> glass;
-    double axisX = 0, axisY = 0, axisPer[3] = {0, 0, 0};  // where its axis meets the picture; a slope's square from the way there (xx, 2 xy, yy)
+    LensFrame over;  // a dwVintageCamera's lens
     unsigned step = 16, gx = 0, gy = 0;
     std::vector<D3> grid;
     std::vector<uint8_t> gridOk;
@@ -324,11 +308,11 @@ private:
         const double z = -a.z, ax = a.x / z, ay = a.y / z, bx = (b.x - a.x) / z, by = (b.y - a.y) / z, dx = (d.x - a.x) / z, dy = (d.y - a.y) / z;
         const double all = bx * dy - by * dx;
         if (!(std::fabs(all) > 0)) return false;
-        axisX = -(ax * dy - ay * dx) / all - regionX, axisY = -(bx * ay - by * ax) / all - regionY;
-        axisPer[0] = bx * bx + by * by, axisPer[1] = 2.0 * (bx * dx + by * dy), axisPer[2] = dx * dx + dy * dy;
+        over.axisX = -(ax * dy - ay * dx) / all - regionX, over.axisY = -(bx * ay - by * ax) / all - regionY;
+        over.per[0] = bx * bx + by * by, over.per[1] = 2.0 * (bx * dx + by * dy), over.per[2] = dx * dx + dy * dy;
         double corner = 0;
-        for (int k = 0; k < 4; ++k) corner = std::max(corner, slope2((k & 1 ? width : 0.0) - axisX, (k & 2 ? height : 0.0) - axisY));
-        glass = LensView::of(lens, std::sqrt(corner));
+        for (int k = 0; k < 4; ++k) corner = std::max(corner, over.slope2((k & 1 ? width : 0.0) - over.axisX, (k & 2 ? height : 0.0) - over.axisY));
+        const auto& glass = over.glass = LensView::of(lens, std::sqrt(corner));
         if (!glass) return false;
         cam.flags &= ~unsigned(surface::PerspectiveLens), cam.map = nullptr;
         cam.focalPoint.z -= float(glass->ahead);

@@ -791,6 +791,7 @@ class Renderer(QtCore.QObject):
         if self.output_busy() or self.output_elsewhere():return
         last=self.scene_name
         self.scene,self.scene_name=now,name
+        self.__dict__.pop('known_moves',None)
         ended=self.end_all()
         if not ended:return
         words=' and '.join(ended)
@@ -1354,9 +1355,24 @@ class Renderer(QtCore.QObject):
                 # The picture's size goes with it: a drag's first step may take another (panel._fit_width).
                 prepared=dict(base=applied,delta=snapshot['_camera_delta']+rdla.size_delta(request['width'],request['height']),delta_bytes=None,
                               full_bytes=None,heavy=None,binary=None,
-                              again=arguments,absolute=True,written=applied.get('written') or applied.get('again'))
+                              again=arguments,absolute=True,written=applied.get('written') or applied.get('again'),places=applied.get('places'))
                 self._pass_ready(request,snapshot,scene,mode,applied['text'],prepared=prepared)
                 return
+            if (self.using_session and snapshot.get('_xpu2_drag') and applied and getattr(self.session,'xpu2_active',False)
+                    and getattr(self.session,'sent',None) is None and self.session.running() and not request['output']):
+                # The first step of a drag of lights or objects, nothing but places another since: those places alone, as every step
+                # after it (scene_moves.Known), the scene neither written nor compared.
+                from .scene_moves import Known
+                stood=applied.get('written') or applied.get('again')
+                try:places=self.__dict__.setdefault('known_moves',Known()).find(stood,arguments,applied.get('places'),applied.get('text'))
+                except (LookupError,TypeError,ValueError):places=None      # (written whole, which says what is wrong with it)
+                moved=places.text(snapshot) if places is not None else None
+                if moved:
+                    prepared=dict(base=applied,delta=moved+rdla.size_delta(request['width'],request['height']),delta_bytes=None,full_bytes=None,
+                                  heavy=None,binary=None,again=arguments,absolute=True,written=stood,places=places)
+                    self._pass_ready(request,snapshot,scene,mode,applied['text'],prepared=prepared)
+                    self.moves=(self.session_serial,places)
+                    return
             if self.using_session:
                 # A render by the MoonRay kept loaded, which is what follows a scene: its text is written on a
                 # thread of its own, and the pass goes on from _written when that is done.
@@ -1402,12 +1418,25 @@ class Renderer(QtCore.QObject):
 
     def hold_work(self,on):
         """An edit told of by Modo (on), or looked at with nothing of it to send (off): the preview session's work at rest waits
-        meanwhile (persistent.Session.hold_work). An edit still being written keeps the hold until it is sent."""
-        if on or (getattr(self,'writer',None) is None and not self.pending):self.session.hold_work(on)
+        meanwhile (persistent.Session.hold_work). An edit still being written keeps the hold until it is sent, and the mouse, still
+        down with nothing sent since (pressed), keeps it too: a look at the scene between the press and the first move ended it."""
+        if on or (getattr(self,'writer',None) is None and not self.pending and not self._press_stands()):self.session.hold_work(on)
 
-    def pressed(self):
-        """The mouse went down in Modo, or is still down: the preview session told (persistent.Session.press)."""
+    def _press_stands(self):
+        """Whether the mouse went down and nothing has been sent since."""
+        return self.__dict__.get('press_at') is not None and self.press_at==self.__dict__.get('session_serial')
+
+    def pressed(self,first=False):
+        """The mouse went down in Modo (first), or is still down: the preview session told (persistent.Session.press), and its work at
+        rest waits until something is sent or the mouse let go (let_go). What the graphics card has in hand cannot be taken back, and
+        a drag's first picture waited for the piece begun between the press and the first move, up to a third of a second."""
+        if first:self.press_at=self.session_serial
         self.session.press()
+        if self._press_stands():self.session.hold_work(True)
+
+    def let_go(self):
+        """The mouse let go, or down for so long that no drag is coming."""
+        if self.__dict__.pop('press_at',None) is not None:self.hold_work(False)
 
     def _quitting(self):
         for worker in (getattr(self, 'writer', None), getattr(self, 'checker', None)):
@@ -1489,6 +1518,14 @@ class Renderer(QtCore.QObject):
             if not worker.context[1].get('_moved_alone'):self.follows_camera=False
         self._pass_ready(*worker.context, text, prepared=worker.prepared)
         self.moves = (self.session_serial, worker.places) if worker.places is not None else None
+        # What a drag moved is known to the next one of the same (scene_moves.Known), until anything else of the scene is another.
+        from .scene_moves import Known
+        known = self.__dict__.setdefault('known_moves', Known())
+        if worker.places is not None and worker.applied:
+            known.keep(worker.places, worker.applied.get('written') or worker.applied.get('again'), worker.arguments)
+        elif not worker.arguments[0].get('_xpu2_drag'):
+            known.look_over((worker.applied or {}).get('places'), (worker.prepared or {}).get('delta'), worker.arguments)
+            known.trim(worker.arguments)
         # A drag's newer step, asked for while this one was written.
         if self.pending and self.pending['snapshot'].get('_xpu2_drag'):
             request, self.pending = self.pending, None

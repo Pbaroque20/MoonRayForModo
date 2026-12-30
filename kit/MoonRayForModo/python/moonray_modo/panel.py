@@ -602,9 +602,9 @@ class Panel(Tools, QtWidgets.QWidget):
         self.rt_navigation=checkable(menu,'Camera Navigation in RT and Draft')
         self.rt_navigation.setToolTip('On: with RT or Draft on, drag in the picture with Alt held to move the render camera as in a Modo '
                                       'viewport: Alt to tumble, Alt+Shift to pan, Alt+Ctrl to dolly (or the middle and right '
-                                      'buttons with Alt). Each move is a step you can undo. A click in the picture selects the mesh '
-                                      'under it, as in a Modo viewport, and highlights its material in the item list and the Shader Tree: '
-                                      'Shift-click adds them to the selection, Ctrl-click takes them out. '
+                                      'buttons with Alt). Each move is a step you can undo. A click in the picture selects the light you '
+                                      'see there or the mesh under it, as in a Modo viewport, and highlights the mesh\'s material in the '
+                                      'item list and the Shader Tree: Shift-click adds to the selection, Ctrl-click takes away. '
                                       'Without Alt, a drag pans and zooms the picture as before.')
         self.rt_navigation.setChecked(bool(self.preferences.get('rt_camera_navigation')))
         self.rt_navigation.toggled.connect(lambda on:self.preferences.set('rt_camera_navigation',bool(on)))
@@ -670,6 +670,7 @@ class Panel(Tools, QtWidgets.QWidget):
             menu.addAction('Focus Here',lambda:self.focus_at(point))
             menu.addAction('Select Material Here',lambda:self.material_at(point))
             menu.addAction('Select Mesh Here',lambda:self.mesh_at(point))
+            menu.addAction('Select Light Here',lambda:self.light_at(point))
             menu.addAction('Select Volume Here',lambda:self.volume_at(point))
             menu.addSeparator()
         menu.addMenu(self._solo_menu(menu))
@@ -989,8 +990,8 @@ class Panel(Tools, QtWidgets.QWidget):
             self.focus_pick.setChecked(False)
             self.focus_at(point)
             return True
-        # Camera Navigation in RT: a left click in the picture selects the mesh under it (Select Mesh Here), as a click in
-        # Modo's 3D view does: Shift adds it to the selection, Ctrl takes it out (the user, 2026-12-18). A drag is no click
+        # Camera Navigation in RT: a left click in the picture selects the mesh under it (Select Mesh Here), or the light seen there, as a
+        # click in Modo's 3D view does: Shift adds it to the selection, Ctrl takes it out (the user, 2026-12-18). A drag is no click
         # (the picture pans as before), nor is an Alt press, which navigates (_navigation_event).
         if watched is self.preview and event.type() in (QtCore.QEvent.MouseButtonPress,QtCore.QEvent.MouseButtonRelease) and event.button()==QtCore.Qt.LeftButton:
             self._click_select(event)
@@ -998,7 +999,8 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _click_select(self,event):
         """A left press and release in the picture, with Camera Navigation in RT on, close enough in time and place to be a
-        click (ALT_CLICK_SECONDS, ALT_CLICK_PIXELS): the mesh under it selected (mesh_at), Shift adding, Ctrl taking out."""
+        click (ALT_CLICK_SECONDS, ALT_CLICK_PIXELS): the light seen there selected (light_at), or the mesh under it (mesh_at), Shift
+        adding, Ctrl taking out."""
         import time
         if event.type()==QtCore.QEvent.MouseButtonPress:
             mods=event.modifiers()
@@ -1009,8 +1011,9 @@ class Panel(Tools, QtWidgets.QWidget):
         pressed=getattr(self,'_select_press',None);self._select_press=None
         if not pressed or not self._navigating():return
         if time.monotonic()-pressed[0]>self.ALT_CLICK_SECONDS or (event.pos()-pressed[1]).manhattanLength()>self.ALT_CLICK_PIXELS:return
-        mods=pressed[2]
-        self.mesh_at(event.pos(),'add' if mods&QtCore.Qt.ShiftModifier else 'remove' if mods&QtCore.Qt.ControlModifier else 'set',clicked=True)
+        mods=pressed[2];mode='add' if mods&QtCore.Qt.ShiftModifier else 'remove' if mods&QtCore.Qt.ControlModifier else 'set'
+        # A light seen shining there, before the mesh behind it.
+        if not self.light_at(event.pos(),mode,clicked=True):self.mesh_at(event.pos(),mode,clicked=True)
 
     # An Alt+click: the left button pressed with Alt held and let go within this long, the pointer moved this little (an
     # Alt-drag that turns the camera is no click, and gives a new picture of its own).
@@ -1019,15 +1022,20 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _poll_press(self):
         """The mouse going down in Modo, its viewports included, while XPU2 RT follows drags: a drag may come, for which the renderer
-        wakes its graphics card (Renderer.pressed). Told again while it is down, for two seconds."""
+        wakes its graphics card and begins nothing more at rest (Renderer.pressed). Told again while it is down, for two seconds."""
         from .interaction import dragging,in_modo
-        if self.disposed or not getattr(self,'_following',False) or not dragging():self._press_from=None;return
+        begun=getattr(self,'_press_from',None)
+        if self.disposed or not getattr(self,'_following',False) or not dragging():
+            self._press_from=None
+            if begun is not None and begun>0 and not self.disposed:self.renderer.let_go()
+            return
         import time
-        now=time.monotonic();begun=getattr(self,'_press_from',None)
-        if begun is None:
+        now=time.monotonic();first=begun is None
+        if first:
             begun=self._press_from=now if in_modo() and self._xpu2_drags() else -3600.0
             self._press_told=0.0
-        if now-begun<2.0 and now-self._press_told>=0.1:self._press_told=now;self.renderer.pressed()
+        if begun>0 and now-begun>=2.0:self._press_from=-3600.0;self.renderer.let_go()
+        elif begun>0 and now-self._press_told>=0.1:self._press_told=now;self.renderer.pressed(first)
 
     def _poll_alt_click(self):
         """While MoonLightIPR's picture is held at its first samples (Hold at first samples), an Alt+click anywhere (Modo's
@@ -1168,9 +1176,63 @@ class Panel(Tools, QtWidgets.QWidget):
         except Exception as exc:
             self.status.setText('Cannot select the mesh: '+str(exc))
 
+    def light_at(self,point,mode='set',clicked=False):
+        """Select in Modo the light at a point of the image (light_pick.at): the one that stands there, else, as most lights stand outside
+        the picture or are not seen by the camera, the one whose highlight that is or which lights that place most. mode: as of mesh_at.
+        clicked: a left click with Camera Navigation on, for a light the camera sees there alone. Whether one was selected."""
+        say=(lambda words:None) if clicked else self.status.setText
+        try:
+            rect=self.preview.image_rect()
+            if rect.isEmpty() or not rect.contains(QtCore.QPointF(point)):
+                say('Right-click inside the rendered image to select its light.');return False
+            scene=self._picked_scene()
+            if not scene or not scene.get('camera'):
+                say('Render once, then pick the light.');return False
+            from .light_pick import at
+            size=(max(1.0,rect.width()),max(1.0,rect.height()))
+            found=at(scene,(point.x()-rect.left())/size[0],(point.y()-rect.top())/size[1],size,seen_only=clicked)
+            if found is None:
+                say('No light reaches that place.');return False
+            light,how=found
+            import modo
+            try:item=modo.Scene().item(str(light['identity']).split('|')[0])
+            except LookupError:
+                say('The light there (%s) is not an item Modo can select.'%light['name']);return False
+            if mode=='remove':
+                lx.eval('select.item {%s} remove'%item.id)
+                self.status.setText('Deselected %s.'%item.name);return True
+            missed=self._outline_light(scene,light)
+            if mode!='add':lx.eval('select.drop item')
+            lx.eval('select.item {%s} add'%item.id)
+            self.status.setText({'highlight':'Selected %s, whose highlight that is.','lights':'Selected %s, which lights that place most.'}.get(
+                how,'Selected %s.')%item.name+missed)
+            return True
+        except Exception as exc:
+            say('Cannot select the light: '+str(exc));return False
+
+    def _outline_light(self,scene,light):
+        """The orange outline around the light selected, where it stands in the picture, as around a mesh (_outline_selected). One that is
+        not seen there, only where the whole of it lies within the picture, faintly filled: the one edge of a softbox before the camera,
+        its back to us, went through the middle of the picture like a fault of its own (the user, 2026-12-30: "switching lights makes the
+        preview window sort of glitchy")."""
+        if light.get('mesh'):return self._outline_selected(scene,light['mesh'],0)
+        try:
+            from . import light_pick,selection_outline
+            rect=self.preview.image_rect()
+            size=(max(1,int(round(rect.width()))),max(1,int(round(rect.height()))))
+            shape=light_pick.outline(scene,light,size);seen=light_pick.in_view(scene,light)
+            if shape is None or not (light_pick.within(shape,size) if seen else all(0<=x<=size[0] and 0<=y<=size[1] for x,y in shape)):return ''
+            if getattr(self,'_outline',None) is None:self._outline=selection_outline.outline_class()(self.preview)
+            image=selection_outline.outline_image([shape],size)
+            if not seen:selection_outline.tinted(image,shape)
+            self._outline.show_outline(image,rect)
+            return ''
+        except Exception as exc:
+            return ' (no outline: %s)'%exc
+
     def select_item(self,identity,name,mode='set',outlined=False):
-        """Select in Modo an item the Diagnostics name (takes_view.Board.pick), by its identifier. mode: as of mesh_at. outlined: a mesh
-        shows where it is in the picture, as one clicked on there does."""
+        """Select in Modo an item the Diagnostics name (takes_view.Board.pick), by its identifier. mode: as of mesh_at. outlined: a mesh or
+        a light shows where it is in the picture, as one clicked on there does."""
         try:
             import modo
             try:item=modo.Scene().item(identity)
@@ -1183,8 +1245,9 @@ class Panel(Tools, QtWidgets.QWidget):
             scene=self._picked_scene() if outlined else None
             if scene and scene.get('camera'):
                 from .focus import of_item
-                found=of_item(scene,item.id)
-                if found:missed=self._outline_selected(scene,*found)
+                from .light_pick import lights
+                found=of_item(scene,item.id);light=None if found else next((one for one in lights(scene) if one['identity']==item.id),None)
+                missed=self._outline_selected(scene,*found) if found else self._outline_light(scene,light) if light else ''
             if mode!='add':lx.eval('select.drop item')
             lx.eval('select.item {%s} add'%item.id)
             self.status.setText('Selected %s.%s'%(item.name,missed))
@@ -1202,7 +1265,7 @@ class Panel(Tools, QtWidgets.QWidget):
             size=(max(1,int(round(rect.width()))),max(1,int(round(rect.height()))))
             image=selection_outline.picture(scene,mesh,number,size)
             if image is None:return ''
-            if getattr(self,'_outline',None) is None:self._outline=selection_outline.overlay_class()(self.preview)
+            if getattr(self,'_outline',None) is None:self._outline=selection_outline.outline_class()(self.preview)
             self._outline.show_outline(image,rect)
             return ''
         except Exception as exc:
@@ -3187,6 +3250,8 @@ class Panel(Tools, QtWidgets.QWidget):
         # Kept with the picture, for its sampling to be said beside its size.
         if engine=='moonray':scene=dict(scene,_pixel_samples=int(grid)**2)
         if engine=='moonray' and self._following and not output:scene=dict(scene,_realtime=True)
+        # (MoonLightIPR's: a hazy vintage lens's glow smooth, moonlightipr_scene.SCENE_GLOW.)
+        elif engine=='moonlightipr' and self._following and not output:scene=dict(scene,_following=True)
         if not output:
             # Denoised Beauty is offered under XPU2's realtime too (a tester asked for it), and the list there is the
             # beauty and it alone (_limit_buffers), unless XPU2 leaves the scene to MoonRay (a dwVintageCamera's glass that it

@@ -13,7 +13,6 @@
 #include "mesh_warp.h"
 #include "phase_two.h"
 #include "object_warp.h"
-#include "lens_glow.h"
 #include "async_render.h"
 #include <atomic>
 #include <cstdio>
@@ -61,7 +60,6 @@ struct RealtimeOptions {
     bool objectAdaptive = true;     // ObjectWarp::Options::adaptive, adaptColour
     double objectAdaptColour = 0.06;
     bool objectAntialias = true;  // phase one's finished picture through FXAA (object_warp.h Fxaa)
-    bool lensGlow = true;  // what a dwVintageCamera's haze, dust and filters turn aside, spread over its picture (lens_glow.h)
     bool objectPackets = true;    // its rays four at a time, where the scene is triangles alone (ObjectWarp::Options::packets)
     bool objectFirstLook = true;  // realtime's first frame: the hits' material colours lit from the camera (ObjectWarp)
     // The store's light and albedo apart (ObjectStore::Options::albedo): the albedo in cells half as wide, multiplied by
@@ -442,9 +440,15 @@ public:
         const auto laying = std::chrono::steady_clock::now();
         out.rgba.resize(n * 4);
         const Laid mine{true, o.depthMin, o.depthMax};
-        if (!(laidBefore == mine) || out.aov.size() != n * stride || out.counts.size() != n)
-            out.aov.assign(n * stride, 0.0f), out.counts.assign(n, 1u), ++laidAnew;
-        if (warped.from.size() != n || !fromNone) warped.from.assign(n, -1);
+        // (On every thread: 12 to 16 ms of a drag's first step on one, three times that at 1920 x 1080.)
+        const bool layAll = !(laidBefore == mine) || out.aov.size() != n * stride || out.counts.size() != n, layFrom = warped.from.size() != n || !fromNone;
+        if (layAll) out.aov.resize(n * stride), out.counts.resize(n), ++laidAnew;
+        if (layFrom) warped.from.resize(n);
+        if (layAll || layFrom)
+            parallel(wo.threads, h, [&](size_t y) {
+                if (layAll) std::fill_n(&out.aov[y * w * stride], w * stride, 0.0f), std::fill_n(&out.counts[y * w], w, 1u);
+                if (layFrom) std::fill_n(&warped.from[y * w], w, -1ll);
+            });
         fromNone = true;
         convertSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - laying).count();
         stepLaps()("laid");
@@ -453,23 +457,12 @@ public:
         std::atomic<size_t> landed{0};
         // (By the threads that drew it, which are still awake: parallel keeps a pool for each number of them.)
         const unsigned drew = wo.threads;
-        auto fill = [&](bool outputs, bool last) {
+        auto fill = [&](bool outputs) {
             landed = 0;
-            // What the lens's haze spreads of the whole picture over it (lens_glow.h); into the drawing itself once that is finished:
-            // XPU2's first passes are laid over it, and have it in them.
-            const bool glows = op.lensGlow && lensGlow.of(nv, warped.color.data(), w, h, [&](size_t count, const auto& f) { parallel(drew, count, f); });
-            if (glows) stepLaps()("glow");
             parallel(drew, h, [&](size_t y) {
                 size_t here = 0;
-                static thread_local std::vector<float> more;
-                if (glows) more.resize(size_t(w) * 3), lensGlow.row(unsigned(y), more.data());
                 for (size_t i = y * w; i < (y + 1) * w; ++i) {
                     std::copy_n(&warped.color[i * 3], 3, &out.rgba[i * 4]);
-                    if (glows)
-                        for (size_t c = 0; c < 3; ++c) {
-                            const float all = out.rgba[i * 4 + c] += more[(i - y * w) * 3 + c];
-                            if (last) warped.color[i * 3 + c] = all;
-                        }
                     const float d = warped.depth[i];
                     out.rgba[i * 4 + 3] = d > 0 ? 1.0f : 0.0f;
                     here += warped.state[i] == 1;
@@ -484,7 +477,7 @@ public:
         warped.stride = stride, warped.view = nv, warped.outputs = o, warped.meshed = false;
         std::function<bool()> stage;
         if (onStage) stage = [&] {
-            fill(false, false);
+            fill(false);
             return onStage(out);
         };
         if (!objectWarp.draw(nv, *traceScene, store, w, h, warped.color, warped.w, warped.depth, warped.state, warped.doubt, stage)) return false;
@@ -493,7 +486,7 @@ public:
         const auto converting = std::chrono::steady_clock::now();
         if (&out == &warpPicture) objectLaid = mine;
         depthsDue = depthsLater && &out == &warpPicture;
-        fill(!depthsDue, true);
+        fill(!depthsDue);
         convertSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - converting).count();
         stepLaps()("copied");
         warped.valid = true;
@@ -935,7 +928,7 @@ public:
         // Each learned pixel's own first hit (the chief ray's): its object, and the light reflected toward it now.
         const bool wantSpecular = !lightOnly && (op.specular || op.learnSpecular) && o.diffuse >= 0 && o.albedo >= 0;
         if (lightOnly) {
-            lightMatterOf(b, *scene, v);
+            lightMatterOf(b, *scene, v, left);
             outs.extra = &learnExtra;
         } else if (scene && scene->plan && (wantSpecular || op.storeObjects)) {
             const auto traced = std::chrono::steady_clock::now();
@@ -1080,12 +1073,14 @@ public:
         const float times = most / own.most();
         return times > 1.0f ? 1.0f / (1.0f + float(op.lightBeside) * (times * times - 1.0f)) : 1.0f;
     }
-    void lightMatterOf(const cpu::Plan& b, const async::CpuScene& scene, const View& v) {
+    // left: asked row by row whether to leave off (the next command there); a row not come to is asked for with the next picture.
+    template <class Left> void lightMatterOf(const cpu::Plan& b, const async::CpuScene& scene, const View& v, const Left& left) {
         const auto began = std::chrono::steady_clock::now();
         const size_t n = size_t(b.width) * b.height;
         if (lightMatter.size() != n) lightMatter.assign(n, LightMatter{});
         learnExtra.assign(n, ObjectStore::PixelExtra{});
         parallel(std::max(1u, op.threads), b.height, [&](size_t y) {
+            if (left(y)) return;
             async::CpuBackend backend{scene};
             for (unsigned x = 0; x < b.width; ++x) {
                 const size_t i = y * b.width + x;
@@ -1349,9 +1344,11 @@ public:
     void keepScreen(const cpu::Plan& b, const async::RenderResult& r) {
         const size_t n = size_t(b.width) * b.height;
         if (r.rgba.size() != n * 4) return;
-        keptScreen.picture.rgba = r.rgba, keptScreen.picture.counts = r.counts, keptScreen.picture.aov = r.aov;
+        copied(r, keptScreen.picture);
         keptScreen.camera = b.camera, keptScreen.w = b.width, keptScreen.h = b.height, keptScreen.valid = true;
     }
+    // None kept (the first step of a drag has stopped the frame: what it draws is kept in its turn).
+    void dropScreen() { keptScreen.valid = false; }
     // The last picture published as what is on screen (a frame stopped): the warp's, or the last other one.
     void keepScreenPublished(const cpu::Plan& b) {
         if (lastKind == 1) layDepths(), keepScreen(b, warpPicture);
@@ -1386,7 +1383,7 @@ public:
     void screenAsWarp() {
         const size_t n = size_t(W) * H;
         if (!warped.valid || lastKind != 2 || shownCopy.rgba.size() != n * 4 || warped.color.size() != n * 3) return;
-        warped.screen.rgba = shownCopy.rgba, warped.screen.counts = shownCopy.counts, warped.screen.aov = shownCopy.aov;
+        copied(shownCopy, warped.screen);
         parallel(std::max(1u, op.threads), H, [&](size_t y) {
             for (size_t i = y * W; i < (y + 1) * W; ++i)
                 for (int c = 0; c < 3; ++c) warped.color[i * 3 + c] = shownCopy.rgba[i * 4 + c];
@@ -1406,7 +1403,7 @@ public:
         const size_t n = size_t(b.width) * b.height;
         if (!op.warp || shown.rgba.size() != n * 4) return;
         // Only what a picture shows (its colour, samples and outputs), into the vectors it had (no allocation a move).
-        last.result.rgba = shown.rgba, last.result.counts = shown.counts, last.result.aov = shown.aov;
+        copied(shown, last.result);
         lastKind = 0, lastLaid = Laid{};
         depthsOf(b);
     }
@@ -1477,6 +1474,18 @@ public:
     }
 
 private:
+    // A picture with its samples and outputs, copied on every thread: 50 MB at 800 x 1000, 130 at 1920 x 1080, two or three times over
+    // before the next command was read, 30 ms and more on one.
+    void copied(const async::RenderResult& from, async::RenderResult& to) const {
+        to.rgba.resize(from.rgba.size()), to.counts.resize(from.counts.size()), to.aov.resize(from.aov.size());
+        constexpr size_t Block = size_t(1) << 18;
+        const auto each = [&](const auto& a, auto& b) {
+            parallel(std::max(1u, op.threads), (a.size() + Block - 1) / Block, [&](size_t k) {
+                std::copy(a.begin() + std::ptrdiff_t(k * Block), a.begin() + std::ptrdiff_t(std::min(a.size(), (k + 1) * Block)), b.begin() + std::ptrdiff_t(k * Block));
+            });
+        };
+        each(from.rgba, to.rgba), each(from.counts, to.counts), each(from.aov, to.aov);
+    }
     // The last picture shown (keepShown) and its warp into the current camera (warpTo).
     struct Shown {
         View view;
@@ -1521,7 +1530,6 @@ public:
     // pictures (false: stop, the next move has come).
     ObjectStore store;
     ObjectWarp objectWarp;
-    LensGlow lensGlow;
     const async::CpuScene* traceScene = nullptr;
     std::function<bool(const async::RenderResult&)> onStage;
     bool objectDrawn = false;  // the last warp was drawn from the store

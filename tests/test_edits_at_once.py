@@ -485,7 +485,7 @@ class WorkHeldForAnEdit(unittest.TestCase):
         for on, writer, pending, asked in ((True, None, None, [True]), (True, object(), None, [True]), (False, None, None, [False]),
                                            (False, object(), None, []), (False, None, {'mode': 'auto'}, [])):
             asks = []
-            hold(SimpleNamespace(writer=writer, pending=pending, session=SimpleNamespace(hold_work=asks.append)), on)
+            hold(SimpleNamespace(writer=writer, pending=pending, session=SimpleNamespace(hold_work=asks.append), _press_stands=lambda: False), on)
             self.assertEqual(asks, asked, (on, writer, pending))
 
     def test_heard_once_a_look(self):

@@ -6,7 +6,7 @@ decision; work that needed none is in `docs/PARAMETER_SOAK_RESULTS.md`.
 
 ## Open
 
-### 16. A hazy lens in RT: its lamps' glow smooth, or as white specks? (2026-12-30)
+### 16. A hazy lens in RT: its lamps' glow smooth, or as white specks? (2026-12-30): decided, Option A ("yes do the smooth glow in RT")
 Haze, dust and diffusion filters on a \*dwVintageCamera send part of the light elsewhere in the picture. With a lamp in the frame
 that is a halo and a veil over everything, and your finished, denoised renders have it. XPU2 RT shows it as white specks: in your
 coffee maker, with haze at 10, one ray in several hundred meets the lamp, and that one is 240 times as bright as white. Rhea's

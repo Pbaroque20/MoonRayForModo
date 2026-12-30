@@ -30,6 +30,7 @@
 #include "display_lut.h"
 #include "scene_loader.h"
 #include "modo_film_image.h"
+#include "../../rhea/lens_glow.h"
 
 #include <algorithm>
 #include <chrono>
@@ -193,6 +194,7 @@ int main(int argc, char** argv) {
         // The scene last applied, for a finish to send as it stands.
         moonlightipr::SceneSettings lastSettings;
         std::string lastGeneration;
+        rhea::LensGlow lensGlow;
         // Which picture is sent of a scene that is denoised: the denoised one, or the beauty as it is rendered.
         // Both are there all the while; the host says which it is looking at, and may change its mind at any time.
         bool showDenoised = true, viewChanged = false;
@@ -212,8 +214,12 @@ int main(int argc, char** argv) {
             // The denoised picture whenever it is looked at: a render made without denoising (a Render, its denoised
             // beauty chosen once it is done) is denoised as it stands, not rendered again; the denoiser's albedo and
             // normal are gathered with every sample.
-            (void)settings;
             if (showDenoised) renderer.readDenoised(pixels.data()); else renderer.readBeauty(pixels.data());
+            // Realtime through a hazy lens: what it spreads, laid over the picture.
+            const size_t across = size_t(settings.width) * 3;
+            const auto several = [](size_t n, const auto& f) { rhea::LensView::several(int(n), [&](int k) { f(size_t(k)); }); };
+            if (settings.glow && lensGlow.of(*settings.glow, pixels.data(), 3, settings.width, settings.height, several))
+                several(settings.height, [&](size_t y) { lensGlow.row(unsigned(y), &pixels[y * across], 3, &pixels[y * across]); });
             return "beauty";
         };
         // Takes what the host says about that as it comes, in the middle of a render or between two. True where

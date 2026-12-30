@@ -2603,24 +2603,7 @@ places it is asked for (`throughLens`); its camera is an ordinary one, and no ot
 as its last step (`throughGlass`), and what XPU2's pictures teach has that taken out first (`lightOf`, `ObjectStore::add`): the store holds the
 light that is there, whatever it is looked at through.
 
-**What haze, dust and filters spread** (`LensGlow`, lens_glow.h). The user's lens has haze at 10, which turns a third of all rays aside: they
-lift every black there is, and a drag without them was another picture than the one after it (the machine's collar at .012, and .047 at rest).
-Where they land is measured from the lens itself, once, with the rest of its view: 1,536 rays a colour for each thing that turns them (the
-particles on the lens, each filter's, a filter's glass that sends them back), each against the same ray left alone, into 24 rings by how far they
-land. A ray belongs to the first thing that turns it, and takes what comes after as any ray does: with a filter behind the haze one in eleven is
-turned twice. The hood and the filters' rings are kept apart: they stop what comes from a place in the corner, but nothing the glass turns there
-from the middle. The light goes far, so a coarse picture tells it: 32 cells along the longer side, each one's light sent to all the others and
-laid over the picture smoothly; 1.3 ms a picture. What lies beside the picture is taken for what its edge has, without its
-lamps. A lamp in the dark against 40,000 of the lens's own rays a place, 25 places, five lenses: 8 per cent apart on average, most of it the
-rays' own noise.
-
-**But not a lamp's halo.** The user's lamp is in the picture, 240 times as bright as white, and all of its light so spread is a veil brighter
-than most of the scene. That is what the lens does: the mean of XPU2's picture at rest is the same (.60 in the drag, .65 at rest). But XPU2 has
-it in white specks, one ray in several hundred, for as long as anybody looks, and what most of its pixels show is the picture without. A halo
-that goes when the mouse is let go is the worse likeness. So no cell counts for more than eight times the average cell, the others held as well
-(a fixed point, found in a few rounds): a lamp for next to nothing, a wall or a window over an eighth of the picture in full, and nothing jumps
-as one grows into the other. Whether RT should have the whole glow, at rest too and without its specks, is the user's to say
-(docs/DECISIONS_BACKLOG.md, 16).
+**What haze, dust and filters spread** is laid over the picture (`LensGlow`, lens_glow.h): 63.
 
 **Three traps.** A near plane inside the lens (1 mm from the film, in the user's scene) lies behind the pupil: a ray that begins there begins at
 less than nothing, which the card takes for no ray at all, and the picture was black but for the lamp. A ray that meets no haze and no dust is
@@ -2628,8 +2611,99 @@ the *first* of the lens's random numbers at nought, not at one: with any haze se
 light's table takes the same places of the iris for every place of the picture, or what a mean over a few hundred rays is off by shows as rings.
 
 **What a drag does not show.** What is out of focus is sharp until the mouse is let go, as with any camera, and colours do not part toward the
-corners. That is XPU2's, from the first pass after. A lamp beside the picture lights the haze in XPU2's pictures alone.
+corners. That is XPU2's, from the first pass after.
 
 **Measured** (the user's coffee maker through its lens, haze 10, dust 3, a hood of 50 mm). In Modo's window, 800 x 1000, the lamp pulled: 1.4
 pictures a second when XPU2 drew it alone, 14 now, a step in 53 to 55 ms; outside Modo, 661 x 826, 38 ms, and the camera 32. The last step beside
 the finished picture, the lens clean: .98 of its light, the orange .470 and .470, the lamp itself 334 and 334.
+
+## 63. A hazy lens in realtime: its glow worked out from the picture (2026-12-30)
+
+Haze, dust and a filter on a \*dwVintageCamera's lens turn part of the light aside: haze at 10 and dust at 3, the user's own, three rays in ten.
+Ray by ray that is a grain that hardly ends where a lamp is in the picture. One ray in several hundred meets the lamp, 240 times as bright as
+white in the user's coffee maker: white specks at rest for as long as anybody looks, where a finished, denoised render has a halo and lifted
+blacks. Rhea's drags, whose light has no grain, could show all of it at once, but it was gone when the mouse was let go. The user: "yes do the
+smooth glow in RT".
+
+**Clean rays** (`lenstrace::Table::clear`, `Plan::clearLens`). A realtime plan's rays go through the same glass with nothing on it: no haze, no
+dust, no diffusion, no light back and forth between a filter and the lens. Both lanes trace the block they are given, so that no program on the
+card is another one. What Rhea learns and draws has the clean lens's falloff alone (62), and its pictures, XPU2's and those between the two are
+of one kind. `XPU2_SESSION_RT_GLOW=0`: ray by ray, as a render.
+
+**The glow** (`LensGlow`, lens_glow.h) comes over each picture as it is handed over (`FadingShared::spreads`), the last thing but a film: in the
+window, its display bytes, a denoised picture and a frame's file. Where the light goes is measured from the lens itself, once (`LensView`): 1,536
+rays a colour for each thing that turns them (the particles on the lens, each filter's, a filter's glass that sends them back), each against the
+same ray left alone, into 24 rings by how far they land. A ray belongs to the first thing that turns it, and takes what comes after as any ray
+does: with a strong filter behind the haze one in eleven is turned twice. The hood and the filters' rings are kept apart: they stop what comes
+from a place in the corner, but nothing the glass turns there from the middle. It goes far, so a coarse picture tells it: 32 cells along the
+longer side, each one's light sent to all the others and laid over the picture smoothly.
+
+**Against the lens's own rays:** a lamp in the dark, 40,000 rays a place, 25 places, five lenses: 7.5 per cent apart on average, much of it the
+rays' own noise; an evenly lit picture: half a per cent. Beside a finished render of the user's coffee maker (100 samples a pixel, its lamp next
+to the machine) RT at rest has 1.00 of the light of the whole picture, .97 to 1.02 at nine places of ten, and 1.16 right beside the lamp, where
+the cells are coarse; a drag's last step has .98 of it.
+
+**MoonLightIPR's realtime** has it from the same two headers: the kit marks its scenes (`SCENE_GLOW`), its session gives the renderer the clean
+block and lays the glow over the picture it reads back, after its denoiser and before a film. 64 samples against 4,096 ray by ray: 1.01 of the
+light, blocks of 60 pixels 4.6 per cent apart on average.
+
+**What it does not have.** What lies beside the picture is taken for what its edge has, without its lamps: a lamp just out of the frame veils a
+finished render and not RT. And it goes the same way from everywhere, measured from the picture's middle.
+
+**Tried first:** a drag's glow without its lamps, so that nothing would jump at the release, no cell counting for more than eight times the
+average one. It is not needed any more.
+
+
+## 64. The first picture of a drag (2026-12-30)
+
+The user: "investigate the 'two things are still slow: the first picture takes about 0.3 seconds after you start to drag, and the Cobra is heavy
+at that size'". The steps of a drag had become quick (61); its first one waited for what stood before it. Eight drags of the coffee maker's lamp
+through its lens, each begun at another moment of the frame at rest, outside Modo: the first picture after 100 to 434 ms, 266 in the middle, the
+ones after it 40 ms. In Modo's window, three drags one after another: 258, 298 and 736 ms from the first move of the mouse. Where it went, one
+thing behind another:
+
+**What the card had in hand.** The frame at rest goes out in full launches (53), one sample a thread at the most: 73,000 to 120,000 samples, 0.07
+to 0.56 s through the lens, by how much of them is glass. A stop has long cut them short (`GpuLane::cutShort`: the launch's claim counter pushed
+past its items), but with a sample a thread there is nothing left to claim, and the launch ran to its end. Now a path looks at that counter too,
+where its material is shaded, or a shadow ray of its passes glass (`async_material.cu`, `cutShort`): past every item it is set aside there, as one whose texture is not on the card
+yet, which reaches no film and which nobody runs again (`cut_`). The material's program is a module of its own (INDEXER.md): that look costs
+nothing that could be measured, and three seconds of compiling, once; in the path tracer it would have been a quarter of an hour. XPU2's own
+realtime frames are cut the same way (`RenderOptions::cutOnCancel`).
+
+**What it was given meanwhile.** A press in the picture holds the frame at rest (`Session.hold_work`), but the kit's next look at the scene, 30 to
+60 ms on and with nothing told yet, ended the hold, and the piece begun then was in the way of the first move. The hold stands now from the
+press, in Modo's own viewports too, until something is sent or the mouse is let go, two seconds at most (`Renderer.pressed`, `let_go`).
+
+**The scene written whole.** The first step was written and compared with the text the session holds, to learn from it what the drag moves
+(`scene_moves.learn`): 50 to 100 ms of Modo's thread for a coffee maker, 0.4 s for a car. It is told from the two scenes now
+(`scene_moves.supposed`): each light and object that stands elsewhere, found in that text where it stood, to the letter. Not where something is
+named after it, as a light's filters are, or goes by a sun's direction: those are written whole as before. What a drag moved is known to the
+next one (`Known`), and the release, written whole, is looked over for anything that went with it.
+
+**What was put away first.** A stopped frame's picture was copied twice with all its outputs, 50 MB each at 800 x 1000 and 130 at 1920 x 1080, for
+the frame that goes on from it or fades in over it; the first step of a drag does neither, and skips them (`ModoSceneCommand::step` says that one
+waits). Others have them on every thread. The learning from the last picture looks up while it reads what each pixel is made of
+(`lightMatterOf`; 0.2 s once a view). And the 8 MB table a drag's pictures are drawn through is read before one begins, 34 ms.
+
+**The learning, and what it learned on its way to the card.** Of what was slow only now and then: at the end of a long rest three drags in four
+waited 0.3 to 0.5 s, once 0.98. The learning's last part, the cells made ready to be looked up (`ObjectStore::publish`), took 0.2 s at a
+million cells and never looked up from it: it does now, cells it has not come to being made with the next picture's (`toShow`), and its first
+half, one thread's walk over all of them, is every thread's. And the store went to the card with every picture learned from: each teaches a
+little everywhere, so that was all of it, 288 MB once a second, behind the launch that ran, the frame's feeder waiting 0.1 to 0.4 s; stopped by
+a drag it began again from nothing. It goes once it has learned a quarter more, a room of 16 MB at a time between launches, through
+page-locked memory filled on several threads (8 GB a second where it was 4), and what has gone stays (`rheaStoreSync`, `rheaStoreAhead`). A drag's
+first step goes by what the card has, where that is half of what is learned or more (`rheaCardMost`), and the rest follows behind its picture.
+Also in the middle of a sending: a cell not come to yet is there as it was the time before. The two slowest of seven starts, 305 and 436 ms,
+were the rest of one waited for, 193 and 240 MB. Only a store sent anew, as after it has grown, has to be there whole.
+
+**After:** outside Modo, four drags of the lamp: 244 ms the first of a session, 130 of them the light set apart on the card for the first time
+(60), then 77, 79 and 69, the last after nine seconds at rest; the steps after them 41. In Modo's window, with a build before the learning
+looked up and the store went between launches: 199, 140 and 178 ms. The build that has all of it has not been timed there.
+
+**The Cobra at 1920 x 1080.** 94 ms a step outside Modo, 105 in its window, and nothing in it is wasted: 440,000 pixels that the smooth cells do
+not tell (outlines, detail, glints) are asked for one by one, 85 billionths of a second each whether there are 440,000 or 220,000. *Realtime
+preview resolution* has the answer already: with *Fit to window* the picture has the pixels the window shows.
+
+**Tried and not kept:** every second of those pixels asked for, as on a chequered board, each one between made of the two across from each other
+that show one surface and differ least. 78 ms for 94, the light the same to a thousandth, and the edges jagged: the windscreen's frame, the
+wheel's arch, the lines of the bonnet. Asking for the edges after all would have left 10 ms of the 16.

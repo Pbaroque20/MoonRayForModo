@@ -27,7 +27,25 @@ struct Table {
     // a drag's steps: with a ray or less a pixel, one band a ray showed the scene in red, green and blue dots. Empty for a lens
     // without dispersion, whose rays carry all three as it is.
     std::vector<std::uint32_t> plain;
-    const std::vector<std::uint32_t>& rays(bool together) const { return together && !plain.empty() ? plain : words; }
+    // The same two with nothing on the glass or in a filter that turns light aside: for realtime's pictures, which have what haze, dust
+    // and filters do worked out from the picture itself (rhea/lens_glow.h). Empty for a lens that has nothing of the kind.
+    std::vector<std::uint32_t> clear, clearPlain;
+    const std::vector<std::uint32_t>& rays(bool together, bool clean = false) const {
+        if (clean && !clear.empty()) return together && !clearPlain.empty() ? clearPlain : clear;
+        return together && !plain.empty() ? plain : words;
+    }
+    // A lens's block made that: its haze and dust, its filters' diffusion, and what goes back and forth between their glass and what is
+    // behind them. Whether it had any.
+    static bool wiped(Lens& lens) {
+        bool any = lens.haze.cover > 0.0f || lens.dust.cover > 0.0f;
+        lens.haze.cover = lens.dust.cover = 0.0f;
+        for (int i = 0; i < lens.plates; ++i) {
+            Plate& plate = lens.plate[i];
+            any = any || plate.diffusion.cover > 0.0f || plate.ghosts > 0;
+            plate.diffusion.cover = 0.0f, plate.ghosts = 0;
+        }
+        return any;
+    }
 
     const Lens& lens() const { return *reinterpret_cast<const Lens*>(words.data()); }
 
@@ -57,6 +75,9 @@ struct Table {
         made->unit = unit;
         made->words = make(options, unit);
         made->plain = together(made->words);
+        made->clear = made->words;
+        if (wiped(*reinterpret_cast<Lens*>(made->clear.data()))) made->clearPlain = together(made->clear);
+        else made->clear.clear();
         return made;
     }
 

@@ -22,7 +22,9 @@
   ![A coffee maker through a vintage lens while its lamp is dragged: coarse and grainy before, clean now](images/vintage-lens-drag.jpg)
   <p align="right"><i>A step of dragging the lamp, in 0.6.5.3 and now. Coffee maker by cekuhnen, CC BY.</i></p>
 
-- **Smoother drags in XPU2 RT:** cameras, lights and objects follow your hand much more closely. The lamp of a coffee maker scene shows 16 pictures a second while you move it, where it was 3, and the camera of a heavy car scene 8 at 1920 × 1080, where it was 5. A drag also begins sooner: a graphics card that has gone idle is woken as you press the mouse button. And when you let go, the picture stays sharp, where parts of it used to blur for a moment.
+- **The glow of a hazy lens in RT:** haze, dust and diffusion filters on a \*dwVintageCamera now show their soft glow at once, in XPU2 RT and in MoonLightIPR's RT, while you drag and at rest. A lamp in the picture used to scatter white specks that took minutes to settle. Finished renders are as before.
+
+- **Smoother drags in XPU2 RT:** cameras, lights and objects follow your hand much more closely. The lamp of a coffee maker scene shows 16 pictures a second while you move it, where it was 3, and the camera of a heavy car scene 8 at 1920 × 1080, where it was 5. Drags start sooner as well: the first picture comes in about half the time, also while the picture is still refining. And when you let go, the picture stays sharp, where parts of it used to blur for a moment.
 
 - **Texture sets in MoonShine:** *Node > Texture Set* takes a list of images and works out from their names what each one is for: color, roughness, metallic, normal, displacement and so on. Change any of them in the list, press *Create Nodes*, and they are in the graph, connected to your material. Do it again with another set and the same nodes get the new images.
 
@@ -52,7 +54,12 @@
   ![The top of the MoonRay tab, with the Reset Render Settings button above the Camera and XPU Sampling groups](images/reset-render-settings.png)
   <p align="right"><i>The button is greyed while there is nothing to reset.</i></p>
 
-- **Select from Diagnostics:** the objects, lights and volumes listed under *Scene* light up under the pointer, and a click selects them in Modo. *Shift* adds to the selection, *Ctrl* takes away. An object also shows its orange outline in the picture.
+- **Select lights in the picture:** with *Camera Navigation in RT and Draft* on, in the preview window's *Options*, click a light you see in the picture to select it, as you do with objects. For lights the camera doesn't see, right-click a spot and choose *Select Light Here*: it finds the light whose highlight is there, or the one that lights that spot the most.
+
+  ![A coffee maker in the preview, its lamp selected on the left, the machine on the right](images/select-lights.jpg)
+  <p align="right"><i>Selected with a click: the lamp, and the machine. Coffee maker by cekuhnen, CC BY.</i></p>
+
+- **Select from Diagnostics:** the objects, lights and volumes listed under *Scene* light up under the pointer, and a click selects them in Modo. *Shift* adds to the selection, *Ctrl* takes away. Objects and lights also show their orange outline in the picture.
 
   ![The scene's objects and lights in the Diagnostics, one of them lit under the pointer](images/select-from-diagnostics.png)
   <p align="right"><i>The object under the pointer lights up; a click selects it in Modo.</i></p>
@@ -87,3 +94,4 @@
 - **Fixed:** the *MoonLightIPR Texture Manager* listed the color management's configuration file as one of the scene's textures.
 - **Fixed:** the graph editor marks *OpenVdbMap* as a node that XPU2 leaves to MoonRay XPU.
 - **Fixed:** the question that *Clear Caches* asks was cut off at the right.
+- **Fixed:** MoonLightIPR shows lights in the picture when *Lights Seen by the Camera* is on in the render settings, as MoonRay and XPU2 do.

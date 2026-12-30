@@ -355,7 +355,7 @@ public:
     size_t added = 0;  // pixels the last picture added
 
     void clear() {
-        light.clear(), fine.clear(), shown.clear(), noise.clear(), facings.clear(), coming.clear();
+        light.clear(), fine.clear(), shown.clear(), noise.clear(), facings.clear(), coming.clear(), toShow = false;
         sky.assign(SkyW * SkyH * 4, 0.0f), skyFilled.clear();
         generation = freshGeneration();
     }
@@ -691,7 +691,7 @@ public:
     // most of a learning pass (0.1 s on the user's Hyundai), and a move that came meanwhile waited for the end of it.
     // False: stopped again, some still to go.
     bool finish(const std::function<bool()>* stop = nullptr) {
-        if (coming.empty()) return true;
+        if (coming.empty() && !toShow) return true;
         generation = freshGeneration();
         // (Never more than two pictures' of them kept: 40 MB each at the most.)
         while (!coming.empty()) {
@@ -699,10 +699,10 @@ public:
             coming.pop_front();
         }
         if (op.lightOnly) {
-            publish();
+            toShow = !publish(stop);
             generation = freshGeneration();
         }
-        return true;
+        return !toShow;
     }
 
 private:
@@ -1264,12 +1264,15 @@ private:
     // is its noise: what a difference is over that noise is signal, and it counts by signal / (signal + lightNoise x noise),
     // Wiener's filter. A shadow's edge stands far out of it and stays; a blotch does not. The slopes go the same way, so the
     // lookups' blend of cells is one gradient.
-    void publish() {
+    // stop: asked now and then whether to leave off; what is not come to stays as it was shown, and is made with the next picture's
+    // (false: something was left so). At a million cells it takes a fifth of a second, which the first step of a drag waited for.
+    bool toShow = false;
+    bool publish(const std::function<bool()>* stop = nullptr) {
         const auto began = std::chrono::steady_clock::now();
         const size_t size = light.slots.size();
         if (!size) {
             shown.clear(), noise.clear();
-            return;
+            return true;
         }
         if (light.changed.size() != size) light.changed.assign(size, 1);
         if (light.grads.size() != size) light.grads.assign(size, Table::Grad{});
@@ -1278,29 +1281,46 @@ private:
             shown.dirty.assign(size / Table::PageSlots + 1, 0), shown.regrown = true;
             light.changed.assign(size, 1), light.regrown = false;
         }
-        std::map<int, std::vector<std::uint32_t>, std::greater<int>> sizes;
-        for (size_t i = 0; i < size; ++i) {
-            if (!light.changed[i]) continue;
-            light.changed[i] = 0;
-            const Table::Entry& e = light.slots[i];
-            if (!e.full) continue;
-            // Its key first, every changed cell's: a search of the shown cells walks past each other's places.
-            Table::Entry& o = shown.slots[i];
-            if (!o.full) o = e, std::fill(o.v, o.v + NB, 0.0f);
-            shown.touch(i);
-            if (e.v[VW] > 0) sizes[e.level].push_back(std::uint32_t(i));
-        }
+        using Sizes = std::map<int, std::vector<std::uint32_t>, std::greater<int>>;
+        const unsigned threads = std::max(1u, op.threads);
+        // (On every thread, so many whole pages each: a page's mark is one thread's own.)
+        constexpr size_t Part = Table::PageSlots * 16;
+        std::vector<Sizes> found((size + Part - 1) / Part);
+        if (shown.dirty.size() < size / Table::PageSlots + 1) shown.dirty.resize(size / Table::PageSlots + 1, 0);
+        parallel(threads, found.size(), [&](size_t part) {
+            for (size_t i = part * Part; i < std::min(size, (part + 1) * Part); ++i) {
+                if (!light.changed[i]) continue;
+                light.changed[i] = 0;
+                const Table::Entry& e = light.slots[i];
+                if (!e.full) continue;
+                // Its key first, every changed cell's: a search of the shown cells walks past each other's places.
+                Table::Entry& o = shown.slots[i];
+                if (!o.full) o = e, std::fill(o.v, o.v + NB, 0.0f);
+                shown.touch(i);
+                if (e.v[VW] > 0) found[part][e.level].push_back(std::uint32_t(i));
+            }
+        });
+        Sizes sizes;
+        for (const Sizes& part : found)
+            for (const auto& [level, list] : part) sizes[level].insert(sizes[level].end(), list.begin(), list.end());
         shown.used = light.used;
+        std::atomic<bool> off{false};
+        const auto leaves = [&](size_t run) {
+            if (stop && *stop && run % 16 == 0 && !off.load(std::memory_order_relaxed) && (*stop)()) off = true;
+            return off.load(std::memory_order_relaxed);
+        };
         struct Made {
             float value[3], slope[9], own[3], ownSlope[9], from[3];
         };
         std::vector<Made> made;
-        const unsigned threads = std::max(1u, op.threads);
         constexpr size_t Run = 256;
-        for (auto& [level, list] : sizes) {
+        for (auto at = sizes.begin(); at != sizes.end(); ++at) {
+            const int level = at->first;
+            const std::vector<std::uint32_t>& list = at->second;
             made.resize(list.size());
             const double side = std::ldexp(1.0, level);
-            parallel(threads, (list.size() + Run - 1) / Run, [&, level = level, &list = list](size_t run) {
+            parallel(threads, (list.size() + Run - 1) / Run, [&](size_t run) {
+                if (leaves(run)) return;
                 for (size_t k = run * Run; k < std::min(list.size(), (run + 1) * Run); ++k) {
                     const size_t i = list[k];
                     const Table::Entry& e = light.slots[i];
@@ -1323,7 +1343,12 @@ private:
                     noise[i].off = float(off * off), noise[i].own = float(std::max(0.0, double(e.v[3])) / (W * W));
                 }
             });
-            parallel(threads, (list.size() + Run - 1) / Run, [&, level = level, &list = list](size_t run) {
+            if (off.load()) {
+                for (; at != sizes.end(); ++at)
+                    for (const std::uint32_t i : at->second) light.changed[i] = 1;
+                break;
+            }
+            parallel(threads, (list.size() + Run - 1) / Run, [&](size_t run) {
                 for (size_t k = run * Run; k < std::min(list.size(), (run + 1) * Run); ++k) {
                     const size_t i = list[k];
                     const Table::Entry& e = light.slots[i];
@@ -1369,6 +1394,7 @@ private:
         all.make();
         facings[0] = all;
         publishSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        return !off.load();
     }
     // A cell's least-squares slope from its sums, a channel's three (a cell unit each way), as cellColour works it out.
     static void slopeOf(const float* gs, double W, const double mean[3], const double pc[3], double out[9]) {

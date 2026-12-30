@@ -331,6 +331,9 @@ struct Plan {
     std::shared_ptr<const lenstrace::Table> lens;
     // Its rays carry all three colours together, not one each (lensRays; a step of a drag).
     bool plainLens=false;
+    // They go as through a clean glass: a realtime plan's, whose pictures have what its haze, dust and filters spread laid over them
+    // as they are handed over (rhea/lens_glow.h).
+    bool clearLens=false;
     // The pixels rendered (SceneVariables::getRezedSubViewport: min x, min y, max x, max y, half open, rows from the
     // bottom); the rest of the frame keeps no sample.
     int viewport[4]={0,0,0x7fffffff,0x7fffffff};
@@ -807,10 +810,13 @@ inline void admitCamera(const rdl::SceneObject& camera,const rdl::SceneVariables
  }
 }
 // The rays of a plan's vintage lens: one colour each, as its glass parts them, or, for a step of a drag in a realtime plan, whose
-// picture has a ray or less a pixel, all three together (lenstrace::Table::plain). Said again wherever the camera is taken anew.
+// picture has a ray or less a pixel, all three together (lenstrace::Table::plain). In a realtime plan with nothing turned aside by haze,
+// dust or a filter (Plan::clearLens; XPU2_SESSION_RT_GLOW=0: ray by ray, as in a render). Said again wherever the camera is taken anew.
 inline void lensRays(Plan& plan,bool together){
+ static const bool glows=[]{const char* v=std::getenv("XPU2_SESSION_RT_GLOW");return !v||v[0]!='0';}();
  plan.plainLens=together&&plan.realtime;
- if(plan.lens&&plan.camera.map)plan.camera.map=plan.lens->rays(plan.plainLens).data();
+ plan.clearLens=glows&&plan.realtime&&plan.lens&&!plan.lens->clear.empty();
+ if(plan.lens&&plan.camera.map)plan.camera.map=plan.lens->rays(plan.plainLens,plan.clearLens).data();
 }
 // A bake camera's position map (BakeCamera::bakeUvMapsImpl over the mesh's TriMesh::bakePosMap or QuadMesh::bakePosMap,
 // Mesh::rasterizeTrianglePos, interpolatePosInTri and udimxform): each face's triangles laid out by their texture

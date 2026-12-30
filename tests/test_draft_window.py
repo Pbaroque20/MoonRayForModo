@@ -159,7 +159,7 @@ class Named(unittest.TestCase):
 
     def click(self, identity, mode='set', outlined=True, selected=('before',), gone=()):
         """(what is selected after it, what was outlined, what is said)."""
-        scene = {'camera': {'identity': 'camera1'}, 'meshes': [
+        scene = {'camera': {'identity': 'camera1'}, 'lights': [{'identity': 'sun1', 'name': 'Sun', 'kind': 'SphereLight', 'matrix': I}], 'meshes': [
             pane('chair|False|Texture', 0.0, faces=[[0, 1, 4, 3]]), pane('chair|False|Other', 0.0), pane('stone', 0.0, instance_ids=['stone', 'copy1', 'copy2'], instances=[I] * 3)]}
         held, seen, said = list(selected), [], []
 
@@ -180,7 +180,8 @@ class Named(unittest.TestCase):
         def outline(scene, mesh, number):
             seen.append((mesh['identity'], number))
             return ''
-        window = SimpleNamespace(status=SimpleNamespace(setText=said.append), _picked_scene=lambda: scene, _outline_selected=outline)
+        window = SimpleNamespace(status=SimpleNamespace(setText=said.append), _picked_scene=lambda: scene, _outline_selected=outline,
+                                 _outline_light=lambda scene, light: seen.append(light['identity']) or '')
         with mock.patch.dict(sys.modules, {'modo': SimpleNamespace(Scene=lambda: SimpleNamespace(item=item))}):
             function('panel.py', 'select_item', lx=SimpleNamespace(eval=run))(window, identity, 'As it was called', mode, outlined)
         return held, seen, said[-1]
@@ -194,6 +195,8 @@ class Named(unittest.TestCase):
         # The larger part of one read as two, and a copy where the copy stands.
         self.assertEqual(self.click('chair')[1], [('chair|False|Other', 0)])
         self.assertEqual(self.click('copy1')[1], [('stone', 1)])
+        # A light as well (light_pick.outline).
+        self.assertEqual(self.click('sun1'), (['sun1'], ['sun1'], 'Selected Sun1.'))
         # Not over the picture of an earlier render.
         self.assertEqual(self.click('chair', outlined=False), (['chair'], [], 'Selected Chair.'))
 

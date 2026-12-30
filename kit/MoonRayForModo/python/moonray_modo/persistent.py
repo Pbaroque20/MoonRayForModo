@@ -368,6 +368,9 @@ class Session(QtCore.QObject):
         request=dict(text=text,runtime=Path(runtime),threads=threads,mode=mode,id=generation,bucket_size=bucket_size,prepared=prepared,
                      again=(prepared or {}).get('again'),written=(prepared or {}).get('written'),moonray_mode=moonray_mode,drag=bool(drag),
                      important=bool(important))
+        # What a drag's first step moves, where it is known already (scene_moves.Known), or what the steps before a camera's had moved: it
+        # is not where the text has it, as after every later step (step).
+        if (prepared or {}).get('places') is not None:request['places']=prepared['places']
         # The drag's steps, whose pictures are handed on though a newer step was sent since (Renderer._picture_snapshot).
         steps=self.__dict__.setdefault('steps',[])
         if drag:steps.append(generation);del steps[:-32]

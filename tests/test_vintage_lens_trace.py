@@ -577,7 +577,7 @@ class Xpu2(unittest.TestCase):
         self.assertIn('limits.plainLens = plainLens;', session)
         again = cut(session, 'if (plan->lens && plan->plainLens && !plainLens) {', '\n            }')
         self.assertIn('changed = cameraOnly = true;', again)
-        self.assertIn('plan->lens->rays(plan->plainLens)', read('xpu2/interactive/async_gpu.h'))
+        self.assertIn('plan->lens->rays(plan->plainLens, plan->clearLens)', read('xpu2/interactive/async_gpu.h'))
 
     @unittest.skipUnless(COMPILER.is_file(), 'Native compiler required')
     def test_the_first_pictures_have_all_colours(self):
@@ -787,7 +787,7 @@ class MoonLightIPR(unittest.TestCase):
     def test_a_drags_steps_have_all_colours_in_a_ray(self):
         # One sample a pixel: as in XPU2's steps.
         loader, session = read('moonlightipr/session/scene_loader.cpp'), read('moonlightipr/session/moonlightipr_session.cpp')
-        self.assertIn('&lens->rays((sceneFlags & SCENE_DRAG) != 0)', loader)
+        self.assertIn('&lens->rays((sceneFlags & SCENE_DRAG) != 0, settings.glow != nullptr)', loader)
         # The release's first picture waits for the three samples in which a pixel has all its colours, a quarter of a second at
         # most: the drag's last one stands until then. They come unpaced, after any edit.
         self.assertIn('settings.colours = lens && !drag && lens->lens().bands > 1 ? 3u : 1u;', loader)

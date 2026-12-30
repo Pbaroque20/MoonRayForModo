@@ -24,7 +24,7 @@ class DragShading(unittest.TestCase):
 
     def test_the_session_cuts_the_step_to_a_material_preview(self):
         loader = read('moonlightipr/session/scene_loader.cpp')
-        self.assertIn('SCENE_DRAG = 64;', loader)
+        self.assertIn('SCENE_DRAG = 64,', loader)
         self.assertIn('renderer.setDragShading(drag);', loader)
         self.assertIn('renderer.setMaxDepth(std::min(maxDepth, 1u), std::min(maxDiffuseDepth, 1u), std::min(maxGlossyDepth, 1u), 0u,', loader)
         self.assertIn('std::min(maxMirrorDepth, 2u)', loader)

@@ -7,7 +7,7 @@ The mesh's faces, where the picked placement puts them, are carried into the pic
 rendered through, the inverse of focus.ray (project), and filled into a mask as large as the picture is shown; the mask
 grown by WIDTH pixels, less itself, is the outline: by the geometry adapter (picture; native-modo/pick.cpp), whatever the
 mesh's size, without it by Qt (outline_image). It borders the mesh's whole shape, behind other surfaces too: telling which
-of its pixels are seen would take a ray each. OutlineOverlay shows it over the picture, fading in, holding and fading out."""
+of its pixels are seen would take a ray each. Outline shows it over the picture, fading in, holding and fading out."""
 import ctypes
 import math
 
@@ -238,6 +238,19 @@ def outline_image(polygons, size, width=WIDTH, colour=ORANGE, points=None):
     return grown
 
 
+def tinted(image, corners, colour=ORANGE, alpha=34):
+    """An outline's picture with the inside of the polygon faintly in its colour, for what is not seen there itself (a light the camera does
+    not see)."""
+    from PySide2 import QtCore, QtGui
+    painter = QtGui.QPainter(image)
+    painter.setCompositionMode(QtGui.QPainter.CompositionMode_DestinationOver)
+    painter.setPen(QtCore.Qt.NoPen)
+    painter.setBrush(QtGui.QColor(*colour[:3], alpha))
+    painter.drawPolygon(QtGui.QPolygonF([QtCore.QPointF(x, y) for x, y in corners]))
+    painter.end()
+    return image
+
+
 def later(shown, seconds):
     """How long an outline has been shown that was shown for that long, so many seconds on: no more of them than one STEP."""
     return shown + min(STEP, max(0.0, seconds))
@@ -256,34 +269,35 @@ def opacity_at(seconds):
     return 0.0
 
 
-def overlay_class():
-    """OutlineOverlay, made where Qt is at hand (the module is read by tests without it)."""
+def outline_class():
+    """Outline, made where Qt is at hand (the module is read by tests without it)."""
     import time
-    from PySide2 import QtCore, QtGui, QtWidgets
+    from PySide2 import QtCore
 
-    class OutlineOverlay(QtWidgets.QWidget):
-        """Over the preview's picture: an outline shown at the picture's place as it was then (rect), fading in and out
-        (opacity_at); the mouse goes through it to the picture. Its time goes on only as it is drawn: Modo, busy showing a
-        selection for a second or more in a heavy scene, would else come back to an outline already gone."""
-        def __init__(self, parent):
-            super().__init__(parent)
-            self.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents, True)
-            self.setAttribute(QtCore.Qt.WA_NoSystemBackground, True)
-            self.image, self.rect_at, self.shown, self.last = None, None, 0.0, 0.0
+    class Outline(QtCore.QObject):
+        """An outline over the preview's picture, painted by the preview itself after all else (viewer.paintGL), at the picture's place as it
+        was then (rect), fading in and out (opacity_at). Its time goes on only as it is drawn: Modo, busy showing a selection for a second
+        or more in a heavy scene, would else come back to an outline already gone.
+
+        It was a widget of its own over the picture: at each of its fifty steps a second Modo's whole window was painted anew beneath it,
+        and the preview flickered (the user, 2026-12-30: "selecting lights make the preview window flicker")."""
+        def __init__(self, preview):
+            super().__init__(preview)
+            self.preview, self.image, self.rect_at, self.shown, self.last = preview, None, None, 0.0, 0.0
             self.timer = QtCore.QTimer(self)
             self.timer.setInterval(16)
             self.timer.timeout.connect(self._tick)
-            self.hide()
+
+        def isVisible(self):
+            return self.image is not None
 
         def show_outline(self, image, rect):
             """image: the outline at the picture's size then; rect: the picture's place in the preview then. Half faded in,
             and drawn at once: a click is answered before Modo is busy with the selection."""
             self.image, self.rect_at, self.shown, self.last = image, QtCore.QRectF(rect), FADE_IN / 2.0, time.monotonic()
-            self.setGeometry(self.parentWidget().rect())
-            self.show()
-            self.raise_()
+            self.preview.outline = self
             self.timer.start()
-            self.repaint()
+            self.preview.repaint()
 
         def _tick(self):
             now = time.monotonic()
@@ -291,15 +305,13 @@ def overlay_class():
             if self.shown >= FADE_IN + HOLD + FADE_OUT:
                 self.timer.stop()
                 self.image = None
-                self.hide()
-                return
-            self.update()
+            self.preview.update()
 
-        def paintEvent(self, event):
+        def paint(self, painter):
             if self.image is None:
                 return
-            painter = QtGui.QPainter(self)
+            painter.save()
             painter.setOpacity(opacity_at(self.shown))
             painter.drawImage(self.rect_at, self.image)
-            painter.end()
-    return OutlineOverlay
+            painter.restore()
+    return Outline

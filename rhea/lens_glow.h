@@ -1,33 +1,29 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Raphael Tobar
-// What the haze, the dust and the diffusion filters of a dwVintageCamera's lens spread over a picture Rhea drew (rhea/DESIGN.md
-// 62). They lift every dark place there is, and a drag without that would be another picture than the one after it. The light
-// turned aside goes far (lens_view.h says where to), so a coarse picture tells it: every cell's light, sent to every other cell,
-// laid over the picture smoothly. What lies beside the picture is taken for what its edge has, without its lamps.
-//
-// Of a small bright thing in the picture, a lamp, XPU2 shows that light as a white speck here and there, for as long as anybody
-// looks: one ray in a few hundred meets it. A halo in the drag that is gone when the mouse is let go would be the worse likeness.
-// So no cell counts for more than so many times the average cell, the others held as well: a lamp's light for next to nothing,
-// that of a bright wall or a window over an eighth of the picture in full, and what is between for something between.
+// What the haze, the dust and the filters of a dwVintageCamera's lens spread over a picture (rhea/DESIGN.md 62, 63). Traced ray by
+// ray it is a grain that hardly ends where a lamp is in the picture: one ray in several hundred meets the lamp, and that one is
+// a few hundred times as bright as white. Realtime's rays go straight through the glass instead (lenstrace::Table::clear), and
+// what the lens spreads is worked out here from the picture they give. It goes far (lens_view.h says where to), so a coarse
+// picture tells it: every cell's light, sent to every other cell, laid over the picture smoothly. What lies beside the picture is
+// taken for what its edge has, without its lamps.
 #pragma once
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <vector>
-#include "view.h"
+#include "lens_view.h"
 
 namespace rhea {
 
 class LensGlow {
 public:
     enum { Most = 32 };  // cells along the picture's longer side
-    double times = 8;    // a cell counts for so many times the average one at most
 
-    // The cells for a picture (three channels a pixel, dimmed by the lens: View::dims). each(n, f): f(0) to f(n - 1), on any
-    // threads. False: this camera's lens spreads nothing.
+    // The cells for a picture as the clean glass gives it (step floats a pixel, its colour first), v the lens as it is over it.
+    // each(n, f): f(0) to f(n - 1), on any threads. False: this camera's lens spreads nothing.
     template <class Each>
-    bool of(const View& v, const float* color, unsigned w, unsigned h, const Each& each) {
-        const LensView* lens = v.lensView();
+    bool of(const LensFrame& v, const float* color, size_t step, unsigned w, unsigned h, const Each& each) {
+        const LensView* lens = v.glass.get();
         if (!lens || !lens->spreads || !w || !h) return false;
         lay(v, *lens, w, h);
         const size_t cells = size_t(gw) * gh;
@@ -40,28 +36,21 @@ public:
                 const size_t cell = j * gw + i;
                 float sum[3] = {};
                 for (unsigned y = y0; y < y1; ++y) {
-                    const float* p = color + (size_t(y) * w + x0) * 3;
-                    for (unsigned x = x0; x < x1; ++x, p += 3) sum[0] += p[0], sum[1] += p[1], sum[2] += p[2];
+                    const float* p = color + (size_t(y) * w + x0) * step;
+                    for (unsigned x = x0; x < x1; ++x, p += step) {
+                        // (A pixel that is no number tells nothing: it would be one everywhere.)
+                        const float all = p[0] + p[1] + p[2];
+                        if (all > 0 && all < 1e30f) sum[0] += p[0], sum[1] += p[1], sum[2] += p[2];
+                    }
                 }
                 const float* much = &through[cell * 3];
                 for (int c = 0; c < 3; ++c) {
-                    const float mean = part[cell] > 0 ? sum[c] / (float(size * size) * much[c]) : 0.0f;
+                    const float mean = part[cell] > 0 ? sum[c] * kept[c] / (float(size * size) * much[c]) : 0.0f;
                     lit[c][cell] = mean > 0 && mean < 1e30f ? mean : 0.0f;
                 }
             }
         });
         const auto bright = [&](size_t k) { return 0.2126f * lit[0][k] + 0.7152f * lit[1][k] + 0.0722f * lit[2][k]; };
-        double limit = 1e30;
-        for (int k = 0; k < 24; ++k) {
-            double sum = 0;
-            for (size_t c = 0; c < cells; ++c) sum += std::min(limit, double(bright(c)));
-            const double now = times * sum / double(cells);
-            if (!(now < 0.999 * limit)) break;
-            limit = now;
-        }
-        for (size_t k = 0; k < cells; ++k)
-            if (const double l = bright(k); l > limit)
-                for (int c = 0; c < 3; ++c) lit[c][k] *= float(limit / l);
         // Beside the picture: its edge's cells, those more than twice as bright as the one in the middle of them all left out.
         float beside[3] = {};
         edge.clear();
@@ -91,8 +80,8 @@ public:
         return true;
     }
 
-    // What is to be added to a row of the picture (three channels a pixel).
-    void row(unsigned y, float* out) const {
+    // A row of the picture as the lens leaves it (three floats a pixel), from that row of the clean one.
+    void row(unsigned y, const float* clean, size_t step, float* out) const {
         const float at = std::clamp((float(y) + 0.5f) / float(size) - 0.5f, 0.0f, float(gh - 1));
         const unsigned j = std::min(unsigned(at), gh > 1 ? gh - 2 : 0u), next = gh > 1 ? 1u : 0u;
         const float f = at - float(j);
@@ -100,16 +89,17 @@ public:
         float line[(Most + 1) * 3];  // the cells at this row's height
         for (unsigned k = 0; k < gw * 3; ++k) line[k] = a[k] + f * (b[k] - a[k]);
         std::copy_n(&line[(gw - 1) * 3], 3, &line[gw * 3]);
-        for (unsigned x = 0; x < width; ++x, out += 3) {
+        for (unsigned x = 0; x < width; ++x, out += 3, clean += step) {
             const float* l = &line[size_t(left[x]) * 3];
             const float g = way[x];
-            out[0] = l[0] + g * (l[3] - l[0]), out[1] = l[1] + g * (l[4] - l[1]), out[2] = l[2] + g * (l[5] - l[2]);
+            for (int c = 0; c < 3; ++c) out[c] = clean[c] * kept[c] + l[c] + g * (l[3 + c] - l[c]);
         }
     }
 
 private:
     unsigned size = 0, gw = 0, gh = 0, width = 0, height = 0, number = 0;  // a cell's pixels; the cells; what they were laid for
     double axis[3] = {};
+    float kept[3] = {1, 1, 1};  // of the clean picture's light, what stays where it is
     std::vector<float> kernel[3], lit[3], more, way;
     std::vector<float> through, part, none;  // what the glass alone lets through at a cell; how much of one it is, past the hood; what lands from beside the picture
     std::vector<unsigned> left;
@@ -130,10 +120,10 @@ private:
 
     // The cells, how the lens dims each, and what of a cell's light lands in one so many to the side and so many down. Kept while
     // the lens and the picture's size stay.
-    void lay(const View& v, const LensView& lens, unsigned w, unsigned h) {
+    void lay(const LensFrame& v, const LensView& lens, unsigned w, unsigned h) {
         const double now[3] = {v.slope2(1, 0), v.slope2(0, 1), v.slope2(1, 1)};
         if (number == lens.number && width == w && height == h && std::equal(now, now + 3, axis)) return;
-        number = lens.number, width = w, height = h, std::copy_n(now, 3, axis);
+        number = lens.number, width = w, height = h, std::copy_n(now, 3, axis), std::copy_n(lens.kept, 3, kept);
         size = std::max(1u, (std::max(w, h) + Most - 1) / Most), gw = (w + size - 1) / size, gh = (h + size - 1) / size;
         const size_t cells = size_t(gw) * gh, across = 2 * size_t(gw) - 1, down = 2 * size_t(gh) - 1;
         for (auto& l : lit) l.assign(cells, 0.0f);
