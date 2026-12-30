@@ -166,6 +166,21 @@ A \*dwIridescentCloud close to the sun, rendered by MoonLightIPR.
 
 The MoonShine graph editor and the Compositor as they look since 0.6.5, from the pictures under *The editors' look* above.
 
+## The transform handles (`transform-handles.jpg`)
+
+On the left the preview window in Modo, the coffee maker (cekuhnen, CC BY) in XPU2 RT with the Move tool on, cut from
+`tools/probe_rhea_drag.py`'s picture; on the right each tool's handles drawn by `tools/check_transform_handles.py`, one of them under the
+pointer.
+
+## A lamp dragged (`light-drag-warm.jpg`)
+
+The coffee maker (cekuhnen, CC BY) in XPU2 RT at 661 x 826, without a denoiser: the eighth step of its lamp's drag, with the light cache
+emptied at each step and with it left standing (rhea/DESIGN.md 60), and the finished picture with the lamp in that place.
+
+## The Texture Set window (`texture-set.png`)
+
+Drawn by `tools/check_graph_drop_images.py` with images made for it.
+
 ## Reference space (`reference-space.png`)
 
 A cylinder of Modo's (2 m high, 48 sides) bent by a morph map, its material's *ProjectTriplanarMap* showing a checker on X and Z

@@ -2,6 +2,25 @@
 
 ## After 0.6.5.3
 
+- **Move, rotate and scale in the preview:** with *RT* or *Draft* on, Modo's transform tools show their handles in the picture too. Your own hotkeys work there, and so do the ones for the action centers and the drop tool. Drag a handle, hold *Ctrl* to go in steps, press *Esc* to put it back. Each drag is one Undo, as in Modo. *Options > Transform Handles in RT and Draft* turns them off.
+
+  ![The Move tool's handles on a coffee maker in the preview, and those of all four tools](images/transform-handles.jpg)
+  <p align="right"><i>Moving a coffee maker in XPU2 RT, and the handles of Move, Rotate, Scale and Transform. Coffee maker by cekuhnen, CC BY.</i></p>
+
+- **Moving a light no longer starts XPU2 RT over:** the light it has already worked out stays, and only what the moved light changes is worked out again. The picture stays clean while you drag, and right after you let go. The same goes for a light's brightness, color and size.
+
+  ![A coffee maker while its lamp is dragged, starting over and keeping its light, and the finished picture](images/light-drag-warm.jpg)
+  <p align="right"><i>While the lamp is dragged: starting over at each step, and keeping the light. On the right the finished picture. Coffee maker by cekuhnen, CC BY.</i></p>
+
+- **Lights and objects follow your hand sooner in XPU2 RT:** each step of a drag sends only what moved, where the whole scene used to be written out again. The lamp of a coffee maker scene now shows about twice as many pictures a second while you move it.
+
+- **Texture sets in MoonShine:** *Node > Texture Set* takes a list of images and works out from their names what each one is for: color, roughness, metallic, normal, displacement and so on. Change any of them in the list, press *Create Nodes*, and they are in the graph, connected to your material. Do it again with another set and the same nodes get the new images.
+
+  ![The Texture Set window with five images and the inputs they go to](images/texture-set.png)
+  <p align="right"><i>Images of a rock, each with the input its name says.</i></p>
+
+- **One image for all fields:** right-click an image field on a node that has several, such as the six sides of a *ProjectTriplanarMap*, to use its image in all of them or only in the empty ones.
+- **Main inputs first:** MoonShine's nodes list what they work on at the top, such as *input* on a color correction or the image on an image node. Numbered inputs come in counting order.
 - **Shadows while you drag in XPU2 RT:** move an object or a light, and its shadows move with it. They start out a little grainy, leave a short trail and settle, as in games. Until now everything the move changed was shown with a rough estimate until you let go. This is for *XPU2 RT follows drags* in Preview Preferences.
 
   ![A coffee maker while it is dragged, before and now, and the finished picture](images/drag-shadows.jpg)
@@ -32,6 +51,7 @@
 
 - **The kit's own MoonRay items keep their asterisk:** \*dwOcean, \*dwVintageCamera and the others that are proposed candidates for extending MoonRay, not DreamWorks' own classes, have it in their tabs, tooltips and notices too, as in the menu.
 - **Fixed:** a light you move under XPU2 RT shows in the picture while you move it, not only once you let go.
+- **Fixed:** what you see through glass came out black or in blocks while something was dragged in XPU2 RT.
 - **Fixed:** a light that the camera sees in front of an object vanished from XPU2 RT while something was dragged.
 - **Fixed:** the question that *Clear Caches* asks was cut off at the right.
 - **Fixed:** the *MoonLightIPR Texture Manager* listed the color management's configuration file as one of the scene's textures.
