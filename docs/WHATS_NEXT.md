@@ -7,7 +7,7 @@
   ![The Move tool's handles on a coffee maker in the preview, and those of all four tools](images/transform-handles.jpg)
   <p align="right"><i>Moving a coffee maker in XPU2 RT, and the handles of Move, Rotate, Scale and Transform. Coffee maker by cekuhnen, CC BY.</i></p>
 
-- **Moving a light no longer starts XPU2 RT over:** the light it has already worked out stays, and only what the moved light changes is worked out again. The picture stays clean while you drag, and right after you let go. The same goes for a light's brightness, color and size. A \*dwVintageCamera's lens is the exception: XPU2 draws those drags itself and still starts over at each step.
+- **Moving a light no longer starts XPU2 RT over:** the light it has already worked out stays, and only what the moved light changes is worked out again. The picture stays clean while you drag, and right after you let go. The same goes for a light's brightness, color and size.
 
   ![A coffee maker while its lamp is dragged, starting over and keeping its light, and the finished picture](images/light-drag-warm.jpg)
   <p align="right"><i>While the lamp is dragged: starting over at each step, and keeping the light. On the right the finished picture. Coffee maker by cekuhnen, CC BY.</i></p>
@@ -17,7 +17,12 @@
   ![A coffee maker while it is dragged, before and now, and the finished picture](images/drag-shadows.jpg)
   <p align="right"><i>The coffee maker while it is dragged, in 0.6.5.3 and now; on the right the finished picture.</i></p>
 
-- **Smoother drags in XPU2 RT:** each step sends only what moved, where the whole scene used to be written out again, and the graphics card draws the moved objects, which was the processor's work. The lamp of a coffee maker scene now shows about twice as many pictures a second while you move it.
+- **Drags through a vintage lens in XPU2 RT:** with a \*dwVintageCamera, dragging the camera, a light or an object is now as quick and clean as with any other camera. The picture has the lens's bend, its dark corners and its haze from the first step on. What is out of focus is sharp while you drag, and turns soft once you let go.
+
+  ![A coffee maker through a vintage lens while its lamp is dragged: coarse and grainy before, clean now](images/vintage-lens-drag.jpg)
+  <p align="right"><i>A step of dragging the lamp, in 0.6.5.3 and now. Coffee maker by cekuhnen, CC BY.</i></p>
+
+- **Smoother drags in XPU2 RT:** cameras, lights and objects follow your hand much more closely. The lamp of a coffee maker scene shows 16 pictures a second while you move it, where it was 3, and the camera of a heavy car scene 8 at 1920 × 1080, where it was 5. A drag also begins sooner: a graphics card that has gone idle is woken as you press the mouse button. And when you let go, the picture stays sharp, where parts of it used to blur for a moment.
 
 - **Texture sets in MoonShine:** *Node > Texture Set* takes a list of images and works out from their names what each one is for: color, roughness, metallic, normal, displacement and so on. Change any of them in the list, press *Create Nodes*, and they are in the graph, connected to your material. Do it again with another set and the same nodes get the new images.
 

@@ -34,7 +34,9 @@ extern "C" __global__ void __raygen__rheaLight() {
             if (at >= L.count) break;
             rhealight::begin(p, L.asks[at], L.own ? L.own + at : nullptr);
             busy = true;
-            if (surface::cameraSampleAt(*L.camera, p.ask.x, p.ask.y, 0.0f, 0.0f, ray) != surface::CameraResult::Made) {
+            float x = p.ask.x, y = p.ask.y;
+            rhealight::throughLens(L.s, x, y);
+            if (surface::cameraSampleAt(*L.camera, x, y, 0.0f, 0.0f, ray) != surface::CameraResult::Made) {
                 if (L.met) L.met[at].obj = rhealight::NoRay;
                 else L.out[at].geom = rhealight::NoRay;
                 busy = false;
@@ -67,7 +69,9 @@ extern "C" __global__ void __raygen__rheaShadows() {
             if (at >= L.count) break;
             L.own[at].asked = 0u;
             const rhealight::Ask& ask = L.asks[at];
-            if ((ask.how & rhealight::Sure) || surface::cameraSampleAt(*L.camera, ask.x, ask.y, 0.0f, 0.0f, ray) != surface::CameraResult::Made) continue;
+            float x = ask.x, y = ask.y;
+            rhealight::throughLens(L.s, x, y);
+            if ((ask.how & rhealight::Sure) || surface::cameraSampleAt(*L.camera, x, y, 0.0f, 0.0f, ray) != surface::CameraResult::Made) continue;
             ray.mask = 1u;
             p = rhealight::Spot{};
         }

@@ -177,6 +177,11 @@ pointer.
 The coffee maker (cekuhnen, CC BY) in XPU2 RT at 661 x 826, without a denoiser: the eighth step of its lamp's drag, with the light cache
 emptied at each step and with it left standing (rhea/DESIGN.md 60), and the finished picture with the lamp in that place.
 
+## A lamp dragged through a vintage lens (`vintage-lens-drag.jpg`)
+
+The coffee maker (cekuhnen, CC BY) through a \*dwVintageCamera with haze, dust and a lens hood, in XPU2 RT at 661 x 826: the ninth step of its
+lamp's drag as XPU2 drew it alone, and as Rhea draws it through the lens (rhea/DESIGN.md 62).
+
 ## The Texture Set window, a node on a wire, an image field's menu and a node's inputs (`texture-set.png`, `node-on-wire.png`, `one-image-all-fields.png`, `main-inputs-first.png`)
 
 Drawn with the graph editor of `tools/check_graph_drop_images.py` and images made for it; the inputs also with 0.6.5.3's editor.

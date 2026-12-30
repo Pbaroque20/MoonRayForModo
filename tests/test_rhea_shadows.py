@@ -220,6 +220,7 @@ static void room() {
     s.store.kind = 0, s.store.angle = wide / eye;
     const double m[4][4] = {{1, 0, 0, 0}, {0, 0, 1, 0}, {0, -1, 0, 0}, {0, 0, -eye, 1}};
     std::memcpy(s.store.toCamera, m, sizeof m);
+    rl::lookFrom(s);
     auto camera = [&](int x, int y) {
         const V3 to{(x + 0.5f - W / 2) * wide, 0, (y + 0.5f - W / 2) * wide};
         const float d = std::sqrt(to.x * to.x + eye * eye + to.z * to.z);
@@ -317,6 +318,7 @@ static void changed() {
     s.store.kind = 0, s.store.angle = wide / eye, s.store.scale = 1, s.store.levels = 4;
     const double m[4][4] = {{1, 0, 0, 0}, {0, 0, 1, 0}, {0, -1, 0, 0}, {0, 0, -eye, 1}};
     std::memcpy(s.store.toCamera, m, sizeof m);
+    rl::lookFrom(s);
     std::vector<rheastore::Entry> cells(1u << 15);
     const int level = rheastore::levelOf(wide * 1.0);
     const double size = std::ldexp(1.0, level);
@@ -387,7 +389,11 @@ static void eaves() {
     unsigned used = 0;
     rl::Settings s{};
     s.told = told.data(), s.tolds = unsigned(told.size()), s.toldUsed = &used, s.farRays = 4;
-    const auto place = [](double x, double y) { rl::Place o; o.at[0] = x, o.at[1] = y; return o; };  // (the finest cubes are two pixels wide)
+    const auto place = [](double x, double y) {  // (the finest cubes are two pixels wide, and a place is in 65536ths of them)
+        rl::Place o;
+        o.at[0] = (long long)std::floor(x * 65536), o.at[1] = (long long)std::floor(y * 65536);
+        return o;
+    };
     for (int step = 0; step < 4; ++step)
         for (double y = 0; y < 1600; y += 2.5)
             for (double x = -128; x < 128; x += 2.5) {
@@ -607,6 +613,28 @@ int main() {
     }
     std::printf("shown %d wrong %d behind %d unseen %d worst %.4f all %.4f kept %d anew %d\n", shown, wrong, behind, unseen, worst, all,
                 int(looks[1] - looks[0]), int(looks[4] - looks[1]));
+    // One of several pulled: the others are kept as they were, and the picture is the one that lamps looked at anew give.
+    std::vector<lights::Light> many;
+    for (int k = 0; k < 4; ++k) {
+        many.push_back(lamp(k == 3 ? lights::Sphere : lights::Rect));
+        lights::Light& L = many.back();
+        L.position = V3{-1.2f + 0.8f * k, 0.1f * k, -4}, L.visibleInCamera = 1, L.sidedness = lights::TwoSided, L.planeOffset = -dot3(L.direction, L.position);
+    }
+    rhea::LampsSeen chain;
+    int apart = 0, lit = 0;
+    for (int step = 0; step < 6; ++step) {
+        many[3].position.x += 0.07f;
+        if (step == 4) many[0].radiance.x *= 2;
+        rhea::LampsSeen fresh;
+        chain.look(eye, many, eye.w, eye.h, wide, each), fresh.look(eye, many, eye.w, eye.h, wide, each);
+        for (unsigned y = 0; y < eye.h; ++y)
+            for (unsigned x = 0; x < eye.w; ++x) {
+                float a[3] = {0, 0, 0}, b[3] = {0, 0, 0};
+                chain.over(x, y, 1e9f, a), fresh.over(x, y, 1e9f, b);
+                apart += a[0] != b[0] || a[1] != b[1] || a[2] != b[2], lit += b[0] > 0;
+            }
+    }
+    std::printf("apart %d lit %d held %d\n", apart, lit, int(chain.kept));
 }
 '''
 
@@ -675,6 +703,8 @@ class Shadows(unittest.TestCase):
         found = {name: float(value) for name, value in re.findall(r'(\w+) ([\d.e+-]+)', said.stdout)}
         self.assertGreater(found['shown'], 20, said.stdout)
         self.assertEqual((found['wrong'], found['behind'], found['unseen']), (0, 0, 0), said.stdout)
+        self.assertEqual((found['apart'], found['held']), (0, 4 * 3 + 2), said.stdout)
+        self.assertGreater(found['lit'], 1000, said.stdout)
         # (Beside one a few pixels large a pixel's part may be missed; the light of a larger one is all there.)
         self.assertLess(found['worst'], 0.4, said.stdout)
         self.assertLess(found['all'], 0.01, said.stdout)

@@ -19,7 +19,7 @@ from .panel_tools import Tools
 
 # Camera Navigation in RT: at most one camera step (an undoable command, which RT follows) every so many milliseconds of a
 # drag; the last of a drag is always sent (panel._navigation_event).
-NAVIGATION_STEP_MS = 50
+NAVIGATION_STEP_MS = 30
 # The preview's camera list shows the render camera in this yellow (panel._camera_colour).
 RENDER_CAMERA_YELLOW = '#f2d24b'
 
@@ -80,6 +80,8 @@ PLAYBACK_REST=0.35
 DRAFT_MOST=4500000
 # How long Modo's thread is left alone after an update of a followed scene, in lengths of that update.
 LIVE_REST=2.0
+# How often a drag that XPU2 RT follows is looked at, in milliseconds (Panel._look_every).
+DRAG_LOOK_MS=30
 # The longest reading (seconds) a value pulled in MoonLightIPR is followed with, where its material cannot be read alone.
 PULL_READ=0.4
 # What marks a scene sent as a step of a drag (MoonLightIPR's _drag, XPU2 RT's _xpu2_drag and _camera_delta): left out of
@@ -231,6 +233,7 @@ class Panel(Tools, QtWidgets.QWidget):
         self.release_timer.timeout.connect(self._out_of_commands(self._after_drag))
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self._out_of_commands(self._live_tick))
+        self._look_now=self._out_of_commands(self._look_at_once)
         self.refine_timer=QtCore.QTimer(self);self.refine_timer.setSingleShot(True);self.refine_timer.setInterval(750)
         self.refine_timer.timeout.connect(self._out_of_commands(self._refine_ipr))
         # MoonLightIPR's meshes cut finer once the scene has been left alone this long (moonlightipr_detail).
@@ -241,6 +244,7 @@ class Panel(Tools, QtWidgets.QWidget):
         # is looked at while none is held.
         self.alt_click_timer=QtCore.QTimer(self);self.alt_click_timer.setInterval(16)
         self.alt_click_timer.timeout.connect(self._poll_alt_click);self.alt_click_timer.start()
+        self.alt_click_timer.timeout.connect(self._poll_press)
         self.display_timer=QtCore.QTimer(self);self.display_timer.setSingleShot(True);self.display_timer.setInterval(200)
         self.display_timer.timeout.connect(self._out_of_commands(self._commit_exposure))
         self.preview_timer=QtCore.QTimer(self);self.preview_timer.setSingleShot(True);self.preview_timer.setInterval(150)
@@ -847,7 +851,6 @@ class Panel(Tools, QtWidgets.QWidget):
         """An Alt drag in the picture as a move of the render camera (camera_navigation): its start, its steps (at most one
         every NAVIGATION_STEP_MS, which RT follows as a viewport's drag) and its end, one undo in all (camera_navigation.Drag).
         True where the event was taken."""
-        import time
         kind=event.type()
         nav=getattr(self,'_nav',None)
         if kind==QtCore.QEvent.MouseButtonPress and event.modifiers()&QtCore.Qt.AltModifier and self._navigating():
@@ -874,7 +877,9 @@ class Panel(Tools, QtWidgets.QWidget):
             try:pivot=camera_navigation.selection_centre(scene)
             except Exception:pivot=None
             self._nav={'kind':move,'start':event.pos(),'last':event.pos(),'matrix':world_matrix(camera),'distance':distance,'fov':fov,'camera':camera.id,'pivot':pivot,
-                       'sent':0.0,'pending':False,'moved':False,'drag':None}
+                       'pending':False,'moved':False,'drag':None}
+            from .interaction import Paced
+            self._nav['paced']=Paced(lambda nav:self._navigation_send() if nav is self._nav and nav['pending'] else None,NAVIGATION_STEP_MS,QtCore.QTimer.singleShot)
             self._pull_begins(True)
             return True
         if nav is None:return False
@@ -886,7 +891,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 nav['matrix']=camera_navigation.step(nav['matrix'],nav['kind'],dx,dy,max(1,self.preview.height()),nav['distance'],nav['fov'],nav.get('pivot'))
                 if nav['kind']=='dolly' and nav.get('pivot') is None:nav['distance']=max(camera_navigation.NEAREST_PIVOT,nav['distance']-(dx-dy)*2.0*nav['distance']*math.tan(nav['fov']/2.0)*camera_navigation.DOLLY_SHARE/max(1,self.preview.height()))
                 nav['pending']=True
-                if time.monotonic()-nav['sent']>=NAVIGATION_STEP_MS/1000.0:self._navigation_send()
+                nav['paced'](nav)
             return True
         if kind==QtCore.QEvent.MouseButtonRelease:
             if nav['pending']:self._navigation_send()
@@ -927,10 +932,9 @@ class Panel(Tools, QtWidgets.QWidget):
             self.status.setText('Cannot fit the view: %s'%exc)
 
     def _navigation_send(self):
-        import time
         nav=getattr(self,'_nav',None)
         if not nav:return
-        nav['pending']=False;nav['sent']=time.monotonic()
+        nav['pending']=False
         try:
             if nav['drag'] is None:
                 import modo
@@ -1012,6 +1016,18 @@ class Panel(Tools, QtWidgets.QWidget):
     # Alt-drag that turns the camera is no click, and gives a new picture of its own).
     ALT_CLICK_SECONDS=0.6
     ALT_CLICK_PIXELS=6
+
+    def _poll_press(self):
+        """The mouse going down in Modo, its viewports included, while XPU2 RT follows drags: a drag may come, for which the renderer
+        wakes its graphics card (Renderer.pressed). Told again while it is down, for two seconds."""
+        from .interaction import dragging,in_modo
+        if self.disposed or not getattr(self,'_following',False) or not dragging():self._press_from=None;return
+        import time
+        now=time.monotonic();begun=getattr(self,'_press_from',None)
+        if begun is None:
+            begun=self._press_from=now if in_modo() and self._xpu2_drags() else -3600.0
+            self._press_told=0.0
+        if now-begun<2.0 and now-self._press_told>=0.1:self._press_told=now;self.renderer.pressed()
 
     def _poll_alt_click(self):
         """While MoonLightIPR's picture is held at its first samples (Hold at first samples), an Alt+click anywhere (Modo's
@@ -2157,7 +2173,7 @@ class Panel(Tools, QtWidgets.QWidget):
             QtCore.QTimer.singleShot(0,lambda:None if self.disposed or not self.draft.isChecked() else self.render_once())
         self._set_rendering(self._rendering)
         # MoonLightIPR follows edits as they happen, so look for them more often.
-        self.timer.setInterval(60 if self._engine()=='moonlightipr' or self._rt_capable() else 150)
+        self._look_every()
         self._limit_buffers()
         self._show_planned()
 
@@ -2177,8 +2193,7 @@ class Panel(Tools, QtWidgets.QWidget):
             # XPU2's sampling (the user, 2026-11-22: the indicator "would replace the XPU2 render status, like its sampling").
             from . import native
             realtime=bool(getattr(self,'_following',False))
-            # (Not through a dwVintageCamera's glass: XPU2 draws that itself, Rhea having no view through it.)
-            if realtime and native.xpu2_rt_engine()=='rhea' and not getattr(self,'_through_glass',False):
+            if realtime and native.xpu2_rt_engine()=='rhea':
                 said=str(getattr(self.renderer,'backend_status','') or '')
                 return said if native.says_rhea(said) else 'Rhea'
             try:return xpu2_sampling.words(self._settings_values(),realtime=realtime)
@@ -3176,8 +3191,8 @@ class Panel(Tools, QtWidgets.QWidget):
             # Denoised Beauty is offered under XPU2's realtime too (a tester asked for it), and the list there is the
             # beauty and it alone (_limit_buffers), unless XPU2 leaves the scene to MoonRay (a dwVintageCamera's glass that it
             # does not trace: persistent.refusal).
-            from .entities import seen_through_vintage,traced_vintage
-            self._vintage_seen=seen_through_vintage(scene);self._through_glass=traced_vintage(scene) is not None
+            from .entities import seen_through_vintage
+            self._vintage_seen=seen_through_vintage(scene)
             self._offer_denoised(True)
             self._limit_buffers()
             # What is looked at, and how, as of now. A drag's steps and its release are made from the scene sent last
@@ -4076,7 +4091,30 @@ class Panel(Tools, QtWidgets.QWidget):
         """Modo tells of an edit (changes.Changes.heard) while the preview follows the scene: XPU2's picture is out of date with
         it, and its workers leave the processor to Modo until the edit is sent (Renderer.hold_work): beside them a car was
         read in 0.50 s in place of 0.28, and written as much slower (2026-12-23)."""
-        if self._following and not self.disposed:self.renderer.hold_work(True)
+        if self._following and not self.disposed:self.renderer.hold_work(True);self._look_soon()
+
+    def _look_soon(self):
+        """A drag that XPU2 RT follows, looked at as soon as Modo has told of a move and is done with it, not at the timer's next turn
+        (up to 30 ms on, and 60 at a drag's first move); the looks stay as far apart (DRAG_LOOK_MS)."""
+        from .interaction import dragging
+        if getattr(self,'_look_asked',False) or not dragging() or not self._xpu2_drags():return
+        import time
+        self._look_asked=True
+        QtCore.QTimer.singleShot(max(0,int(1000*(getattr(self,'_looked_at',0.0)-time.perf_counter())+DRAG_LOOK_MS)),self._look_now)
+
+    def _look_at_once(self):
+        """That look (_look_soon), the timer's next one a whole turn after it."""
+        self._look_asked=False
+        from .interaction import dragging
+        if self.disposed or not getattr(self,'_following',False) or not dragging():return
+        if self.timer.isActive():self.timer.start()
+        self._live_tick()
+
+    def _look_every(self,dragged=False):
+        """How often Modo's scene is looked at (_live_tick). While XPU2 RT follows a drag, twice as often: a step of it is made at a
+        look, so that the renderer set out from where the mouse had been up to 60 ms before, and waited where it was done sooner."""
+        wanted=DRAG_LOOK_MS if dragged else 60 if self._engine()=='moonlightipr' or self._rt_capable() else 150
+        if self.timer.interval()!=wanted:self.timer.setInterval(wanted)
 
     def _live_tick(self):
         if self.disposed or not self._following:return
@@ -4104,6 +4142,7 @@ class Panel(Tools, QtWidgets.QWidget):
             if (ipr and self._ipr_drags()) or xdrag:self._camera_watch()
             else:self._camera_seen=None
         self._drag_note(held and (ipr or xdrag),'MoonLightIPR' if ipr else 'XPU2 RT')
+        self._look_every(held and xdrag)
         if held and ipr and not getattr(self,'_drag_frozen',False):
             # The mouse pressed: MoonLightIPR stops sampling where it stands, from then to the release no step of the
             # drag goes further than its first samples (render.DRAG_SAMPLES), nor the picture before its first move.
@@ -4120,7 +4159,7 @@ class Panel(Tools, QtWidgets.QWidget):
         # The precise clock: monotonic moves in Windows' 15.6 ms steps, so a few milliseconds' tick that crossed one was
         # counted 16 ms and rested 31 (the user's drags, 2026-12-16: the kit's work a look, median 16 ms; 24 of 70 looks
         # rested, a step about every 140 ms).
-        began=clock.perf_counter()
+        began=self._looked_at=clock.perf_counter()
         if began<getattr(self,'_live_rest',0.0):
             self._drag_count('rested');return
         # Keep host reads from competing with the Python writer during a drag. Notices stay queued.
@@ -4176,7 +4215,11 @@ class Panel(Tools, QtWidgets.QWidget):
             if not held and now-self._asset_check_time>=1 and self._asset_signature is not None and not getattr(self,'_asset_busy',False):
                 self._asset_check_time=now;self._assets_signed(self._asset_scene,False)
             full=full or asset_changed
-            settings={k:v for k,v in self._settings_values().items() if k not in ('display','preview_buffer','aovs','moonlightipr_aovs','recovery','denoising','compositor')}
+            # A drag whose steps go one from another (an object, a light or the camera pulled) has the mouse: no setting is changed
+            # with it, and one that is all the same is seen at the release. Read at every look, they were 3 of its 8 ms.
+            chained=held and xdrag and self._live_settings is not None and (getattr(self,'_drag_steps',None) or {}).get('went on from the step before')
+            settings=self._live_settings if chained else {k:v for k,v in self._settings_values().items()
+                                                          if k not in ('display','preview_buffer','aovs','moonlightipr_aovs','recovery','denoising','compositor')}
             changed=settings!=self._live_settings or time!=self._last_time or self._scene_mark()!=self._scene_id
             settling=not held and getattr(self,'_live_digest_pending',False)
             # A drag held at its first samples, let go with nothing more told: its scene is sampled to the end all the same.
@@ -4667,6 +4710,9 @@ class Panel(Tools, QtWidgets.QWidget):
         drawing=drag_timing.now()
         try:
             self._image_shown(path)
+            # A followed drag's picture is painted now, not once Modo's timers and the mouse's moves have had their turn: they
+            # kept it waiting for 15 ms and more (in Modo's window, 2026-12-30).
+            if drag_timing.logging():self.preview.repaint()
         finally:
             drag_timing.add('draw',drag_timing.now()-drawing)
 
@@ -4692,7 +4738,13 @@ class Panel(Tools, QtWidgets.QWidget):
                 # are known by their size, and are not a render to show or to keep.
                 late=path if isinstance(path,QtGui.QImage) else QtGui.QImage(str(path))
                 if (late.width(),late.height()) in (self._draft_fine,getattr(self,'_draft_quick',None)):return
-            if isinstance(path,QtGui.QImage):self.preview.set_image(path)
+            if isinstance(path,QtGui.QImage):
+                # A followed drag's next picture is shown and no more: what is written beside it and what is kept of it are the last
+                # one's, until the first after the drag. They took longer than the picture (6 ms, the scene's settings read for it).
+                from . import drag_timing
+                same=drag_timing.logging() and path.size()==self.preview.image.size() and self._whole is not None
+                self.preview.set_image(path)
+                if same:return
             else:self.preview.load(path)
             # Kept, to be put back when Region or Draft is switched off, without rendering.
             if not self.draft.isChecked():

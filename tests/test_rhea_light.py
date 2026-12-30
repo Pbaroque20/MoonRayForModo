@@ -158,10 +158,13 @@ class Colours(unittest.TestCase):
     def test_what_a_cell_may_be_drawn_across(self):
         # Never two objects, nor one that faces two ways: teeth along a gap, a wheel's spokes as blocks.
         warp = text(ROOT / 'rhea/object_warp.h')
-        body = warp.split('auto oneSurface = [&](const Node* a, const Node* b) {')[1].split('};')[0]
-        self.assertIn('if (!(op.objectEdges || op.light) || a->kind != 1 || b->kind != 1) return true;', body)
-        self.assertIn('if (a->obj != b->obj) return false;', body)
-        self.assertIn('c >= op.creaseCos * la * lb', body)
+        body = warp.split('    bool bareAlike(const Bare& a, const Bare& b) const {')[1].split('\n    }\n')[0]
+        self.assertIn('if (!(op.objectEdges || op.light) || a.kind != 1 || b.kind != 1) return true;', body)
+        self.assertIn('if (a.obj != b.obj) return false;', body)
+        self.assertIn('return c >= float(op.creaseCos) || none(a) || none(b);', body)
+        # One rule, whoever asks: a node at a time, or a step's whole grid (tests/test_rhea_step_lists.py holds it to what it says).
+        self.assertIn('auto oneSurface = [&](const Node* a, const Node* b) { return bareAlike(bareOf(*a), bareOf(*b)); };', warp)
+        self.assertEqual(warp.count('smoothBare('), 3)
 
     def test_a_filled_in_point_knows_its_place(self):
         # Worked out before the loop's own w (one over the depth) hides the picture's width: the background's points between

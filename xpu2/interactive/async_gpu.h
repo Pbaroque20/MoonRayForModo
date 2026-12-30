@@ -1890,6 +1890,27 @@ public:
         driverBytes_ += open.taken();
     }
 
+    // The card brought up from its idle clocks, and kept from them, ahead of a drag (rhea/DESIGN.md 61). A few seconds with nothing to
+    // do and an RTX 3090 runs at a tenth of its speed; whatever it is then given, it stays there for a quarter of a second more, and a
+    // drag's first launch took all of it. Plain work: memory cleared, 0.2 ms of it a call at full speed, 5 at rest; waited for, so
+    // that nothing has to wait behind it. False: there is no room for it.
+    bool stir() {
+        if (!stirred_) {
+            if (stirless_) return false;
+            try {
+                stirred_ = device(size_t(16) << 20);
+            } catch (const std::exception&) {
+                stirless_ = true;
+                return false;
+            }
+        }
+        for (int k = 0; k < 8; ++k) gpu::Driver::check(driver.cuMemsetD8Async_p(stirred_->pointer, 0, stirred_->bytes, stream_));
+        if (!stirDone_) stirDone_ = std::make_shared<gpu::Event>(driver);
+        gpu::Driver::check(driver.cuEventRecord_p(stirDone_->value, stream_));
+        while (!stirDone_->ready()) std::this_thread::yield();
+        return true;
+    }
+
     // Whether another launch may be queued now (at most two in flight).
     bool ready() const { return inFlight_.size() < 2 && paramsFree(); }
     unsigned inFlight() const { return unsigned(inFlight_.size()); }
@@ -5319,6 +5340,9 @@ private:
         bool on = false, fresh = false;
     };
     RheaMatter rheaMatter_;
+    B stirred_;  // stir
+    std::shared_ptr<gpu::Event> stirDone_;
+    bool stirless_ = false;
     GpuOptions options_;
     OptixDeviceContext optix_ = nullptr;
     Program programs_[2];  // uniform, adaptive

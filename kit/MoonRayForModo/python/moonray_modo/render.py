@@ -1405,6 +1405,10 @@ class Renderer(QtCore.QObject):
         meanwhile (persistent.Session.hold_work). An edit still being written keeps the hold until it is sent."""
         if on or (getattr(self,'writer',None) is None and not self.pending):self.session.hold_work(on)
 
+    def pressed(self):
+        """The mouse went down in Modo, or is still down: the preview session told (persistent.Session.press)."""
+        self.session.press()
+
     def _quitting(self):
         for worker in (getattr(self, 'writer', None), getattr(self, 'checker', None)):
             if worker is not None:
@@ -1524,9 +1528,7 @@ class Renderer(QtCore.QObject):
                 except Exception:pass
                 # Realtime by Rhea: Rhea's own line alone (how much of the view it knows, whether it is learning), not
                 # XPU2's sampling (the user, 2026-11-24: during drags, only the Rhea learning percentage).
-                # (Through a dwVintageCamera's glass XPU2 draws it itself, and its sampling is said.)
-                from .entities import traced_vintage
-                if snapshot.get('_realtime') and native.xpu2_rt_engine()=='rhea' and traced_vintage(snapshot) is None:
+                if snapshot.get('_realtime') and native.xpu2_rt_engine()=='rhea':
                     said=str(self.backend_status or '')
                     self.status.emit(said if native.says_rhea(said) else 'XPU2 Rhea')
                     label=None

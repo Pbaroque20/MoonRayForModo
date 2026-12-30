@@ -6,6 +6,17 @@ decision; work that needed none is in `docs/PARAMETER_SOAK_RESULTS.md`.
 
 ## Open
 
+### 16. A hazy lens in RT: its lamps' glow smooth, or as white specks? (2026-12-30)
+Haze, dust and diffusion filters on a \*dwVintageCamera send part of the light elsewhere in the picture. With a lamp in the frame
+that is a halo and a veil over everything, and your finished, denoised renders have it. XPU2 RT shows it as white specks: in your
+coffee maker, with haze at 10, one ray in several hundred meets the lamp, and that one is 240 times as bright as white. Rhea's
+drags now have what the lens spreads of everything else, and leave out the glow of such small bright things, so that nothing jumps
+when you let go. They could show all of it, without any grain, for a millisecond. XPU2's picture at rest would then get its
+glow the same way: its rays go straight through the lens, and what the lens spreads is worked out from the picture itself.
+- **Option A (recommended):** do that in RT, in drags and at rest. No white specks, and the halo is there from the first moment, as
+  the finished render will have it. Finished renders stay as they are, ray by ray. It wants a round of its own, and your eyes.
+- **Option B:** leave it: specks at rest, no halo in drags.
+
 ### 15. What you hide with H: out of the render in every scene? (2026-12-29): decided, Option A ("let's do this")
 Modo's own renderer leaves out whatever *Hide* or *Render Hide Selected* hid: objects, copies, lights, and single polygons. The
 kit does the same in scenes that render *Modo evaluated geometry* (its lights and copies aside). In the others, *As modeled* and

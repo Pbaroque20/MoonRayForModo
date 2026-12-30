@@ -15,9 +15,11 @@
 #ifdef __CUDACC__
 #define RHEA_CALL __device__ __noinline__
 #define RHEA_IN __device__ inline
+#define RHEA_EIGHT _Pragma("unroll")
 #else
 #define RHEA_CALL inline
 #define RHEA_IN inline
+#define RHEA_EIGHT
 #endif
 
 namespace xpu2::interactive::rhealight {
@@ -134,8 +136,15 @@ struct Met {
 static_assert(sizeof(Met) == 20);
 
 constexpr unsigned ChangedMost = 8;  // the lamps that may change with the light still standing
+// The view's camera and a cell's measures in floats (storeAt): where it stands (and past, what a float leaves of that, far from the
+// scene's middle), its axes (a way times their columns is that way as the camera has it), its focal point as it has it, a pixel's angle.
+struct Eye {
+    float at[3] = {0, 0, 0}, past[3] = {0, 0, 0}, axes[3][3] = {}, focal[3] = {0, 0, 0};
+    float angle = 0, grazing = 8, scale = 2;
+};
 struct Settings {
     rheastore::View store;             // the store's cells and the view's camera (slots null: none)
+    Eye eye;
     const Facing* facings = nullptr;   // two an object (its light, its colour as seen), the first two every object's
     unsigned facingObjects = 0;
     int skies = 0;                     // the levels of sky (0: no environment)
@@ -159,6 +168,10 @@ struct Settings {
                                        // alone (0: every lamp, with a ray's every direction)
     unsigned lights = 0, lamps = 0, skiesLit = 0;  // the scene's lights; those of them that are no environment, and that are
     float flat = 0;                    // an orthographic view's lifted depth (rhea::View::wOf): 1 less the depth by this; 0: one by it
+    // A dwVintageCamera's lens (rhea/lens_view.h): where the camera, a pinhole at its pupil, has what the lens shows at a raster
+    // place. Its axis's place, a slope's square from the way there (xx, 2 xy, yy), the curve that bends by it, and where that ends.
+    float lensAt[2] = {0, 0}, lensPer[3] = {0, 0, 0}, lensBend[4] = {1, 0, 0, 0}, lensPast = 0;
+    int lens = 0;
     // What the store does not know lit by a few rays a point, ahead of the points (ownOf): their table, a power of two of
     // slots (0: by the patches above), each mesh's mean colours from the view's own hits, how many rays a point sends to the
     // lamps and about its normal, the turn they take among every step's, and how far apart their points stand, in pixels.
@@ -243,6 +256,15 @@ RHEA_IN void addTo(float* p, float v) {
 }
 RHEA_IN void publish(unsigned* p, unsigned v) { __atomic_store_n(p, v, __ATOMIC_RELEASE); }
 #endif
+
+// A raster place as the camera's rays are made for it (Settings::lens).
+RHEA_IN void throughLens(const Settings& s, float& x, float& y) {
+    if (!s.lens) return;
+    const float dx = x - s.lensAt[0], dy = y - s.lensAt[1], all = s.lensPer[0] * dx * dx + s.lensPer[1] * dx * dy + s.lensPer[2] * dy * dy;
+    const float t2 = all < s.lensPast ? all : s.lensPast;
+    const float f = s.lensBend[0] + t2 * (s.lensBend[1] + t2 * (s.lensBend[2] + t2 * s.lensBend[3]));
+    x = s.lensAt[0] + f * dx, y = s.lensAt[1] + f * dy;
+}
 
 // --- Small helpers --------------------------------------------------------------------------------------------------------
 constexpr float Far = 3.4e38f, PiF = 3.14159265358979f, Golden = 2.39996322972865f;
@@ -531,19 +553,172 @@ RHEA_CALL bool facingAt(const Settings& s, unsigned obj, const V3& n, float out[
     for (int ch = 0; ch < 3; ++ch) out[ch] = l > 1e-6f ? out[ch] * (held / l) : held;
     return true;
 }
+#ifndef __CUDACC__
+// The view's camera in floats (Settings::eye) from the store's, once a view, on the processor.
+inline void lookFrom(Settings& s) {
+    const rheastore::View& v = s.store;
+    const double(*m)[4] = v.toCamera, w = m[3][3] != 0 ? m[3][3] : 1.0;
+    // Where it stands: the point that its matrix takes to the middle of its own space.
+    double c[3][3], det = 0;
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) {
+            const int a = (i + 1) % 3, b = (i + 2) % 3, k = (j + 1) % 3, l = (j + 2) % 3;
+            c[j][i] = m[a][k] * m[b][l] - m[a][l] * m[b][k];
+        }
+    for (int j = 0; j < 3; ++j) det += m[0][j] * c[j][0];
+    for (int i = 0; i < 3; ++i) {
+        double at = 0;
+        for (int j = 0; j < 3; ++j) at -= m[3][j] * c[j][i], s.eye.axes[i][j] = float(m[i][j] / w);
+        at = det != 0 ? at / det : 0.0;
+        s.eye.at[i] = float(at), s.eye.past[i] = float(at - double(s.eye.at[i])), s.eye.focal[i] = float(v.fp[i]);
+    }
+    s.eye.angle = float(v.angle), s.eye.grazing = float(v.grazing), s.eye.scale = float(v.scale);
+}
+#endif
+// --- The looks into the store ---
+// As rheastore::lookupHit, means and cellColour have them, in floats: a graphics card made for games does one sum of doubles in the
+// time of sixty-four of floats, and thirty divisions a cell, eight cells a size, at each surface a point's rays meet, were half of
+// what a launch took (rhea/DESIGN.md 61). Where a place lies among the cells is worked out once, in whole numbers.
+RHEA_IN V3 wayOf(const Settings& s, const V3& d) {  // a way as the view's camera has it
+    const float(*a)[3] = s.eye.axes;
+    return V3{d.x * a[0][0] + d.y * a[1][0] + d.z * a[2][0], d.x * a[0][1] + d.y * a[1][1] + d.z * a[2][1], d.x * a[0][2] + d.y * a[1][2] + d.z * a[2][2]};
+}
+RHEA_IN V3 cameraOf(const Settings& s, const V3& p) {  // a place
+    const Eye& e = s.eye;
+    return wayOf(s, V3{(p.x - e.at[0]) - e.past[0], (p.y - e.at[1]) - e.past[1], (p.z - e.at[2]) - e.past[2]});
+}
+RHEA_IN float stretched(const V3& n, const V3& d, float most) {  // rheastore::stretch
+    const float nl = along(n, n), dl = along(d, d);
+    if (!(nl > 0) || !(dl > 0)) return 1.0f;
+    const float c = fabsf(along(n, d)) / (sqrtf(nl) * sqrtf(dl)), least = 1.0f / atLeast(most, 1.0f);
+    return 1.0f / atLeast(c, least);
+}
+RHEA_IN int sizeOf(float side) { return side > 0 ? int(floorf(log2f(side))) : -60; }  // rheastore::levelOf
+RHEA_IN void sidesOf(const V3& n, unsigned char out[2]) {                              // rheastore::binsOf
+    const float a[3] = {fabsf(n.x), fabsf(n.y), fabsf(n.z)}, v[3] = {n.x, n.y, n.z};
+    int i0 = 0;
+    for (int k = 1; k < 3; ++k)
+        if (a[k] > a[i0]) i0 = k;
+    int i1 = (i0 + 1) % 3;
+    for (int k = 0; k < 3; ++k)
+        if (k != i0 && a[k] > a[i1]) i1 = k;
+    out[0] = (unsigned char)(i0 * 2 + (v[i0] < 0));
+    out[1] = a[i1] > 0.75f * a[i0] ? (unsigned char)(i1 * 2 + (v[i1] < 0)) : rheastore::NoBin;
+}
+// A place in 65536ths of a cube of a size (2 to the level); false: too far out to be told so. What lies between the middles of the
+// cubes k sizes up: the lower one's number each way, and how far on toward the next.
+RHEA_IN bool partsOf(const V3& p, int level, long long at[3]) {
+    const double per = ldexp(65536.0, -level), x = double(p.x) * per, y = double(p.y) * per, z = double(p.z) * per;
+    if (!(fabs(x) < 4e18) || !(fabs(y) < 4e18) || !(fabs(z) < 4e18)) return false;
+    at[0] = (long long)floor(x), at[1] = (long long)floor(y), at[2] = (long long)floor(z);
+    return true;
+}
+RHEA_IN void between(const long long at[3], int k, long long low[3], float part[3]) {
+    const int size = 16 + k;
+    const float each = 1.0f / float(1ll << size);
+    for (int i = 0; i < 3; ++i) {
+        const long long from = at[i] - (1ll << (size - 1));
+        low[i] = from >> size, part[i] = float(from - (low[i] << size)) * each;
+    }
+}
+// A cell's light at a place in it (d, in cells from its middle): its mean, and its slope's (rheastore::cellColour).
+RHEA_IN void cellLight(const rheastore::Entry& e, const float* sums, const float d[3], float out[3]) {
+    const float per = 1.0f / e.v[rheastore::VW], px = sums[0] * per, py = sums[1] * per, pz = sums[2] * per;
+    for (int ch = 0; ch < 3; ++ch) out[ch] = e.v[ch] * per;
+    const float xx = sums[3] * per - px * px + 0.01f, yy = sums[4] * per - py * py + 0.01f, zz = sums[5] * per - pz * pz + 0.01f;
+    const float xy = sums[6] * per - px * py, xz = sums[7] * per - px * pz, yz = sums[8] * per - py * pz;
+    const float a = yy * zz - yz * yz, b = xz * yz - xy * zz, c = xy * yz - xz * yy, det = xx * a + xy * b + xz * c;
+    if (!(fabsf(det) > 1e-12f)) return;
+    const float whole = 1.0f / det, x = (d[0] - px) * whole, y = (d[1] - py) * whole, z = (d[2] - pz) * whole;
+    // (The way from its pixels' middle through the inverse of their spread, once for the three.)
+    const float wx = a * x + b * y + c * z, wy = b * x + (xx * zz - xz * xz) * y + (xy * xz - xx * yz) * z,
+                wz = c * x + (xy * xz - xx * yz) * y + (xx * yy - xy * xy) * z;
+    for (int ch = 0; ch < 3; ++ch) {
+        const float mean = out[ch], *g = sums + 9 + ch * 3;
+        const float change = (g[0] * per - px * mean) * wx + (g[1] * per - py * mean) * wy + (g[2] * per - pz * mean) * wz;
+        out[ch] = mean + (change < -mean ? -mean : change > mean ? mean : change);
+    }
+}
+// The cells' means at a place (rheastore::means): its light, its colour and what it gives off.
+RHEA_CALL bool cellMeans(const rheastore::View& v, const V3& p, const unsigned char bins[2], unsigned obj, int first, int levels, float out[rheastore::VW], float& conf, int& up,
+                         float& learned) {
+    using namespace rheastore;
+    float acc[VW], have = 0;
+    for (int q = 0; q < VW; ++q) acc[q] = 0;
+    conf = 0, up = 0, learned = 0;
+    long long at[3];
+    if (!partsOf(p, first, at)) return false;
+    for (int k = 0; k < levels; ++k) {
+        long long low[3];
+        float t[3], c[VW], weight = 0, seen = 0;
+        between(at, k, low, t);
+        for (int q = 0; q < VW; ++q) c[q] = 0;
+        for (int corner = 0; corner < 8; ++corner) {
+            const int dx = corner & 1, dy = corner >> 1 & 1, dz = corner >> 2 & 1;
+            const float tri = (dx ? t[0] : 1 - t[0]) * (dy ? t[1] : 1 - t[1]) * (dz ? t[2] : 1 - t[2]);
+            if (!(tri > 0)) continue;
+            const Entry* e = find(v.slots, v.mask, low[0] + dx, low[1] + dy, low[2] + dz, first + k, bins[0], obj);
+            if (!e && bins[1] != NoBin) e = find(v.slots, v.mask, low[0] + dx, low[1] + dy, low[2] + dz, first + k, bins[1], obj);
+            if (!e || !(e->v[VW] > 0)) continue;
+            const float w = tri / e->v[VW];
+            int from = 0;
+            if (v.grads) {
+                const float d[3] = {t[0] - float(dx), t[1] - float(dy), t[2] - float(dz)};
+                float light[3];
+                cellLight(*e, v.grads[e - v.slots].s, d, light);
+                for (; from < 3; ++from) c[from] += tri * light[from];
+            }
+            for (int q = from; q < VW; ++q) c[q] += w * e->v[q];
+            weight += tri, seen += tri * e->v[VW];
+        }
+        if (!(weight > 0)) continue;
+        float take = (1.0f - have) * clampTo(2.0f * weight, 0.0f, 1.0f);
+        if (v.smoothSamples > 0 && k + 1 < levels) take *= clampTo(seen / weight / v.smoothSamples, 0.0f, 1.0f);
+        const float each = take / weight;
+        for (int q = 0; q < VW; ++q) acc[q] += each * c[q];
+        if (have == 0) conf = clampTo(weight, 0.0f, 1.0f), up = k, learned = seen / weight;
+        have += take;
+        if (have > 0.999f) break;
+    }
+    if (!(have > 0)) return false;
+    for (int q = 0; q < VW; ++q) out[q] = acc[q] / have;
+    return true;
+}
+// A ray's look at its first hit (rheastore::lookupHit).
+RHEA_CALL void storeAt(const Settings& s, const rheastore::View& v, const V3& way, const V3& p, const V3& normal, unsigned geom, rheastore::Look& out) {
+    out = rheastore::Look{};
+    if (!v.slots || geom == ~0u) return;
+    const V3 c = cameraOf(s, p);
+    const float depth = v.kind == 2 ? sqrtf(along(c, c)) : -c.z, l = along(normal, normal);
+    V3 n = l > 0 ? scaled(normal, 1.0f / sqrtf(l)) : V3{0, 0, 0};
+    const V3 from = v.kind == 1 ? V3{0, 0, -1} : v.kind == 0 ? V3{c.x - s.eye.focal[0], c.y - s.eye.focal[1], c.z - s.eye.focal[2]} : c;
+    if (along(wayOf(s, n), from) > 0) n = scaled(n, -1.0f);
+    unsigned char bins[2];
+    sidesOf(n, bins);
+    const float foot = v.kind == 1 ? s.eye.angle : s.eye.angle * depth;
+    const int first = sizeOf(foot * stretched(n, way, s.eye.grazing) * s.eye.scale), most = v.levels + 6;
+    float m[rheastore::VW];
+    if (!cellMeans(v, p, bins, v.byObject ? geom + 1 : 0u, first, v.lookupUp >= 0 && v.lookupUp + 1 < most ? v.lookupUp + 1 : most, m, out.conf, out.up, out.learned)) return;
+    out.found = 1;
+    for (int ch = 0; ch < 3; ++ch) out.rgb[ch] = atLeast(m[ch], 0.0f), out.albedo[ch] = atLeast(m[3 + ch], 0.0f);
+}
 // The store's cells at a point (ObjectStore::lookup): foot, a pixel's width there.
 // share, where asked for: how far they tell of it. Whole where they are of about the size looked for, up to eight times it;
 // none where all there is, is a far larger one's (a sunlit sliver of a seat, a tenth of a sample, lit the whole of it behind
 // the windscreen). The rest is the estimate's (take).
-RHEA_CALL float toldAt(const rheastore::View& v, const double p[3], const unsigned char bins[2], unsigned obj, double side) {
+RHEA_CALL float toldAt(const rheastore::View& v, const V3& p, const unsigned char bins[2], unsigned obj, float side) {
     using namespace rheastore;
-    const int first = levelOf(side);
-    const float past = float(log2(side) - double(first)) + 3.5f;
+    const int first = sizeOf(side);
+    const float past = log2f(side) - float(first) + 3.5f;
+    long long at[3];
+    if (!partsOf(p, first, at)) return 0.0f;
     float have = 0;
     for (int k = 0; k < 5 && past > float(k); ++k) {
-        const double size = ldexp(1.0, first + k), fx = p[0] / size - 0.5, fy = p[1] / size - 0.5, fz = p[2] / size - 0.5;
-        const long long x0 = (long long)floor(fx), y0 = (long long)floor(fy), z0 = (long long)floor(fz);
-        const float tx = float(fx - double(x0)), ty = float(fy - double(y0)), tz = float(fz - double(z0));
+        long long low[3];
+        float part[3];
+        between(at, k, low, part);
+        const long long x0 = low[0], y0 = low[1], z0 = low[2];
+        const float tx = part[0], ty = part[1], tz = part[2];
         float there = 0;
         for (int corner = 0; corner < 8; ++corner) {
             const int dx = corner & 1, dy = corner >> 1 & 1, dz = corner >> 2 & 1;
@@ -559,18 +734,16 @@ RHEA_CALL float toldAt(const rheastore::View& v, const double p[3], const unsign
 RHEA_CALL bool cellsOf(const rheastore::View& v, const V3& p, const V3& n, const V3& way, float foot, unsigned obj, float out[3], float* share) {
     using namespace rheastore;
     if (!v.slots) return false;
-    const double nd[3] = {n.x, n.y, n.z}, dd[3] = {way.x, way.y, way.z}, pd[3] = {p.x, p.y, p.z};
     unsigned char bins[2];
-    binsOf(nd, bins);
-    const double side = double(foot) * stretch(nd, dd, v.grazing) * v.scale;
-    const int first = levelOf(side);
+    sidesOf(n, bins);
+    const float side = foot * stretched(n, way, float(v.grazing)) * float(v.scale);
+    const int first = sizeOf(side);
     const int most = v.levels + 6, levels = v.lookupUp >= 0 && v.lookupUp + 1 < most ? v.lookupUp + 1 : most;
-    double m[NV];
-    float conf = 0, learned = 0;
+    float m[VW], conf = 0, learned = 0;
     int up = 0;
-    if (!means(v, pd, bins, v.byObject ? obj : 0u, first, levels, m, conf, up, NB, learned)) return false;
-    for (int ch = 0; ch < 3; ++ch) out[ch] = m[ch] > 0 ? float(m[ch]) : 0.0f;
-    if (share) *share = (up == 0 && conf >= 0.5f) || !(side > 0) ? 1.0f : toldAt(v, pd, bins, v.byObject ? obj : 0u, side);
+    if (!cellMeans(v, p, bins, v.byObject ? obj : 0u, first, levels, m, conf, up, learned)) return false;
+    for (int ch = 0; ch < 3; ++ch) out[ch] = m[ch] > 0 ? m[ch] : 0.0f;
+    if (share) *share = (up == 0 && conf >= 0.5f) || !(side > 0) ? 1.0f : toldAt(v, p, bins, v.byObject ? obj : 0u, side);
     return true;
 }
 RHEA_IN bool cellsAt(const Settings& s, const V3& p, const V3& n, const V3& way, float foot, unsigned obj, float out[3], float* share = nullptr) {
@@ -586,13 +759,13 @@ RHEA_IN bool seenAt(const Settings& s, const V3& p, const V3& n, const V3& way, 
 RHEA_CALL bool cellNear(const Settings& s, const V3& p, const V3& n, const V3& way, float foot, unsigned obj, float out[3]) {
     using namespace rheastore;
     if (!s.store.slots || !(foot > 0)) return false;
-    const double nd[3] = {n.x, n.y, n.z}, dd[3] = {way.x, way.y, way.z};
     unsigned char bins[2];
-    binsOf(nd, bins);
-    const int first = levelOf(double(foot) * stretch(nd, dd, s.store.grazing) * s.store.scale);
+    sidesOf(n, bins);
+    const int first = sizeOf(foot * stretched(n, way, s.eye.grazing) * s.eye.scale);
+    long long at[3];
+    if (!partsOf(p, first, at)) return false;
     for (int k = 0; k < 4; ++k) {
-        const double size = ldexp(1.0, first + k);
-        const long long x = (long long)floor(double(p.x) / size), y = (long long)floor(double(p.y) / size), z = (long long)floor(double(p.z) / size);
+        const long long x = at[0] >> (16 + k), y = at[1] >> (16 + k), z = at[2] >> (16 + k);
         for (int b = 0; b < 2; ++b) {
             if (bins[b] == NoBin) continue;
             const Entry* e = find(s.store.slots, s.store.mask, x, y, z, first + k, bins[b], s.store.byObject ? obj : 0u);
@@ -702,14 +875,14 @@ RHEA_CALL void reachTo(const lights::Light& L, float distance, Shadow& j) {
 struct Guessing {
     V3 n{0, 0, 0}, a{0, 0, 0}, b{0, 0, 0};
     float sum[3] = {0, 0, 0};
-    int next = 0, blocked = 0;
+    int count = 1, next = 0, blocked = 0;  // count: its rays to the sky
     unsigned set = 0;
     Guess* patch = nullptr;  // the patch it is worked out for (none: the hit's alone)
     bool on = false;
 };
 template <class B>
 RHEA_CALL bool nextGuess(B& backend, const Settings& s, const resume::Hit& hit, Guessing& g, Shadow& j) {
-    const int count = s.guessRays > 0 ? s.guessRays : 1;
+    const int count = g.count;
     if (g.next < count) {
         const float u = (float(g.next) + 0.5f) / float(count), r = sqrtf(u), c = sqrtf(1.0f - u), f = Golden * float(g.next);
         j.to = plus(scaled(g.n, c), plus(scaled(g.a, r * cosf(f)), scaled(g.b, r * sinf(f))));
@@ -748,7 +921,7 @@ RHEA_CALL void guessTake(const Settings& s, Guessing& g, const Shadow& j, bool o
     float share = 1.0f;
     if (j.sky) {
         if (!roughSkyAt(s, j.to, 0.5f, light)) return;
-        share = 1.0f / float(s.guessRays > 0 ? s.guessRays : 1);
+        share = 1.0f / float(g.count);
     }
     for (int ch = 0; ch < 3; ++ch) g.sum[ch] += share * light[ch];
 }
@@ -757,9 +930,9 @@ RHEA_CALL void guessDone(const Settings& s, const Guessing& g, float out[3]) {
     // The sky alone lights the scene: what stands in the way of it is lit about as the place itself is, and gives two fifths
     // of that back (inside a car a third of every object's light, most of them out in the sun, was three times too much).
     if (g.blocked && !s.lamps)
-        for (int ch = 0; ch < 3; ++ch) sum[ch] /= 1.0f - 0.4f * float(g.blocked) / float(s.guessRays > 0 ? s.guessRays : 1);
+        for (int ch = 0; ch < 3; ++ch) sum[ch] /= 1.0f - 0.4f * float(g.blocked) / float(g.count);
     else if (g.blocked && facingAt(s, 0, g.n, mean))
-        for (int ch = 0; ch < 3; ++ch) sum[ch] += 0.33f * mean[ch] * float(g.blocked) / float(s.guessRays > 0 ? s.guessRays : 1);
+        for (int ch = 0; ch < 3; ++ch) sum[ch] += 0.33f * mean[ch] * float(g.blocked) / float(g.count);
     for (int ch = 0; ch < 3; ++ch) out[ch] = finite(sum[ch]) ? sum[ch] : 0.0f;
 }
 
@@ -793,9 +966,13 @@ RHEA_IN Guess* patchAt(const Settings& s, U64 key, bool claim, bool& mine) {
     }
     return nullptr;
 }
-// The hit's own patch looked for: true where its light must be worked out first (g then on, its rays to come).
-RHEA_CALL bool guessBegin(const Settings& s, const resume::Hit& hit, const V3& way, float foot, float wide, Patches& at, Guessing& g) {
+// The hit's own patch looked for: true where its light must be worked out first (g then on, its rays to come). first: the view's own
+// hit. What is met beyond it, in a mirror or behind glass, takes a quarter of the rays, sent one after another as they are: the
+// picture is as good, and each place of a chain of them was 32 rays that a whole launch waited for (rhea/DESIGN.md 61).
+constexpr int GuessBeyond = 8;
+RHEA_CALL bool guessBegin(const Settings& s, const resume::Hit& hit, const V3& way, float foot, float wide, bool first, Patches& at, Guessing& g) {
     g = Guessing{};
+    g.count = clampTo(s.guessRays, 1, first ? 256 : GuessBeyond);
     g.n = hit.normal;
     if (along(g.n, way) > 0) g.n = scaled(g.n, -1.0f);
     at.obj = hit.geom + 1;
@@ -1082,36 +1259,24 @@ RHEA_IN float numberAt(unsigned seed, unsigned which, unsigned turn, unsigned by
 // A place among the cubes: the finest about two pixels wide there, by the way its face looks, its object's own. wide: how many
 // sizes more a face seen along itself asks for, so that a cube holds as many pixels (not the suns': their shadows' edges).
 struct Place {
-    double at[3] = {0, 0, 0};
+    long long at[3] = {0, 0, 0};  // in 65536ths of the finest (partsOf)
     int level = 0, side = 0, wide = 0;
     unsigned obj = 0;
 };
 RHEA_IN float footAt(const Settings& s, const V3& p) {  // a pixel's width there (placeOf)
-    const rheastore::View& v = s.store;
-    if (v.kind == 1) return float(v.angle);
-    const double at[3] = {p.x, p.y, p.z};
-    double c[4];
-    for (int j = 0; j < 4; ++j) c[j] = at[0] * v.toCamera[0][j] + at[1] * v.toCamera[1][j] + at[2] * v.toCamera[2][j] + v.toCamera[3][j];
-    const double x = c[0] / c[3], y = c[1] / c[3], z = c[2] / c[3];
-    return float(v.angle * (v.kind == 2 ? sqrt(x * x + y * y + z * z) : -z));
+    if (s.store.kind == 1) return s.eye.angle;
+    const V3 c = cameraOf(s, p);
+    return s.eye.angle * (s.store.kind == 2 ? sqrtf(along(c, c)) : -c.z);
 }
 // (A face as it is seen from the camera, whichever way the ray came that met it: a place is the same to all of them.)
 RHEA_CALL bool placeAmong(const Settings& s, const resume::Hit& hit, Place& o) {
-    const V3 &n = hit.normal, &p = hit.point;
-    const double (*m)[4] = s.store.toCamera;
-    double nd[3], dd[3] = {0, 0, 1};
-    for (int j = 0; j < 3; ++j) {
-        nd[j] = n.x * m[0][j] + n.y * m[1][j] + n.z * m[2][j];
-        if (s.store.kind != 1) dd[j] = p.x * m[0][j] + p.y * m[1][j] + p.z * m[2][j] + m[3][j];
-    }
-    const double size = 2.0 * double(footAt(s, hit.point)), along = rheastore::stretch(nd, dd, s.store.grazing);
-    if (!(size > 1e-30) || !(size * along < 1e30)) return false;
-    o.level = int(ceil(log2(size))), o.obj = hit.geom + 1;
-    o.wide = int(ceil(log2(size * along))) - o.level;
+    const V3& n = hit.normal;
+    const float size = 2.0f * footAt(s, hit.point), longer = stretched(wayOf(s, n), s.store.kind != 1 ? cameraOf(s, hit.point) : V3{0, 0, 1}, s.eye.grazing);
+    if (!(size > 1e-30f) || !(size * longer < 1e30f)) return false;
+    o.level = int(ceilf(log2f(size))), o.obj = hit.geom + 1;
+    o.wide = int(ceilf(log2f(size * longer))) - o.level;
     o.side = (n.x > 0.35f) - (n.x < -0.35f) + 1 + 3 * ((n.y > 0.35f) - (n.y < -0.35f) + 1) + 9 * ((n.z > 0.35f) - (n.z < -0.35f) + 1);
-    const double cube = ldexp(1.0, o.level);
-    o.at[0] = double(hit.point.x) / cube, o.at[1] = double(hit.point.y) / cube, o.at[2] = double(hit.point.z) / cube;
-    return true;
+    return partsOf(hit.point, o.level, o.at);
 }
 RHEA_IN const Told* toldSlot(const Settings& s, const Told* table, U64 key) {
     if (!table) return nullptr;
@@ -1148,8 +1313,7 @@ RHEA_IN Told* toldTaken(const Settings& s, bool gone, U64 key, float kept) {
 }
 // The cube about a place some sizes up: what rays told of it added to it, and how many have.
 RHEA_IN U64 toldKey(const Place& o, int kind, int up) {
-    const double size = ldexp(1.0, up);
-    return patchKey((long long)floor(o.at[0] / size), (long long)floor(o.at[1] / size), (long long)floor(o.at[2] / size), o.level + up, o.side + kind, o.obj);
+    return patchKey(o.at[0] >> (16 + up), o.at[1] >> (16 + up), o.at[2] >> (16 + up), o.level + up, o.side + kind, o.obj);
 }
 RHEA_CALL void toldAdd(const Settings& s, const Place& o, int kind, int up, float much, float could, float square, const float* sum, float kept) {
     Told* t = toldTaken(s, ofGone(kind), toldKey(o, kind, up), kept);
@@ -1171,17 +1335,22 @@ struct Heard {
 };
 RHEA_CALL bool toldAbout(const Settings& s, const Place& o, int kind, int up, Heard& h) {
     h = Heard{};
-    const double size = ldexp(1.0, up);
     long long base[3];
     float part[3], alike = 0;
-    for (int i = 0; i < 3; ++i) {
-        const double at = o.at[i] / size - 0.5, low = floor(at);
-        base[i] = (long long)low, part[i] = float(at - low);
-    }
+    between(o.at, up, base, part);
+    const Told* table = ofGone(kind) ? s.goneTold : s.told;
+    if (!table) return false;
+    // (All eight asked for at once, and what is told of each lies beside its key: one wait for memory in place of eight. The store's
+    // cells, over twice as large, took longer so.)
+    U64 key[8], had[8];
+    RHEA_EIGHT
+    for (int q = 0; q < 8; ++q) key[q] = patchKey(base[0] + (q & 1), base[1] + (q >> 1 & 1), base[2] + (q >> 2 & 1), o.level + up, o.side + kind, o.obj);
+    RHEA_EIGHT
+    for (int q = 0; q < 8; ++q) had[q] = loadOf(&table[unsigned(key[q] >> 20) & (s.tolds - 1)].key);
     for (int q = 0; q < 8; ++q) {
         const float w = ((q & 1) ? part[0] : 1.0f - part[0]) * ((q & 2) ? part[1] : 1.0f - part[1]) * ((q & 4) ? part[2] : 1.0f - part[2]);
-        if (!(w > 1e-3f)) continue;
-        const Told* t = toldSlot(s, ofGone(kind) ? s.goneTold : s.told, patchKey(base[0] + (q & 1), base[1] + (q >> 1 & 1), base[2] + (q >> 2 & 1), o.level + up, o.side + kind, o.obj));
+        if (!(w > 1e-3f) || !had[q]) continue;
+        const Told* t = had[q] == key[q] ? &table[unsigned(key[q] >> 20) & (s.tolds - 1)] : toldSlot(s, table, key[q]);
         if (!t || !(t->much > 0)) continue;
         h.much += w * t->much, h.could += w * t->could, h.square += w * t->square, alike += w * w * t->much;
         for (int ch = 0; ch < 3; ++ch) h.sum[ch] += w * t->sum[ch];
@@ -1502,14 +1671,12 @@ template <class B>
 RHEA_CALL bool spotBegin(B& backend, const Settings& s, const Ask& ask, const surface::Ray& ray, const resume::Hit& hit, Spot& p, Own& o) {
     if (hit.geom == ~0u || strandsAt(s, hit.geom)) return false;
     const bool estimate = (ask.how & (WantGuess | GuessOnly)) != 0;  // (all of it, whatever is known there)
-    const float dir[3] = {ray.direction.x, ray.direction.y, ray.direction.z}, at[3] = {hit.point.x, hit.point.y, hit.point.z};
-    const float facing[3] = {hit.normal.x, hit.normal.y, hit.normal.z};
     rheastore::Look look;
     float behind[3], share = 0;  // (behind glass, as the view's points look such a place up: how far cells tell of it)
     const float foot = p.panes ? footAt(s, hit.point) : 0.0f;
     if (!estimate) {
         if (p.panes) look.found = cellsOf(s.store, hit.point, hit.normal, ray.direction, foot, hit.geom + 1, behind, &share) && share >= 0.999f;
-        else rheastore::lookupHit(s.store, dir, at, facing, hit.geom, look);
+        else storeAt(s, s.store, ray.direction, hit.point, hit.normal, hit.geom, look);
         if (look.found) return false;
     }
     // (Glass, a mirror, a metal: no diffuse colour for any light to fall on.)
@@ -1530,7 +1697,7 @@ RHEA_CALL bool spotBegin(B& backend, const Settings& s, const Ask& ask, const su
             look.found = cellsOf(s.stood, hit.point, hit.normal, ray.direction, foot, hit.geom + 1, look.rgb, &share) && share >= 0.999f;
             look.conf = 1.0f;
         } else
-            rheastore::lookupHit(s.stood, dir, at, facing, hit.geom, look);
+            storeAt(s, s.stood, ray.direction, hit.point, hit.normal, hit.geom, look);
         if (look.found) {
             p.changed = true, o.asked |= ChangeAsked, o.conf = look.conf, o.learned = look.learned;
             for (int ch = 0; ch < 3; ++ch) o.was[ch] = look.rgb[ch];
@@ -1845,8 +2012,14 @@ RHEA_CALL bool softAt(const Settings& s, float px, float py, unsigned obj, float
 // each a pass of the same loop (shadePoint; the card's raygen, which gives a thread its next point in the same loop). One
 // place sends every ray and one every shadow ray: OptiX makes the code about each such place anew, and nested as the CPU's
 // own is (35 of them) this module took over five minutes to compile.
+//
+// A launch lasts as long as its longest point's rays, one after another: with glass left out, the 50,000 points of the coffee
+// maker's details took 5 ms in place of 14, for a few in its jar that sent 22 and more. So a point is held to sixteen (Most), those
+// that bring the most of its light first, and beyond the view's own hit one that would bring less than a fiftieth is not sent (Least).
+// (With ten the plate under that jar, which is seen with fourteen, had none of the light on the glass before it.)
 struct Point {
-    enum { Room = 8, Most = 32 };  // the ways waiting at once; the rays followed beside the broad reflection's
+    enum { Room = 8, Most = 16 };  // the ways waiting at once; the rays followed beside the broad reflection's
+    static constexpr float Least = 0.02f, Faint = 0.15f;
     Ask ask;
     Lit o;
     Way now, ways[Room];
@@ -1863,8 +2036,8 @@ RHEA_IN void begin(Point& p, const Ask& ask, const Own* own = nullptr) {
     p = Point{};
     p.ask = ask, p.own = own;
 }
-RHEA_IN void push(Point& p, const Way& w) {
-    if (p.waiting < Point::Room && lum(w.much) > 1e-4f) p.ways[p.waiting++] = w;
+RHEA_IN void push(Point& p, const Way& w, float least = 1e-4f) {
+    if (p.waiting < Point::Room && lum(w.much) > least) p.ways[p.waiting++] = w;
 }
 // The broad reflection's next ray (ObjectWarp::spread): over the lobe, one of the sixteen phases.
 RHEA_CALL bool spreadWay(const Settings& s, Point& p) {
@@ -1890,7 +2063,10 @@ RHEA_CALL bool spreadWay(const Settings& s, Point& p) {
 RHEA_CALL bool nextRay(const Settings& s, Point& p, surface::Ray& ray) {
     for (;;) {
         if (p.waiting > 0 && p.traced < Point::Most) {
-            p.now = p.ways[--p.waiting], p.broadRay = false, ++p.traced;
+            int next = 0;
+            for (int k = 1; k < p.waiting; ++k)
+                if (lum(p.ways[k].much) > lum(p.ways[next].much)) next = k;
+            p.now = p.ways[next], p.ways[next] = p.ways[--p.waiting], p.broadRay = false, ++p.traced;
         } else if (p.spread < p.spreads) {
             p.broadRay = true;
             if (!spreadWay(s, p)) continue;
@@ -1904,15 +2080,11 @@ RHEA_CALL void placeOf(const Settings& s, const surface::Ray& ray, const resume:
     Lit& o = p.o;
     o.point[0] = hit.point.x, o.point[1] = hit.point.y, o.point[2] = hit.point.z;
     o.normal[0] = hit.normal.x, o.normal[1] = hit.normal.y, o.normal[2] = hit.normal.z;
-    const rheastore::View& v = s.store;
-    const double at[3] = {hit.point.x, hit.point.y, hit.point.z};
-    double c[4];
-    for (int j = 0; j < 4; ++j) c[j] = at[0] * v.toCamera[0][j] + at[1] * v.toCamera[1][j] + at[2] * v.toCamera[2][j] + v.toCamera[3][j];
-    const float x = float(c[0] / c[3]), y = float(c[1] / c[3]), z = float(c[2] / c[3]);
-    const float depth = v.kind == 2 ? sqrtf(x * x + y * y + z * z) : -z;
+    const V3 c = cameraOf(s, hit.point);
+    const float depth = s.store.kind == 2 ? sqrtf(along(c, c)) : -c.z;
     if (!surface::normalize(hit.normal, p.face)) p.face = scaled(ray.direction, -1.0f);
     if (along(p.face, ray.direction) > 0) p.face = scaled(p.face, -1.0f);
-    p.foot = float(v.kind == 1 ? v.angle : v.angle * double(depth)), p.from = hit.origin, p.at = hit.point;
+    p.foot = s.store.kind == 1 ? s.eye.angle : s.eye.angle * depth, p.from = hit.origin, p.at = hit.point;
     lifted = s.flat > 0 ? 1.0f - depth / s.flat : 1.0f / depth;
     const V3 turned = mirrored(ray.direction, p.face);
     o.backX = turned.x, o.backY = turned.y, o.backZ = turned.z;
@@ -1994,12 +2166,12 @@ RHEA_CALL void nextParts(B& backend, const Settings& s, const resume::Hit& hit, 
     if (partly) {
         to.from = hit.below, to.way = w.way, to.cone = w.cone, to.bounces = w.bounces, to.panes = w.panes - 1;
         for (int ch = 0; ch < 3; ++ch) to.much[ch] = w.much[ch] * (1.0f - here);
-        push(p, to);
+        push(p, to, Point::Least);
     }
     if (w.panes > 0 && lum(m.through) > 0.01f && some(m.on)) {
         to.from = hit.below, to.way = m.on, to.cone = w.cone + coneOf(m.throughRough), to.bounces = w.bounces, to.panes = w.panes - 1;
         for (int ch = 0; ch < 3; ++ch) to.much[ch] = much[ch] * m.through[ch];
-        push(p, to);
+        push(p, to, Point::Least);
     }
     // (A paint or a metal is its reflections alone: a ray for them however faint. The scuttle behind the windscreen had the
     // open sky where the finished picture has the mirror hanging over it.)
@@ -2013,7 +2185,7 @@ RHEA_CALL void nextParts(B& backend, const Settings& s, const resume::Hit& hit, 
         if (inside || (w.bounces > 0 && share > least)) {
             to.bounces = inside ? w.bounces : w.bounces - 1, to.panes = inside ? w.panes - 1 : w.panes;
             for (int ch = 0; ch < 3; ++ch) to.much[ch] = much[ch] * k.k[ch];
-            push(p, to);
+            push(p, to, Point::Least);
         } else if (skyAlong(backend, s, hit.point, m.back, to.cone, e)) {
             const float open = lit && m.diffused ? openAt(s, along(hit.normal, w.way) > 0 ? scaled(hit.normal, -1.0f) : hit.normal, light) : 1.0f;
             for (int ch = 0; ch < 3; ++ch) e[ch] *= k.k[ch] * open;
@@ -2056,7 +2228,10 @@ RHEA_IN void take(B& backend, const Settings& s, Point& p, const surface::Ray& r
     const int more = clampTo(int((p.ask.how >> MoreShift) & MoreBits), 1, 4);
     float glint[3] = {0, 0, 0};
     if (!only) {
-        const bool plain = p.broadRay && p.rough >= s.plainFrom;
+        // By its mesh's mean colours: what a broad reflection gathers, and what brings little of the point's light (Faint: what paint, or a
+        // pane, shows of the paving). To read a material with maps is the most a ray can cost, and a launch waits for each that does: of the
+        // 24 ms of the car's details 17 were for them, nearly all of it in reflections, where every ray meets another one.
+        const bool plain = !first && (p.broadRay ? p.rough >= s.plainFrom : lum(p.now.much) < Point::Faint);
         if (!angled(backend, s, ray, hit, first, m, st) && (!plain || !plainOf(s, hit, ray.direction, m))) {
             materialOf(backend, ray, hit, m, st, first && !flakedAt(s, obj)), ++p.matters;
             if (plain) plainLearn(s, hit.geom, m);
@@ -2068,15 +2243,14 @@ RHEA_IN void take(B& backend, const Settings& s, Point& p, const surface::Ray& r
                 return;
             }
             // (What asked for its light ahead because the store has none there needs no second look, the longest there is.)
-            const float dir[3] = {ray.direction.x, ray.direction.y, ray.direction.z};
-            if (!p.own || !(p.own->asked & HereAsked) || (p.ask.how & WantGuess)) rheastore::lookupHit(s.store, dir, p.o.point, p.o.normal, hit.geom, look);
+            if (!p.own || !(p.own->asked & HereAsked) || (p.ask.how & WantGuess)) storeAt(s, s.store, ray.direction, hit.point, hit.normal, hit.geom, look);
             known = look.found != 0;
             if (!known && s.stood.slots && m.diffused) {
                 if (p.own && (p.own->asked & ChangeAsked)) {
                     changes = p.own, stands = true, look.conf = p.own->conf, look.learned = p.own->learned;
                     for (int ch = 0; ch < 3; ++ch) was[ch] = p.own->was[ch];
                 } else {
-                    rheastore::lookupHit(s.stood, dir, p.o.point, p.o.normal, hit.geom, look);
+                    storeAt(s, s.stood, ray.direction, hit.point, hit.normal, hit.geom, look);
                     stands = look.found != 0;
                     for (int ch = 0; ch < 3; ++ch) was[ch] = look.rgb[ch];
                 }
@@ -2113,7 +2287,7 @@ RHEA_IN void take(B& backend, const Settings& s, Point& p, const surface::Ray& r
     // (Asked for ahead, by rays alone: the light of such a place is there to be read.)
     float ahead[3];
     const bool asked = guess && s.tolds && toldLight(backend, s, hit, st.N, first ? p.own : nullptr, ahead);
-    const bool work = guess && !asked && guessBegin(s, hit, ray.direction, first ? p.foot : p.now.foot, wide, at, g);
+    const bool work = guess && !asked && guessBegin(s, hit, ray.direction, first ? p.foot : p.now.foot, wide, first, at, g);
     // Every shadow ray of the point: its lamps' glints, then the light of a place the store does not know.
     Shadow j;
     while ((glints.on && (nextGlint(backend, s, st, hit, p.ask.how & PhaseBits, more, beside, glints, j) || (glints.on = false))) || (g.on && nextGuess(backend, s, hit, g, j))) {

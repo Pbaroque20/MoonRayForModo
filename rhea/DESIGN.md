@@ -2473,3 +2473,163 @@ degrees right after a pull by .0109.
 **Why so.** From the light that was learned, not each step from the one before it: what one is off by would stay in all that follow. And
 added, not laid over the picture as a screen, as the question had it: light adds up, and where the lamp has gone something is to be taken
 away.
+
+## 61. A drag's step in less than half the time (2026-12-30)
+
+The user: "see if there can be any more latency improvements to Rhea". In Modo's window a step of the coffee maker's lamp (800 x 1000) took 126
+ms and a picture came to the screen 25 to 35 ms after it. The time was looked for by the clock first: `XPU2_SESSION_STEP_LAPS=1` tells each part
+of a step, from the kit's command to the picture handed over, with nothing between them (`StepLaps`).
+
+**The looks into the store in floats** (`rhealight::storeAt`, `cellMeans`, `cellLight`). They were the processor's, in doubles, of which a
+graphics card made for games does one in the time of sixty-four floats (the RTX 3090: 0.56 against 35.6 TFLOPS); a cell's light by its slope (43)
+took thirty divisions. Where a place lies among the cells is worked out once now, in whole numbers: 65536ths of the finest cell (`partsOf`), from
+which each size's cell and the way between two come by shifts (`between`). The camera's place is kept in two floats a coordinate, so that a scene
+100 km from the middle has the same cells. The store's own look (`rheastore::lookupHit`) is as it was: it is in card programs that everybody
+would have to compile again. 180,000 looks into random cells, for three kinds of camera, at the middle, 1 km and 100 km out, find the same cells,
+and light the same to 6 in a million as a mean, 3 in a thousand at the most.
+
+**A point's rays, the brightest first** (`Point::Most`, `Least`; `GuessBeyond`). A launch lasts as long as its longest point's rays, one after
+another: 2,279 points of the coffee maker took longer than 47,000, and with glass left out the 50,000 of a step's details took 5 ms in place of
+14, for a few in the jar that sent 22 rays each. A point is held to sixteen now. Which sixteen matters: the last way found was the next one
+followed, and a limit cut off what lies behind the jar; by how much of the point's light each would bring, what is left out is the least of it.
+(Ten were too few: the plate under the jar is seen with fourteen, and lost the light on the glass before it.) Beyond the view's own hit a way
+that would bring less than a fiftieth is not followed. And what is met in a mirror or behind glass, where nothing is known of its light, asks for
+it with eight rays, not thirty-two.
+
+**What a launch pays for**, a part of the work left out at a time (the user's AC Cobra, its camera dragged; ms on the card, at one and the same
+clock):
+
+| | the grid's 41,000 points | the details' 158,000 |
+|---|---|---|
+| all of it | 9.4 | 15.4 |
+| no material read: grey | 5.5 | 7.3 |
+| no look into the store | 7.7 | 12.0 |
+| the view's own hits alone, with all they ask for | 3.7 | 4.7 |
+
+The view's own points are cheap for what they are: those beside each other ask for the same. What they show in turn is not. Each ray meets
+another surface, and thirty-two threads that go in step do thirty-two things one after another. So
+- *what brings little of a point's light* (`Point::Faint`, under .15 of it: what paint shows of the paving, or a pane) meets surfaces in their
+  mean colours, as a broad reflection's rays did already; chrome, and what is seen through glass, reads them in full;
+- *the details' points go to the card in the order of their materials* (`rankMeshes`, `sortDetails`), by what their cell's corners show, those
+  that are read at each hit first: a fourteenth less;
+- *what is told of the eight cubes about a place* (59) is asked for all at once (`toldAbout`): it lies beside each one's key, one wait for memory
+  in place of eight.
+
+**What a step made anew, and need not.**
+- *The outputs of its picture*, zero but for its depths, were made zero at every step, 40 to 60 MB: the picture changes places with the one
+  before it, and the note that it was clean stayed behind. It goes along now (`Realtime::Laid`).
+- *The picture before it* was kept at every step, its depths written out and read back, for a warp that a store with cells in it never makes. It
+  is kept once a command comes that wants it (`drawsOverLast`).
+- *A lamp's step* started everything over, not the light alone (`startAnew`): 23 MB given back and asked for again, and each lamp the camera sees
+  looked for anew, three softboxes that had not moved (`LampsSeen`: each is kept until it or the camera moves).
+
+**The processor's part.** With the card's launches down to 20 ms of a lamp's step, the rest was the processor's 28, none of it for one thing.
+- *Each look over the grid* was 11 MB of memory, 35,000 nodes of 330 bytes, and a step took fifteen of them, three on one thread alone (what is
+  to be filled in, faded, estimated: nothing, where the store knows the view). What the picture needs of a node is 64 bytes, taken out once
+  (`Bare`), and the one rule of a smooth cell reads those (`smoothBare`).
+- *The picture beside the details*, made while the card is at them, took longer than the card: each of 540,000 pixels looked its cell's four
+  corners up anew. It is made a cell's row at a time now, of the smooth cells alone; the others' pixels come from the card.
+- *Outlines* were looked for at every pixel. There are none but in a cell that is not smooth and beside one (`edgesAbout`).
+- *The threads* (`Pool`): a pass was over once each of twelve had been woken and heard from, 0.05 ms of it, 0.2 after a rest, some thirty times a
+  step. It is over with its last item now, and a thread looks out for the next pass for 0.06 ms before it goes to sleep.
+
+**Card and processor asleep** (`GpuLane::stir`, `turnCores`; `XPU2_SESSION_WAKE=0` turns all of it off). With nothing to do for some seconds an
+RTX 3090 goes down to a tenth of its clock, and whatever it is given then, it stays there for 0.24 s before it comes up: a drag's first launch
+took all of that. The kit tells the session as the mouse goes down anywhere in Modo (`Channel.press`; the session waits for it as it waits for a
+command), and the card clears memory until the first step comes.
+
+And in the drag itself. A step has the card busy a third of the time, or less, and the processor as well. Half a second into a drag that was too
+little for the card's driver, which took its clock down by a third, up again and down, and for Windows: what took twelve threads 1.9 ms took them
+5. The quicker the steps became, the more of them were slow; the car's step had not gained anything from all of the above, by the clock on the
+wall. Between two steps, and for a second and a half after one, the session clears memory on the card now and gives each core a turn of a fifth
+of a millisecond at a time, too short to be in Modo's way (`XPU2_SESSION_STIR`, `_STIR_CORES`). Only so long: kept awake whenever realtime is on,
+the card alone would draw 60 to 130 W for nothing.
+
+**On Modo's thread.** A followed drag is looked at as soon as Modo tells of a move, no closer than 30 ms apart (it was every 60 ms), and its
+picture is painted as it comes, not after Modo's timers and the mouse's moves. While steps go one from another the scene's settings are not read
+(they were at every look and for every picture), and of the scene's parts only the one that is new is searched for the moved item's name.
+
+A pull at the preview's own handles painted them, and the words beside the pointer, at each of the mouse's moves. In about half of the runs that
+took 10 ms each: the same scene in the same window is painted in 1.4 ms or in 6 to 7, from run to run, while everything the kit works out takes
+the same. With 125 moves a second nothing was left of Modo's thread for the pictures that were ready: 7 a second, with a step every 48 ms. All of
+a pull goes at the drag's pace now (`TransformTool._step`, 30 ms): 17 a second in the slow way too.
+
+**The release** was drawn as any view at rest is: in rings from the middle out, over the coarse picture. The first of them was shown, all beside
+the middle blurred, after the sharp picture of the drag's last step, and the whole of it took 0.22 to 0.25 s. It is drawn in one go now, as a
+step is (`rheaAtOnce`): 0.07 s, and XPU2's first samples are seen 0.2 s sooner.
+
+**Measured** (i7-4930K, RTX 3090).
+
+| | before | now |
+|---|---|---|
+| the coffee maker's lamp, 661 x 826, outside Modo | 91 ms a step | 32 |
+| the AC Cobra's camera, 1080 x 608, outside Modo | 67 | 49 |
+| the lamp in Modo's window, 800 x 1000 | 126 ms a step, 5.8 pictures a second | 46 to 48 ms, 16 to 17 |
+| the car's camera in Modo's window, 1920 x 1080 | 127 ms, 5.2 | 105 ms, 8.2 |
+
+**Why not** the grid's colours for the details beside an outline, whose surface its nodes show (tried: an eighth of the card's time on the car, a
+sixth on the coffee maker). They are a few pixels off, and right under the coffee maker, where the floor is darkest, a pixel took the light from
+where it is not: dashes along its foot. Nor one ray for all that are left past the limit, as often as each brings its share: the jar's sides were
+dithered.
+
+**Nor** the grid's own points sorted likewise, by what each place showed a step ago (half a millisecond more, not less: in blocks as they lie
+they are nearer to each other), nor the store's cells eight at once as well (2 ms more on the car: they are over twice as large as what is told
+of a cube).
+
+**A word on comparing.** Until both were kept awake, a run of eight steps was mostly quick ones and a run of twelve mostly slow ones, and half a
+morning's comparisons said nothing but that. What a hundred thousand plain hits cost tells the two apart: 0.36 ms, or 0.56.
+
+**Why not** keep the card's answers from step to step, with the camera still: what a point meets and what the store has there do not change while
+a lamp is pulled, and are most of what a launch works out. It would take a table as large as the picture and rules for what lets go of it.
+
+## 62. Rhea through a vintage lens (2026-12-30)
+
+The user's saved coffee maker is seen through a \*dwVintageCamera (\*: one of the kit's own classes, proposed as an extension of MoonRay), and
+there Rhea stepped aside: "the camera's vintage lens, which Rhea's view from one point cannot follow". XPU2 drew those drags itself, coarse
+first, and none of 50 to 61 reached them.
+
+**It has such a point** (`rhea::LensView`, lens_view.h). The rays through the middle of the iris, one for each place on the film, all cross the
+lens's axis at its pupil, 22 to 116 mm ahead of the film. Over a whole picture that place wanders by 4 mm at the most, for all twenty of the
+camera's lenses. So the view is a pinhole's that stands there, and what the lens adds is told by a place's distance from its middle alone:
+- *where it bends the place to*: a curve of four numbers through 48 such rays, off by less than a tenth of a pixel in 1920;
+- *how much light comes through*: the mean over the open iris, a table of 25 steps, a channel each (the glass passes red, green and blue unlike).
+  With 0.3 to 0.8 of the light in the middle and as little as a tenth of that in a corner, this is half of what such a lens looks like.
+
+Against the lens's own middle ray, in a picture 960 wide: half a pixel off at the most for what is nearer than 3 m, 0.14 beyond.
+
+**Where it goes in.** `View` keeps the film's own camera space, and so every depth XPU2 writes; its focal point is the pupil, and a raster place
+is bent on its way to a ray or a point and straightened on its way back (`View::ray`, `pointAt`, `lift`). The card is sent the curve, for the
+places it is asked for (`throughLens`); its camera is an ordinary one, and no other program knows of any of this. A picture Rhea draws is dimmed
+as its last step (`throughGlass`), and what XPU2's pictures teach has that taken out first (`lightOf`, `ObjectStore::add`): the store holds the
+light that is there, whatever it is looked at through.
+
+**What haze, dust and filters spread** (`LensGlow`, lens_glow.h). The user's lens has haze at 10, which turns a third of all rays aside: they
+lift every black there is, and a drag without them was another picture than the one after it (the machine's collar at .012, and .047 at rest).
+Where they land is measured from the lens itself, once, with the rest of its view: 1,536 rays a colour for each thing that turns them (the
+particles on the lens, each filter's, a filter's glass that sends them back), each against the same ray left alone, into 24 rings by how far they
+land. A ray belongs to the first thing that turns it, and takes what comes after as any ray does: with a filter behind the haze one in eleven is
+turned twice. The hood and the filters' rings are kept apart: they stop what comes from a place in the corner, but nothing the glass turns there
+from the middle. The light goes far, so a coarse picture tells it: 32 cells along the longer side, each one's light sent to all the others and
+laid over the picture smoothly; 1.3 ms a picture. What lies beside the picture is taken for what its edge has, without its
+lamps. A lamp in the dark against 40,000 of the lens's own rays a place, 25 places, five lenses: 8 per cent apart on average, most of it the
+rays' own noise.
+
+**But not a lamp's halo.** The user's lamp is in the picture, 240 times as bright as white, and all of its light so spread is a veil brighter
+than most of the scene. That is what the lens does: the mean of XPU2's picture at rest is the same (.60 in the drag, .65 at rest). But XPU2 has
+it in white specks, one ray in several hundred, for as long as anybody looks, and what most of its pixels show is the picture without. A halo
+that goes when the mouse is let go is the worse likeness. So no cell counts for more than eight times the average cell, the others held as well
+(a fixed point, found in a few rounds): a lamp for next to nothing, a wall or a window over an eighth of the picture in full, and nothing jumps
+as one grows into the other. Whether RT should have the whole glow, at rest too and without its specks, is the user's to say
+(docs/DECISIONS_BACKLOG.md, 16).
+
+**Three traps.** A near plane inside the lens (1 mm from the film, in the user's scene) lies behind the pupil: a ray that begins there begins at
+less than nothing, which the card takes for no ray at all, and the picture was black but for the lamp. A ray that meets no haze and no dust is
+the *first* of the lens's random numbers at nought, not at one: with any haze set, the ray that was to measure the lens was scattered. And the
+light's table takes the same places of the iris for every place of the picture, or what a mean over a few hundred rays is off by shows as rings.
+
+**What a drag does not show.** What is out of focus is sharp until the mouse is let go, as with any camera, and colours do not part toward the
+corners. That is XPU2's, from the first pass after. A lamp beside the picture lights the haze in XPU2's pictures alone.
+
+**Measured** (the user's coffee maker through its lens, haze 10, dust 3, a hood of 50 mm). In Modo's window, 800 x 1000, the lamp pulled: 1.4
+pictures a second when XPU2 drew it alone, 14 now, a step in 53 to 55 ms; outside Modo, 661 x 826, 38 ms, and the camera 32. The last step beside
+the finished picture, the lens clean: .98 of its light, the orange .470 and .470, the lamp itself 334 and 334.

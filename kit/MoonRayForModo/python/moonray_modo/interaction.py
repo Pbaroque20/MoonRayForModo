@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
 """Read mouse-button state without consuming Modo input or Qt event wrappers."""
-import ctypes,sys
+import ctypes,sys,time
 _key_state=None
 if sys.platform=='win32':
     _key_state=ctypes.WinDLL('user32',use_last_error=True).GetAsyncKeyState
@@ -12,6 +12,40 @@ def dragging():
         return any(_key_state(key)&0x8000 for key in (1,2,4))
     from PySide2 import QtCore,QtGui
     return QtGui.QGuiApplication.mouseButtons()!=QtCore.Qt.NoButton
+
+
+class Paced:
+    """What follows the mouse, sent at most once in so many milliseconds, and the last of it always: a mouse that comes to rest between
+    two steps left what it moves a step behind it until it was moved again, or let go. later(milliseconds, what): a call so much
+    later (QtCore.QTimer.singleShot)."""
+    def __init__(self,send,every,later,clock=time.perf_counter):
+        self.send,self.every,self.later,self.clock=send,every,later,clock
+        self.sent=None;self.held=None;self.due=False
+
+    def __call__(self,*what,now=False):
+        self.held=what
+        rest=0 if now or self.sent is None else self.every-1000.0*(self.clock()-self.sent)
+        if rest<=0:self._go()
+        elif not self.due:self.due=True;self.later(max(1,int(rest+.5)),self._late)
+
+    def stop(self):
+        """What waits is not sent."""
+        self.held=None
+
+    def _late(self):
+        self.due=False
+        if self.held is not None:self._go()
+
+    def _go(self):
+        what,self.held=self.held,None
+        self.sent=self.clock()
+        self.send(*what)
+
+
+def in_modo():
+    """Whether Modo is the program being worked in: what the mouse does in another is none of its."""
+    from PySide2 import QtCore,QtGui
+    return QtGui.QGuiApplication.applicationState()==QtCore.Qt.ApplicationActive
 
 
 def left_and_alt():

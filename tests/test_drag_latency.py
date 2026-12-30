@@ -1,0 +1,319 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
+"""How soon a drag is seen in XPU2 RT (rhea/DESIGN.md 61; the user, 2026-12-30: "see if there can be any more latency improvements to
+Rhea"): the mouse going down in Modo is told to the renderer, which wakes its graphics card; a followed drag is looked at twice as
+often; its pictures are painted as they come; and what a step has no need of is not made again at each."""
+import ast
+import ctypes
+import os
+import subprocess
+import sys
+import tempfile
+import types
+import unittest
+from ctypes import wintypes
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = ROOT / 'kit/MoonRayForModo/python/moonray_modo'
+COMPILER = ROOT / 'toolchain/msys64/ucrt64/bin/g++.exe'
+sys.path.insert(0, str(PACKAGE.parent))
+CHECK = r'''
+#include <cstdio>
+#include "modo_scene_memory.h"
+int main() {
+    const std::string name = "Local\\MoonRayForModoCommand_press_" + std::to_string(GetCurrentProcessId());
+    HANDLE mapping = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, 65536, name.c_str());
+    char* data = static_cast<char*>(MapViewOfFile(mapping, FILE_MAP_WRITE, 0, 0, 65536));
+    HANDLE event = CreateEventA(nullptr, TRUE, FALSE, (name + "_ready").c_str());
+    const auto send = [&] { const uint32_t size = 4; memcpy(data, &size, 4); memcpy(data + 4, "text", 4); SetEvent(event); };
+    {   // An older kit's channel tells of no mouse.
+        ModoSceneCommand command(name.c_str());
+        std::printf("%d ", command.waitOrPress(1));
+        send();
+        std::printf("%d ", command.waitOrPress(1)), command.receive();
+    }
+    HANDLE press = CreateEventA(nullptr, FALSE, FALSE, (name + "_press").c_str());
+    ModoSceneCommand command(name.c_str());
+    std::printf("%d ", command.waitOrPress(1));
+    SetEvent(press);
+    std::printf("%d ", command.waitOrPress(1)), std::printf("%d ", command.waitOrPress(1));  // told once, heard once
+    SetEvent(press), send();
+    std::printf("%d ", command.waitOrPress(1)), command.receive();  // a command before the mouse
+    std::printf("%d\n", command.waitOrPress(1));
+}
+'''
+
+
+def function(name, of, **names):
+    """One function of a module that needs Modo's Qt, by itself, with these names in its module."""
+    tree = ast.parse((PACKAGE / name).read_text(encoding='utf-8'))
+    node = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == of)
+    names.update(__name__='moonray_modo.' + name[:-3], __package__='moonray_modo')
+    exec(compile(ast.Module(body=[node], type_ignores=[]), name, 'exec'), names)
+    return names[of]
+
+
+def source(path):
+    return (ROOT / path).read_text(encoding='utf-8')
+
+
+class Pressed(unittest.TestCase):
+    @unittest.skipUnless(os.name == 'nt' and COMPILER.is_file(), 'needs the compiler in toolchain/')
+    def test_the_session_hears_of_the_mouse(self):
+        with tempfile.TemporaryDirectory() as folder:
+            made, program = Path(folder) / 'press.cc', Path(folder) / 'press.exe'
+            made.write_text(CHECK, encoding='utf-8')
+            env = dict(os.environ, PATH=str(COMPILER.parent) + os.pathsep + os.environ.get('PATH', ''))
+            built = subprocess.run([str(COMPILER), '-std=c++17', '-O1', '-I', str(ROOT / 'native-port'), str(made), '-o', str(program)],
+                                   capture_output=True, text=True, env=env)
+            self.assertEqual(built.returncode, 0, built.stderr[-2000:])
+            said = subprocess.run([str(program)], capture_output=True, text=True, env=env, timeout=60)
+        self.assertEqual(said.stdout.split(), ['0', '1', '0', '2', '0', '1', '2'], said.stdout + said.stderr)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows events')
+    def test_the_kits_channel_tells_it(self):
+        from moonray_modo.session_channel import Channel
+        channel = Channel()
+        api = ctypes.WinDLL('kernel32', use_last_error=True)
+        api.OpenEventW.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR]
+        api.OpenEventW.restype = wintypes.HANDLE
+        api.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        api.CloseHandle.argtypes = [wintypes.HANDLE]
+        event = api.OpenEventW(0x00100000, False, channel.name + '_press')
+        try:
+            self.assertTrue(event)
+            heard = lambda: api.WaitForSingleObject(event, 0) == 0
+            self.assertFalse(heard())
+            channel.press()
+            channel.press()
+            self.assertEqual((heard(), heard()), (True, False))
+        finally:
+            api.CloseHandle(event)
+            channel.close()
+        channel.press()  # (closed: nothing to tell)
+
+    def follow(self, down, modo=True, drags=True, following=True, step=0.016):
+        """The window's look at the mouse, 62 times a second, with the button held as told: when the renderer was told."""
+        told, clock = [], [100.0]
+        panel = SimpleNamespace(disposed=False, _following=following, _xpu2_drags=lambda: drags,
+                                renderer=SimpleNamespace(pressed=lambda: told.append(round(clock[0] - 100.0, 3))))
+        poll = function('panel.py', '_poll_press')
+        from moonray_modo import interaction
+        with mock.patch('time.monotonic', lambda: clock[0]), mock.patch.object(interaction, 'in_modo', lambda: modo):
+            for held in down:
+                with mock.patch.object(interaction, 'dragging', lambda held=held: held):
+                    poll(panel)
+                clock[0] += step
+        return told
+
+    def test_told_while_the_button_is_down_for_two_seconds(self):
+        told = self.follow([False] * 5 + [True] * 300)
+        self.assertEqual(told[0], 0.08)
+        self.assertTrue(all(0.099 < b - a < 0.13 for a, b in zip(told, told[1:])), told)
+        self.assertLess(told[-1], 2.09)
+        self.assertGreater(len(told), 15)
+        # Let go and pressed again: told again.
+        again = self.follow([True] * 10 + [False] * 3 + [True] * 2)
+        self.assertEqual(len(again), 3)
+
+    def test_not_of_another_programs_mouse_nor_where_no_drag_is_followed(self):
+        self.assertEqual(self.follow([True] * 40, modo=False), [])
+        self.assertEqual(self.follow([True] * 40, drags=False), [])
+        self.assertEqual(self.follow([True] * 40, following=False), [])
+
+    def test_the_card_is_woken_at_rest_alone_and_can_be_left_asleep(self):
+        session = source('xpu2/interactive/xpu2_session.cc')
+        self.assertIn('else if (command.waitOrPress(20) == 2 && wakes && gpu && gpuUsable && scene.plan && scene.plan->realtime) {', session)
+        self.assertIn('const bool wakes = envOn("XPU2_SESSION_WAKE", true);', session)
+        # Its work is waited for: a step that comes stands behind none of it.
+        stir = source('xpu2/interactive/async_gpu.h').split('    bool stir() {')[1].split('\n    }\n')[0]
+        self.assertIn('while (!stirDone_->ready()) std::this_thread::yield();', stir)
+
+    def test_both_are_kept_awake_from_step_to_step(self):
+        """A drag has card and cores busy a third of the time, too little for either to keep its clock: work for them between two steps,
+        a round at a time with the next command looked for before each, and not for long after the last."""
+        session = source('xpu2/interactive/xpu2_session.cc')
+        held = session.split('rhea::stepLaps()("after it");')[1].split('laps("waited");')[0]
+        self.assertIn('for (double since = 0; !waiting() && ', held)
+        self.assertIn('if (!(wakes && since < stirsFor && gpu && gpuUsable && gpu->stir())) pause(2);', held)
+        self.assertIn('turnCores();', held)
+        self.assertIn('std::atof(std::getenv("XPU2_SESSION_STIR")) : 1.5;', session)
+        turns = session.split('    auto turnCores = [&] {')[1].split('\n    };\n')[0]
+        self.assertIn('std::chrono::microseconds(stirCores)', turns)
+
+
+class Looked(unittest.TestCase):
+    def test_a_followed_drag_is_looked_at_twice_as_often(self):
+        looks = function('panel.py', '_look_every', DRAG_LOOK_MS=30)
+        now = [0]
+        for engine, realtime, dragged, wanted in (('moonray', True, False, 60), ('moonray', True, True, 30), ('moonlightipr', False, False, 60), ('moonray', False, False, 150)):
+            panel = SimpleNamespace(_engine=lambda: engine, _rt_capable=lambda: realtime,
+                                    timer=SimpleNamespace(interval=lambda: now[0], setInterval=lambda ms: now.__setitem__(0, ms)))
+            looks(panel, dragged)
+            self.assertEqual(now[0], wanted)
+        self.assertIn('self._look_every(held and xdrag)', source('kit/MoonRayForModo/python/moonray_modo/panel.py'))
+
+    def test_the_last_of_a_movement_is_sent_too(self):
+        """A hand that comes to rest between two steps: what it moves goes where it is, not where it was a step before."""
+        from moonray_modo.interaction import Paced
+        sent, clock, later = [], [10.0], []
+        paced = Paced(lambda *what: sent.append(what), 30, lambda ms, what: later.append((ms, what)), lambda: clock[0])
+        for x in range(4):  # the mouse, 125 times a second
+            paced(x)
+            clock[0] += 0.008
+        self.assertEqual((sent, [ms for ms, _ in later]), ([(0,)], [22]))
+        self.assertEqual(paced.held, (3,))
+        clock[0] = 10.030
+        later[0][1]()
+        self.assertEqual((sent, paced.held), ([(0,), (3,)], None))
+        clock[0] = 10.050
+        paced('while it rests')
+        paced('let go', now=True)
+        self.assertEqual(sent[-1], ('let go',))
+        later[1][1]()  # (nothing waits any more)
+        self.assertEqual(len(sent), 3)
+        clock[0] = 10.060
+        paced('given up'), paced.stop()
+        later[2][1]()
+        self.assertEqual(len(sent), 3)
+        tool, panel = source('kit/MoonRayForModo/python/moonray_modo/transform_tool.py'), source('kit/MoonRayForModo/python/moonray_modo/panel.py')
+        self.assertIn('self.paced(change, x, y, now=last)', tool)
+        self.assertIn("nav['paced'](nav)", panel)
+
+    def test_a_mouse_move_paints_no_handles(self):
+        """A pull's handles, its words and its items all go at the drag's pace, whatever the mouse's; the turn it adds up goes by every move."""
+        tool = source('kit/MoonRayForModo/python/moonray_modo/transform_tool.py')
+        move, step = (tool[tool.index('    def %s(' % name):] for name in ('_to', '_step'))
+        move, step = move[:move.index('    def _step(')], step[:step.index('    def _send(')]
+        self.assertIn('change = self.pull.to(x, y, steps)', move)
+        for costly in ('self.view.update()', 'showText', 'widget.handles', 'self._send('):
+            self.assertNotIn(costly, move)
+            self.assertEqual(step.count(costly), 1, costly)
+        self.assertIn('self.paced = Paced(self._step, STEP_MS, QtCore.QTimer.singleShot)', tool)
+
+    def test_a_move_told_of_is_looked_at_at_once(self):
+        """Not at the timer's next turn, and no sooner than a look's length after the last one; once however much is told."""
+        from moonray_modo import interaction
+        asked, clock, ticks = [], [50.0], []
+        qt = SimpleNamespace(QTimer=SimpleNamespace(singleShot=lambda ms, slot: asked.append((ms, slot))))
+        soon = function('panel.py', '_look_soon', QtCore=qt, DRAG_LOOK_MS=30)
+        now = function('panel.py', '_look_at_once')
+        panel = SimpleNamespace(disposed=False, _following=True, _xpu2_drags=lambda: True, _look_now='the look', timer=SimpleNamespace(isActive=lambda: True, start=lambda: ticks.append('timer')),
+                                _live_tick=lambda: ticks.append('look'))
+        with mock.patch('time.perf_counter', lambda: clock[0]), mock.patch.object(interaction, 'dragging', lambda: True):
+            soon(panel), soon(panel)
+            self.assertEqual(asked, [(0, 'the look')])
+            now(panel)
+            self.assertEqual((ticks, panel._look_asked), (['timer', 'look'], False))
+            panel._looked_at = 50.0 - 0.010
+            soon(panel)
+            self.assertIn(asked[1][0], (19, 20))
+        panel._look_asked = False
+        for followed, held in ((True, False), (False, True)):
+            panel._xpu2_drags = lambda: followed
+            with mock.patch.object(interaction, 'dragging', lambda: held):
+                soon(panel)
+        self.assertEqual(len(asked), 2)
+        self.assertIn('self.renderer.hold_work(True);self._look_soon()', source('kit/MoonRayForModo/python/moonray_modo/panel.py'))
+
+    def test_its_pictures_are_painted_as_they_come(self):
+        for followed in (True, False):
+            painted, timing = [], SimpleNamespace(now=lambda: 0.0, add=lambda *a: None, logging=lambda: followed)
+            panel = SimpleNamespace(_image_shown=lambda path: painted.append('shown'), preview=SimpleNamespace(repaint=lambda: painted.append('painted')))
+            package = types.ModuleType('moonray_modo')
+            package.drag_timing = timing
+            package.__path__ = [str(PACKAGE)]
+            with mock.patch.dict(sys.modules, {'moonray_modo': package, 'moonray_modo.drag_timing': timing}):
+                function('panel.py', '_image')(panel, 'a picture')
+            self.assertEqual(painted, ['shown', 'painted'] if followed else ['shown'])
+
+
+class ModosThread(unittest.TestCase):
+    """What a drag's look and its picture need not ask of Modo's thread again."""
+    def test_the_part_of_the_scene_that_is_new_is_walked_alone(self):
+        from moonray_modo import incremental
+        walked, names = [], incremental._names
+
+        def counted(value, found):
+            walked.append(1)
+            return names(value, found)
+        scene = {'camera': {'identity': 'cam'}, 'meshes': [{'identity': 'aMesh'}], 'materials': [{'identity': 'paint%d' % k, 'image': 'clip%d' % k} for k in range(300)],
+                 'environment': {'sun': 'sunLight'}, 'lights': [{'identity': 'lamp', 'matrix': [1.0] * 16}, {'identity': 'other'}]}
+        with mock.patch.object(incremental, '_names', counted), mock.patch.dict(incremental._NAMED, clear=True):
+            self.assertEqual(incremental.named_among(scene, {'lamp', 'paint7', 'aMesh', 'nobody'}), {'lamp', 'paint7'})
+            whole = len(walked)
+            for step in range(5):
+                scene = dict(scene, lights=[dict(scene['lights'][0], matrix=[float(step)] * 16), scene['lights'][1]])
+                del walked[:]
+                named = incremental.named_among(scene, {'lamp'})
+                self.assertEqual((named, incremental.named_by_place(scene, named)), ({'lamp'}, set()))
+                self.assertLess(len(walked), 12)
+            # What stands by its place is found where it is named so, and what a part names is what it names now.
+            self.assertEqual(incremental.named_by_place(scene, {'lamp', 'sunLight'}), {'sunLight'})
+            self.assertEqual(incremental.named_among(dict(scene, lights=[]), {'lamp'}), set())
+            self.assertEqual(incremental.named_among(scene, set()), set())
+            self.assertEqual(incremental.named_elsewhere(scene) & {'lamp', 'aMesh', 'cam', 'clip9'}, {'lamp', 'clip9'})
+        self.assertGreater(whole, 600)
+
+    def test_no_setting_is_read_while_steps_go_one_from_another(self):
+        panel = source('kit/MoonRayForModo/python/moonray_modo/panel.py')
+        self.assertIn("chained=held and xdrag and self._live_settings is not None and (getattr(self,'_drag_steps',None) or {}).get('went on from the step before')", panel)
+        self.assertIn('settings=self._live_settings if chained else {k:v for k,v in self._settings_values().items()', panel)
+
+    def picture(self, followed, size=(800, 1000), whole=object(), draft=False):
+        """A picture shown in the window: what was asked for beside it."""
+        asked, now = [], lambda *a: SimpleNamespace(width=lambda: size[0], height=lambda: size[1], size=lambda: size, copy=lambda: 'a copy', isNull=lambda: False)
+
+        class Image:
+            size = staticmethod(lambda: (800, 1000))
+            width, height = staticmethod(lambda: 800), staticmethod(lambda: 1000)
+
+        class Told:
+            def __getattr__(self, name):
+                return lambda *a, **k: asked.append(name)
+        panel = SimpleNamespace(_held=False, _draft_fine=(0, 0), _whole=whole, _part=None, last_digest='x', preview=SimpleNamespace(image=now(), set_image=lambda image: asked.append('shown')),
+                                draft=SimpleNamespace(isChecked=lambda: draft), _draft_region=lambda: asked.append('settings'), renderer=SimpleNamespace(active={}, buffers=SimpleNamespace(displayed={}), backend_status=''),
+                                image_info=Told(), _image_note=lambda: asked.append('note'), _view_words=lambda: '')
+        package = types.ModuleType('moonray_modo')
+        package.drag_timing = SimpleNamespace(logging=lambda: followed)
+        package.__path__ = [str(PACKAGE)]
+        with mock.patch.dict(sys.modules, {'moonray_modo': package, 'moonray_modo.drag_timing': package.drag_timing}):
+            function('panel.py', '_image_shown', QtGui=SimpleNamespace(QImage=Image))(panel, Image())
+        return asked
+
+    def test_a_drags_next_picture_is_shown_and_no_more(self):
+        self.assertEqual(self.picture(True), ['shown'])
+        for case in (dict(followed=False), dict(followed=True, size=(640, 480)), dict(followed=True, whole=None)):
+            self.assertIn('settings', self.picture(**case), case)
+
+
+class Kept(unittest.TestCase):
+    """What a step used to make anew: the outputs its picture has none of, the last picture's depths, the memory of the one before."""
+    def test_outputs_are_made_clean_once(self):
+        realtime = source('rhea/rhea_realtime.h')
+        self.assertIn('if (!(laidBefore == mine) || out.aov.size() != n * stride || out.counts.size() != n)', realtime)
+        # Whose are clean goes with them when they are swapped.
+        kept = realtime.split('    void keepLast(const cpu::Plan& b) {')[1].split('\n    }\n')[0]
+        self.assertIn('last.result.aov.swap(from.aov);', kept)
+        self.assertIn('if (&from == &warpPicture) std::swap(objectLaid, lastLaid);\n        else lastLaid = Laid{};', kept)
+        # And another picture taken for the last one is not taken for clean.
+        self.assertIn('lastKind = 0, lastLaid = Laid{};', realtime.split('    void keepShown(')[1].split('\n    }\n')[0])
+
+    def test_a_drags_pictures_are_not_kept_one_by_one(self):
+        session = source('xpu2/interactive/xpu2_session.cc')
+        self.assertIn('if (rheaKeepLater && !(rheaDragStep && rheaView.drawsOverLast() && !envOn("XPU2_SESSION_RHEA_KEEP_EACH", false))) {', session)
+        # Kept after all where the step was not drawn over it.
+        self.assertIn('if (!rheaEarlyDone || rheaStands) rheaView.keepLast(*rheaKeepLater);', session)
+
+    def test_a_lamps_step_starts_the_light_over_and_nothing_else(self):
+        self.assertIn('rheaView.startAnew(rheaDragStep);', source('xpu2/interactive/xpu2_session.cc'))
+        anew = source('rhea/rhea_realtime.h').split('    void startAnew(bool step = false) {')[1].split('\n    }\n')[0]
+        self.assertIn('objectWarp.lampsStale = objectWarp.lampsStale || !step;', anew)
+        self.assertIn('next.color.swap(warped.color)', anew)
+
+
+if __name__ == '__main__':
+    unittest.main()
