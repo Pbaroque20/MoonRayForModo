@@ -1,4 +1,6 @@
 # python
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
 """The names of a scene's items in the preview window's Diagnostics, clicked in Modo: what is selected then, whether a mesh shows its
 outline in the picture, and what is said of one that is gone. Renders PROBE_SCENE once with XPU2, small and with few samples; the
 scene is not saved. tools/launch_gui_probe.py runs it; MOONRAY_PROBE_OUT: the folder of its report and pictures."""
