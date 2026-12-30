@@ -168,6 +168,10 @@ class Drags(unittest.TestCase):
         self.assertIn("if not self.preferences.get('xpu2/follow_drags'):return False", text)
         # A step sent as it comes: not held at a first sample as MoonLightIPR's are.
         self.assertIn("elif fast is not None and xdrag:", text)
+        # A light's or a MoonRay item's marked a drag's as well: sent as edits, each stopped the one before it, and a light pulled
+        # showed nothing until the release.
+        steps = text.split('elif fast is not None and xdrag:', 1)[1]
+        self.assertIn('step=dict(scene,_xpu2_drag=True)', steps[:steps.index('self._submit(step')])
 
 
 class Session(unittest.TestCase):
@@ -188,6 +192,21 @@ class Session(unittest.TestCase):
         self.assertIn('rheaView.screenWarp(*scene.plan);', text)
         self.assertIn('MoonRay XPU2: realtime by Rhea (', text)
         self.assertIn("MoonRay XPU2: frames by XPU2 alone, not Rhea's: ", text)
+
+    def test_a_light_or_an_object_pulled(self):
+        # Its steps let the store go, each: the card draws them with the object where it is now, nothing is learned of the light as
+        # it was, no key is made for a store the next step lets go of, and XPU2 waits until the mouse has rested.
+        text = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
+        placed = text.index('const auto placedOnCard = [&] {')
+        self.assertLess(text.index('drainGpu();\n                    placedOnCard();', placed), text.index('rheaEarlyDone = rheaEarlyPhaseOne(rheaKeeps);', placed))
+        dropped = text.index('if (scene.placementEdit && !envOn("XPU2_SESSION_RHEA_HARVEST_MOVED", false)) rheaHarvestPlan.reset();')
+        self.assertLess(dropped, text.index('const size_t harvested = rheaHarvest();'))
+        self.assertIn('rheaPassing = rheaDragStep && scene.placementEdit;', text)
+        self.assertIn('if (!rheaPassing && rheaCache.on() &&', text)
+        self.assertIn('if (rheaPassing || rheaKeyLater) rheaView.storeOptions();', text)
+        self.assertIn('rheaPassing = false, rheaKeyLater = true;', text)
+        self.assertIn('const bool rheaMoveHeld = rheaFilling && scene.placementEdit && rheaMoveWait > 0;', text)
+        self.assertIn('if (rheaEarlyDone && rheaDragStep && rheaDragAlone && (!rheaFilling || rheaMoveHeld)) {', text)
 
     def test_a_materials_value_pulled_lets_the_light_cache_go_once(self):
         # Each step of a colour being dragged is drawn by phase one alone: the store's light, the scene's key and the card's

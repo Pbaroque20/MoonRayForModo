@@ -33,8 +33,18 @@ public:
     // A level's texels (three floats each), its size in w and h (rhea_light_core.h's SkyMap).
     const float* texels(int k, int& w, int& h) const { return w = map_[k].w, h = map_[k].h, map_[k].rgb.data(); }
 
-    // Made again where the environment lights are others than last time (their settings and pictures).
-    void update(const xpu2::interactive::cpu::Plan& plan, unsigned threads) {
+    // A sun in it: a small spot that gives much of what a surface turned to it gets, as in a photographed sky. Its way, half
+    // the angle it is seen under, and what it gives such a surface, over pi (half 0: none is there, or none was looked for).
+    struct Sun {
+        float way[3] = {0, 0, 0}, half = 0, light[3] = {0, 0, 0};
+    };
+    const Sun& sun() const { return sun_; }
+    // The environment without that sun, for a surface as wide as can be (no texels: it has none).
+    const float* bare(int& w, int& h) const { return w = bare_.w, h = bare_.h, sun_.half > 0 ? bare_.rgb.data() : nullptr; }
+
+    // Made again where the environment lights are others than last time (their settings and pictures). apart: a sun in them
+    // looked for (rhea_light_core.h asks for it like a lamp).
+    void update(const xpu2::interactive::cpu::Plan& plan, unsigned threads, bool apart = false) {
         namespace L = xpu2::interactive::lights;
         std::uint64_t key = 1469598103934665603ull;
         auto mix = [&](const void* p, size_t n) {
@@ -44,9 +54,9 @@ public:
         size_t skies = 0;
         for (const L::Light& l : plan.lights)
             if (l.type == L::Env) mix(&l, sizeof l), ++skies;
-        if (key == key_ && skies == skies_) return;
+        if (key == key_ && skies == skies_ && apart == apart_) return;
         const auto began = std::chrono::steady_clock::now();
-        key_ = key, skies_ = skies, any_ = skies > 0;
+        key_ = key, skies_ = skies, apart_ = apart, any_ = skies > 0;
         if (any_) make(plan, std::max(1u, threads));
         ++made;
         seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
@@ -183,31 +193,102 @@ private:
                 b.area[at] = float(all);
             }
     }
+    // The sun of the lights' own light, looked for about the brightest place in it: what stands out over the light a little way
+    // around it, within Reach of it, a tenth and a half or more of all a surface turned to it gets. Taken out of s.
+    static constexpr double Reach = 8.0 * Pi / 180.0;
+    static bool sunIn(const xpu2::interactive::cpu::Plan& plan, Source& s, Sun& o) {
+        for (const auto& l : plan.lights)
+            if (l.type == xpu2::interactive::lights::Env && l.hasPortal) return false;  // (it shines through its portal alone)
+        auto lum = [](const double* c) { return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; };
+        const size_t n = s.x.size();
+        size_t peak = 0;
+        double most = 0, all = 0, whole = 0;
+        for (size_t k = 0; k < n; ++k) {
+            const double c[3] = {s.r[k], s.g[k], s.b[k]}, l = lum(c);
+            all += l * s.area[k], whole += s.area[k];
+            if (l > most) most = l, peak = k;
+        }
+        if (!(most > 20 * all / whole)) return false;
+        // Its neighbourhood looked at closely, on a plane before it.
+        const surface::V3 at{s.x[peak], s.y[peak], s.z[peak]};
+        surface::V3 a, b;
+        if (!surface::normalize(surface::cross(std::fabs(at.y) < 0.9f ? surface::V3{0, 1, 0} : surface::V3{1, 0, 0}, at), a)) return false;
+        b = surface::cross(at, a);
+        constexpr int N = 128;
+        const double reach = std::tan(1.5 * Reach), step = 2 * reach / N;
+        const float footprint = float(std::log2(step));
+        std::vector<double> seen(size_t(N) * N * 3, 0.0);
+        double ring[3] = {0, 0, 0}, about = 0;
+        auto place = [&](int i) { return (i + 0.5) * step - reach; };
+        for (int j = 0; j < N; ++j)
+            for (int i = 0; i < N; ++i) {
+                const double x = place(i), y = place(j), far = std::atan(std::sqrt(x * x + y * y)), long1 = std::sqrt(1 + x * x + y * y);
+                if (far > 1.5 * Reach) continue;
+                const float d[3] = {float((at.x + x * a.x + y * b.x) / long1), float((at.y + x * a.y + y * b.y) / long1), float((at.z + x * a.z + y * b.z) / long1)};
+                double* c = &seen[(size_t(j) * N + i) * 3];
+                light(plan, d, footprint, c);
+                if (far > Reach) ring[0] += c[0], ring[1] += c[1], ring[2] += c[2], about += 1;
+            }
+        for (double& v : ring) v /= std::max(about, 1.0);
+        double flux[3] = {0, 0, 0}, sum = 0, mx = 0, my = 0, m2 = 0;
+        for (int j = 0; j < N; ++j)
+            for (int i = 0; i < N; ++i) {
+                const double x = place(i), y = place(j), r2 = x * x + y * y;
+                if (std::atan(std::sqrt(r2)) > Reach) continue;
+                const double angle = step * step / std::pow(1 + r2, 1.5);
+                double over[3];
+                for (int c = 0; c < 3; ++c) over[c] = std::max(0.0, seen[(size_t(j) * N + i) * 3 + c] - ring[c]) * angle, flux[c] += over[c];
+                const double l = lum(over);
+                sum += l, mx += l * x, my += l * y, m2 += l * r2;
+            }
+        if (!(sum > 0)) return false;
+        mx /= sum, my /= sum, m2 = m2 / sum - mx * mx - my * my;
+        surface::V3 way{float(at.x + mx * a.x + my * b.x), float(at.y + mx * a.y + my * b.y), float(at.z + mx * a.z + my * b.z)};
+        if (!surface::normalize(way, way)) return false;
+        double facing = 0;
+        for (size_t k = 0; k < n; ++k) {
+            const double c[3] = {s.r[k], s.g[k], s.b[k]}, up = double(way.x) * s.x[k] + double(way.y) * s.y[k] + double(way.z) * s.z[k];
+            if (up > 0) facing += up * lum(c) * s.area[k];
+        }
+        facing *= 4 * Pi / whole;  // (the areas are shares of the sphere)
+        if (!(sum > 0.15 * facing)) return false;
+        o.way[0] = way.x, o.way[1] = way.y, o.way[2] = way.z;
+        o.half = float(std::clamp(std::sqrt(2 * std::max(m2, 0.0)), 0.2 * Pi / 180, Reach));
+        for (int c = 0; c < 3; ++c) o.light[c] = float(flux[c] / Pi);
+        const double inside = std::cos(Reach);
+        for (size_t k = 0; k < n; ++k) {
+            if (double(at.x) * s.x[k] + double(at.y) * s.y[k] + double(at.z) * s.z[k] < inside) continue;
+            s.r[k] = std::min(s.r[k], float(ring[0])), s.g[k] = std::min(s.g[k], float(ring[1])), s.b[k] = std::min(s.b[k], float(ring[2]));
+        }
+        return true;
+    }
+    static void blur(const Source& s, float rough, int wide, unsigned threads, Map& m) {
+        m.w = wide, m.h = wide / 2, m.rgb.assign(size_t(m.w) * m.h * 3, 0.0f);
+        const float a = rough * rough, a2 = a * a;
+        const size_t n = s.x.size();
+        rows(threads, m.h, [&](int j) {
+            for (int i = 0; i < m.w; ++i) {
+                float d[3];
+                toward((i + 0.5) / m.w, (j + 0.5) / m.h, d);
+                double all[4];
+                gather(s, n, d, a2, all);
+                for (int c = 0; c < 3; ++c) m.rgb[(size_t(j) * m.w + i) * 3 + c] = all[3] > 0 ? float(all[c] / all[3]) : 0.0f;
+            }
+        });
+    }
     void make(const xpu2::interactive::cpu::Plan& plan, unsigned threads) {
         Source fine, coarse;
         source(plan, 256, 128, threads, fine), halve(fine, coarse);
         const int wide[Levels] = {128, 128, 64, 64, 32, 32};
-        for (int k = 0; k < Levels; ++k) {
-            Map& m = map_[k];
-            m.w = wide[k], m.h = wide[k] / 2, m.rgb.assign(size_t(m.w) * m.h * 3, 0.0f);
-            const Source& s = k < 2 ? fine : coarse;
-            const float a = Rough[k] * Rough[k], a2 = a * a;
-            const size_t n = s.x.size();
-            rows(threads, m.h, [&](int j) {
-                for (int i = 0; i < m.w; ++i) {
-                    float d[3];
-                    toward((i + 0.5) / m.w, (j + 0.5) / m.h, d);
-                    double all[4];
-                    gather(s, n, d, a2, all);
-                    for (int c = 0; c < 3; ++c) m.rgb[(size_t(j) * m.w + i) * 3 + c] = all[3] > 0 ? float(all[c] / all[3]) : 0.0f;
-                }
-            });
-        }
+        for (int k = 0; k < Levels; ++k) blur(k < 2 ? fine : coarse, Rough[k], wide[k], threads, map_[k]);
+        sun_ = Sun{};
+        if (apart_ && sunIn(plan, fine, sun_)) halve(fine, coarse), blur(coarse, 0.5f, 64, threads, bare_);
     }
-    Map map_[Levels];
+    Map map_[Levels], bare_;
+    Sun sun_;
     std::uint64_t key_ = 0;
     size_t skies_ = 0;
-    bool any_ = false;
+    bool any_ = false, apart_ = false;
 };
 
 }  // namespace rhea

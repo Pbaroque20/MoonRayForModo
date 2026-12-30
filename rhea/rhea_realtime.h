@@ -189,7 +189,7 @@ public:
         last = Shown{}, warped = Warped{}, lastKind = 0;
         mesh.clear();
         store.clear();
-        objectWarp.guessStale = objectWarp.plainStale = true;
+        objectWarp.guessStale = objectWarp.plainStale = objectWarp.lampsStale = true;
     }
     // The look a scene is drawn in (op.light). Another than before, with the scene, an edit or the style chosen: the cells hold
     // the other one's colours, and learning, which takes the store's kind from op.light, would read them as its own. Let go.

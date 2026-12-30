@@ -36,6 +36,7 @@
 #include "posterized.h"
 #include "matter.h"
 #include "by_angle.h"
+#include "lamps_seen.h"
 #include "rough_sky.h"
 #include "wide_light.h"
 
@@ -1707,6 +1708,15 @@ public:
         // And a view's own first hits the store has nothing for lit by it too, eased into what it has (lightGrid): a surface
         // the drag uncovers, or a scene's first picture. Off: by their object's mean light.
         bool lightFirst = true;
+        // What the store has nothing for lit by a few rays a point, sent ahead of the points by a launch of their own and added
+        // up by place over the steps: a shadow dithered at first, as in games, that settles while it is looked at (DESIGN.md
+        // 59; rhea_light_core.h ownOf). Each node of the grid sends this many to its lamps, and this many about its normal; a
+        // pixel between them one of each. Off: that light once a patch of eight pixels or more, by lightGuess rays.
+        // When a light or an object moves, that table's cubes start again with so much of what they held (0: nothing), four rays'
+        // at the most for a sun's: the old shadow leaves over a few steps, and the new one is less grainy.
+        bool lightShadows = true;
+        int lightShadowLamps = 4, lightShadowFar = 4;
+        double lightShadowKeep = 0.5;
         // The area lights in reflections rougher than this by directions over the lobe (glints); in smoother ones by the
         // mirror direction alone, there or not (lightsAlong).
         double lightGlint = 0.08;
@@ -1907,12 +1917,12 @@ public:
         rays = edgeRays = 0, stages = 0, unknown = 0, firstSeconds = 0, firstLooks = 0;
         coarseRaySeconds = coarsePictureSeconds = ringRaySeconds = ringPictureSeconds = fxaaSeconds = stageSeconds = coverSeconds = 0;
         covered = coverShaded = stepShaded = stepTaken = 0, lightGridSeconds = edgeShadeSeconds = 0;
-        if (op.light && scene.plan) roughSky.update(*scene.plan, std::max(1u, op.threads));
+        if (op.light && scene.plan) roughSky.update(*scene.plan, std::max(1u, op.threads), op.lightShadows);
         if (op.light && scene.plan && op.lightAngles) angles.update(scene.plan, std::max(1u, op.threads));
         lamps_ = false;
         if (scene.plan)
             for (const auto& l : scene.plan->lights) lamps_ = lamps_ || l.type != xpu2::interactive::lights::Env;
-        if (op.light && (plainStale || plains_ != scene.plan->meshes.size())) plainFresh(scene.plan->meshes.size()), plainStale = false, ++plainMade_;
+        if (op.light && (plainStale || plains_ != scene.plan->meshes.size())) plainFresh(scene.plan->meshes.size()), plainStale = false, toldStale_ = true, ++plainMade_;
         if (op.light && op.lightGuess > 0) guessFresh(*scene.plan, store);
         matterNs = 0, meetsNs = 0, glintsNs = 0, meetsRays = 0, glintsRays = 0, wideSeconds = 0, softFrom_ = nullptr;
         cardRays = 0, cardSeconds = 0, rowsSeconds = shadeSeconds = fillSeconds = 0, interpolated = 0, adaptSeconds = 0;
@@ -1958,6 +1968,11 @@ public:
         backdrop_ = op.light && op.backdrop && scene.plan && ObjectStore::seesBeyond(*scene.plan, nv.lens(), angle);
         skyPlaces_.of = nullptr;
         if (backdrop_) veils_.of(scene.volumes);
+        if (lampsStale || !(op.light && op.backdrop && scene.plan)) lampsSeen_.forget(), lampsStale = false;
+        if (!(op.light && op.backdrop && scene.plan)) lampsSeen_.lamps.clear();
+        else
+            lampsSeen_.look(nv, scene.plan->lights, w, h, [](const surface::Ray& r) { return ObjectStore::widthOf(r); },
+                            [&](size_t count, const auto& row) { parallel(threads, count, row); });
         // Coarse to fine (op.adaptive) where the fine grid is drawn as one ring (a drag's step): its nodes chosen as the
         // blocks ask, so its rays are not sent ahead.
         const bool oneRing = op.adaptive && std::max(1u, op.rings) == 1 && S == 4 * stride;
@@ -2427,6 +2442,7 @@ public:
         };
         auto write = [&](size_t i, const Pixel& p) {
             for (int ch = 0; ch < 3; ++ch) color[i * 3 + ch] = p.rgb[ch];
+            if (lampsSeen_.any() && p.w > 0) lampsSeen_.over(unsigned(i % w), unsigned(i / w), p.depth, &color[i * 3]);
             outW[i] = p.w, outDepth[i] = p.depth;
             state[i] = p.conf > 0 ? 1 : 2;
             doubt[i] = std::clamp(1.0f - p.conf, 0.0f, 1.0f);
@@ -2800,7 +2816,7 @@ public:
                 namespace rl = xpu2::interactive::rhealight;
                 const auto choosing = Clock::now();
                 const unsigned step = fine.step, cw = fine.gw - 1, ch = fine.gh - 1;
-                cells_.resize(size_t(cw) * ch);  // 0: smooth; 1: its pixels a ray each; 3: and beside what the store has not seen
+                cells_.resize(size_t(cw) * ch);  // 0: smooth; else its pixels a ray each; 3: and beside what the store has not seen
                 parallel(threads, ch, [&](size_t j) {
                     for (unsigned i = 0; i < cw; ++i) {
                         const Node* c = &fine.nodes[j * fine.gw + i];
@@ -2810,9 +2826,10 @@ public:
                             to = 0;
                             continue;
                         }
-                        to = 1;
+                        to = 5;  // (5: and all about it known)
                         for (const Node* o : four)
                             if (o->kind == 1 && o->share >= 0 && o->share < 0.999f) to = 3;
+                            else if (o->kind == 1 && !o->seen && to == 5) to = 1;
                     }
                 });
                 // A cell's pixels one after another, not a row's: the card's threads side by side are then at one surface.
@@ -2841,7 +2858,7 @@ public:
                     cellPixels(j, [&](unsigned x, unsigned y, std::uint8_t cell) {
                         to->x = x + 0.5f, to->y = float(y) + 0.5f;
                         to->how = (phaseOf(x + 0.5, double(y) + 0.5) & rl::PhaseBits) | 1u << rl::MoreShift | (softFrom_ ? rl::UseSoft : 0u) |
-                                  (softFrom_ && cell == 3 ? rl::WantGuess : 0u);
+                                  (softFrom_ && cell == 3 ? rl::WantGuess : cell == 5 ? rl::Sure : 0u);
                         ++to;
                     });
                 });
@@ -2863,7 +2880,7 @@ public:
                     besideSeconds += since(began);
                 };
                 const auto shading = Clock::now();
-                const rl::Lit* lits = count ? lightNow(scene, asks_.data(), count, threads, picture) : nullptr;
+                const rl::Lit* lits = count ? lightNow(scene, asks_.data(), count, threads, 1, picture) : nullptr;
                 if (count && !lits) return lightTogether_ = false;
                 if (!pictured) picture();
                 edge.fetch_add(count, std::memory_order_relaxed);
@@ -4213,6 +4230,7 @@ private:
                     } else
                         shade(backend, coverRays_[q], coverHits_[q], own);
                     if (op.vector && !op.light) vectorNode(own);
+                    if (own.kind == 1) lampsSeen_.over(x, unsigned(y), own.depth, own.rgb);
                     ++madeHere;
                     const size_t i = y * w + x;
                     for (int ch = 0; ch < 3; ++ch) sum[ch] += own.known || own.weight > 0 ? own.rgb[ch] : color[i * 3 + ch];
@@ -4316,6 +4334,7 @@ private:
     // --- The same, a batch of points at a time (DESIGN.md 52): on the graphics card, or by its source on the CPU ----------
     bool lightTogether_ = false, wholeFine_ = false;  // this view's points shaded so, its fine grid whole
     bool backdrop_ = false;                           // this view's background looked up, not learned
+    LampsSeen lampsSeen_;                             // the lamps the camera sees before a surface
     // The scene's volumes (their bounds' own Embree scene, and the box about them all): whether a ray of the camera meets one.
     struct Veils {
         RTCScene scene = nullptr;
@@ -4412,6 +4431,16 @@ private:
     std::vector<xpu2::interactive::rhealight::Guess> coreGuess_;
     unsigned coreGuessed_ = 0;
     std::uint64_t coreGuessMade_ = 0, guessMade_ = 0, facingsMade_ = 0, tablesMade_ = 0, plainMade_ = 0, corePlainMade_ = 0;
+    // What the store does not know, by a few rays a point (Options::lightShadows): their table's making, the turn they are at
+    // in it, and, by the CPU, the table and what each point's own told.
+    static constexpr size_t Tolds = size_t(1) << 20;
+    std::uint64_t toldMade_ = 0, coreToldMade_ = 0, toldScene_ = 0;
+    unsigned toldTurn_ = 0, coreTolds_ = 0;
+    size_t toldMeshes_ = 0, toldLights_ = 0;
+    bool toldKept_ = false;
+    std::vector<xpu2::interactive::rhealight::Told> coreTold_, coreBefore_;
+    std::vector<xpu2::interactive::rhealight::Own> coreOwn_;
+    bool asksAhead() const { return op.lightShadows && op.lightGuess > 0 && op.lightFirst; }
     // The view's settings and the tables its points are shaded by.
     void lightJob(const View& nv, const async::CpuScene& scene, const ObjectStore& store, double angle) {
         namespace rl = xpu2::interactive::rhealight;
@@ -4449,6 +4478,12 @@ private:
             s.skies = rl::SkyLevels;
             for (int k = 0; k < rl::SkyLevels; ++k) s.sky[k].rgb = roughSky.texels(k, s.sky[k].w, s.sky[k].h), s.sky[k].rough = RoughSky::Rough[k];
         }
+        if (asksAhead() && roughSky.any() && roughSky.sun().half > 0) {
+            const RoughSky::Sun& sun = roughSky.sun();
+            s.sun.way = surface::V3{sun.way[0], sun.way[1], sun.way[2]}, s.sun.half = sun.half;
+            for (int ch = 0; ch < 3; ++ch) s.sun.light[ch] = sun.light[ch];
+            s.bare.rgb = roughSky.bare(s.bare.w, s.bare.h), s.bare.rough = 0.5f;
+        }
         job_.skyMade = roughSky.made;
         if (op.lightAngles) {
             s.angles = angles.tables.data(), s.angled = angles.of.data(), s.angleTables = angles.count(), job_.anglesMade = angles.made;
@@ -4456,15 +4491,27 @@ private:
         }
         s.strength = float(std::clamp(op.lightStrength, 0.0, 1.0)), s.glint = float(op.lightGlint), s.plainFrom = float(op.lightPlain);
         s.bounces = op.lightBounces, s.panes = op.lightPanes, s.lobes = op.lightLobes, s.spread = op.lightSpread, s.wide = op.lightWide;
+        s.diffuses = int(std::min({plan.maxDepth, plan.maxDiffuseDepth, 8u}));
         s.guessRays = op.lightGuess, s.first = op.lightFirst ? 1 : 0, s.glints = op.lightGlints ? 1 : 0, s.glintLeast = float(op.lightGlintLeast);
         for (const auto& l : plan.lights) ++(l.type == xpu2::interactive::lights::Env ? s.skiesLit : s.lamps);
         s.lights = unsigned(plan.lights.size());
         s.plains = unsigned(plan.meshes.size()), job_.plainMade = plainMade_;
         s.guesses = op.lightGuess > 0 ? unsigned(Guesses) : 0u, job_.guessMade = guessMade_;
+        s.tolds = asksAhead() ? unsigned(Tolds) : 0u, job_.toldMade = toldMade_, job_.toldKept = toldKept_;
+        s.keep = toldKept_ ? float(std::clamp(op.lightShadowKeep, 0.0, 1.0)) : 0.0f;
         job_.camera = &nv.lens();
         if (op.lightCore) {
-            if (corePlain_.size() != s.plains || corePlainMade_ != plainMade_) corePlain_.assign(s.plains, rl::Plain{}), corePlainMade_ = plainMade_;
+            if (corePlain_.size() != 2 * size_t(s.plains) || corePlainMade_ != plainMade_) corePlain_.assign(2 * size_t(s.plains), rl::Plain{}), corePlainMade_ = plainMade_;
             s.plain = corePlain_.data();
+            if (s.tolds) {
+                if (coreTold_.size() != Tolds || coreToldMade_ != toldMade_ || coreTolds_ > Tolds / 2) {
+                    if (toldKept_ && coreToldMade_ != toldMade_ && coreTolds_ <= Tolds / 2 && coreTold_.size() == Tolds) coreTold_.swap(coreBefore_);
+                    else coreBefore_.clear();
+                    coreTold_.assign(Tolds, rl::Told{}), coreToldMade_ = toldMade_, coreTolds_ = 0;
+                }
+                s.told = coreTold_.data(), s.toldUsed = &coreTolds_, s.worn = s.plain + s.plains;
+                s.before = coreBefore_.size() == Tolds ? coreBefore_.data() : nullptr;
+            }
             if (coreGuess_.size() != Guesses || coreGuessMade_ != guessMade_) coreGuess_.assign(Guesses, rl::Guess{}), coreGuessMade_ = guessMade_;
             s.guess = coreGuess_.data(), s.guessesUsed = &coreGuessed_;
         }
@@ -4506,17 +4553,38 @@ private:
     };
     void tallied(const Tally& t) { lightRays += t.all.rays, lightMatters += t.all.matters, lightLongest += t.all.longest; }
     // Points shaded: by the card (its answers where they came back, there until the next call), or on the CPU by the same
-    // source; null: not taken. meanwhile: done while the card is at them (left undone on the CPU).
+    // source; null: not taken. grain: how far apart they stand, in pixels. meanwhile: done while the card is at them (left
+    // undone on the CPU).
     const xpu2::interactive::rhealight::Lit* lightNow(const async::CpuScene& scene, const xpu2::interactive::rhealight::Ask* asks, size_t count, unsigned threads,
-                                                      const std::function<void()>& meanwhile = {}) {
+                                                      unsigned grain, const std::function<void()>& meanwhile = {}) {
         namespace rl = xpu2::interactive::rhealight;
         const auto began = std::chrono::steady_clock::now();
         const rl::Lit* back = nullptr;
+        if (job_.s.tolds) {
+            job_.s.grain = float(std::max(1u, grain)), job_.s.turn = toldTurn_++;
+            job_.s.lampRays = grain > 1 ? std::clamp(op.lightShadowLamps, 0, 64) : std::min(1, op.lightShadowLamps);
+            job_.s.farRays = grain > 1 ? std::clamp(op.lightShadowFar, 0, 64) : std::min(1, op.lightShadowFar);
+        }
         if (op.lightCore) {
             lits_.resize(count);
             rl::Lit* out = lits_.data();
             back = out;
             constexpr size_t Chunk = 32;
+            rl::Own* own = nullptr;
+            if (job_.s.tolds) {
+                coreOwn_.resize(count);
+                own = coreOwn_.data();
+                parallel(threads, (count + Chunk - 1) / Chunk, [&](size_t c) {
+                    async::CpuBackend backend{scene};
+                    for (size_t k = c * Chunk; k < std::min(count, (c + 1) * Chunk); ++k) {
+                        surface::Ray ray;
+                        own[k] = rl::Own{};
+                        if (surface::cameraSampleAt(*job_.camera, asks[k].x, asks[k].y, 0.0f, 0.0f, ray) != surface::CameraResult::Made) continue;
+                        ray.mask = 1u;
+                        rl::ownOf(backend, job_.s, ray, asks[k], own[k]);
+                    }
+                });
+            }
             parallel(threads, (count + Chunk - 1) / Chunk, [&](size_t c) {
                 async::CpuBackend backend{scene};
                 for (size_t k = c * Chunk; k < std::min(count, (c + 1) * Chunk); ++k) {
@@ -4527,7 +4595,7 @@ private:
                         continue;
                     }
                     ray.mask = 1u;
-                    rl::shadePoint(backend, job_.s, ray, asks[k], out[k]);
+                    rl::shadePoint(backend, job_.s, ray, asks[k], out[k], own ? own + k : nullptr);
                 }
             });
         } else if (!(back = cardLight(job_, asks, count, meanwhile)))
@@ -4571,7 +4639,7 @@ private:
                     if (c->kind == 1 && c->share >= 0 && c->share < 0.999f) a.how |= rl::WantGuess;
             }
         });
-        lits = lightNow(scene, asks_.data(), count, threads);
+        lits = lightNow(scene, asks_.data(), count, threads, softFrom_ ? 1 : stride);
         return lits != nullptr;
     }
     // A node from its point's parts, as lightNode leaves it.
@@ -4607,7 +4675,7 @@ private:
             const Node& o = g.nodes[guessNodes_[k]];
             asks_[k].x = o.at[0], asks_[k].y = o.at[1], asks_[k].how = rl::GuessOnly;
         }
-        const rl::Lit* lits = lightNow(scene, asks_.data(), guessNodes_.size(), threads);
+        const rl::Lit* lits = lightNow(scene, asks_.data(), guessNodes_.size(), threads, stride);
         if (!lits) return;  // (the CPU's then, a node at a time)
         for (size_t k = 0; k < guessNodes_.size(); ++k) {
             Node& o = g.nodes[guessNodes_[k]];
@@ -4756,12 +4824,14 @@ private:
     };
     static constexpr size_t Guesses = size_t(1) << 17;
     std::unique_ptr<Guess[]> guess_;
+    bool toldStale_ = false;  // a material is another
     mutable std::atomic<size_t> guesses_{0};
     size_t guessCells_ = 0;
     std::uint64_t guessScene_ = 0;
 public:
     bool guessStale = false;  // the scene is another, or edited (Realtime::reset)
     bool plainStale = true;   // so, or materials were (Realtime::materialsEdited)
+    bool lampsStale = false;  // the scene is another, or edited: the lamps the camera sees are looked at anew
     size_t guessesKept() const { return guesses_.load(); }
 private:
     void guessFresh(const xpu2::interactive::cpu::Plan& plan, const ObjectStore& store) {
@@ -4773,6 +4843,12 @@ private:
         for (const xpu2::interactive::lights::Light& l : plan.lights) mix(&l, sizeof l);
         const size_t meshes = plan.meshes.size(), cells = store.cells();
         mix(&meshes, sizeof meshes);
+        // (What was asked for ahead stays while the store grows: what a ray meets that the store has none of was lit by the lamps.)
+        if (guessStale || toldStale_ || scene != toldScene_) {
+            toldKept_ = toldMade_ && op.lightShadowKeep > 0 && meshes == toldMeshes_ && plan.lights.size() == toldLights_;
+            ++toldMade_, toldScene_ = scene, toldMeshes_ = meshes, toldLights_ = plan.lights.size(), toldStale_ = false;
+            if (!toldKept_) toldTurn_ = 0;
+        }
         if (guess_ && !guessStale && scene == guessScene_ && cells >= guessCells_ / 2 && cells <= 2 * guessCells_ + 4096 && guesses_.load() < Guesses / 2) return;
         if (!guess_) guess_ = std::make_unique<Guess[]>(Guesses);
         else

@@ -126,6 +126,10 @@ The preview window in Modo with a coffee maker lit by three area lights (named f
 
 A part of a coffee maker's noise image as the preview window in Modo drew it, with a dot for 8 x 8 pixels as in 0.6.5.3 and with one for 4 x 4. One XPU2 render of 800 x 1000 pixels with 16 generation samples.
 
+## Shadows while you drag (`drag-shadows.jpg`)
+
+The Coffee Maker (cekuhnen, CC BY) pushed 2 cm a step across its table in XPU2's realtime, drawn by Rhea at 800 x 1000 pixels: the eighth step without and with the shadows of the drag, and the picture XPU2 finished after it.
+
 ## Reset Render Settings (`reset-render-settings.png`)
 
 The top of the Render item's MoonRay form in Modo 16.1v9, in a new scene with Material Samples raised.

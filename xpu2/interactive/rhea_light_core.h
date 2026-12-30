@@ -45,6 +45,10 @@ struct SkyMap {  // the environment as a surface this rough sees it (RoughSky)
     float rough = 0;
     int pad = 0;
 };
+struct SkySun {  // a sun in the environment (RoughSky::Sun; half 0: none)
+    V3 way{0, 0, 0};
+    float half = 0, light[3] = {0, 0, 0}, pad = 0;
+};
 struct Plain {  // a mesh's mean colours, for broad reflections (ObjectWarp::Plain)
     unsigned seen = 0;
     float sum[15] = {};
@@ -54,6 +58,20 @@ struct Guess {  // a patch's estimated light (ObjectWarp::Guess)
     unsigned there = 0;
     float light[3] = {};
 };
+struct Told {  // what the rays of a place's own launch told of a cube of it (toldAdd), added up
+    U64 key = 0;        // 0: free
+    float much = 0;     // of how many rays
+    float could = 0;    // of a lamp's: what they would have brought with nothing in the way, against what was said of it (lampAbout)
+    float sum[3] = {};  // what came of that; or the light that came from about the place
+    float square = 0;   // that light's squares, ray by ray: how much they differ
+};
+struct Own {  // what a point's own rays told (ownDone): there on the device alone, from their launch to its points'
+    float sun[3] = {}, sunCame[3] = {};      // what the suns would give it with nothing in their way, and how much of it came
+    float lamps[3] = {}, lampsCame[3] = {};  // the other lamps' likewise
+    float far[3] = {};                       // the light of the sky and of the surfaces about it
+    unsigned asked = 0;                      // 0: nothing asked for there; SunAsked and the others
+};
+constexpr unsigned HereAsked = 1u, SunAsked = 2u, LampsAsked = 4u, FarAsked = 8u;
 // A material as it is seen at one angle: what materialOf finds of one with nothing to read at a hit (no maps left:
 // map_admission.h). A table of them is worked out once a material, by its own code (rhea/by_angle.h), and looked up in its
 // place (angled): most of a car is paint, metal, glass and rubber of one colour each, and its materials, read and their lobes
@@ -81,6 +99,7 @@ constexpr unsigned PhaseBits = 15u, MoreShift = 4u, MoreBits = 7u;
 constexpr unsigned WantGuess = 1u << 8;   // the estimated light too where the store has its own (it is eased into it)
 constexpr unsigned GuessOnly = 1u << 9;   // that light alone
 constexpr unsigned UseSoft = 1u << 10;    // its broad reflections from the grid's nodes about it, where they have them
+constexpr unsigned Sure = 1u << 11;       // the store knows all about it: no rays of its own ahead (ownOf)
 
 // A point shaded.
 struct Lit {
@@ -100,7 +119,7 @@ constexpr unsigned Undone = 16u;  // its material is one the card does not read:
 constexpr unsigned RaysShift = 8u, MatterShift = 16u, ShadowShift = 24u;  // what it took: rays, materials read, shadow rays (8 bits each)
 // (Both compilers lay these out alike: each goes over the bus as it lies.)
 static_assert(sizeof(Lit) == 128 && sizeof(Ask) == 12 && sizeof(Soft) == 36 && sizeof(Guess) == 24 && sizeof(Facing) == 64 && sizeof(Plain) == 64 &&
-              sizeof(ByAngle) == 96);
+              sizeof(ByAngle) == 96 && sizeof(Told) == 32 && sizeof(Own) == 64);
 
 // What a ray through a raster place meets and no more (a launch of an outline's rays, Launch::met).
 struct Met {
@@ -134,6 +153,23 @@ struct Settings {
                                        // alone (0: every lamp, with a ray's every direction)
     unsigned lights = 0, lamps = 0, skiesLit = 0;  // the scene's lights; those of them that are no environment, and that are
     float flat = 0;                    // an orthographic view's lifted depth (rhea::View::wOf): 1 less the depth by this; 0: one by it
+    // What the store does not know lit by a few rays a point, ahead of the points (ownOf): their table, a power of two of
+    // slots (0: by the patches above), each mesh's mean colours from the view's own hits, how many rays a point sends to the
+    // lamps and about its normal, the turn they take among every step's, and how far apart their points stand, in pixels.
+    Told* told = nullptr;
+    unsigned tolds = 0;
+    int lampRays = 0;
+    unsigned* toldUsed = nullptr;
+    int diffuses = 4;  // how often the scene lets light go on from one surface to the next
+    Plain* worn = nullptr;
+    int farRays = 0;
+    unsigned turn = 0;
+    float grain = 1;
+    // The table as it was until a light or an object moved, and how much of it a cube told of anew starts with (0: nothing).
+    float keep = 0;
+    const Told* before = nullptr;
+    SkySun sun;   // the environment's sun, asked for as a lamp is (its number: lights),
+    SkyMap bare;  // and the environment without it
 };
 
 // What a view gives a launch: its settings, the tables in them the host's own, and each table's making (a number of its
@@ -141,7 +177,8 @@ struct Settings {
 struct Job {
     Settings s;
     const surface::Camera* camera = nullptr;
-    U64 facingsMade = 0, skyMade = 0, guessMade = 0, plainMade = 0, softMade = 0, anglesMade = 0;
+    U64 facingsMade = 0, skyMade = 0, guessMade = 0, plainMade = 0, softMade = 0, anglesMade = 0, toldMade = 0;
+    bool toldKept = false;  // the table before the last toldMade is of the same scene
 };
 // A launch, as the card reads it (LaunchParams::rheaStore's place).
 struct Launch {
@@ -151,6 +188,8 @@ struct Launch {
     Lit* out = nullptr;
     Met* met = nullptr;        // the asks' hits alone, here (out: none)
     unsigned* next = nullptr;  // the next point to take
+    Own* own = nullptr;        // what each point's own rays tell, by a launch ahead of this one (none: not asked)
+    unsigned* nextOwn = nullptr;
     unsigned count = 0, pad = 0;
 };
 
@@ -512,6 +551,32 @@ RHEA_CALL bool cellsAt(const Settings& s, const V3& p, const V3& n, const V3& wa
     if (share) *share = (up == 0 && conf >= 0.5f) || !(side > 0) ? 1.0f : toldAt(s, pd, bins, s.store.byObject ? obj : 0u, side);
     return true;
 }
+// The store's light where a ray from afar came to, roughly: the one cell the point lies in, of the size asked for or up to
+// eight times it. Every size and all eight cells about it looked for (cellsAt) took a few points of a launch 7 ms where the
+// store had nothing, all the others waiting for them.
+RHEA_CALL bool cellNear(const Settings& s, const V3& p, const V3& n, const V3& way, float foot, unsigned obj, float out[3]) {
+    using namespace rheastore;
+    if (!s.store.slots || !(foot > 0)) return false;
+    const double nd[3] = {n.x, n.y, n.z}, dd[3] = {way.x, way.y, way.z};
+    unsigned char bins[2];
+    binsOf(nd, bins);
+    const int first = levelOf(double(foot) * stretch(nd, dd, s.store.grazing) * s.store.scale);
+    for (int k = 0; k < 4; ++k) {
+        const double size = ldexp(1.0, first + k);
+        const long long x = (long long)floor(double(p.x) / size), y = (long long)floor(double(p.y) / size), z = (long long)floor(double(p.z) / size);
+        for (int b = 0; b < 2; ++b) {
+            if (bins[b] == NoBin) continue;
+            const Entry* e = find(s.store.slots, s.store.mask, x, y, z, first + k, bins[b], s.store.byObject ? obj : 0u);
+            if (!e || !(e->v[VW] > 0)) continue;
+            for (int ch = 0; ch < 3; ++ch) {
+                const float c = float(e->v[ch] / e->v[VW]);
+                out[ch] = finite(c) ? atLeast(c, 0.0f) : 0.0f;
+            }
+            return true;
+        }
+    }
+    return false;
+}
 RHEA_IN void texels(const SkyMap& m, float u, float v, float out[3]) {
     const float x = u * float(m.w) - 0.5f, y = clampTo(v * float(m.h) - 0.5f, 0.0f, float(m.h - 1));
     const float fx = floorf(x);
@@ -536,6 +601,12 @@ RHEA_CALL bool roughSkyAt(const Settings& s, const V3& d, float rough, float out
     float a[3], b[3];
     texels(s.sky[k], u, v, a), texels(s.sky[k + 1], u, v, b);
     for (int ch = 0; ch < 3; ++ch) out[ch] = a[ch] + t * (b[ch] - a[ch]);
+    return true;
+}
+// The same without a sun it has, which is asked for by rays of its own (nextAsked).
+RHEA_IN bool bareSkyAt(const Settings& s, const V3& d, float out[3]) {
+    if (!s.bare.rgb) return roughSkyAt(s, d, 0.5f, out);
+    texels(s.bare, 0.5f + atan2f(d.x, -d.z) / (2 * PiF), acosf(clampTo(d.y, -1.0f, 1.0f)) / PiF, out);
     return true;
 }
 // How much of the sky a place sees, by the light it gets against what the whole sky would give it: what a faint reflection
@@ -587,6 +658,14 @@ struct Shadow {
     bool sky = false;   // the environment's light that way (worked out once it stands open)
     bool wide = false;  // a lamp's in a broad reflection
 };
+// How far it goes to a lamp: from its min shadow distance on, short of it by its clear radius, and to its max shadow distance at
+// the most (async_integrator.h lightShadowSpan).
+RHEA_CALL void reachTo(const lights::Light& L, float distance, Shadow& j) {
+    j.near = atLeast(L.minShadowDistance, 0.0f);
+    j.far = finite(distance) ? lights::HitEpsilonEnd * (distance - (L.clearRadiusFalloff > 0.0f ? 0.0f : L.clearRadius)) : Far;
+    if (L.maxShadowDistance > 0.0f && L.maxShadowDistance < j.far) j.far = L.maxShadowDistance;
+    j.far = atLeast(j.far, j.near);
+}
 
 // The light where the store has none (ObjectWarp::guessLight): the environment as far as it stands open, the lamps past a
 // shadow ray, a third of every object's light where something stands in the way. Its rays come one at a time (nextGuess),
@@ -625,8 +704,8 @@ RHEA_CALL bool nextGuess(B& backend, const Settings& s, const resume::Hit& hit, 
         const float k = cosine / (PiF * pdf);
         j.light[0] = li.x * k, j.light[1] = li.y * k, j.light[2] = li.z * k;
         if (!(lum(j.light) > 1e-4f)) continue;
-        j.to = wi, j.near = atLeast(L.minShadowDistance, 0.0f);
-        j.far = atLeast(finite(lh.distance) ? lights::HitEpsilonEnd * lh.distance : Far, j.near), j.sky = false, j.wide = false;
+        j.to = wi, j.sky = false, j.wide = false;
+        reachTo(L, lh.distance, j);
         return true;
     }
     return false;
@@ -883,9 +962,8 @@ RHEA_CALL bool nextGlint(B& backend, const Settings& s, const shade::State& st, 
                 if (lum(c) > best) best = lum(c), j.to = wi, distance = lh.distance;
             }
             if (!(best > 1e-4f)) continue;
-            j.near = atLeast(L.minShadowDistance, 0.0f);
-            const float far = finite(distance) ? lights::HitEpsilonEnd * distance : Far;
-            j.far = atLeast(far - (L.clearRadiusFalloff > 0.0f ? 0.0f : L.clearRadius), j.near), j.sky = false, j.wide = g.wide;
+            j.sky = false, j.wide = g.wide;
+            reachTo(L, distance, j);
             return true;
         }
     }
@@ -904,7 +982,7 @@ RHEA_IN bool angled(B& backend, const Settings& s, const surface::Ray& ray, cons
 }
 
 // --- What a ray from a surface comes to (ObjectWarp::meets) ------------------------------------------------------------------
-constexpr unsigned PlainLeast = 48;
+constexpr unsigned PlainLeast = 48;  // the hits a mesh's mean colours are of
 RHEA_CALL bool plainOf(const Settings& s, const resume::Hit& hit, const V3& way, Matter& m) {
     if (hit.geom >= s.plains) return false;
     const Plain& p = s.plain[hit.geom];
@@ -926,6 +1004,581 @@ RHEA_IN void plainLearn(const Settings& s, unsigned geom, const Matter& m) {
     addTo(&p.sum[12], m.mirror[0].rough), addTo(&p.sum[13], m.mirror[1].rough), addTo(&p.sum[14], m.under ? 1.0f : 0.0f);
     addTo(&p.seen, 1u);
 }
+
+// --- The light of what the store does not know, by a few rays a point (rhea/DESIGN.md 59) --------------------------------------
+// A launch of rays alone ahead of the points' own (async_rhea.cu __raygen__rheaShadows), where no material is read. A place the
+// store has nothing for sends a ray to each sun, a few to the other lamps, each as often as it would light the place with
+// nothing in the way and to a place on it by chance, and a few about its normal: what comes from the sky there, and from the
+// surfaces, by the store's light on them or by a lamp asked for them in turn. What they tell is added up by place (Told), fine
+// and coarse, over every step: a shadow is dithered at first, as in games, and settles while it is looked at. The points' launch
+// then only reads it (toldLight).
+//
+// Of the lamps it is how much of their light comes that is kept, not the light (Heitz, Hill and McGuire 2018, "Combining
+// Analytic Direct Illumination and Stochastic Shadows"): what they would give with nothing in the way is worked out at each
+// point (lampAbout), free of noise and as sharp as its surface, and only the shadows are blurred while there are few rays. How
+// much comes is told by the same rays' light with nothing in the way: a place that nothing shades has all of it, whatever
+// parts of a wide lamp its rays went to. (Told against lampAbout's word, a smooth body between three wide lamps was mottled.)
+constexpr int SunKind = 32, LampKind = 64, FarKind = 96;  // each kind's own cubes (toldKey; under them, the 27 ways a face looks)
+constexpr float SunOff = 0.1f, LampOff = 0.06f, FarOff = 0.05f, FarChance = 2.0f;  // how far off a cube's word may be to be taken whole (shareOf, farOf)
+constexpr float SunMost = 64, LampMost = 512, FarMost = 2048;     // those past which none are sent for it
+constexpr float SunKept = 4, LampKept = 32, FarKept = 192;        // and those it starts with at the most, once something has moved
+constexpr int FarSizes = 3;     // the light from about a place: by cubes of eight pixels, 32 and 128
+constexpr unsigned MetBy = 4u;  // rdl2's visibility: what a surface's diffuse reflections meet
+
+// Numbers by chance that spread evenly: sixteen neighbours (Settings::grain) take turns in one of Roberts' sequences, each
+// sixteen from a start of their own, each step's rays after the last's.
+constexpr unsigned TwoA = 0xc13fa9a9u, TwoB = 0x91e10da5u;
+constexpr unsigned FourA = 0xdb4f0b91u, FourB = 0xbbe05633u, FourC = 0xa0f2ec75u, FourD = 0x89e18285u;
+RHEA_IN unsigned scrambled(unsigned v) {
+    v ^= v >> 16, v *= 0x7feb352du, v ^= v >> 15, v *= 0x846ca68bu, v ^= v >> 16;
+    return v;
+}
+RHEA_IN float numberAt(unsigned seed, unsigned which, unsigned turn, unsigned by) {
+    return float((scrambled(seed + which * 0x9e3779b9u) + turn * by) >> 8) * (1.0f / 16777216.0f);
+}
+
+// A place among the cubes: the finest about two pixels wide there, by the way its face looks, its object's own. wide: how many
+// sizes more a face seen along itself asks for, so that a cube holds as many pixels (not the suns': their shadows' edges).
+struct Place {
+    double at[3] = {0, 0, 0};
+    int level = 0, side = 0, wide = 0;
+    unsigned obj = 0;
+};
+RHEA_IN float footAt(const Settings& s, const V3& p) {  // a pixel's width there (placeOf)
+    const rheastore::View& v = s.store;
+    if (v.kind == 1) return float(v.angle);
+    const double at[3] = {p.x, p.y, p.z};
+    double c[4];
+    for (int j = 0; j < 4; ++j) c[j] = at[0] * v.toCamera[0][j] + at[1] * v.toCamera[1][j] + at[2] * v.toCamera[2][j] + v.toCamera[3][j];
+    const double x = c[0] / c[3], y = c[1] / c[3], z = c[2] / c[3];
+    return float(v.angle * (v.kind == 2 ? sqrt(x * x + y * y + z * z) : -z));
+}
+// (A face as it is seen from the camera, whichever way the ray came that met it: a place is the same to all of them.)
+RHEA_CALL bool placeAmong(const Settings& s, const resume::Hit& hit, Place& o) {
+    const V3 &n = hit.normal, &p = hit.point;
+    const double (*m)[4] = s.store.toCamera;
+    double nd[3], dd[3] = {0, 0, 1};
+    for (int j = 0; j < 3; ++j) {
+        nd[j] = n.x * m[0][j] + n.y * m[1][j] + n.z * m[2][j];
+        if (s.store.kind != 1) dd[j] = p.x * m[0][j] + p.y * m[1][j] + p.z * m[2][j] + m[3][j];
+    }
+    const double size = 2.0 * double(footAt(s, hit.point)), along = rheastore::stretch(nd, dd, s.store.grazing);
+    if (!(size > 1e-30) || !(size * along < 1e30)) return false;
+    o.level = int(ceil(log2(size))), o.obj = hit.geom + 1;
+    o.wide = int(ceil(log2(size * along))) - o.level;
+    o.side = (n.x > 0.35f) - (n.x < -0.35f) + 1 + 3 * ((n.y > 0.35f) - (n.y < -0.35f) + 1) + 9 * ((n.z > 0.35f) - (n.z < -0.35f) + 1);
+    const double cube = ldexp(1.0, o.level);
+    o.at[0] = double(hit.point.x) / cube, o.at[1] = double(hit.point.y) / cube, o.at[2] = double(hit.point.z) / cube;
+    return true;
+}
+RHEA_IN const Told* toldSlot(const Settings& s, const Told* table, U64 key) {
+    unsigned i = unsigned(key >> 20) & (s.tolds - 1);
+    for (int k = 0; k < 64; ++k, i = (i + 1) & (s.tolds - 1)) {
+        const U64 had = loadOf(&table[i].key);
+        if (had == key) return &table[i];
+        if (!had) return nullptr;
+    }
+    return nullptr;
+}
+// Its slot, taken where it has none: it starts with some of what was told of it before something moved, so that a shadow
+// leaves over a few steps where it was, as it comes over a few where it is.
+RHEA_IN Told* toldTaken(const Settings& s, U64 key, float kept) {
+    unsigned i = unsigned(key >> 20) & (s.tolds - 1);
+    for (int k = 0; k < 64; ++k, i = (i + 1) & (s.tolds - 1)) {
+        Told* t = &s.told[i];
+        U64 had = loadOf(&t->key);
+        if (!had) had = claimOf(&t->key, key);
+        if (had == key) return t;
+        if (had) continue;
+        if (s.toldUsed) addTo(s.toldUsed, 1u);
+        if (const Told* was = s.before && s.keep > 0 ? toldSlot(s, s.before, key) : nullptr; was && was->much > 0) {
+            const float some = s.keep * (was->much > kept ? kept / was->much : 1.0f);
+            addTo(&t->much, some * was->much), addTo(&t->could, some * was->could), addTo(&t->square, some * was->square);
+            for (int ch = 0; ch < 3; ++ch) addTo(&t->sum[ch], some * was->sum[ch]);
+        }
+        return t;
+    }
+    return nullptr;
+}
+// The cube about a place some sizes up: what rays told of it added to it, and how many have.
+RHEA_IN U64 toldKey(const Place& o, int kind, int up) {
+    const double size = ldexp(1.0, up);
+    return patchKey((long long)floor(o.at[0] / size), (long long)floor(o.at[1] / size), (long long)floor(o.at[2] / size), o.level + up, o.side + kind, o.obj);
+}
+RHEA_CALL void toldAdd(const Settings& s, const Place& o, int kind, int up, float much, float could, float square, const float* sum, float kept) {
+    Told* t = toldTaken(s, toldKey(o, kind, up), kept);
+    if (!t) return;
+    addTo(&t->much, much);
+    if (could != 0 && finite(could)) addTo(&t->could, could);
+    if (square != 0 && finite(square)) addTo(&t->square, square);
+    for (int ch = 0; ch < 3; ++ch)
+        if (sum[ch] != 0 && finite(sum[ch])) addTo(&t->sum[ch], sum[ch]);
+}
+RHEA_CALL float toldMuch(const Settings& s, const Place& o, int kind, int up) {
+    const Told* t = toldSlot(s, s.told, toldKey(o, kind, up));
+    return t ? t->much : 0.0f;
+}
+// What the eight cubes of a size about a place say of it, each as much as it is near.
+struct Heard {
+    float much = 0, could = 0, sum[3] = {0, 0, 0}, square = 0;
+    float rays = 0;  // as many would be as sure of it
+};
+RHEA_CALL bool toldAbout(const Settings& s, const Place& o, int kind, int up, Heard& h) {
+    h = Heard{};
+    const double size = ldexp(1.0, up);
+    long long base[3];
+    float part[3], alike = 0;
+    for (int i = 0; i < 3; ++i) {
+        const double at = o.at[i] / size - 0.5, low = floor(at);
+        base[i] = (long long)low, part[i] = float(at - low);
+    }
+    for (int q = 0; q < 8; ++q) {
+        const float w = ((q & 1) ? part[0] : 1.0f - part[0]) * ((q & 2) ? part[1] : 1.0f - part[1]) * ((q & 4) ? part[2] : 1.0f - part[2]);
+        if (!(w > 1e-3f)) continue;
+        const Told* t = toldSlot(s, s.told, patchKey(base[0] + (q & 1), base[1] + (q >> 1 & 1), base[2] + (q >> 2 & 1), o.level + up, o.side + kind, o.obj));
+        if (!t || !(t->much > 0)) continue;
+        h.much += w * t->much, h.could += w * t->could, h.square += w * t->square, alike += w * w * t->much;
+        for (int ch = 0; ch < 3; ++ch) h.sum[ch] += w * t->sum[ch];
+    }
+    if (!(h.much > 1e-3f)) return false;
+    h.rays = h.much * h.much / alike;
+    return true;
+}
+// How much of its lamps' light comes to a place, against what is said of them (lampAbout), by a kind's cubes: from the finest of
+// the sizes up (four bits each, more by wide), a size as far as it is sure (off: one deviation), all the rest by the last where
+// whole. What such rays would bring with nothing in the way, against what is said, changes little from place to place: the last
+// size's, which has the most of them. How far it is told.
+RHEA_CALL float shareOf(const Settings& s, const Place& o, int kind, int wide, unsigned ups, int sizes, float off, bool whole, float out[3]) {
+    out[0] = out[1] = out[2] = 0;
+    Heard last;
+    if (!toldAbout(s, o, kind, wide + int(ups >> (4 * (sizes - 1)) & 15u), last)) return 0.0f;
+    const float said = last.could / last.much;
+    if (!(said > 1e-6f)) return 1.0f;  // (nothing of them shines there)
+    float have = 0;
+    for (int k = 0; k < sizes && have < 0.999f; ++k) {
+        Heard h;
+        if (k + 1 == sizes) h = last;
+        else if (!toldAbout(s, o, kind, wide + int(ups >> (4 * k) & 15u), h)) continue;
+        if (!(h.could > 1e-6f * h.much)) continue;
+        // (A few rays that all came, or none of them, are not sure yet: as if one more had come and one had not.)
+        const float p = (clampTo(lum(h.sum) / h.could, 0.0f, 1.0f) * h.rays + 1.0f) / (h.rays + 2.0f);
+        const float take = (1.0f - have) * (whole && k + 1 == sizes ? 1.0f : clampTo(h.rays * off * off / (p * (1.0f - p)), 0.0f, 1.0f));
+        for (int ch = 0; ch < 3; ++ch) out[ch] += take * h.sum[ch] / h.could;
+        have += take;
+    }
+    for (int ch = 0; ch < 3; ++ch) out[ch] *= said;
+    return have;
+}
+// The light that comes to a place from about it, the sky's and the surfaces': from the widest size down, a finer one's as far as
+// its rays' differences leave it sure against all the light there (beside: the lamps'), or as it parts from the wider one's by
+// more than as many of that one's rays would by chance: a wide cube before an arch has the open sky in it, one within it has not.
+// (The finest one's only where it is darker: of its few rays two may find the sky by chance where one in twenty does.)
+RHEA_CALL bool farOf(const Settings& s, const Place& o, float beside, float out[3]) {
+    out[0] = out[1] = out[2] = 0;
+    float wider = -1;  // how the wider one's rays differ (none yet)
+    for (int k = FarSizes - 1; k >= 0; --k) {
+        Heard h;
+        if (!toldAbout(s, o, FarKind, o.wide + 2 + 2 * k, h)) continue;
+        const float each = 1.0f / h.much, m = lum(h.sum) * each, off = FarOff * (m + beside);
+        const float differ = atLeast(h.square * each - m * m, 0.0f) + 2.0f * m * m / h.rays;
+        float take = 1;
+        if (wider >= 0 && differ > 0) {
+            const float apart = m - lum(out), sure = h.rays * off * off / differ;
+            const float other = k || apart < 0 ? 1.0f - FarChance * wider / (h.rays * apart * apart + 1e-12f) : 0.0f;
+            take = clampTo(sure > other ? sure : other, 0.0f, 1.0f);
+        }
+        for (int ch = 0; ch < 3; ++ch) out[ch] += take * (h.sum[ch] * each - out[ch]);
+        wider = differ;
+    }
+    return wider >= 0;
+}
+
+// What a lamp gives a surface about it with nothing in the way: by its middle, how large it stands there and how much of it is
+// over the surface's horizon. Not to be exact: the rays are shared out by it, and what they bring is told against it. It has to
+// be more than nothing wherever some of the lamp shines, and much alike from place to place. False: it gives nothing.
+RHEA_IN float overHorizon(float cosine, float half) { return cosine >= half ? cosine : cosine <= -half ? 0.0f : (cosine + half) * (cosine + half) / (4.0f * half); }
+RHEA_CALL bool lampAbout(const lights::Light& L, const V3& p, const V3& n, float out[3]) {
+    out[0] = out[1] = out[2] = 0;
+    if (L.type == lights::Env || L.hasPortal || L.rayTerminator || !(L.visibilityMask & lights::VisibleDiffuseReflection)) return false;
+    if (L.type == lights::Spot || L.type == lights::Portal) {  // (their light has edges of its own: as it is, from their middle)
+        const float r[3] = {0.5f, 0.5f, 0.5f};
+        V3 wi{0, 0, 0};
+        lights::Hit h{};
+        float pdf = 0;
+        if (!lights::sample(L, p, &n, r, wi, h)) return false;
+        const V3 li = lights::eval(L, p, wi, h, pdf);
+        const float k = pdf > 0 ? along(n, wi) / (PiF * pdf) : 0.0f;
+        out[0] = li.x * k, out[1] = li.y * k, out[2] = li.z * k;
+        return k > 0 && finite(lum(out)) && lum(out) > 0;
+    }
+    float open, half;  // the solid angle it is seen under over pi, and half the angle
+    V3 to;
+    if (L.type == lights::Distant) {
+        to = scaled(L.direction, -1.0f), open = 2.0f * L.versineThetaMax, half = sqrtf(2.0f * L.versineThetaMax);
+    } else {
+        V3 middle = L.position;
+        float area = L.invArea > 0 ? 1.0f / L.invArea : 0.0f, wide = 0;
+        if (L.type == lights::Mesh) {
+            if (!L.mesh || !L.mesh->nodeCount) return false;
+            const lights::MeshNode& all = L.mesh->nodes[0];
+            middle = plus(lights::rows(L.local2Render, all.center), L.position), wide = all.radius * L.scale, area *= 0.25f;
+        }
+        to = plus(middle, scaled(p, -1.0f));
+        const float d2 = along(to, to);
+        if (L.type == lights::Sphere) {
+            if (d2 <= 1.0002f * L.radiusSq) {
+                if (L.sidedness == lights::Regular) return false;
+                to = n, open = 1.0f, half = 0.0f;  // (inside it: all about the place)
+            } else {
+                const float d = sqrtf(d2);
+                to = scaled(to, 1.0f / d), open = L.radiusSq / d2, half = asinf(L.radius / d);
+            }
+        } else {
+            if (!(d2 > 0) || !(area > 0)) return false;
+            const float d = sqrtf(d2);
+            to = scaled(to, 1.0f / d);
+            float shown = 1.0f;
+            if (L.type == lights::Rect || L.type == lights::Disk) {
+                shown = -along(to, L.direction);
+                if (L.sidedness == lights::Reverse) shown = -shown;
+                else if (L.sidedness == lights::TwoSided) shown = fabsf(shown);
+                if (!(shown > 0.0f)) return false;
+                // (Seen along its face, by its middle: what of it is nearer is seen more openly.)
+                wide = L.type == lights::Disk ? sqrtf(area / PiF) : sqrtf(L.halfWidth * L.halfWidth + L.halfHeight * L.halfHeight) * L.scale;
+                shown = atLeast(shown, 0.25f * wide / (wide + d));
+            } else if (L.type == lights::Cylinder) {
+                const float c = along(to, L.axis);
+                area /= PiF, wide = atLeast(L.actualHalfHeight, L.radius);
+                shown = atLeast(sqrtf(atLeast(1.0f - c * c, 0.0f)), 0.25f * wide / (wide + d));
+            }
+            open = area * shown / (PiF * d2 + area), half = atan2f(wide > 0 ? wide : sqrtf(area / PiF), d);
+        }
+    }
+    const float k = open * overHorizon(along(n, to), half < 1.0f ? half : 1.0f);
+    if (!(k > 0)) return false;
+    const V3 tint = L.image ? V3{0.5f, 0.5f, 0.5f} : L.type == lights::Mesh ? V3{1.0f, 1.0f, 1.0f} : L.fallback;
+    out[0] = L.radiance.x * tint.x * k, out[1] = L.radiance.y * tint.y * k, out[2] = L.radiance.z * tint.z * k;
+    return finite(lum(out)) && lum(out) > 0;
+}
+
+// A place's lamps, asked one ray at a time: its suns, then the others by chance.
+struct Asking {
+    V3 at{0, 0, 0}, from{0, 0, 0}, n{0, 0, 0};
+    float all[3] = {0, 0, 0}, sum = 0;  // what the others would give it with nothing in the way, and the luminances of that
+    unsigned set = 0, sun[2] = {0, 0};
+    int suns = 0, sunRays = 0, lampRays = 0, sent = 0;
+    unsigned next = 0;  // the lamp looked at, and what those before it come to
+    float before = 0;
+};
+RHEA_IN bool sunOf(const Asking& q, unsigned i) { return (q.suns > 0 && q.sun[0] == i) || (q.suns > 1 && q.sun[1] == i); }
+// What the lamp of this number gives it with nothing in the way: the scene's, and after them the sun in its environment.
+RHEA_IN unsigned lampsOf(const Settings& s) { return s.sun.half > 0 ? s.lights + 1 : s.lights; }
+template <class B>
+RHEA_IN bool lampOf(B& backend, const Settings& s, const Asking& q, unsigned i, float out[3], bool& distant) {
+    if (i >= s.lights) {
+        const float c = overHorizon(along(q.n, s.sun.way), s.sun.half);
+        for (int ch = 0; ch < 3; ++ch) out[ch] = s.sun.light[ch] * c;
+        return distant = true, c > 0;
+    }
+    const lights::Light& L = backend.light(i);
+    distant = L.type == lights::Distant;
+    return L.type != lights::Env && backend.inSet(q.set, i) && lampAbout(L, q.at, q.n, out);
+}
+// They looked over: up to suns distant lights apart, what those would give into sunAll.
+template <class B>
+RHEA_CALL void lampsAbout(B& backend, const Settings& s, unsigned geom, int suns, Asking& q, float* sunAll) {
+    const unsigned all = lampsOf(s);
+    if (!s.lamps && all == s.lights) return;
+    q.set = backend.lightSet(geom);
+    for (unsigned i = 0; i < all; ++i) {
+        float k[3];
+        bool distant = false;
+        if (!lampOf(backend, s, q, i, k, distant)) continue;
+        const bool sun = distant && q.suns < suns;
+        if (sun) q.sun[q.suns++] = i;
+        else q.sum += lum(k);
+        for (int ch = 0; ch < 3; ++ch) (sun ? sunAll : q.all)[ch] += k[ch];
+    }
+}
+// The next ray to send, and what it brings where nothing stands in its way: a sun's own light (j.sky then), or of all the other
+// lamps by one of them.
+template <class B>
+RHEA_CALL bool nextAsked(B& backend, const Settings& s, unsigned seed, unsigned turn, Asking& q, Shadow& j) {
+    while (q.sent < q.sunRays + q.lampRays) {
+        const int k = q.sent++;
+        const bool sun = k < q.sunRays;
+        unsigned at = 0;
+        float share = 1.0f, r[3];
+        if (sun) {
+            at = q.sun[k];
+            r[0] = numberAt(seed, 1u + unsigned(k) * 2u, turn, TwoA), r[1] = numberAt(seed, 2u + unsigned(k) * 2u, turn, TwoB), r[2] = 0.5f;
+        } else {
+            // The lamp whose part of all their light holds this ray's number: as many rays as parts, so that a lamp that gives
+            // a third of it has one of three.
+            const unsigned mine = turn * unsigned(q.lampRays) + unsigned(k - q.sunRays);
+            const float want = (float(k - q.sunRays) + numberAt(seed, 5u, turn, FourA)) / float(q.lampRays) * q.sum;
+            float part = 0;
+            for (; q.next < lampsOf(s); ++q.next, q.before += part) {
+                float c[3];
+                bool distant;
+                part = 0;
+                if (sunOf(q, q.next) || !lampOf(backend, s, q, q.next, c, distant)) continue;
+                part = lum(c);
+                if (q.before + part > want) break;
+            }
+            if (q.next >= lampsOf(s)) return false;  // (the sum's last bit)
+            at = q.next, share = q.sum / part;
+            r[0] = numberAt(seed, 6u, mine, FourB), r[1] = numberAt(seed, 7u, mine, FourC), r[2] = numberAt(seed, 8u, mine, FourD);
+        }
+        V3 wi{0, 0, 0};
+        if (at >= s.lights) {  // (the environment's sun: a place on its disk)
+            V3 a, b;
+            if (!across(s.sun.way, a, b)) continue;
+            const float f = 2.0f * PiF * r[1], d = s.sun.half * sqrtf(r[0]);
+            if (!surface::normalize(plus(s.sun.way, plus(scaled(a, d * cosf(f)), scaled(b, d * sinf(f)))), wi)) continue;
+            const float cosine = along(q.n, wi) * share;
+            if (!(cosine > 0)) continue;
+            for (int ch = 0; ch < 3; ++ch) j.light[ch] = s.sun.light[ch] * cosine;
+            j.to = wi, j.near = 0.0f, j.far = Far, j.sky = sun, j.wide = false;
+            return true;
+        }
+        const lights::Light& L = backend.light(at);
+        lights::Hit h{};
+        if (!lights::sample(L, q.at, &q.n, r, wi, h)) continue;
+        float pdf = 0;
+        const V3 li = lights::eval(L, q.at, wi, h, pdf);
+        const float cosine = along(q.n, wi);
+        if (!(pdf > 0) || !(cosine > 0) || !finite(li.x + li.y + li.z)) continue;
+        const float each = share * cosine / (PiF * pdf);
+        j.light[0] = li.x * each, j.light[1] = li.y * each, j.light[2] = li.z * each;
+        if (!(lum(j.light) > 0) || !finite(lum(j.light))) continue;
+        j.to = wi, j.sky = sun, j.wide = false;
+        reachTo(L, h.distance, j);
+        return true;
+    }
+    return false;
+}
+
+// One place's rays (ownOf).
+struct Spot {
+    Place place;
+    Asking here, there;  // its own lamps; those of a surface one of its rays met
+    V3 a{0, 0, 0}, b{0, 0, 0}, face{0, 0, 0};
+    unsigned seed = 0, turn = 0;
+    int farRays = 0, farSent = 0;
+    bool first = true, met = false;
+    float sun[3] = {0, 0, 0}, sunCame[3] = {0, 0, 0}, lampsCame[3] = {0, 0, 0};
+    float sunCould = 0, lampsCould = 0;  // what came of them, had nothing been in the way (luminance)
+    float far[3] = {0, 0, 0}, farMuch = 0, farSquare = 0;
+};
+RHEA_IN const Plain* wornAt(const Settings& s, unsigned geom) { return s.worn && geom < s.plains && loadOf(&s.worn[geom].seen) ? &s.worn[geom] : nullptr; }
+RHEA_IN void wornLearn(const Settings& s, unsigned geom, const Matter& m) {
+    if (!s.worn || geom >= s.plains || loadOf(&s.worn[geom].seen) >= PlainLeast) return;
+    Plain& p = s.worn[geom];
+    for (int ch = 0; ch < 3; ++ch) addTo(&p.sum[ch], m.diffuse[ch]), addTo(&p.sum[3 + ch], m.emission[ch]);
+    addTo(&p.seen, 1u);
+}
+// Where a view's ray came to: whether there is anything to ask for there, and its lamps looked over.
+template <class B>
+RHEA_CALL bool spotBegin(B& backend, const Settings& s, const Ask& ask, const surface::Ray& ray, const resume::Hit& hit, Spot& p) {
+    if (hit.geom == ~0u || strandsAt(s, hit.geom)) return false;
+    if (!(ask.how & (WantGuess | GuessOnly))) {
+        const float dir[3] = {ray.direction.x, ray.direction.y, ray.direction.z}, at[3] = {hit.point.x, hit.point.y, hit.point.z};
+        const float n[3] = {hit.normal.x, hit.normal.y, hit.normal.z};
+        rheastore::Look look;
+        rheastore::lookupHit(s.store, dir, at, n, hit.geom, look);
+        if (look.found) return false;
+    }
+    // (Glass, a mirror, a metal: no diffuse colour for any light to fall on.)
+    if (const Plain* w = wornAt(s, hit.geom); w && w->seen >= PlainLeast && !(lum(w->sum) > DiffuseFrom * float(w->seen))) return false;
+    if (!placeAmong(s, hit, p.place)) return false;
+    V3 n = hit.normal;  // toward the ray (resume::geometryHit); its mesh's own smooth one where it has one
+    shade::State st{};
+    if (backend.surfaceState(hit, ray, st) && some(st.N)) n = along(st.N, hit.normal) < 0 ? scaled(st.N, -1.0f) : st.N;
+    p.face = hit.normal;
+    if (!across(n, p.a, p.b)) return false;
+    const unsigned x = unsigned(atLeast(ask.x, 0.0f) / s.grain), y = unsigned(atLeast(ask.y, 0.0f) / s.grain);
+    p.turn = s.turn * 16u + unsigned(0x5D7F91B36E4CA280ull >> (((y & 3u) * 4u + (x & 3u)) * 4u) & 15ull);
+    p.seed = scrambled((x >> 2) * 0x9e3779b1u ^ scrambled((y >> 2) * 0x85ebca77u + 1u));
+    Asking& q = p.here;
+    q.at = hit.point, q.from = hit.origin, q.n = n;
+    lampsAbout(backend, s, hit.geom, 2, q, p.sun);
+    q.sunRays = q.suns && toldMuch(s, p.place, SunKind, 0) < SunMost ? q.suns : 0;
+    q.lampRays = q.sum > 0 && toldMuch(s, p.place, LampKind, p.place.wide + 1) < LampMost ? s.lampRays : 0;
+    p.farRays = toldMuch(s, p.place, FarKind, p.place.wide + 2) < FarMost ? s.farRays : 0;
+    return true;
+}
+// Its next ray about its normal, spread by the cosine; false: it has no more.
+RHEA_CALL bool spotRay(const Settings& s, Spot& p, surface::Ray& ray) {
+    (void)s;
+    if (p.farSent >= p.farRays) return false;
+    const unsigned mine = p.turn * unsigned(p.farRays) + unsigned(p.farSent++);
+    const float u = numberAt(p.seed, 9u, mine, TwoA), f = 2.0f * PiF * numberAt(p.seed, 10u, mine, TwoB), r = sqrtf(u), c = sqrtf(1.0f - u);
+    V3 way = plus(scaled(p.here.n, c), plus(scaled(p.a, r * cosf(f)), scaled(p.b, r * sinf(f))));
+    const float under = along(way, p.face);
+    if (under < 0.0f) way = plus(way, scaled(p.face, -2.0f * under));  // (under its flat face: turned back out of it)
+    ray = surface::Ray{};
+    ray.origin = p.here.from, ray.direction = way, ray.dx = way, ray.dy = way, ray.nearT = 0.0f, ray.farT = Far, ray.mask = MetBy;
+    return true;
+}
+// How much of the light from about a surface it gives on, times how much of any it gives back (back): so that light which goes
+// from surface to surface comes to as much as in the scene's own number of diffuse bounces, not to that of an endless number.
+RHEA_IN float onward(const Settings& s, float back) {
+    const float each = clampTo(back, 0.0f, 0.95f);
+    float all = 0, one = 1;
+    for (int k = 0; k < s.diffuses && k < 8; ++k) all += one, one *= each;
+    return all > 1.0f ? 1.0f - 1.0f / all : 0.0f;
+}
+// The light on a surface one of them met, by what is told of that place itself, a point of the view: its suns', its lamps' and
+// what comes from about it in turn (on: as much of that). By the one cube it lies in of each: many such rays are added up.
+// False: it is not told.
+template <class B>
+RHEA_CALL bool toldThere(B& backend, const Settings& s, const resume::Hit& hit, float on, float out[3]) {
+    Place place;
+    if (!placeAmong(s, hit, place)) return false;
+    const Told* far = toldSlot(s, s.told, toldKey(place, FarKind, place.wide + 4));
+    if (!far || !(far->much >= 32.0f)) return false;
+    Asking q;
+    float sun[3] = {0, 0, 0};
+    q.at = hit.point, q.n = hit.normal;
+    lampsAbout(backend, s, hit.geom, 2, q, sun);
+    const Told* suns = q.suns ? toldSlot(s, s.told, toldKey(place, SunKind, place.wide + 2)) : nullptr;
+    const Told* lamps = q.sum > 0 ? toldSlot(s, s.told, toldKey(place, LampKind, place.wide + 3)) : nullptr;
+    if ((q.suns && !(suns && suns->much >= 1.0f)) || (q.sum > 0 && !(lamps && lamps->much >= 8.0f))) return false;
+    for (int ch = 0; ch < 3; ++ch) {
+        out[ch] = on * far->sum[ch] / far->much + (suns ? sun[ch] * suns->sum[ch] / suns->much : 0.0f) + (lamps ? q.all[ch] * lamps->sum[ch] / lamps->much : 0.0f);
+        if (!finite(out[ch])) return false;
+    }
+    return true;
+}
+// What a ray of it met, taken into it, and the shadow rays that asks for; false: nothing to ask for there.
+template <class B>
+RHEA_IN bool spotTake(B& backend, const Settings& s, const Ask& ask, Spot& p, const surface::Ray& ray, const resume::Hit& hit) {
+    float came[3] = {0, 0, 0}, back[3] = {0, 0, 0};  // what this ray brings, and how much of its light the surface it met gives back
+    float much = 1.0f;                               // as how much of a ray it counts
+    const bool about = !p.first;
+    p.met = false;
+    if (p.first) {
+        p.first = false;
+        if (!spotBegin(backend, s, ask, ray, hit, p)) return false;
+    } else if (hit.geom == ~0u) {
+        bareSkyAt(s, ray.direction, came);
+    } else {
+        // A surface: the store's light on its colour, or what is told of that place, or, where there is neither, a lamp's by one
+        // ray more; what it gets from about it in turn, as much as comes from there here (so that it is told as a part of a ray).
+        float light[3];
+        const Plain* w = wornAt(s, hit.geom);
+        const float each = w ? 1.0f / float(w->seen) : 0.0f;
+        for (int ch = 0; ch < 3; ++ch) back[ch] = w ? clampTo(w->sum[ch] * each, 0.0f, 1.0f) : 0.3f, came[ch] = w ? w->sum[3 + ch] * each : 0.0f;
+        const float gives = lum(back), on = onward(s, gives);
+        if (s.diffuses <= 0) came[0] = came[1] = came[2] = 0;  // (no light from surface to surface)
+        else if (cellNear(s, hit.point, hit.normal, ray.direction, footAt(s, p.here.at) + 0.1f * hit.t, hit.geom + 1, light) ||
+                 toldThere(backend, s, hit, gives > 1e-3f ? on / gives : 0.0f, light)) {
+            for (int ch = 0; ch < 3; ++ch) came[ch] += back[ch] * light[ch];
+        } else {
+            much = 1.0f - on;
+            p.there = Asking{};
+            p.there.at = hit.point, p.there.from = hit.origin, p.there.n = hit.normal;
+            lampsAbout(backend, s, hit.geom, 0, p.there, nullptr);
+            p.there.lampRays = p.there.sum > 0 ? 1 : 0;
+            p.met = true;
+        }
+    }
+    if (!about || p.met) {
+        Asking& q = p.met ? p.there : p.here;
+        Shadow j;
+        while (nextAsked(backend, s, p.met ? p.seed + 101u : p.seed, p.met ? p.turn * unsigned(p.farRays) + unsigned(p.farSent) : p.turn, q, j)) {
+            if (!p.met) (j.sky ? p.sunCould : p.lampsCould) += lum(j.light);
+            if (!backend.visible(q.from, j.to, j.near, j.far)) continue;
+            for (int ch = 0; ch < 3; ++ch) {
+                if (p.met) came[ch] += back[ch] * j.light[ch];
+                else (j.sky ? p.sunCame : p.lampsCame)[ch] += j.light[ch];
+            }
+        }
+    }
+    if (about) {
+        const float l = lum(came);
+        if (finite(l)) {
+            for (int ch = 0; ch < 3; ++ch) p.far[ch] += came[ch];
+            p.farMuch += much, p.farSquare += l * l / much;
+        }
+    }
+    return true;
+}
+// All of them back: added to its cubes, and the point's own kept beside it.
+RHEA_CALL void spotDone(const Settings& s, const Spot& p, Own& o) {
+    o = Own{};
+    o.asked = HereAsked | (p.here.sunRays ? SunAsked : 0u) | (p.here.lampRays ? LampsAsked : 0u) | (p.farRays ? FarAsked : 0u);
+    float came[3];
+    for (int ch = 0; ch < 3; ++ch) {
+        o.sun[ch] = p.sun[ch], o.lamps[ch] = p.here.all[ch];
+        o.sunCame[ch] = p.sun[ch] > 0 ? p.sunCame[ch] / p.sun[ch] : 0.0f;
+        came[ch] = p.here.all[ch] > 0 ? p.lampsCame[ch] / p.here.all[ch] : 0.0f;
+        o.lampsCame[ch] = p.here.lampRays ? came[ch] / float(p.here.lampRays) : 0.0f;
+        o.far[ch] = p.farMuch > 0 ? p.far[ch] / p.farMuch : 0.0f;
+    }
+    // (The suns' in larger cubes too: for the rays that meet the place, toldThere.)
+    if (p.here.sunRays)
+        for (int k = 0; k < 2; ++k) toldAdd(s, p.place, SunKind, k ? p.place.wide + 2 : 0, 1.0f, p.sunCould / lum(p.sun), 0.0f, o.sunCame, SunKept);
+    if (p.here.lampRays)
+        for (int up = 0; up < 4; up += up ? 2 : 1) toldAdd(s, p.place, LampKind, p.place.wide + up, float(p.here.lampRays), p.lampsCould / p.here.sum, 0.0f, came, LampKept);
+    if (p.farRays)
+        for (int k = 0; k < FarSizes; ++k) toldAdd(s, p.place, FarKind, p.place.wide + 2 + 2 * k, p.farMuch, 0.0f, p.farSquare, p.far, FarKept);
+}
+template <class B>
+RHEA_IN void ownOf(B& backend, const Settings& s, const surface::Ray& camera, const Ask& ask, Own& o) {
+    Spot p;
+    surface::Ray ray = camera;
+    o = Own{};
+    if (ask.how & Sure) return;
+    do {
+        const resume::Hit hit = backend.trace(ray);
+        if (!spotTake(backend, s, ask, p, ray, hit)) return;
+    } while (spotRay(s, p, ray));
+    spotDone(s, p, o);
+}
+// The light of a place that has been told of: what its suns and its lamps would give it, as far as it comes, and what comes
+// from about it. One that sent no rays of its own (own: none; seen in a reflection, or not looked for) by its neighbours', if any.
+template <class B>
+RHEA_CALL bool toldLight(B& backend, const Settings& s, const resume::Hit& hit, const V3& smooth, const Own* own, float out[3]) {
+    Place place;
+    if (!s.tolds || !placeAmong(s, hit, place)) return false;
+    Own o;
+    if (own && (own->asked & HereAsked)) o = *own;
+    else {
+        if (!(toldMuch(s, place, FarKind, place.wide + 4) > 0)) return false;
+        Asking q;
+        q.at = hit.point, q.n = some(smooth) ? smooth : hit.normal;
+        if (along(q.n, hit.normal) < 0) q.n = scaled(q.n, -1.0f);
+        lampsAbout(backend, s, hit.geom, 2, q, o.sun);
+        for (int ch = 0; ch < 3; ++ch) o.lamps[ch] = q.all[ch];
+    }
+    // (Of what it asked for itself there is always something; of what it did not, nothing told is not nothing there.)
+    float sun[3] = {0, 0, 0}, lamps[3] = {0, 0, 0}, far[3];
+    if (lum(o.sun) > 0) {
+        // (Its own ray's answer where its cubes are not sure yet: the dither. One without a ray by the larger ones.)
+        const bool mine = (o.asked & SunAsked) != 0;
+        float have = shareOf(s, place, SunKind, 0, 0x0u, 1, SunOff, false, sun), rest[3];
+        for (int ch = 0; ch < 3; ++ch) rest[ch] = o.sunCame[ch];
+        if (!mine && have < 0.999f && !(shareOf(s, place, SunKind, place.wide, 0x2u, 1, SunOff, true, rest) > 0)) return false;
+        for (int ch = 0; ch < 3; ++ch) sun[ch] += (1.0f - have) * rest[ch];
+    }
+    if (lum(o.lamps) > 0 && !(shareOf(s, place, LampKind, place.wide, 0x310u, 3, LampOff, true, lamps) > 0)) {
+        if (!(o.asked & LampsAsked)) return false;
+        for (int ch = 0; ch < 3; ++ch) lamps[ch] = o.lampsCame[ch];
+    }
+    for (int ch = 0; ch < 3; ++ch) out[ch] = o.sun[ch] * sun[ch] + o.lamps[ch] * lamps[ch];
+    if (!farOf(s, place, atLeast(lum(out), 0.0f), far)) {
+        if (!(o.asked & FarAsked)) return false;
+        for (int ch = 0; ch < 3; ++ch) far[ch] = o.far[ch];
+    }
+    for (int ch = 0; ch < 3; ++ch) {
+        const float light = out[ch] + far[ch];
+        out[ch] = finite(light) ? atLeast(light, 0.0f) : 0.0f;
+    }
+    return true;
+}
+
 // A way still to follow: how much of its light reaches the point, how wide it is where it starts and how it spreads, the
 // reflections and the surfaces of glass it may still go through.
 struct Way {
@@ -987,10 +1640,11 @@ struct Point {
     float rest[3] = {0, 0, 0}, met[3] = {0, 0, 0};
     V3 back{0, 0, 0}, face{0, 0, 0}, from{0, 0, 0}, at{0, 0, 0};
     float rough = 0, foot = 0;
+    const Own* own = nullptr;  // what its own rays told, ahead of it
 };
-RHEA_IN void begin(Point& p, const Ask& ask) {
+RHEA_IN void begin(Point& p, const Ask& ask, const Own* own = nullptr) {
     p = Point{};
-    p.ask = ask;
+    p.ask = ask, p.own = own;
 }
 RHEA_IN void push(Point& p, const Way& w) {
     if (p.waiting < Point::Room && lum(w.much) > 1e-4f) p.ways[p.waiting++] = w;
@@ -1191,8 +1845,12 @@ RHEA_IN void take(B& backend, const Settings& s, Point& p, const surface::Ray& r
                 p.o.flags = Undone;
                 return;
             }
-            const float dir[3] = {ray.direction.x, ray.direction.y, ray.direction.z};
-            rheastore::lookupHit(s.store, dir, p.o.point, p.o.normal, hit.geom, look);
+            wornLearn(s, hit.geom, m);
+            // (What asked for its light ahead because the store has none there needs no second look, the longest there is.)
+            if (!p.own || !(p.own->asked & HereAsked) || (p.ask.how & WantGuess)) {
+                const float dir[3] = {ray.direction.x, ray.direction.y, ray.direction.z};
+                rheastore::lookupHit(s.store, dir, p.o.point, p.o.normal, hit.geom, look);
+            }
             known = look.found != 0;
             guess = (!known || (p.ask.how & WantGuess)) && m.diffused && s.guessRays > 0 && s.first && !strandsAt(s, hit.geom);
             const float broad = lum(m.mirror[1].k);
@@ -1216,7 +1874,10 @@ RHEA_IN void take(B& backend, const Settings& s, Point& p, const surface::Ray& r
     }
     Patches at;
     Guessing g;
-    const bool work = guess && guessBegin(s, hit, ray.direction, first ? p.foot : p.now.foot, wide, at, g);
+    // (Asked for ahead, by rays alone: the light of such a place is there to be read.)
+    float ahead[3];
+    const bool asked = guess && s.tolds && toldLight(backend, s, hit, st.N, first ? p.own : nullptr, ahead);
+    const bool work = guess && !asked && guessBegin(s, hit, ray.direction, first ? p.foot : p.now.foot, wide, at, g);
     // Every shadow ray of the point: its lamps' glints, then the light of a place the store does not know.
     Shadow j;
     while ((glints.on && (nextGlint(backend, s, st, hit, p.ask.how & PhaseBits, more, beside, glints, j) || (glints.on = false))) || (g.on && nextGuess(backend, s, hit, g, j))) {
@@ -1232,7 +1893,8 @@ RHEA_IN void take(B& backend, const Settings& s, Point& p, const surface::Ray& r
     if (guess) {
         float own[3], fit[3];
         if (work) guessDone(s, g, own);
-        guessEnd(s, at, g, work ? own : nullptr, fit);
+        if (asked) fit[0] = ahead[0], fit[1] = ahead[1], fit[2] = ahead[2];
+        else guessEnd(s, at, g, work ? own : nullptr, fit);
         const float keep = !first && known ? told : 0.0f;
         for (int ch = 0; ch < 3; ++ch) light[ch] = fit[ch] + keep * (light[ch] - fit[ch]);
         known = true;
@@ -1257,9 +1919,9 @@ RHEA_CALL void finish(B& backend, const Settings& s, Point& p) {
     o.flags |= (p.rays < 255u ? p.rays : 255u) << RaysShift | (p.matters < 255u ? p.matters : 255u) << MatterShift | (p.shadows < 255u ? p.shadows : 255u) << ShadowShift;
 }
 template <class B>
-RHEA_IN void shadePoint(B& backend, const Settings& s, const surface::Ray& camera, const Ask& ask, Lit& o) {
+RHEA_IN void shadePoint(B& backend, const Settings& s, const surface::Ray& camera, const Ask& ask, Lit& o, const Own* own = nullptr) {
     Point p;
-    begin(p, ask);
+    begin(p, ask, own);
     surface::Ray ray = camera;
     do {
         const resume::Hit hit = backend.trace(ray);

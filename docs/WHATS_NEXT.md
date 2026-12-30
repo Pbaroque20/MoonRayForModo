@@ -2,6 +2,13 @@
 
 ## After 0.6.5.3
 
+- **Shadows while you drag in XPU2 RT:** move an object or a light, and its shadows move with it. They start out a little grainy, leave a short trail and settle, as in games. Until now everything the move changed was shown with a rough estimate until you let go. This is for *XPU2 RT follows drags* in Preview Preferences.
+
+  ![A coffee maker while it is dragged, before and now, and the finished picture](images/drag-shadows.jpg)
+  <p align="right"><i>The coffee maker while it is dragged, in 0.6.5.3 and now; on the right the finished picture.</i></p>
+
+- **Dragged objects follow sooner in XPU2 RT:** the graphics card draws them while you move them. It used to be the processor's work.
+
 - **Big scenes start sooner:** the kit works out the smoothed normals of heavy meshes itself, on every core of the processor. Modo hands them over one after another.
 
 - **Reset Render Settings:** a button at the top of the Render item's MoonRay tab puts every setting there back to its default, as in a new scene, along with any keys and channel links on them. The Render Camera, light links, light path expressions and texture sizes stay as they are. One Undo brings the old settings back. It also cures a scene that kept odd values from a kit before 0.6.5.3 used beside Octane or Cycles.
@@ -24,6 +31,8 @@
   <p align="right"><i>A part of a noise image, before (left) and now.</i></p>
 
 - **The kit's own MoonRay items keep their asterisk:** \*dwOcean, \*dwVintageCamera and the others that are proposed candidates for extending MoonRay, not DreamWorks' own classes, have it in their tabs, tooltips and notices too, as in the menu.
+- **Fixed:** a light you move under XPU2 RT shows in the picture while you move it, not only once you let go.
+- **Fixed:** a light that the camera sees in front of an object vanished from XPU2 RT while something was dragged.
 - **Fixed:** the question that *Clear Caches* asks was cut off at the right.
 - **Fixed:** the *MoonLightIPR Texture Manager* listed the color management's configuration file as one of the scene's textures.
 - **Fixed:** a render goes on when you maximize the preview's viewport and when you put it back. Modo makes the viewport anew each time, and the kit used to start over with an empty preview.

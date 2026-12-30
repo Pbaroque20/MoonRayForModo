@@ -81,11 +81,12 @@ class ProgramOfItsOwn(unittest.TestCase):
         self.assertEqual(build.count("'rhea/async_rhea.ptx'"), 2)      # copied beside the program, and in its record
 
     def test_one_place_traces(self):
-        # OptiX makes the code around each trace anew: about 35 places took it over six minutes to compile, one 25 seconds.
+        # OptiX makes the code around each trace anew: about 35 places took it over six minutes to compile, one 25 seconds. (One
+        # in each of its two programs, the points' and the one ahead of it: tests/test_rhea_shadows.py.)
         core = code(text(XPU2 / 'rhea_light_core.h'))
-        self.assertEqual(core.count('backend.trace('), 1)
-        self.assertEqual(core.count('backend.visible('), 1)
-        self.assertEqual(code(text(XPU2 / 'async_rhea.cu')).count('backend.trace('), 1)      # the outlines' rays
+        self.assertEqual(core.count('backend.trace('), 2)
+        self.assertEqual(core.count('backend.visible('), 2)
+        self.assertEqual(code(text(XPU2 / 'async_rhea.cu')).count('backend.trace('), 2)      # their first hits, the outlines' rays
 
     def test_the_processor_goes_on_where_the_card_cannot(self):
         warp = text(ROOT / 'rhea/object_warp.h')

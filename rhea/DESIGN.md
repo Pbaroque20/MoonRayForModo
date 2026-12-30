@@ -2348,3 +2348,71 @@ the last point was taken up. The same rays in a launch of their own take 0.8 ms 
   threads a launch*: no quicker, each measured in turn with the others.
 - *XPU2's own shadow rays gathered and sent from one loop*: the graphics driver was still compiling after 47 minutes, with 23.5 GB of
   memory. The path tracer as it is takes it 19 to 27.
+
+## 59. Shadows for what the store has not learned (2026-12-30)
+
+The user: "for improving Rhea, we can have shadows like what they have in games, where it's sort of dithered/ghostly when moved. Not
+sure what's that called, but it apparently highly performant". It is called stochastic shadows with temporal accumulation: a ray or two a
+pixel to lamps taken by chance, and what they tell kept from picture to picture. Between pictures a shadow is dithered where it is new,
+and leaves a ghost where it was.
+
+**Where they are used.** Only where the store has nothing. A camera's drag is mostly over places it knows (88 % of Sponza's, step by
+step). A lamp or an object that moves empties it, and then every step of the drag is an estimate.
+
+**What the estimate was.** A patch of eight to sixteen pixels: 24 rays spread about its normal, one to the middle of each lamp, and a
+third of the mean light of whatever object a ray met. A sun's shadow came in blocks, the shade was 39 % too dark in Sponza, and one ray
+to a lamp's middle has no soft edge.
+
+**How it works now** (`rhea_light_core.h`, from *Told* on; `XPU2_SESSION_RHEA_LIGHT_SHADOWS`).
+- *Its own launch, ahead of the points'* (`__raygen__rheaShadows`). It reads no material, so its threads stay together: 22 ms a step for
+  370,000 pixels in Sponza, 1 for 75,000 before the coffee maker (58: the same rays among threads that read materials each waited 0.7 ms).
+- *What a place asks:* a ray to each of up to two suns; some to the other lamps, each as often as it would light the place with nothing
+  in its way (`lampAbout`) and to a place on it by chance; some about the normal, for the sky and for the surfaces around. A surface met
+  has the store's light, or what is told of that very place, or else one ray more to one lamp. The light goes on from there as often
+  as the scene's *Diffuse* bounces allow (`onward`).
+- *What is kept is how much of the lamps' light comes*, not the light (Heitz, Hill and McGuire 2018, "Combining Analytic Direct
+  Illumination and Stochastic Shadows"). What they would give with nothing in the way is worked out at each point, without noise.
+- *Kept by place* (`Told`), in cubes as wide as two pixels and more, by the way the face looks and the object it is of, on the object
+  where it moves. Every size is told; a place is read from the finest that is sure enough of it, by how its rays differed. So a shadow's
+  edge is sharp once a few pictures have told of it, and smooth before. What comes from about a place is also read from a finer cube
+  where that parts from the wider one by more than chance, from the finest only where it is darker (`farOf`).
+- *When something moves* half of what a cube held stays, up to a few rays' worth (`SunKept`, `LampKept`, `FarKept`): the ghost, gone after
+  a few steps.
+- *A sun in the environment's picture* is found (`rough_sky.h`, `sunIn`): the brightest spot, no wider than 8 degrees, that gives more
+  than 15 % of all that a surface facing it gets. It is asked as a sun, and the rest of the picture without it.
+
+**Never fed back.** What the rays told is the drag's alone: the store learns from XPU2's samples, as ever.
+
+**An object that moves is drawn by the card.** Its steps were the processor's, since the card's scene still had the object where it was. The
+card's instances are now put in their places before the first phase (`placedOnCard`): with the AC Cobra turned as a whole, about 300 ms a
+step before and 90 to 125 now.
+
+**A lamp that is pulled is seen while it is pulled.** The kit sent its steps as edits for XPU2 to render, and each stopped the one before
+it. They are a drag's now. XPU2 waits until the mouse has rested for a quarter of a second (`XPU2_SESSION_RHEA_MOVE_WAIT`), the samples of
+the picture it was at are not learned (they are of the lamp where it was), and no key is made for a store that the next step empties.
+
+**The lamps the camera sees stay in the picture** (`lamps_seen.h`). A drag's picture is of the surfaces its rays meet, so a softbox
+before a backdrop vanished while anything was pulled. XPU2 lays such a lamp's light over what stands behind it; so does the first phase
+now: eight by eight pixels at a time, 4 ms for three softboxes that fill a third of 800 x 1000 pixels, and none while neither the camera
+nor a lamp moves.
+
+**Measured** (i7-4930K, RTX 3090; outside Modo, a compile beside it at idle priority). Sponza at 827 x 827, its sun turned 3 degrees a step:
+247 ms a step, 248 before; the first picture after 112, before 78. Against 32 samples of XPU2 the picture has 1.08 of its light where it
+had 0.84; blocks of pixels are off by .050 where it was .085 (the mean square), and the darkest third of the picture is 17 % too bright
+where it was 39 % too dark: what is left of the leak below. A camera's drag there: 140 to 148 ms, 149 before.
+
+**Tried, and not kept.**
+- *The light itself told of a cube*, or its share against `lampAbout`'s word alone: a smooth body between three wide lamps was mottled like
+  leather, though nothing shaded it. Which part of a lamp a ray goes to changes what it brings more than its shadow does. The share is now
+  told against the same rays' own light.
+- *A finer cube only once it is sure of itself:* with the open sky seen by one ray in twenty, a cube of 32 pixels is not sure for a long
+  time, and the one of 128 has the light of the open court in it. Under Sponza's eaves and in the windows of its gallery the shade was twice
+  as bright as it should be, 41 % too bright over the darkest third of the picture. (Not the bounces, as thought at first: bounding them
+  changed nothing there.)
+- *A finer cube wherever it parts from the wider one:* 22 %, but of a few rays two may find the sky by chance, and an open wall gets grain (0.06 to
+  0.19 in tests/test_rhea_shadows.py, `eaves`). *The cubes of 32 pixels alone:* no grain, but 31 %; the gallery's windows are narrower.
+  That a cube is darker by chance is much rarer where the light comes by a few bright rays, so the finest ones are trusted in that.
+- *A size of cube taken once it had so many rays* (96 about the normal): too few beside a bright lamp, more than enough before a plain
+  wall. Now by how much the rays differed.
+- *The store asked for at every size by the rays about the normal*: a place it has nothing of goes through all of them, and a few such
+  points held a launch up for 7 ms. One cell, of four sizes.
