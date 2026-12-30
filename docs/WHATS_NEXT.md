@@ -19,6 +19,11 @@
   ![The Texture Set window with five images and the inputs they go to](images/texture-set.png)
   <p align="right"><i>Images of a rock, each with the input its name says.</i></p>
 
+- **Quicker wiring in MoonShine:** drag a wire from a node's output, let go over empty canvas, and a list opens with the nodes that can take it. The one you pick comes in connected. Drag a node onto a wire, such as a color correction, and it goes in between once you let go; the wire lights up first. Double-click a wire to choose a node for it.
+
+  ![A color correction held over a wire, which is lit, and connected in between](images/node-on-wire.png)
+  <p align="right"><i>A color correction dropped on the wire between an image and its material.</i></p>
+
 - **One image for all fields:** right-click an image field on a node that has several, such as the six sides of a *ProjectTriplanarMap*, to use its image in all of them or only in the empty ones.
 - **Main inputs first:** MoonShine's nodes list what they work on at the top, such as *input* on a color correction or the image on an image node. Numbered inputs come in counting order.
 - **Shadows while you drag in XPU2 RT:** move an object or a light, and its shadows move with it. They start out a little grainy, leave a short trail and settle, as in games. Until now everything the move changed was shown with a rough estimate until you let go. This is for *XPU2 RT follows drags* in Preview Preferences.

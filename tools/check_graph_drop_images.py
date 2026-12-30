@@ -9,8 +9,9 @@ move was refused), so it is Qt that finds the widget each goes to. Explorer, the
 in it. Nothing is rendered, and the settings and the cache are this script's own.
 
 And the right-click menu of an image field on a node with several (a triplanar projection's sides): its image in the others; and the
-Texture Set window (Node > Texture Set): a list of images made into nodes and wired by their names. CHECK_PICTURES=<folder> keeps
-pictures of it.
+Texture Set window (Node > Texture Set): a list of images made into nodes and wired by their names. And wires: one let go in open
+space opens the list of the nodes that take it, a node put on one goes in between, a double-click on one offers what can.
+CHECK_PICTURES=<folder> keeps pictures.
 
 Run with Modo's Python (PySide2) as tools/check_colour_popup.py says."""
 import atexit
@@ -526,6 +527,115 @@ def check_texture_set(editor, where):
     clear(editor)
 
 
+def check_wires(editor, where):
+    """Nodes added at a wire's end and into a wire, with the mouse."""
+    view = editor.view
+
+    def mouse(kind, at, button=QtCore.Qt.LeftButton, held=QtCore.Qt.LeftButton):
+        point = QtCore.QPointF(view.mapFromScene(at))
+        app.sendEvent(view.viewport(), QtGui.QMouseEvent(kind, point, view.viewport().mapToGlobal(point.toPoint()), button, held, QtCore.Qt.NoModifier))
+
+    def drag(start, end, let_go=True):
+        mouse(QtCore.QEvent.MouseButtonPress, start)
+        for step in range(1, 7):
+            mouse(QtCore.QEvent.MouseMove, start + (end - start) * step / 6.0, QtCore.Qt.NoButton)
+        if let_go:
+            mouse(QtCore.QEvent.MouseButtonRelease, end, held=QtCore.Qt.NoButton)
+
+    def choose(kind):
+        popup, listed = editor.popup, list(editor.popup.kinds)
+        popup.search.setText(kind)
+        popup.accept()
+        app.processEvents()
+        return listed
+
+    def begin(*more):
+        clear(editor)
+        editor.graph['nodes']['held']['position'] = [-400, 0]
+        editor.graph['nodes']['held']['parameters']['file'] = stone
+        for identity, node in more:
+            editor.graph['nodes'][identity] = node
+        editor.rebuild()
+        app.processEvents()
+        editor.view.centerOn(40, 260)
+        return editor.graph['root'], copy.deepcopy(editor.graph), len(editor.undo_states)
+
+    def corrector(x, y, **inputs):
+        return {'type': 'ColorCorrectMap', 'parameters': {}, 'inputs': inputs, 'position': [x, y]}
+
+    stone = rock('rock_diff_2k.png', 'colour')
+    wire = lambda: next(edge for edge in editor.links if edge.connection == (editor.graph['root'], 'albedo')).path()
+    # An output's wire let go over empty canvas: the nodes that take it, and the one chosen fed by it.
+    root, before, steps = begin()
+    spot = QtCore.QPointF(20, 380)
+    drag(editor.items['held'].sockets[None].scenePos(), spot)
+    check(getattr(editor, 'popup', None) is not None and editor.popup.isVisible(), where + ', a wire let go in open space: the list opens')
+    check(editor.graph == before, where + ', a wire let go in open space: nothing is made before one is chosen')
+    listed = choose('ColorCorrectMap')
+    check('ColorCorrectMap' in listed and 'normalmap' in listed and 'image' not in listed and 'texcoord' not in listed,
+          '%s, a wire let go in open space: the nodes that take it (%d of %d)' % (where, len(listed), len(nodes.kinds())))
+    made = [identity for identity in editor.graph['nodes'] if identity not in before['nodes']]
+    check(len(made) == 1 and editor.graph['nodes'][made[0]]['inputs'] == {'input': 'held'}, '%s, a wire let go in open space: connected (%s)' % (where, [editor.graph['nodes'][k] for k in made]))
+    check(editor.items[made[0]].sceneBoundingRect().adjusted(-60, -60, 60, 60).contains(spot), where + ', a wire let go in open space: the node is there')
+    check(len(editor.undo_states) == steps + 1 and editor.selected_nodes() == made, where + ', a wire let go in open space: one step to undo, the node selected')
+    editor.undo()
+    check(editor.graph == before, where + ', a wire let go in open space: undone')
+    # An input's, as before.
+    drag(editor.items[root].sockets['scattering_color'].scenePos() if 'scattering_color' in editor.items[root].sockets else editor.items[root].sockets['albedo'].scenePos(), spot)
+    if getattr(editor, 'popup', None) is not None and editor.popup.isVisible():
+        editor.popup.close()
+    # A node put on a wire goes into it.
+    root, before, steps = begin(('cc', corrector(-60, 320)))
+    settle(400 if os.environ.get('CHECK_PICTURES') else 0)      # (the images' small pictures)
+    middle = wire().pointAtPercent(0.5)
+    item = editor.items['cc']
+    grip = item.scenePos() + QtCore.QPointF(60, 10)
+    target = QtCore.QPointF(middle.x() - 35, middle.y() - 60)
+    drag(grip, target, let_go=False)
+    check(view.into == (root, 'albedo'), '%s, a node over a wire: it is the one it would go into (%s)' % (where, view.into))
+    lit = [edge for edge in editor.links if edge.pen().widthF() > 3]
+    check(len(lit) == 1 and lit[0].connection == (root, 'albedo'), where + ', a node over a wire: that one is lit')
+    if os.environ.get('CHECK_PICTURES'):
+        view.grab().toImage().copy(view.mapFromScene(-430, -100).x(), view.mapFromScene(-430, -100).y(), 940, 420).save(os.path.join(os.environ['CHECK_PICTURES'], 'node-on-wire.png'))
+    mouse(QtCore.QEvent.MouseButtonRelease, target, held=QtCore.Qt.NoButton)
+    members = editor.graph['nodes']
+    check(members[root]['inputs']['albedo'] == 'cc' and members['cc']['inputs'] == {'input': 'held'}, '%s, a node put on a wire: in between (%s, %s)' % (where, members[root]['inputs'], members['cc']['inputs']))
+    check(len(editor.undo_states) == steps + 1, '%s, a node put on a wire: one step to undo, with its move (%d)' % (where, len(editor.undo_states) - steps))
+    check({edge.connection for edge in editor.links} == {(root, 'albedo'), ('cc', 'input')}, where + ', a node put on a wire: the wires drawn')
+    if os.environ.get('CHECK_PICTURES'):
+        settle(400)
+        view.grab().toImage().copy(view.mapFromScene(-430, -100).x(), view.mapFromScene(-430, -100).y(), 940, 420).save(os.path.join(os.environ['CHECK_PICTURES'], 'node-in-wire.png'))
+    editor.undo()
+    check(editor.graph == before, where + ', a node put on a wire: undone, its place too')
+    # Not one that feeds something already, one that takes nothing of it, or one let go beside the wire.
+    root, before, steps = begin(('cc', corrector(-60, 320)), ('after', corrector(200, 420, input='cc')))
+    drag(editor.items['cc'].scenePos() + QtCore.QPointF(60, 10), target)
+    check(editor.graph['nodes'][root]['inputs']['albedo'] == 'held' and view.into is None, where + ', a node in use put on a wire: moved alone')
+    root, before, steps = begin(('other', {'type': 'image', 'parameters': {'file': wood}, 'inputs': {}, 'position': [-60, 320]}))
+    drag(editor.items['other'].scenePos() + QtCore.QPointF(60, 10), target)
+    check(editor.graph['nodes'][root]['inputs']['albedo'] == 'held', where + ', an image put on a wire: moved alone')
+    root, before, steps = begin(('cc', corrector(-60, 320)))
+    drag(editor.items['cc'].scenePos() + QtCore.QPointF(60, 10), QtCore.QPointF(20, 480))
+    check(not editor.graph['nodes']['cc']['inputs'] and len(editor.undo_states) == steps + 1, where + ', a node let go beside the wires: moved alone')
+    # A double-click on a wire: what can go into it; beside it, any node, as before.
+    root, before, steps = begin()
+    middle = wire().pointAtPercent(0.5)
+    mouse(QtCore.QEvent.MouseButtonDblClick, middle)
+    check(editor.popup.isVisible(), where + ', a double-click on a wire: the list opens')
+    listed = choose('ColorCorrectMap')
+    check('normalmap' not in listed and 'multiply' in listed, where + ', a double-click on a wire: what can go into it')
+    made = [identity for identity in editor.graph['nodes'] if identity not in before['nodes']]
+    members = editor.graph['nodes']
+    check(len(made) == 1 and members[root]['inputs']['albedo'] == made[0] and members[made[0]]['inputs'] == {'input': 'held'}, where + ', a double-click on a wire: the node goes in between')
+    editor.undo()
+    check(editor.graph == before, where + ', a double-click on a wire: undone')
+    mouse(QtCore.QEvent.MouseButtonDblClick, QtCore.QPointF(middle.x(), middle.y() + 200))
+    check(editor.popup.isVisible() and len(editor.popup.kinds) == len(nodes.kinds()), where + ', a double-click on empty canvas: every node')
+    editor.popup.close()
+    check(not refused, '%s, wires: no error (%s)' % (where, refused))
+    clear(editor)
+
+
 def check_editor(editor, host, where):
     """What a drop does in an editor, docked or in its own window."""
     view, root = editor.view, editor.graph['root']
@@ -866,6 +976,7 @@ app.processEvents()
 check_editor(editor, types.SimpleNamespace(came=[]), 'its own window')
 check_spread(editor, 'its own window')
 check_texture_set(editor, 'its own window')
+check_wires(editor, 'its own window')
 editor.done(0)
 
 # The compositor's canvas is the same class, and loads no files: a drag over it is what it is over any canvas of Qt's.

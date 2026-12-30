@@ -168,6 +168,8 @@ class GraphView(QtWidgets.QGraphicsView):
         # Files dragged over the canvas (dragEnterEvent), None while there are none; what would take them (outline), and the
         # item that outlines it.
         self.dragged=None;self.outlined=None;self.drop_mark=None
+        # The end (node, input) of the wire that the node being dragged lies on and would go into (mark_wire).
+        self.into=None
         self.setRenderHint(QtGui.QPainter.Antialiasing);self.setDragMode(self.RubberBandDrag)
         # The whole view drawn again at each change: Qt's least update left a moved node's wire where it had been on a
         # tester's screen until something drew the whole view (a node deleted). A graph is small enough for it.
@@ -193,6 +195,42 @@ class GraphView(QtWidgets.QGraphicsView):
         try:node=target(identity) if callable(target) else self.editor.graph['nodes'].get(identity)
         except (KeyError,ValueError):return None
         return ((node or {}).get('inputs') or {}).get(key)
+    def wire_at(self,point,near=7):
+        """The end (node, input) of the wire that runs within so many pixels of a point of the view, or None."""
+        best=None
+        for edge in self.editor.links:
+            path=edge.path();last=None
+            for step in range(41):
+                here=QtCore.QPointF(self.mapFromScene(path.pointAtPercent(step/40.0)))
+                if last is not None:
+                    along,away=here-last,QtCore.QPointF(point)-last
+                    long=along.x()**2+along.y()**2
+                    t=max(0.0,min(1.0,(away.x()*along.x()+away.y()*along.y())/long)) if long else 0.0
+                    off=math.hypot(away.x()-t*along.x(),away.y()-t*along.y())
+                    if off<=near and (best is None or off<best[0]):best=(off,edge.connection)
+                last=here
+        return best[1] if best else None
+    def wire_under(self):
+        """The end of the wire a dragged node lies on, where it could go into that (Editor.fits_wire): of several the one that runs
+        through more of it."""
+        goes=getattr(self.editor,'goes_between',None)
+        chosen=[item for item in self.scene().selectedItems() if hasattr(item,'sockets')]
+        if goes is None or len(chosen)!=1 or not goes(chosen[0].identity):return None
+        box,found=chosen[0].sceneBoundingRect(),[]
+        for edge in self.editor.links:
+            path=edge.path()
+            if not path.boundingRect().adjusted(-1,-1,1,1).intersects(box):continue
+            inside=sum(box.contains(path.pointAtPercent(step/40.0)) for step in range(1,40))
+            if inside:found.append((inside,edge.connection))
+        for _,connection in sorted(found,key=lambda entry:-entry[0]):
+            if self.editor.fits_wire(chosen[0].identity,connection):return connection
+        return None
+    def mark_wire(self):
+        """That wire lit while the node is over it. (The wires are drawn anew as the node moves.)"""
+        self.into=self.wire_under()
+        for edge in self.editor.links:
+            # (Over the node, which else hides the wire between two that stand close.)
+            if edge.connection==self.into:edge.setPen(QtGui.QPen(QtGui.QColor(editor_style.ACCENT),4,QtCore.Qt.SolidLine,QtCore.Qt.RoundCap));edge.setZValue(5)
     def output_socket(self,identity):
         return next((item for item in self.scene().items() if getattr(item,'is_socket',False) and item.identity==identity and item.key is None),None)
     def wheelEvent(self,event):
@@ -272,6 +310,7 @@ class GraphView(QtWidgets.QGraphicsView):
                 valid=self.editor.can_connect(source.identity,target.identity,target.key)
             self.rubber.setPen(QtGui.QPen(QtGui.QColor('#89ce94' if valid else '#a9d7ff' if end is None else '#f08a84'),2,QtCore.Qt.DashLine));event.accept();return
         super().mouseMoveEvent(event)
+        if self.move_before is not None and self.holding:self.mark_wire()
     def mouseReleaseEvent(self,event):
         if event.button()==QtCore.Qt.LeftButton and self.holding:
             self.holding=False;self.editor.selection_settled()
@@ -296,17 +335,30 @@ class GraphView(QtWidgets.QGraphicsView):
             elif end is None and start.key is not None and self.node_at(event.pos()) is None:
                 # An input's wire let go over empty canvas: choose the node to feed it.
                 self.editor.quick_add(self.mapToScene(event.pos()),event.globalPos(),(start.identity,start.key))
+            elif end is None and start.key is None and self.node_at(event.pos()) is None and hasattr(self.editor,'add_wired'):
+                # An output's: the node to take it.
+                self.editor.quick_add(self.mapToScene(event.pos()),event.globalPos(),feeds=start.identity)
             else:self.editor.info.setText('Connection cancelled.')
             event.accept();return
         super().mouseReleaseEvent(event)
         if self.move_before is not None:
+            into,self.into=self.into,None
             self.editor.snap_selected()
+            wired=False
+            if into is not None:
+                # Let go on a wire: into it, its move and that one step to undo.
+                chosen=[item.identity for item in self.scene().selectedItems() if hasattr(item,'sockets')]
+                wired=len(chosen)==1 and self.editor.put_between(chosen[0],into)
             # A click moved nothing, and is no step to undo.
             if self.editor.graph!=self.move_before:self.editor.remember(self.move_before)
             self.move_before=None
+            if wired:self.editor.rebuild();self.editor.select(chosen)
     def mouseDoubleClickEvent(self,event):
         if event.button()==QtCore.Qt.LeftButton and self.itemAt(event.pos()) is None:
             self.editor.quick_add(self.mapToScene(event.pos()),event.globalPos());event.accept();return
+        # On a wire: a node to go into it. (A wire's item is all the canvas under its bend: beside the wire, that is empty.)
+        if event.button()==QtCore.Qt.LeftButton and self.node_at(event.pos()) is None and hasattr(self.editor,'add_wired'):
+            self.editor.quick_add(self.mapToScene(event.pos()),event.globalPos(),between=self.wire_at(event.pos()));event.accept();return
         super().mouseDoubleClickEvent(event)
     def keyPressEvent(self,event):
         key=event.key()

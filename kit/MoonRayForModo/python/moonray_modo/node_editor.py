@@ -13,7 +13,7 @@ import math
 import os
 import uuid
 from PySide2 import QtCore,QtGui,QtWidgets
-from . import editor_style,nodes,materialx,properties,shader_library,node_defaults,node_presets,graph_images
+from . import editor_style,nodes,materialx,properties,shader_library,node_defaults,node_order,node_presets,graph_images
 from .file_inputs import dropped,image_filter,left_out
 from .ramps import parts as ramps_parts
 from .node_widgets import (GraphView,ParameterDelegate,NumericField,RadialField,ChoiceField,ToggleField,toggled,IntegerField,VectorField,TextField,NameField,RampField,MatrixField,ramp_groups,QuickAdd,key_of,describe,hint,COLORS,HEADERS,NODE_BODY,NODE_EDGE,ACCENT,
@@ -55,7 +55,11 @@ def grouped(kind):
 
 def socket_category(editor,identity,key):
     kind=editor.graph['nodes'][identity]['type']
-    if key is None:return nodes.category(kind)
+    return nodes.category(kind) if key is None else input_category(kind,key)
+
+
+def input_category(kind,key):
+    """What an input of a kind of node takes: a map, a normal, a displacement or a material."""
     spec=nodes.specs(kind)[key]
     if spec['type']=='SceneObject*':
         return {'INTERFACE_NORMALMAP':'normal','INTERFACE_MAP':'map','INTERFACE_DISPLACEMENT':'displacement'}.get(spec.get('interface'),'material')
@@ -109,7 +113,7 @@ class Socket(QtWidgets.QGraphicsEllipseItem):
         self.setCursor(QtCore.Qt.CrossCursor)
         self.editor,self.identity,self.key=editor,identity,key
         self.setBrush(QtGui.QColor(COLORS[socket_category(editor,identity,key)]));self.setPen(QtGui.QPen(QtGui.QColor(NODE_EDGE),1.5))
-        self.setToolTip('Drag to an input to connect' if key is None else key+': drag a wire here, or drag from here to empty canvas to add a node. Right-click to disconnect.')
+        self.setToolTip('Drag to an input to connect, or to empty canvas to add a node that takes it' if key is None else key+': drag a wire here, or drag from here to empty canvas to add a node. Right-click to disconnect.')
     def mousePressEvent(self,event):
         self.editor.socket(self.identity,self.key)
         event.accept()
@@ -1423,15 +1427,69 @@ class Editor(QtWidgets.QDialog):
         folded=self.port_folds(kind);folded^={group}
         QtCore.QSettings('MoonRayForModo','GraphEditor').setValue('ports/'+kind,'|'.join(sorted(folded)) or '|')
         self.rebuild()
-    def quick_add(self,scene_point=None,global_point=None,connect=None):
-        """Open the add-node search at a point; connect names the input the new node will feed."""
+    def quick_add(self,scene_point=None,global_point=None,connect=None,feeds=None,between=None):
+        """Open the add-node search at a point. connect names the input the new node will feed; feeds, a node whose output the new
+        one will take; between, the input at the end of a wire that the new one goes into. Of those the list has the nodes that
+        can (the user, 2026-12-30: "when you drag out a noodle from the output and release somewhere in open space it
+        automatically opens the list of nodes so you can already create a node and they are connected")."""
         if scene_point is None:
             centre=self.view.viewport().rect().center();scene_point=self.view.mapToScene(centre);global_point=self.view.viewport().mapToGlobal(centre)
         def chosen(kind):
+            if feeds or between:self.add_wired(kind,scene_point,feeds,between);return
             self.add_at=scene_point
             if connect:self.selected_input=connect
             self.kinds.setCurrentText(kind);self.add(connect=bool(connect))
-        self.popup=QuickAdd(self,nodes.kinds(),chosen,colours={kind:COLORS[nodes.category(kind)] for kind in nodes.kinds()});self.popup.open_at(global_point)
+        kinds=[kind for kind in nodes.kinds() if self.wired_ways(kind,feeds,between)] if feeds or between else nodes.kinds()
+        if not kinds:self.info.setText('No node takes this.');return
+        self.popup=QuickAdd(self,kinds,chosen,colours={kind:COLORS[nodes.category(kind)] for kind in kinds});self.popup.open_at(global_point)
+    def wired_ways(self,kind,feeds=None,between=None):
+        """The inputs of a kind of node that would take a node's output (feeds), or the wire that ends at an input (between), whose
+        end the node has to be able to feed in its place; the one it works on first."""
+        if between:
+            identity,key=between;feeds=(nodes.effective(self.graph)['nodes'][identity].get('inputs') or {}).get(key)
+            if nodes.category(kind)!=input_category(self.graph['nodes'][identity]['type'],key):return []
+        if feeds not in self.graph['nodes']:return []
+        return node_order.takers(kind,self.graph['nodes'][feeds]['type'],input_category)
+    def add_wired(self,kind,point,feeds=None,between=None):
+        """A new node at a point, fed by a node (feeds) or put into a wire (between), as one step to undo."""
+        self.commit_inputs();before=copy.deepcopy(self.graph)
+        ways=self.wired_ways(kind,feeds,between);width,height=self.node_size(kind)
+        try:
+            identity=self.new_node(kind,self.free_place(around(QtCore.QPointF(point.x() if feeds else point.x()-width/2,point.y()-HEADER/2)),width,height))
+            if not self.wire_through(identity,ways,feeds,between):raise ValueError(kind+' does not take this')
+        except (ValueError,KeyError,IndexError) as exc:self.graph=before;self.error(exc);return
+        self.remember(before);self.rebuild();self.select([identity])
+    def wire_through(self,identity,ways,feeds=None,between=None):
+        """A node wired to what it takes, by the first of the inputs that the graph allows, and into the end of the wire where it goes
+        between. Whether it was."""
+        kept=copy.deepcopy(self.graph)
+        for way in ways:
+            try:
+                node=self.graph['nodes'][identity]
+                if between:
+                    end=self.target(between[0]);feeds=(end.get('inputs') or {}).get(between[1])
+                    if feeds is None:return False
+                    end['inputs'][between[1]]=identity
+                node.setdefault('inputs',{})[way]=feeds
+                self.validate_draft();return True
+            except (ValueError,KeyError):self.graph=copy.deepcopy(kept)
+        return False
+    def goes_between(self,identity):
+        """Whether a node that is dragged may go into a wire it is put on: it feeds nothing yet, and has an input free for the wire."""
+        graph=nodes.effective(self.graph);node=graph['nodes'].get(identity)
+        if node is None or identity in (graph.get('root'),graph.get('displacement')) or getattr(self,'pending',None):return False
+        return not any(identity in (other.get('inputs') or {}).values() for other in graph['nodes'].values())
+    def fits_wire(self,identity,connection):
+        """The inputs by which a node could go into a wire (its end: node, input), those that are free; [] for none."""
+        if connection[0]==identity:return []
+        held=nodes.effective(self.graph)['nodes'][identity].get('inputs') or {}
+        source=(nodes.effective(self.graph)['nodes'][connection[0]].get('inputs') or {}).get(connection[1])
+        if source==identity:return []
+        return [key for key in self.wired_ways(self.graph['nodes'][identity]['type'],None,connection) if not held.get(key)]
+    def put_between(self,identity,connection):
+        """A node let go on a wire, connected into it: the step to undo is the move's. Whether it was."""
+        if not self.wire_through(identity,self.fits_wire(identity,connection),None,connection):return False
+        self.info.setText('Connected in between.');return True
     def duplicate(self):
         chosen=self.selected_nodes()
         if not chosen:return

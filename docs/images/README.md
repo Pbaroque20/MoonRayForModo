@@ -177,7 +177,7 @@ pointer.
 The coffee maker (cekuhnen, CC BY) in XPU2 RT at 661 x 826, without a denoiser: the eighth step of its lamp's drag, with the light cache
 emptied at each step and with it left standing (rhea/DESIGN.md 60), and the finished picture with the lamp in that place.
 
-## The Texture Set window (`texture-set.png`)
+## The Texture Set window and a node on a wire (`texture-set.png`, `node-on-wire.png`)
 
 Drawn by `tools/check_graph_drop_images.py` with images made for it.
 

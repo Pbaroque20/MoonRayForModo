@@ -38,6 +38,24 @@ class NodeOrder(unittest.TestCase):
         self.assertEqual(self.shown('FloatToRgbMap'), ['R', 'G', 'B'])
         self.assertEqual(self.shown('ProjectTriplanarMap_v2')[:4], ['number_of_textures', 'positive_x_texture', 'positive_y_texture', 'positive_z_texture'])
 
+    def test_what_a_wire_let_go_in_open_space_goes_to(self):
+        """MoonShine's node list for a wire's end, and which input of the chosen node takes it (Editor.wired_ways)."""
+        def wanted(kind, key):
+            spec = nodes.specs(kind)[key]
+            if spec['type'] != 'SceneObject*':
+                return 'map'
+            return {'INTERFACE_NORMALMAP': 'normal', 'INTERFACE_MAP': 'map', 'INTERFACE_DISPLACEMENT': 'displacement'}.get(spec.get('interface'), 'material')
+        first = lambda kind, source: (node_order.takers(kind, source, wanted) or [None])[0]
+        for kind, key in (('ColorCorrectMap', 'input'), ('BlendMap', 'color_A'), ('normalmap', 'in'), ('bump', 'height'), ('multiply', 'in1'), ('mix', 'bg'),
+                          ('RampMap', 'input'), ('DwaBaseMaterial', 'albedo'), ('UsdPreviewSurface', 'diffuseColor'), ('NormalDisplacement', 'height')):
+            self.assertEqual(first(kind, 'image'), key, kind)
+        self.assertEqual(first('DwaBaseMaterial', 'normalmap'), 'input_normal')
+        self.assertEqual(first('DwaLayerMaterial', 'DwaBaseMaterial'), 'material_A')
+        # A colour is no texture coordinate; what makes those goes to nothing else.
+        self.assertIsNone(first('image', 'ColorCorrectMap'))
+        self.assertEqual(first('image', 'texcoord'), 'texcoord')
+        self.assertIsNone(first('ColorCorrectMap', 'texcoord'))
+
     def test_numbers_count(self):
         self.assertEqual(self.shown('SwitchColorMap')[:4], ['choice', 'input0', 'input1', 'input2'])
         for kind in ('ListMap', 'SwitchFloatMap', 'SwitchDisplacement', 'DwaMixMaterial'):

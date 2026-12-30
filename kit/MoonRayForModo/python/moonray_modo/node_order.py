@@ -37,6 +37,25 @@ def counted(key):
     return [(0, int(part), '') if part.isdigit() else (1, 0, part) for part in re.split(r'(\d+)', key) if part]
 
 
+# The nodes that make a texture's coordinates, and the inputs that take those and nothing else of a wire's.
+COORDINATES = ('texcoord', 'UVTransformMap', 'UsdTransform2d')
+
+
+def takers(kind, source, wanted):
+    """The inputs of a kind of node that the output of another (source, its kind) can feed, the one it works on first; none where that
+    would be a wire for its own sake: a colour is no texture coordinate, and turns no switch. wanted: what an input takes
+    (nodes.category's words)."""
+    from . import nodes
+    specs, category = nodes.specs(kind), nodes.category(source)
+    fits = [key for key in ordered(kind, specs, nodes.category(kind) == 'material') if nodes.connectable(kind, key) and wanted(kind, key) == category]
+    places = lambda key: 'coordinate' in key or key in ('texcoord', 'st')
+    if source in COORDINATES:
+        return [key for key in fits if places(key)]
+    main = ('input_normal', 'normal', 'albedo', 'diffuseColor', 'metallic_color')     # (a material's, whose order is its form's)
+    fits = [key for key in fits if not places(key) and key not in ('invert', 'choice')]
+    return sorted(fits, key=lambda key: (key in ('mask', 'mix', 'opacity'), key not in main if nodes.category(kind) == 'material' else False))
+
+
 def ordered(kind, keys, material=False):
     """A node's inputs in the order they are shown. A material's keep theirs, that of its form in Modo; only their numbers count."""
     keys = list(keys)
