@@ -9,6 +9,7 @@ are made again. Compiled GPU programs stay where they are, so as not to be compi
 The Scene cache, also in the preferences (on unless switched off), keeps a scene's prepared meshes there too (kept): a
 mesh simplified and packed for MoonLightIPR, or simplified for MoonRay's realtime, is taken from the folder the next time
 it is asked for, the same mesh in the same cut, however the scene was opened."""
+import contextlib
 import os
 import pickle
 import struct
@@ -219,6 +220,26 @@ def _file(kind, signature):
     return root() / kind / (name + '.bin')
 
 
+# Who wants to be told of the files kept and taken meanwhile (noting).
+_NOTING = []
+
+
+@contextlib.contextmanager
+def noting(files):
+    """The files kept or taken here meanwhile, by whatever thread, added to files: what a renderer's start reads, for the next time
+    its scene is opened (read_ahead)."""
+    _NOTING.append(files)
+    try:
+        yield files
+    finally:
+        _NOTING[:] = [held for held in _NOTING if held is not files]
+
+
+def _note(path):
+    for files in list(_NOTING):
+        files.append(str(path))
+
+
 def kept(kind, signature):
     """A prepared mesh kept under kind (a folder of its own) for this signature (a tuple of its contents' digests and
     how it is cut), or None: not kept, the Scene cache off, or unreadable."""
@@ -238,6 +259,7 @@ def kept(kind, signature):
         os.utime(path)  # the newest used is the last let go
     except OSError:
         pass
+    _note(path)
     with _LOCK:
         _FOUND[0] += 1
     return held[1]
@@ -261,6 +283,7 @@ def keep(kind, signature, value):
         except OSError:
             pass
         return
+    _note(path)
     with _LOCK:
         _WRITTEN[0] += 1
         due = _WRITTEN[0] % 32 == 1

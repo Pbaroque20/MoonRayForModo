@@ -649,6 +649,11 @@ class Session(QtCore.QObject):
         self.process.setArguments(args)
         if not request.pop('_avx_retry', False):
             self.status.emit('Starting persistent MoonRay session')
+        # What it is about to read, read into Windows' memory beside it where it is not there yet, and its textures noted for the next
+        # opening. (Not those of a picture apart from the scene, a node's in the editor.)
+        if not getattr(self,'apart',False):
+            from . import read_ahead
+            read_ahead.started(request['text'],own=self.xpu2_active)
         self.process.start()
 
     def _dispatch(self):

@@ -92,6 +92,11 @@ def used_kernels_list():
     return Path(cache) / 'MoonLightIPRKernels.txt'
 
 
+def program_cache():
+    """OptiX's cache of those kernels, a file of the graphics driver's (read ahead with a scene's images: read_ahead)."""
+    return str(used_kernels_list().with_name('optix7cache.db'))
+
+
 def warm_up(runtime=None):
     """Compile, in the background, the MoonLightIPR kernels this machine's scenes have used into OptiX's cache, ahead
     of the preview: after a kit install that changed them, or a driver update, the first preview of each kind of scene
@@ -139,6 +144,9 @@ class Packer(QtCore.QThread):
         super().__init__(parent)
         self.request, self.known, self.path = request, set(known), path
         self.outcome = None
+        # The files the scene is made of, for the next time it is opened (read_ahead): its images as they are made for the session,
+        # and its meshes as they are kept packed.
+        self.files = []
         # Set when the scene is no longer wanted by the time it is ready: stopped, or the process gone.
         self.abandoned = False
 
@@ -150,7 +158,9 @@ class Packer(QtCore.QThread):
         request = self.request
         try:
             from .serialization import WRITING
-            with WRITING:
+            from .cache_folder import noting
+            from .textures import collect_files
+            with WRITING, collect_files(self.files), noting(self.files):
                 payload, keys, warnings = moonlightipr_scene.pack(request['snapshot'], request['width'], request['height'],
                     request['environment'], self.known, request['samples'], request['denoise'], request['runtime'])
             from .entities import seen_through_vintage, traced_vintage
@@ -259,6 +269,7 @@ class Session(QtCore.QObject):
         self.open_refraction = native.open_mesh_refraction()
         # A scene made ready for the process before this one left out what that one held.
         self._abandon()
+        self._begun = False
         env = QtCore.QProcessEnvironment.systemEnvironment()
         # A child process must not load Modo's Python/Qt libraries.
         for key in ('PYTHONHOME', 'PYTHONPATH', 'QT_PLUGIN_PATH', 'QT_QPA_PLATFORM_PLUGIN_PATH'): env.remove(key)
@@ -338,6 +349,11 @@ class Session(QtCore.QObject):
             return
         if error:
             self.failed.emit('MoonLightIPR cannot preview this scene: ' + error); return
+        if not self.__dict__.get('_begun'):
+            # The first scene of a process: its files noted for the next time Modo opens it, and read beside the process.
+            self._begun = True
+            from . import read_ahead
+            read_ahead.started(files=dict.fromkeys([program_cache()] + worker.files))
         if self.sent is not None:
             # Packed while the one before is applied: sent once it is (_read).
             self.held_pack = (request, path, keys, warnings)

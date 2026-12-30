@@ -371,7 +371,29 @@ points is looked over in 1.3 to 3.3 s, where it took 8 to 15 one mesh after anot
 Modo opens a scene on one thread, a 374 MB one for 37 s, and tells the kit's scene listener only at the end. A command
 listener hears of `scene.open` as it begins (`opening.py`), with the file's name. From then on a thread of the kit's own
 takes the file's digest, which a kept reading is found by, and reads the reading last kept for that file through once, at
-the disk's lowest priority, so that Windows holds it in memory by the time the first preview asks for it.
+the disk's lowest priority, so that Windows holds it in memory by the time the first preview asks for it. Then comes what
+a renderer read from the disk when it last started on that scene.
+
+Once Windows has a scene's files in memory a start takes no time over them to speak of. After a restart of the computer they
+come from the disk, and a hard disk takes a hundredth of a second to look for each piece. So `read_ahead.py` lists what a
+start waits for, in the order of what each second of reading saves it, and the adapter reads the list in one call
+(`read_ahead.cpp`, `MR_read_ahead`), each file no further than it is needed:
+
+- **XPU2's compiled programs.** The graphics driver keeps them in one file, `optix7cache.db`, with those of every release
+  before, and reads a program of 50 MB in pieces of 64 KB. The adapter follows the file's own lists (it is an SQLite file)
+  to the programs used within a day of the last one: 200 MB of 756, in a few long runs.
+- **The textures' ends.** A `.tx` holds its picture at every size, the full one first. A renderer opens it by going from the
+  directory of one size to the next, through the whole file: 0.24 s a texture on a hard disk, one texture after another.
+  What realtime reads, the sizes up to 1024 pixels, is the file's last tenth or less (163 MB of the 2.5 GB of Sponza's 92),
+  read in one go with the directories before it.
+- **XPU2's other files**, as it noted them: its program, the tessellations it kept, the lights' pictures.
+- **The larger sizes of the textures**, which a render may want.
+
+The textures are noted beside the scene file's other notes whenever a renderer is started on the scene, and MoonLightIPR's
+images, packed meshes and kernels where it is the one; a scene saved under another name takes its notes along. A renderer
+started before the list is read through, or on a scene with nothing noted, has the rest of what it waits for read beside it
+at the disk's usual priority. Nothing is kept by the kit: the bytes are read and let go of, no more than 6 GB of them or a
+third of the memory free. `MOONRAY_MODO_READ_AHEAD=0` has none read, for comparisons.
 
 ### The same numbers either way
 

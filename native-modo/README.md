@@ -41,6 +41,11 @@ its light that came some way, and their colours. The Python that did it stands i
 render, on several threads; the kit's image tool does it for files of another kind. XPU2 makes the same numbers itself as a render
 ends (`xpu2/interactive/readings_core.h`, which both are built with).
 
+`read_ahead.cpp` (`MR_read_ahead`) reads what a renderer's start on a scene waits for into Windows' memory before it asks: of each
+texture the sizes realtime uses, of the graphics driver's program cache the programs used lately, any other file whole
+([How it works](../docs/HOW_IT_WORKS.md), "While Modo opens a scene"). Here and not in Python, whose lock Modo's thread holds up to a
+tenth of a second at a time while it opens a scene. `tests/test_read_ahead.py` builds it by itself.
+
 `guard.cpp` makes the calls that evaluate a scene within a quiet command of the adapter's own, `moonray.adapter.call`: Modo leaves
 such a call by a long jump where something in the scene cannot be evaluated, and takes it up around a command. Without it the
 jump went over Python as well, and Modo ended ([How it works](../docs/HOW_IT_WORKS.md), "What Modo gives up on"). What stands

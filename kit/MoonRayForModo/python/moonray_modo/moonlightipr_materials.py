@@ -1962,7 +1962,8 @@ class Compiler:
         return self.grids.setdefault(record, len(self.grids))
 
     def record(self, target, flags):
-        path = str(target).encode('utf-8')
+        from .textures import register
+        path = register(target).encode('utf-8')     # (known to who collects a scene's files: the packer, read_ahead)
         record = hashlib.blake2b(path + struct.pack('<I', flags), digest_size=8).digest() + struct.pack('<2I', flags, len(path)) + path
         index = self.textures.setdefault(record, len(self.textures))
         if self.side:

@@ -27,6 +27,8 @@ _held = {}
 # as another scene is made at its address.
 _named = {}
 _made = [0]
+# The file each open scene is in, as Modo last told of it (_saved_as).
+_files = {}
 # The scene Modo opened last, until it is edited (as_opened): its key; whether Modo has told of a tag of its render item, as
 # it does once while it opens a scene; and the changes Modo counted in it once it was open (None until they are asked).
 _opened = {}
@@ -86,6 +88,15 @@ def _edited(*args):
     _opened.clear()
 
 
+def _saved_as(scene):
+    """A scene saved under another name takes along what is noted beside its file for its next opening (read_ahead.carry)."""
+    from . import disk_work, read_ahead
+    told, now = key(scene), lx.object.Scene(scene).Filename() or ''
+    before, _files[told] = _files.get(told), now
+    if before and now and before != now:
+        disk_work.later(read_ahead.carry, before, now)
+
+
 class _Listener(lxifc.SceneItemListener):
     def sil_SceneCreate(self, scene):
         # A scene made where one was destroyed is another scene: nothing named at its address is its.
@@ -95,8 +106,11 @@ class _Listener(lxifc.SceneItemListener):
         _count_later()
 
     def sil_SceneFilename(self, scene, *args):
-        # Told as a scene is opened and saved, and at its first edit too, its title then marked: it says nothing.
-        pass
+        # Told as a scene is opened and saved, and at its first edit too, its title then marked: no edit.
+        try:
+            _saved_as(scene)
+        except Exception:
+            pass
 
     def sil_ItemTag(self, item, *args):
         # Modo tags a scene's render item as it opens it.
@@ -108,6 +122,7 @@ class _Listener(lxifc.SceneItemListener):
     def sil_SceneDestroy(self, scene):
         told = key(scene)
         _named.pop(told, None)
+        _files.pop(told, None)
         if _opened.get('key') == told:
             _opened.clear()
         for listener in list(LISTENERS):

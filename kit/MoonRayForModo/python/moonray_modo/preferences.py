@@ -360,7 +360,8 @@ class Dialog(QtWidgets.QDialog):
                           "Keeps a scene's prepared meshes in the cache folder (simplified and packed for the realtime previews, "
                           'tessellated), so that a scene opened again, or the same meshes in another, is ready sooner. At most '
                           '10 GB, the least lately used let go. The status says Caching scene... while it keeps what it makes, and Loading scene '
-                          'from cache... while it reads back what it kept.'))
+                          'from cache... while it reads back what it kept. And while Modo opens a scene you have rendered before, what its '
+                          'first preview needs is read from the disk ahead of time.'))
         # Where the pictures of renders are while Modo runs, how much room they take, and gone at a word (temporary_images).
         from . import temporary_images
         where = QtWidgets.QLineEdit(str(temporary_images.folder()))

@@ -12,8 +12,9 @@ command listener is told of scene.open as it begins, with the file's name in it,
 - so is the digest of the kit's modules that make a reading (scene_reading.reading_code), 1.8 s of a first start on a hard disk;
 - the reading kept when this file was last read (scene_reading.last) is read through once, for Windows to hold it in memory by
   the time it is asked for: that car's is 918 MB, six seconds of a hard disk. Modo's own reading of the disk goes before it;
-- and then what XPU2 read from the disk when it last started on this scene, as it noted it (files_note): its own program, the
-  tessellations it kept and the lights' pictures, 12 s of that car's first start after the machine's.
+- and then what a renderer read from the disk when it last started on this scene (read_ahead.opened): the parts of its textures
+  realtime reads, and what XPU2 noted of its own files (files_note), its program, the tessellations it kept and the lights'
+  pictures, 12 s of that car's first start after the machine's.
 
 Nothing waits for any of it: what is not done yet when a start asks for it is done then, as it was before."""
 import ctypes
@@ -75,19 +76,23 @@ def ahead(path):
     from . import cache_folder
     if not cache_folder.scene_cache() or not os.path.isfile(path):
         return False
+    from . import read_ahead
     _opened[0] += 1
     import _thread
-    _thread.start_new_thread(_work, (path, _opened[0]))
+    _thread.start_new_thread(_work, (path, _opened[0], read_ahead.turn()))
     return True
 
 
-def _work(path, turn):
+def _work(path, turn, told):
     try:
-        from . import scene_reading
+        from . import read_ahead, scene_reading
         # The scene's file first: Modo is about to read the same bytes.
         digest = scene_reading.file_digest(path)
         scene_reading.reading_code()
         kept = scene_reading.last(path, digest)
+        if read_ahead.opened(path, kept, told) is not None:
+            return
+        # (Without the geometry adapter that reads them: from here, a block at a time, the textures left alone.)
         if kept is not None:
             read_through(kept, lambda: _opened[0] == turn)
         noted_through(path, lambda: _opened[0] == turn)
