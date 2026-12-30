@@ -531,6 +531,7 @@ def lights(scene, warnings, environment=0.0, compiler=None, closing=None, named=
     dict, is given each record's light by its identity, under 'distant' and 'local' in the same order, for light links."""
     scene_scale = scene_scale_of(scene)
     import subprocess
+    from .entities import seen_by_camera
     from .working_space import color as working_color
     controls = scene.get('production', {}).get('lights', {})
     distant, local = [], []
@@ -544,7 +545,7 @@ def lights(scene, warnings, environment=0.0, compiler=None, closing=None, named=
             record = emitter({'name': light.get('name', ''), 'vertices': shape['vertices'], 'faces': shape['faces'],
                               'matrix': shape['matrix']},
                              {'light_intensity': light['intensity'], 'light_color': light['color'],
-                              'light_seen': bool(light.get('camera_visible')), 'light_alone': True,
+                              'light_seen': seen_by_camera(scene, light), 'light_alone': True,
                               'light_hidden': int(light.get('hidden_from', 0))}, warnings)
             if record:
                 local.append(record)
@@ -590,7 +591,7 @@ def lights(scene, warnings, environment=0.0, compiler=None, closing=None, named=
             # sees is seen as it shines.
             seen = light.get('disc')
             shown = working_color(finite(seen['radiance'])) + [float(seen['angle'])] if seen else [c * scale for c in color] + [angle]
-            distant.append(unit(matrix[8:11]) + [c * scale for c in color] + [angle, (1 if seen or light.get('camera_visible') else 0) | (int(light.get('hidden_from', 0)) & 63) << 2]
+            distant.append(unit(matrix[8:11]) + [c * scale for c in color] + [angle, (1 if seen or seen_by_camera(scene, light) else 0) | (int(light.get('hidden_from', 0)) & 63) << 2]
                            + unit(matrix[0:3]) + unit(matrix[4:7]) + [texture] + shown + picture_transform(light if texture >= 0 else {})
                            + light_extras(light, kind))
             if closing is not None:
@@ -633,9 +634,10 @@ def lights(scene, warnings, environment=0.0, compiler=None, closing=None, named=
             closing.setdefault('local', []).append(ending[12:15] + unit(ending[0:3]) + unit(ending[4:7]) + [-v for v in unit(ending[8:11])])
         if named is not None:
             named.setdefault('local', []).append(light.get('identity', str(index)))
-        # Seen by the camera where it stands, as MoonRay shows a light whose Visible in Camera is on (a portal never).
+        # Seen by the camera where it stands, as MoonRay shows a light whose Visible in Camera is on, or any not forced off with Lights
+        # Seen by the Camera on in the scene's render settings (a portal never).
         # Bit 1: the camera sees it; bits 3 to 6: the kinds of rays it is hidden from (entities.hidden_bits).
-        seen = (1 if light.get('camera_visible') and kind != 'PortalLight' else 0) | (int(light.get('hidden_from', 0)) & 63) << 2
+        seen = (1 if kind != 'PortalLight' and seen_by_camera(scene, light) else 0) | (int(light.get('hidden_from', 0)) & 63) << 2
         # A rect or disc set to Reverse shines from its back: its emitting direction turned round (light_extras).
         facing = 1.0 if light.get('reverse') and kind in ('RectLight', 'DiskLight') else -1.0
         local.append(struct.pack('<I20fiI', LOCAL_LIGHTS[kind], *(matrix[12:15] + unit(matrix[0:3]) + unit(matrix[4:7])
@@ -2048,11 +2050,12 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     # light where a camera ray meets its surface, and this light's surface is in no layer (MoonRay keeps a MeshLight's
     # geometry out of it), so it is a surface of its own that camera rays alone find, hiding nothing else (1: the
     # camera's rays, as seen_by counts them).
+    from .entities import seen_by_camera
     light_controls = scene.get('production', {}).get('lights', {})
     for index, light in enumerate(scene.get('lights', [])):
         identity = light.get('identity', str(index))
         kind = light_controls.get(identity, {}).get('kind') or light['kind']
-        if kind != 'MeshLight' or not light.get('shape') or not light.get('camera_visible') or identity not in named['local']:
+        if kind != 'MeshLight' or not light.get('shape') or not seen_by_camera(scene, light) or identity not in named['local']:
             continue
         shape = light['shape']
         surface = {'name': light.get('name', ''), 'identity': identity, 'vertices': shape['vertices'], 'faces': shape['faces'],

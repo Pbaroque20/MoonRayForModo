@@ -186,6 +186,11 @@ lamp's drag as XPU2 drew it alone, and as Rhea draws it through the lens (rhea/D
 
 Drawn with the graph editor of `tools/check_graph_drop_images.py` and images made for it; the inputs also with 0.6.5.3's editor.
 
+## Lights selected in the picture (`select-lights.jpg`)
+
+The coffee maker (cekuhnen, CC BY) in MoonLightIPR's realtime, in the preview window in Modo at 550 x 687, after 14 seconds: its lamp clicked,
+then the machine, a third of a second after each click. Cut to the picture and made smaller.
+
 ## The scene's items in the Diagnostics (`select-from-diagnostics.png`)
 
 Drawn with the stand-in scene of `tools/check_takes.py`.

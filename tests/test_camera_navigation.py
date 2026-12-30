@@ -425,7 +425,8 @@ class ClickSelect(unittest.TestCase):
         self.assertIn("self._select_press=(time.monotonic(),event.pos(),mods) if self._navigating() and not mods&QtCore.Qt.AltModifier else None", panel)
         self.assertIn("(event.pos()-pressed[1]).manhattanLength()>self.ALT_CLICK_PIXELS:return", panel)
         # Shift adds, Ctrl takes out, a plain click selects it alone.
-        self.assertIn("self.mesh_at(event.pos(),'add' if mods&QtCore.Qt.ShiftModifier else 'remove' if mods&QtCore.Qt.ControlModifier else 'set',clicked=True)", panel)
+        self.assertIn("mode='add' if mods&QtCore.Qt.ShiftModifier else 'remove' if mods&QtCore.Qt.ControlModifier else 'set'", panel)
+        self.assertIn("if not self.light_at(event.pos(),mode,clicked=True):self.mesh_at(event.pos(),mode,clicked=True)", panel)
         self.assertIn("lx.eval('select.item {%s} remove'%identity)", panel)
         self.assertIn("if mode!='add':lx.eval('select.drop item')", panel)
         # The press is not taken: the picture still pans when it is dragged.

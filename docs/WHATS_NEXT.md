@@ -54,7 +54,12 @@
   ![The top of the MoonRay tab, with the Reset Render Settings button above the Camera and XPU Sampling groups](images/reset-render-settings.png)
   <p align="right"><i>The button is greyed while there is nothing to reset.</i></p>
 
-- **Select from Diagnostics:** the objects, lights and volumes listed under *Scene* light up under the pointer, and a click selects them in Modo. *Shift* adds to the selection, *Ctrl* takes away. An object also shows its orange outline in the picture.
+- **Select lights in the picture:** with *Camera Navigation in RT and Draft* on, in the preview window's *Options*, click a light you see in the picture to select it, as you do with objects. For lights the camera doesn't see, right-click a spot and choose *Select Light Here*: it finds the light whose highlight is there, or the one that lights that spot the most.
+
+  ![A coffee maker in the preview, its lamp selected on the left, the machine on the right](images/select-lights.jpg)
+  <p align="right"><i>Selected with a click: the lamp, and the machine. Coffee maker by cekuhnen, CC BY.</i></p>
+
+- **Select from Diagnostics:** the objects, lights and volumes listed under *Scene* light up under the pointer, and a click selects them in Modo. *Shift* adds to the selection, *Ctrl* takes away. Objects and lights also show their orange outline in the picture.
 
   ![The scene's objects and lights in the Diagnostics, one of them lit under the pointer](images/select-from-diagnostics.png)
   <p align="right"><i>The object under the pointer lights up; a click selects it in Modo.</i></p>
@@ -89,3 +94,4 @@
 - **Fixed:** the *MoonLightIPR Texture Manager* listed the color management's configuration file as one of the scene's textures.
 - **Fixed:** the graph editor marks *OpenVdbMap* as a node that XPU2 leaves to MoonRay XPU.
 - **Fixed:** the question that *Clear Caches* asks was cut off at the right.
+- **Fixed:** MoonLightIPR shows lights in the picture when *Lights Seen by the Camera* is on in the render settings, as MoonRay and XPU2 do.

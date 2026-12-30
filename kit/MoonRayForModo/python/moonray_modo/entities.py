@@ -1101,6 +1101,20 @@ def prototype_light_values(item):
     return intensity, [float(c) for c in value(entity, 'color')], int(value(entity, 'visible_in_camera')) != 0
 
 
+def lights_seen(scene):
+    """Whether the camera sees every light that does not say otherwise (Lights Seen by the Camera, MoonRay's lights_visible_in_camera)."""
+    try:
+        return bool(int(float((scene.get('render_settings') or {}).get('lights_visible_in_camera') or 0)))
+    except (TypeError, ValueError):
+        return False
+
+
+def seen_by_camera(scene, light):
+    """Whether the camera sees a light of the scene as read, as MoonRay has it: forced on (camera_visible; Modo's Visible to Camera), or
+    left to the scene's own switch (lights_seen) and not forced off (camera_hidden)."""
+    return bool(light.get('camera_visible')) or (lights_seen(scene) and not light.get('camera_hidden'))
+
+
 def mesh_lights(scene, warnings=None):
     """Hand each MeshLight item to the mesh it names.
 
@@ -3071,7 +3085,8 @@ def preview(scene, warnings):
                 color = [c * s for c, s in zip(color, record['scale'])]
             filters = [r for r in filters if r['kind'] != 'intensity']
             if name == 'EnvLight':
-                shown = dict(lobes_seen(entity, label, warnings), camera=value(entity, 'visible_in_camera') == 1)
+                asked = int(value(entity, 'visible_in_camera'))
+                shown = dict(lobes_seen(entity, label, warnings), camera=asked == 1 or (asked == 2 and lights_seen(scene)))
                 texture = value(entity, 'texture')
                 if texture:
                     if color != [1.0, 1.0, 1.0]:
@@ -3101,9 +3116,11 @@ def preview(scene, warnings):
             light.update(light_extras(entity, name, label, warnings))
             if entity.get('matrix_close'):
                 light['matrix_close'] = entity['matrix_close']
-            # Visible in Camera forced on (1): the camera sees it shining. Left to the scene's default, MoonRay hides it.
+            # Visible in Camera forced on (1): the camera sees it shining; forced off (0), never. Left to the scene, it goes by Lights
+            # Seen by the Camera (seen_by_camera).
             if name != 'PortalLight' and 'visible_in_camera' in catalog()[name]['attributes']:
                 light['camera_visible'] = int(value(entity, 'visible_in_camera')) == 1
+                light['camera_hidden'] = int(value(entity, 'visible_in_camera')) == 0
             if name != 'PortalLight' and value(entity, 'texture'):
                 light['texture'] = value(entity, 'texture')
                 # How MoonRay lays that picture across the light: its repeats, mirroring, turn, offset, coverage and
