@@ -61,7 +61,7 @@ surfaces posed several times, each tessellated both by MoonRay's own function an
 fewer comparisons were made than there should be. Run it when `subd_keep.h`, `build_geom.py` or MoonRay's `OpenSubdivMesh.cc` changes.
 
 **Parts that turn, speed up or fly along a curve** (`python tools/check_motion_steps.py <folder with moonray_xpu2.exe> [out] [--card]
-[--moonray <runtime>]`), a program of its own: each part blurred in one picture against the mean of 48 still pictures of it at even
+[--moonray <runtime>]`), a program of its own in the MoonRay for Modo repository (it takes the kit's `motion_steps.py`): each part blurred in one picture against the mean of 48 still pictures of it at even
 moments of its way ([INDEXER.md](INDEXER.md), section 23). It exits 1 where a picture is further from the stills than noise, or where
 leaving the moments out made no difference. The processor lane renders unless `--card` is given. MoonLightIPR has the same check,
 `tools/check_moonlightipr_steps.py <folder with moonlightipr_session.exe>`. Run them when the kit's `motion_steps.py`, a mesh's time
