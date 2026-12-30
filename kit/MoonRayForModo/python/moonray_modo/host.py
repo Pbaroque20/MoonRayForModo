@@ -431,7 +431,7 @@ def hidden_by_command(item):
     """Whether one of Modo's hide commands has taken the item out of the view (changes.gone)."""
     try:
         from .changes import gone
-    except ImportError:     # outside Modo
+    except (ImportError, AttributeError):       # outside Modo
         return False
     return gone(item)
 
