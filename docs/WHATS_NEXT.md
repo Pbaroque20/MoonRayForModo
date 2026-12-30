@@ -3,3 +3,4 @@
 ## After 0.6.6
 
 - **Scenes start quickly after a restart of the computer too:** the first picture used to wait while the disk looked for a scene's textures, meshes and compiled shaders piece by piece. Now the kit reads what the first picture needs while Modo opens the scene. With Sponza, whose textures take 2.5 GB, on a hard disk, XPU2 RT switched on a few seconds after the scene has opened shows its first picture in 7 seconds instead of 41, and MoonLightIPR in 9 instead of 17. It works for every scene you have rendered before, also saved under a new name, and is part of the *Scene cache* (Preferences).
+- **Fixed:** in 0.6.6 the sample count beside MoonLightIPR's picture could stay at the first sample (1 / 256 ps) while the picture went on rendering. A quick click with RT on was enough.

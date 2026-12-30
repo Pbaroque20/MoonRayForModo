@@ -2543,6 +2543,8 @@ class Panel(Tools, QtWidgets.QWidget):
         self._following=bool(following);self._fit_kept=None;self._fit_again=self._fit_dragged=False;self._unread=None
         self.refine_timer.stop();self.preview_timer.stop();self.timer.stop()
         self._pending_preview=False;self.release_timer.stop()
+        # (The press that switched realtime off was taken for the beginning of a drag, whose end is looked for no more.)
+        if not self._following:self._drag_note(False)
         self.preview.set_show_buckets(self.show_buckets.isChecked() and not self._following)
         if self._following:
             # Its seas cut once, from the view as it stands now (moonlightipr_detail.held_sea).
@@ -3972,6 +3974,11 @@ class Panel(Tools, QtWidgets.QWidget):
             return
         if report is None:return
         self._drag_steps=None
+        # Where that work went, part by part, and each picture's way to the screen (drag_timing): over with a click as well. Left on by
+        # one, every picture after it was taken for a step of a drag's (_image_shown), and MoonLightIPR's count beside it stayed at the
+        # first sample however far the picture had come (the user, 2026-12-30: "it stays at 1/256 ... but continues rendering").
+        from . import drag_timing
+        parts=drag_timing.end()
         seconds=clock.monotonic()-report.pop('began');frames=getattr(self.renderer,'frames_shown',0)-report.pop('frames')
         if seconds<0.15:return
         # Looked at fewer than twice a second (16 times a second when Modo lets it): the preview was kept from following
@@ -3986,13 +3993,16 @@ class Panel(Tools, QtWidgets.QWidget):
         ticks=sorted(getattr(self,'_drag_ticks',None) or [])
         if ticks:text=text[:-1]+'; the kit\'s work a look: median %.0f ms, most %.0f ms.'%(ticks[len(ticks)//2],ticks[-1])
         self._drag_ticks=[]
-        # Where that work went, part by part, and each picture's way to the screen (drag_timing).
-        from . import drag_timing
-        parts=drag_timing.end()
         if parts:text=text[:-1]+'. Timings: '+parts+'.'
         from . import terminal
         terminal.note('Preview',text)
         drag_timing.log(text)
+
+    def _dragged_now(self):
+        """Whether a drag that the preview follows is under way, the mouse still held: its pictures are shown, and no more than that."""
+        from . import drag_timing
+        from .interaction import dragging
+        return drag_timing.logging() and bool(getattr(self,'_following',False)) and dragging()
 
     @staticmethod
     def _view_matrices():
@@ -4777,7 +4787,7 @@ class Panel(Tools, QtWidgets.QWidget):
             self._image_shown(path)
             # A followed drag's picture is painted now, not once Modo's timers and the mouse's moves have had their turn: they
             # kept it waiting for 15 ms and more (in Modo's window, 2026-12-30).
-            if drag_timing.logging():self.preview.repaint()
+            if self._dragged_now():self.preview.repaint()
         finally:
             drag_timing.add('draw',drag_timing.now()-drawing)
 
@@ -4806,8 +4816,7 @@ class Panel(Tools, QtWidgets.QWidget):
             if isinstance(path,QtGui.QImage):
                 # A followed drag's next picture is shown and no more: what is written beside it and what is kept of it are the last
                 # one's, until the first after the drag. They took longer than the picture (6 ms, the scene's settings read for it).
-                from . import drag_timing
-                same=drag_timing.logging() and path.size()==self.preview.image.size() and self._whole is not None
+                same=self._dragged_now() and path.size()==self.preview.image.size() and self._whole is not None
                 self.preview.set_image(path)
                 if same:return
             else:self.preview.load(path)
