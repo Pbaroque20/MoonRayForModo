@@ -48,6 +48,8 @@ class _PreviewBody:
         # Navigation in RT), so the press shows a pointing hand, not the grabbing one, until it becomes a pan.
         self.click_selects = False
         self.overlay = None
+        # Modo's transform tool over the picture (transform_tool.TransformTool), painted last.
+        self.transform = None
         # Which of the picture is shown: all of it, or one of red, green and blue as greys.
         self.channel = 'rgb'
         self._single = None
@@ -531,6 +533,8 @@ class _PreviewBody:
                 painter.restore()
             if comparing:
                 self.compare.paint_over(painter)
+            elif self.transform is not None:
+                self.transform.paint(painter)
         finally:
             painter.end()
 

@@ -292,6 +292,9 @@ class Panel(Tools, QtWidgets.QWidget):
         # The renders kept, and two of them compared: what they differ in at the right of the picture, the strip under it.
         from .takes_view import Board,SPACING
         self.takes=Board(self)
+        # Modo's transform tools over the picture: the handles of the one that is on, for the items selected.
+        from .transform_tool import TransformTool
+        self.transform_tool=TransformTool(self)
         middle=QtWidgets.QHBoxLayout();middle.setContentsMargins(0,0,0,0);middle.setSpacing(SPACING)
         middle.addWidget(self.preview,1);middle.addWidget(self.takes.differences)
         layout.addLayout(middle,1)
@@ -601,6 +604,14 @@ class Panel(Tools, QtWidgets.QWidget):
                                       'Without Alt, a drag pans and zooms the picture as before.')
         self.rt_navigation.setChecked(bool(self.preferences.get('rt_camera_navigation')))
         self.rt_navigation.toggled.connect(lambda on:self.preferences.set('rt_camera_navigation',bool(on)))
+        # Modo's transform tools in the picture (the user, 2026-12-30; transform_tool). On by default: seen only while one is on.
+        self.transform_handles=checkable(menu,'Transform Handles in RT and Draft')
+        self.transform_handles.setToolTip('On: with RT or Draft on and one of Modo\'s transform tools active, its handles are in the picture '
+                                          'too, for the selected items. Your own keys work over the picture (Modo starts with W to move, '
+                                          'E to rotate, R to scale, Y for all three, Q to drop the tool), and so do those of the action '
+                                          'centers. Drag a handle; Ctrl goes in steps, Esc puts it back. Each drag is one step to undo.')
+        self.transform_handles.setChecked(bool(self.preferences.get('transform_handles')))
+        self.transform_handles.toggled.connect(lambda on:self.preferences.set('transform_handles',bool(on)))
         from .clay import CHOICES
         clay=self.clay_menu=QtWidgets.QMenu('Preview Material',self);editor_style.dress(clay);menu.addMenu(clay);self.clay_group=QtWidgets.QActionGroup(self)
         for label,key in CHOICES:
@@ -818,11 +829,13 @@ class Panel(Tools, QtWidgets.QWidget):
         QtWidgets.QToolTip.showText(self.preview.mapToGlobal(point+QtCore.QPoint(18,18)),text,self.preview)
         self.status.setText(text)
 
-    def _navigating(self):
-        """Whether an Alt drag in the picture moves the render camera: Camera Navigation on, and the picture following the scene, as
-        RT's does and a draft's."""
-        if not self.preferences.get('rt_camera_navigation'):return False
+    def _picture_follows(self):
+        """Whether the picture follows the scene, as RT's does and a draft's."""
         return bool(self.draft.isChecked() or (self.ipr_mode.isChecked() and getattr(self,'_following',False)))
+
+    def _navigating(self):
+        """Whether an Alt drag in the picture moves the render camera: Camera Navigation on, and the picture following the scene."""
+        return bool(self.preferences.get('rt_camera_navigation')) and self._picture_follows()
 
     def _navigation_event(self,event):
         """An Alt drag in the picture as a move of the render camera (camera_navigation): its start, its steps (at most one
@@ -926,13 +939,16 @@ class Panel(Tools, QtWidgets.QWidget):
         # Focus armed: the distance under the pointer as it moves (_focus_hover), the event left to the picture.
         if watched is self.preview and event.type()==QtCore.QEvent.MouseMove and self.focus_pick.isChecked():
             self._focus_hover_at=event.pos();self.focus_hover_timer.start()
+        # Modo's transform tool over the picture: a pull at one of its handles is the tool's (transform_tool).
+        if watched is self.preview and getattr(self,'transform_tool',None) is not None and self.transform_tool.event_of(event):return True
         # Camera Navigation in RT: an Alt drag in the picture moves the render camera (_navigation_event).
         if watched is self.preview and event.type() in (QtCore.QEvent.MouseButtonPress,QtCore.QEvent.MouseMove,QtCore.QEvent.MouseButtonRelease):
             if self._navigation_event(event):return True
         # And Shift+A fits the view to the selection, as in a Modo viewport (_fit_selected; the user, 2026-12-18): taken
         # before any shortcut of the application's (ShortcutOverride accepted), the picture taking the keyboard when the
         # pointer comes over it, as Modo's viewports do, unless something is being typed into.
-        if watched is self.preview and event.type()==QtCore.QEvent.Enter and (self._navigating() or self.takes.comparing()):
+        # (And for the keys of Modo's tools, which the picture hands on to Modo: transform_tool.)
+        if watched is self.preview and event.type()==QtCore.QEvent.Enter and (self._navigating() or self.takes.comparing() or self.transform_tool.wanted()):
             typing=QtWidgets.QApplication.focusWidget()
             if not isinstance(typing,(QtWidgets.QLineEdit,QtWidgets.QAbstractSpinBox,QtWidgets.QTextEdit,QtWidgets.QPlainTextEdit)):
                 self.preview.setFocus(QtCore.Qt.MouseFocusReason)

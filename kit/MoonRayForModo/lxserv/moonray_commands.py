@@ -940,6 +940,33 @@ class MoveCamera(PlaceCamera):
 lx.bless(MoveCamera, 'moonray.preview.moveCamera')
 
 
+class PlaceItems(lxu.command.BasicCommand):
+    """Items given their position, rotation and scale (transform_tool.written): the end of a pull at the transform widget in the
+    preview window, which one Undo takes back whole. Keys are made where Modo's own tools make them."""
+    def __init__(self):
+        super().__init__()
+        self.dyna_Add('items', lx.symbol.sTYPE_STRING)
+
+    def cmd_Flags(self):
+        return lx.symbol.fCMD_MODEL | lx.symbol.fCMD_UNDO
+
+    def basic_Execute(self, msg, flags):
+        from moonray_modo import transform_tool
+        transform_tool.place(transform_tool.read(self.dyna_String(0)))
+
+
+lx.bless(PlaceItems, 'moonray.preview.placeItems')
+
+
+class MoveItems(PlaceItems):
+    """The same without an undo: a step of the pull, whose end is one placeItems from where it began (transform_tool.Drag)."""
+    def cmd_Flags(self):
+        return lx.symbol.fCMD_INTERNAL
+
+
+lx.bless(MoveItems, 'moonray.preview.moveItems')
+
+
 def cache_command(programs):
     """MoonRay > Clear Caches (Keep Shaders)... (programs False) and Clear All Caches... (True): what the kit keeps in
     its cache folder removed (cache_folder.clear), asked first and said after. All Caches takes the compiled GPU programs
