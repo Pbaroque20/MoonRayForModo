@@ -1826,15 +1826,18 @@ class Renderer(QtCore.QObject):
     def _ask_readings(self,request,snapshot):
         """How noisy the picture is in the end, asked of the renderer with a render that becomes a take (takes, render_noise): two or
         three outputs in a file of their own, or, under Safe Denoising, the file that is saved for Continue, which has the same
-        in it. Not with what follows the scene, a draft or a render to files."""
-        snapshot.pop('_readings',None);self.readings=None
+        in it. XPU2 is asked for what is made of them, too, which it hands over itself (dots). Not with what follows the scene, a draft
+        or a render to files."""
+        snapshot.pop('_readings',None);snapshot.pop('_dots',None);self.readings=None
         if request['output'] or request.get('linear_preview') or snapshot.get('_realtime') or snapshot.get('_draft') or snapshot.get('_drag') or self.passes:return
         from . import render_noise
+        if snapshot.get('_xpu2'):snapshot['_dots']=(str(self.current_base.with_suffix('.readings.dots')),render_noise.fineness(request['width'],request['height']))
         if snapshot.get('_safe'):
-            self.readings={'file':snapshot['_safe']['data'],'how':'resumable'};return
+            self.readings={'file':snapshot['_safe']['data'],'how':'resumable','dots':snapshot.get('_dots')};return
         try:how=render_noise.plan(snapshot,outputs.preview(snapshot),xpu2=bool(snapshot.get('_xpu2')))
         except (KeyError,TypeError,ValueError):how=None
-        if how:self.readings=snapshot['_readings']={'file':str(self.current_base.with_suffix('.readings.exr')),'how':how}
+        if how:self.readings=snapshot['_readings']={'file':str(self.current_base.with_suffix('.readings.exr')),'how':how,'dots':snapshot.get('_dots')}
+        else:snapshot.pop('_dots',None)
 
     def _exited(self, code, exit_status):
         self.watchdog.stop()

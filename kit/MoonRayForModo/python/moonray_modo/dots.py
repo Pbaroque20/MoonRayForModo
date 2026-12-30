@@ -11,9 +11,13 @@ import ctypes
 _AT, _INT, _REAL = ctypes.c_void_p, ctypes.c_int, ctypes.c_double
 
 
-def _function(name, *takes):
+def rows_native():
     from . import rows
-    found = getattr(rows._native(), name, None)
+    return rows._native()
+
+
+def _function(name, *takes):
+    found = getattr(rows_native(), name, None)
     if found is not None and found.argtypes is None:
         found.argtypes, found.restype = takes, _INT
     return found
@@ -48,6 +52,17 @@ def noise(errors, taken, across, up, fine):
     if told < 0:
         return None
     return (bool(told), *made, tuple(value if value == value else None for value in figures))
+
+
+def files(beauty, readings, width, height, fine):
+    """The numbers of a render's two small pictures (render_noise.steps) out of the files MoonRay wrote of it, (errors, taken), or None: no
+    adapter, or files of another kind than the kit asks MoonRay for."""
+    work = _function('MR_render_dots', ctypes.c_wchar_p, ctypes.c_wchar_p, _INT, _INT, _INT, _AT, _AT)
+    if work is None:
+        return None
+    count = ((width + 7) // 8) * ((height + 7) // 8) * fine * fine * 3
+    errors, taken = _room('f', count), _room('f', count)
+    return (errors, taken) if work(str(beauty), str(readings), width, height, fine, _at(errors), _at(taken)) else None
 
 
 def shades(values, across, up, per, most, nothing, last):

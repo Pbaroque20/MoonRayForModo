@@ -1540,8 +1540,9 @@ def _work_out(take, frame, kept, current, processes, counted=None):
         try:
             made.mkdir()
             width, height = take.size
-            found = render_noise.measure(frame['runtime'], frame['files']['beauty'], readings['file'], width, height, made,
-                                         environment=native.environment(frame['runtime']), started=processes.append)
+            found = render_noise.handed(readings['file'], readings['dots']) if readings.get('dots') else render_noise.measure(
+                frame['runtime'], frame['files']['beauty'], readings['file'], width, height, made,
+                environment=native.environment(frame['runtime']), started=processes.append)
             take.samples = found['samples']
             if render_noise.tells_noise(readings['how'], frame['snapshot'], take.engine == 'xpu2'):
                 take.noise, take.worst, take.spots = found['noise'], found['worst'], found['spots']

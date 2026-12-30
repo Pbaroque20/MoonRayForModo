@@ -341,6 +341,14 @@ struct File {
     std::string checkpoint, checkpointMultiVersion, resume;
 };
 
+// Whether a file holds nothing but what the kit works a render's noise out from: with its dots asked for, it is not written.
+inline bool readingsAlone(const File& f) {
+    for (const Image& i : f.images)
+        for (const Output& o : i.outputs)
+            if (o.name.rfind("/modo/readings/", 0) != 0) return false;
+    return true;
+}
+
 // LightAovs::replaceLpeAliases.
 inline std::string replaceLpeAliases(const std::string& lpe) {
     const std::string v = trim(lpe);
@@ -403,6 +411,10 @@ struct Plan {
     std::vector<std::string> warnings;
     // The rezed aperture (display) and region (data) windows, min x, min y, max x, max y (half open).
     int aperture[4] = {0, 0, 0, 0}, region[4] = {0, 0, 0, 0};
+    // A finished render's noise and samples in dots (readings_core.h), which the kit asks for by an output that no renderer
+    // makes: /modo/readings/dots, not active, its file where they go and its channel's name how many stand across a spot.
+    std::string dotsFile;
+    int dotsFine = 0;
 
     bool hasLpe() const { return nextLight > SchemaLight || nextVisibility > SchemaVisibility; }
     bool empty() const { return entries.empty(); }
@@ -900,7 +912,15 @@ inline std::shared_ptr<Plan> buildPlan(const rdl::SceneContext& context) {
                          [&](const rdl::RenderOutput* a, const rdl::RenderOutput* b) { return rank(a) < rank(b); });
     }
     for (const rdl::RenderOutput* ro : renderOutputs) {
-        if (!attribute<rdl::Bool>(*ro, "active", true)) continue;
+        if (!attribute<rdl::Bool>(*ro, "active", true)) {
+            if (ro->getName() == "/modo/readings/dots") {
+                const std::string fine = attribute<rdl::String>(*ro, "channel_name", "");
+                p.dotsFile = attribute<rdl::String>(*ro, "file_name", "");
+                p.dotsFine = p.dotsFile.empty() ? 0 : fine == "1" ? 1 : fine == "2" ? 2 : fine == "4" ? 4 : 0;
+                if (p.dotsFine) p.beautyAux = true;  // every second sample apart, whether or not an output asks for them
+            }
+            continue;
+        }
         Output out;
         out.ro = ro;
         out.name = ro->getName();

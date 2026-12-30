@@ -201,7 +201,7 @@ class BufferCache(QtCore.QObject):
         """Keep a render's buffers (files: {key: file}). filter_inputs: the file MoonRay wrote what its display filters
         take in to (rdla.filter_inputs_file), kept where a filter made again over the denoised beauty also reads
         another of the render's outputs (denoised_filters). readings: what the renderer says of its samples (render_noise), kept for
-        the render's take."""
+        the render's take: what XPU2 made of them ('dots', how many stand across a spot), else the file with them."""
         # A film the renderer makes itself is none of these files: the last one it drew stays up, its numbers to follow.
         self.ready_shown=self.ready_shown and not partial and self.making(self.key)
         if partial and (self.worker is not None or (self.job and self.process.state()!=QtCore.QProcess.NotRunning)):return
@@ -222,13 +222,15 @@ class BufferCache(QtCore.QObject):
                     frame['filter_inputs']=folder/'filter-inputs.exr';shutil.copyfile(str(filter_inputs),str(frame['filter_inputs']))
             except (OSError,KeyError,ValueError):frame.pop('filter_inputs',None)
         if readings and not partial:
-            kept=folder/'readings.exr'
-            try:
-                # A second name for the file, which the renderer's folder then lets go of: nothing is copied.
-                try:os.link(str(readings['file']),str(kept))
-                except OSError:shutil.copyfile(str(readings['file']),str(kept))
-                frame['readings']=dict(readings,file=kept)
-            except OSError:pass
+            made,fine=readings.get('dots') or ('',None)
+            for source,kept,fine in ((made,folder/'readings.dots',fine),(readings['file'],folder/'readings.exr',None)):
+                if not source or not Path(source).is_file():continue
+                try:
+                    # A second name for the file, which the renderer's folder then lets go of: nothing is copied.
+                    try:os.link(str(source),str(kept))
+                    except OSError:shutil.copyfile(str(source),str(kept))
+                    frame['readings']=dict(readings,file=kept,dots=fine);break
+                except OSError:pass
         if partial:
             if self.progressive_scene is not snapshot:self.progressive_frames.clear()
             self.progressive_scene=snapshot;self.progressive=frame

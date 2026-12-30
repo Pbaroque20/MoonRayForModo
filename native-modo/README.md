@@ -35,6 +35,9 @@ makes itself (`PROBE_MADE=1`) of what is awkward. `hidden.h` tells the polygons 
 
 `dots.cpp` works out the pictures in the preview's Diagnostics, a dot at a time: the noise and samples of a render, the part of
 its light that came some way, and their colours. The Python that did it stands in where there is no adapter, for coarser pictures.
+`readings.cpp` (`MR_render_dots`) makes the numbers behind the noise and samples out of the two OpenEXR files MoonRay writes of a
+render, on several threads; the kit's image tool does it for files of another kind. XPU2 makes the same numbers itself as a render
+ends (`xpu2/interactive/readings_core.h`, which both are built with).
 
 `guard.cpp` makes the calls that evaluate a scene within a quiet command of the adapter's own, `moonray.adapter.call`: Modo leaves
 such a call by a long jump where something in the scene cannot be evaluated, and takes it up around a command. Without it the

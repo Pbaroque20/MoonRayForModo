@@ -9,8 +9,9 @@ render is the root mean square over its spots, and the noise at its worst spot.
 
 The Diagnostics show it as a picture as well, in dots finer than a spot (Spots.fine; the user, 2026-12-29: "a bit of a higher-res").
 
-The picture's sums are made by the kit's image tool, in a process of its own: a second for 1920 by 1080, away from Modo; what is made of
-them by the geometry adapter (dots), by the Python here without it. Nothing of Modo's or Qt's."""
+The sums over a picture's dots are XPU2's own, which hands them over as it ends a render (the user, 2026-12-29: "you can add gpu readings
+directly"); the geometry adapter reads them out of MoonRay's files (dots.files). Without either, an older XPU2 or no adapter, the kit's image
+tool makes them, in a process of its own: a second for 1920 by 1080. Nothing of Modo's or Qt's."""
 import array
 import math
 import subprocess
@@ -28,6 +29,9 @@ OUTPUTS = (('weight', 11), ('beauty_aux', 12))
 # A render of a fixed number of samples has the second only where MoonRay is told it may be resumed, which it refuses without
 # the alpha's as well. It then also writes some of a scene's outputs with more in them (changes_outputs).
 RESUMABLE = (('alpha_aux', 14),)
+# How XPU2 is asked for the dots themselves (aov_plan.h): an output that is not active, which MoonRay and an older XPU2 pass over. Then the
+# file with the others is not written, unless MoonRay renders the scene in XPU2's place.
+DOTS = '/modo/readings/dots'
 
 
 def changes_outputs(outputs):
@@ -67,6 +71,15 @@ def lines(readings):
     return variables, outputs
 
 
+def dots_lines(asked):
+    """The scene's text that asks XPU2 for a render's dots: asked is (the file they go to, how many stand across a spot), or None."""
+    if not asked:
+        return []
+    path, fine = asked
+    return ['RenderOutput("%s") {' % DOTS, '  ["active"] = false,', '  ["file_name"] = "%s",' % str(path).replace('\\', '/'),
+            '  ["channel_name"] = "%d",' % fine, '}']
+
+
 def fineness(width, height):
     """How many dots stand across a spot in the pictures of a render of this size: one, a dot for a spot, where there is no adapter to work
     them out, or where the spots are many enough."""
@@ -103,18 +116,28 @@ def steps(beauty, readings, width, height, folder, fine=1):
 
 
 def read_spots(path):
-    """A small picture steps() makes: its width, its height and its numbers, three a spot, the bottom row first."""
+    """A small picture steps() makes: its width, its height and its numbers, three a dot, the bottom row first."""
+    return _pictures(path, 1)[0]
+
+
+def _pictures(path, count):
+    """So many of them, one after the other in one file."""
+    found = []
     with open(str(path), 'rb') as stream:
-        kind = stream.readline().strip()
-        width, height = (int(part) for part in stream.readline().split())
-        scale = float(stream.readline())
-        numbers = array.array('f')
-        numbers.frombytes(stream.read())
-    if kind != b'PF' or len(numbers) != width * height * 3:
-        raise ValueError('The noise reading is not a picture of three channels')
-    if (scale < 0) != (sys.byteorder == 'little'):
-        numbers.byteswap()
-    return width, height, numbers
+        for _ in range(count):
+            kind = stream.readline().strip()
+            width, height = (int(part) for part in stream.readline().split())
+            scale = float(stream.readline())
+            numbers = array.array('f')
+            numbers.frombytes(stream.read(width * height * 12))
+            if kind != b'PF' or len(numbers) != width * height * 3:
+                raise ValueError('The noise reading is not a picture of three channels')
+            if (scale < 0) != (sys.byteorder == 'little'):
+                numbers.byteswap()
+            found.append((width, height, numbers))
+        if stream.read(1):
+            raise ValueError('The noise reading is not a picture of three channels')
+    return found
 
 
 class Spots:
@@ -165,10 +188,20 @@ def worked_out(across, up, spots, taken, fine=1):
     return dict(zip(('noise', 'worst', 'samples'), known), spots=Spots(across, up, noise, samples, fine=smaller) if told else None)
 
 
+def handed(path, fine):
+    """The figures of a render with 'spots', its Spots, from the dots XPU2 made of it (dots_lines), fine across a spot."""
+    (across, up, spots), (_, _, taken) = _pictures(path, 2)
+    return worked_out(across, up, spots, taken, fine)
+
+
 def measure(runtime, beauty, readings, width, height, folder, environment=None, started=None):
     """The figures of a render, from its beauty and the file with its readings, with 'spots', its Spots. folder: an empty one of the
     caller's, for what the tool writes. started: told the process, so that it can be ended (a window closed meanwhile)."""
+    from . import dots
     fine = fineness(width, height)
+    found = dots.files(beauty, readings, width, height, fine)
+    if found is not None:
+        return worked_out((width + SPOT - 1) // SPOT * fine, (height + SPOT - 1) // SPOT * fine, *found, fine)
     arguments, made = steps(beauty, readings, width, height, folder, fine)
     # Behind whatever the machine is doing: nobody waits for it.
     process = subprocess.Popen([str(Path(runtime) / 'oiiotool.exe')] + arguments, env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,

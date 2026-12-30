@@ -1572,6 +1572,9 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
                       '  ["channel_name"] = %s,' % string(name), '  ["channel_format"] = 0,', '  ["compression"] = 1,', '  ["result"] = %d,' % result, '}']
     if readings:
         lines += render_noise.lines(readings)[1]
+    if scene.get('_dots') and (readings or safe) and not output_file:
+        from .render_noise import dots_lines
+        lines += dots_lines(scene['_dots'])
     if entity_camera and entity_camera['class'] == 'BakeCamera':
         from .bake import resolve
         resolve(lines, render_meshes)

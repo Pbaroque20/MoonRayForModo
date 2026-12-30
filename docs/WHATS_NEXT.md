@@ -14,7 +14,7 @@
 
 - **Select from Diagnostics:** the objects, lights and volumes listed under *Scene* light up under the pointer, and a click selects them in Modo. *Shift* adds to the selection, *Ctrl* takes away. An object also shows its orange outline in the picture.
 
-- **Finer images in Diagnostics:** the noise and sample images have a dot for every 4 × 4 pixels, where it was 8 × 8. The light images of *Measure Light* are twice as fine with XPU2 and one and a half times with MoonRay, so that button takes a few seconds longer. The images themselves now appear at once.
+- **Finer images in Diagnostics:** the noise and sample images have a dot for every 4 × 4 pixels, where it was 8 × 8. The light images of *Measure Light* are twice as fine with XPU2 and one and a half times with MoonRay, so that button takes a few seconds longer. The noise and sample images now appear as soon as a render ends; for a picture of 1920 × 1080 they used to take a second more.
   ![A part of a coffee maker's noise image, coarse on the left and finer on the right](images/diagnostics-finer.png)
   <p align="right"><i>A part of a noise image, before (left) and now.</i></p>
 

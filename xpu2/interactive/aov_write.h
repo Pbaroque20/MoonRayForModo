@@ -8,9 +8,12 @@
 #include "aov_plan.h"
 #include "async_render.h"
 #include "aov_crypto.h"
+#include "readings_core.h"
 #include <OpenImageIO/imageio.h>
 #include <array>
 #include <atomic>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <sstream>
 #include <thread>
@@ -178,6 +181,27 @@ inline void outputValues(const Plan& plan, const Output& out, const async::Rende
     if (out.channels.size() > e.channels) v[e.channels] = 0.0f;  // a resumable closest output's depth (not kept here)
 }
 
+// The render's noise and samples where the kit asks for them (Plan::dotsFile): the two small pictures of readings_core.h, one
+// after the other in one file, each as a PFM file has it. Over the whole aperture, a region's in its place.
+inline std::string writeDots(const Plan& plan, const async::RenderResult& r, unsigned width, unsigned height) {
+    readings::Dots dots(plan.aperture[2] - plan.aperture[0], plan.aperture[3] - plan.aperture[1], plan.dotsFine);
+    const int left = plan.region[0] - plan.aperture[0], bottom = plan.region[1] - plan.aperture[1];
+    const float none[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    dots.rows(bottom, bottom + int(height), [&](int y) {
+        for (unsigned x = 0; x < width; ++x) {
+            const size_t pixel = size_t(y - bottom) * width + x;
+            dots.add(left + int(x), y, &r.rgba[pixel * 4], r.odd.empty() ? none : &r.odd[pixel * 4], float(r.counts[pixel]));
+        }
+    });
+    std::ofstream out(std::filesystem::u8path(plan.dotsFile), std::ios::binary);
+    for (const std::vector<float>* numbers : {&dots.errors, &dots.taken}) {
+        out << "PF\n" << dots.wide << " " << dots.high << "\n-1.0\n";
+        out.write(reinterpret_cast<const char*>(numbers->data()), std::streamsize(numbers->size() * sizeof(float)));
+    }
+    out.close();
+    return out ? "" : "Cannot write " + plan.dotsFile;
+}
+
 // RenderOutputWriter: every file of the plan, or with checkpoint each under its checkpoint name (a file without one
 // is left out). written (or none): each file's name once it is written. Returns the first error ("" when all were).
 // The files are written side by side, one a thread: a preview's dozen files one after another took 5 to 11 s at a
@@ -187,16 +211,19 @@ inline std::string writeOutputs(const Plan& plan, const async::RenderResult& r, 
                                 const std::function<void(const std::string&)>& written = {}) {
     static const char* const compressions[] = {"none", "zip", "rle", "zips", "piz", "pxr24", "b44", "b44a", "dwaa", "dwab"};
     std::vector<const File*> files;
+    const bool dots = plan.dotsFine > 0 && !checkpoint;
     for (const File& planned : plan.files) {
         if (checkpoint && planned.checkpoint.empty()) continue;
+        if (dots && readingsAlone(planned)) continue;
         // A deep file is written apart (aov_deep_write.h).
         bool deep = false;
         for (const Image& i : planned.images)
             for (const Output& o : i.outputs) deep |= o.deep;
         if (!deep) files.push_back(&planned);
     }
-    std::vector<std::string> errors(files.size());
-    std::vector<std::vector<std::string>> warned(files.size());
+    const size_t jobs = files.size() + (dots ? 1 : 0);
+    std::vector<std::string> errors(jobs);
+    std::vector<std::vector<std::string>> warned(jobs);
     auto writeFile = [&](const File& planned, std::vector<std::string>& warnings) -> std::string {
         File file = planned;
         if (checkpoint) file.name = planned.checkpoint;
@@ -266,20 +293,20 @@ inline std::string writeOutputs(const Plan& plan, const async::RenderResult& r, 
     };
     auto writeAt = [&](size_t k) {
         try {
-            errors[k] = writeFile(*files[k], warned[k]);
+            errors[k] = k < files.size() ? writeFile(*files[k], warned[k]) : writeDots(plan, r, width, height);
         } catch (const std::exception& e) {
             errors[k] = e.what();
         }
     };
-    const size_t threads = std::min<size_t>(files.size(), std::max(1u, std::thread::hardware_concurrency()));
+    const size_t threads = std::min<size_t>(jobs, std::max(1u, std::thread::hardware_concurrency()));
     if (threads <= 1) {
-        for (size_t k = 0; k < files.size(); ++k) writeAt(k);
+        for (size_t k = 0; k < jobs; ++k) writeAt(k);
     } else {
         std::atomic<size_t> next{0};
         std::vector<std::thread> pool;
         for (size_t t = 0; t < threads; ++t)
             pool.emplace_back([&] {
-                for (size_t k; (k = next.fetch_add(1)) < files.size();) writeAt(k);
+                for (size_t k; (k = next.fetch_add(1)) < jobs;) writeAt(k);
             });
         for (std::thread& t : pool) t.join();
     }
