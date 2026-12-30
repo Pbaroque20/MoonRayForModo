@@ -180,8 +180,19 @@ class Looked(unittest.TestCase):
         later[2][1]()
         self.assertEqual(len(sent), 3)
         tool, panel = source('kit/MoonRayForModo/python/moonray_modo/transform_tool.py'), source('kit/MoonRayForModo/python/moonray_modo/panel.py')
-        self.assertIn('self.paced(change, now=last)', tool)
+        self.assertIn('self.paced(change, x, y, now=last)', tool)
         self.assertIn("nav['paced'](nav)", panel)
+
+    def test_a_mouse_move_paints_no_handles(self):
+        """A pull's handles, its words and its items all go at the drag's pace, whatever the mouse's; the turn it adds up goes by every move."""
+        tool = source('kit/MoonRayForModo/python/moonray_modo/transform_tool.py')
+        move, step = (tool[tool.index('    def %s(' % name):] for name in ('_to', '_step'))
+        move, step = move[:move.index('    def _step(')], step[:step.index('    def _send(')]
+        self.assertIn('change = self.pull.to(x, y, steps)', move)
+        for costly in ('self.view.update()', 'showText', 'widget.handles', 'self._send('):
+            self.assertNotIn(costly, move)
+            self.assertEqual(step.count(costly), 1, costly)
+        self.assertIn('self.paced = Paced(self._step, STEP_MS, QtCore.QTimer.singleShot)', tool)
 
     def test_a_move_told_of_is_looked_at_at_once(self):
         """Not at the timer's next turn, and no sooner than a look's length after the last one; once however much is told."""

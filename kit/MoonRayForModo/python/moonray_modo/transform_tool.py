@@ -162,7 +162,7 @@ class TransformTool(QtCore.QObject):
         self.panel, self.view = panel, panel.preview
         self.stand = self.seen = self.frame = self.over = self.pull = self.drag = None
         self.found, self.stood, self.pointer = [], None, None
-        self.paced = Paced(self._send, STEP_MS, QtCore.QTimer.singleShot)
+        self.paced = Paced(self._step, STEP_MS, QtCore.QTimer.singleShot)
         self.drawn = None, None, None      # what the handles were drawn from, their picture and where it lies
         self.view.transform = self
         self.timer = QtCore.QTimer(self)
@@ -298,10 +298,16 @@ class TransformTool(QtCore.QObject):
         return True
 
     def _to(self, x, y, steps, last=False):
-        change = self.pull.to(x, y, steps)
+        change = self.pull.to(x, y, steps)  # (by every one of the mouse's moves: a turn adds them up)
         change.ground = self.stand.ground
-        self.paced(change, now=last)
-        if self.pull is None:  # (it could not be moved)
+        self.paced(change, x, y, now=last)
+
+    def _step(self, change, x, y):
+        """The items put where a pull has them, the handles with them, and beside the pointer how far. All of it at the drag's pace:
+        painted at each of a mouse's moves, more than a hundred a second and up to 10 ms each in Modo's window, the handles left
+        Modo's thread no time for the pictures of the drag that were ready."""
+        self._send(change)
+        if self.pull is None:  # (it could not be moved, or was let go)
             return
         if change.kind == widget.MOVE:
             self.frame = self._framed([a + b for a, b in zip(self.pull.frame.centre, change.move)])
