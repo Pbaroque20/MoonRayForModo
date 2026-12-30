@@ -1,5 +1,7 @@
 # What's new in 0.3.51
 
+All versions: [0.6](WHATS_NEW_06.md) · [0.5](WHATS_NEW_05.md) · [0.4](WHATS_NEW_04.md) · **0.3.51** · [0.3.50](WHATS_NEW_0350.md) · [front page](../README.md)
+
 **0.3.51.3** is 0.3.51.2 with Safe Denoising no longer holding a render back:
 
 - **A safe render keeps pace with a normal one.** MoonRay stops rendering while it saves, and a heavy scene's save is long: with 26 buffers at 1920 x 900, each save took about ten seconds, and at a save every three seconds most of the render's time went to saving. Saves are now spaced by how much there is to write: every three seconds for a small picture, up to every two minutes for a large one with many buffers. The view under Safe Denoising is brought up to date at each save, so on a heavy scene it changes less often than a normal render's does.
@@ -15,6 +17,10 @@
 
 - **A render could show an old picture after a stop under Safe Denoising.** If MoonRay came to the end of its pass by itself, or a new render was started, while a stop was still waiting for MoonRay's save, the next render to finish was taken for a stopped one: its picture was replaced by an older save, or it was reported as stopped. A stop now ends with the render it was asked of.
 - **A safe render shows its progress.** With Safe Denoising on, the view stood still until a pass ended, most noticeably after Continue. Each of MoonRay's saves, every few seconds, is now shown as it is made.
+
+  ![A paper cheetah part way through a render under Safe Denoising](images/live-picture-safe.jpg)
+  <p align="right"><i>Part way through a safe render</i></p>
+
 - **The view is cleared when a render is begun by hand**, so that an old picture is never mistaken for the new one. A render that is continued keeps its picture, and the view keeps its zoom.
 - Render from the Start is now **Restart Render...**, and asks: Are you sure you want to restart render? Current progress will be lost.
 
@@ -59,6 +65,15 @@ The GPU preview engine is called **MoonLightIPR** from this version on (it was s
 
 How closely each matches MoonRay is in [moonlightipr/README.md](../moonlightipr/README.md).
 
+| | |
+|---|---|
+| ![Hair, MoonRay on the left and MoonLightIPR on the right](images/moonlightipr-hair_dark.jpg) | ![Golden and red curves, MoonRay on the left and MoonLightIPR on the right](images/moonlightipr-curves.jpg) |
+| *Hair* | *Curves* |
+| ![Two golden balls and a blue cube in a coloured fog, MoonRay on the left and MoonLightIPR on the right](images/moonlightipr-fog_coloured.jpg) | ![A cloud of smoke over two golden balls, MoonRay on the left and MoonLightIPR on the right](images/moonlightipr-vdb_cloud.jpg) |
+| *Fog* | *A VDB cloud* |
+
+*MoonRay on the left of each pair, the MoonLightIPR preview on the right.*
+
 ## Closer to Modo
 
 - **Blinn and Ashikhmin materials** match Modo's highlights from a roughness of about 0.2 up. A roughness that an image drives is adjusted the same way in MoonRay; the MoonLightIPR preview shows it unadjusted and says so.
@@ -81,6 +96,9 @@ How closely each matches MoonRay is in [moonlightipr/README.md](../moonlightipr/
 
 - **Safe Denoising** (Render item > MoonRay > Denoising): stop a MoonRay render at any time and keep it. While it renders, MoonRay saves the whole picture every few seconds; on Stop the last save is taken as the finished render, with all its buffers, and denoised if a denoiser is on. Stop waits for the save in progress, a few seconds at most. It works for previews with Live off and for output renders; a render stopped in its first seconds has nothing saved yet.
 - **Continue**: after a MoonRay preview is stopped under Safe Denoising, the Render button reads Continue and takes the render up where it stood, as long as the scene has not changed; if it has, the scene is rendered from the start. Restart Render, last in the picture's right-click menu, lets the stopped render go after asking.
+
+  <img width="1191" height="527" alt="A render stopped part way, kept and denoised, with Continue on the button" src="https://github.com/user-attachments/assets/abccced7-7f65-4eb1-99b4-b311f69e5257" />
+  <p align="right"><i>Stopped part way, kept and denoised, with Continue on offer</i></p>
 
 ![A MoonRay preview stopped part way, kept and denoised, with Continue on offer](images/safe-denoising.png)
 *A MoonRay preview stopped part way under Safe Denoising: kept, denoised, and ready to continue.*

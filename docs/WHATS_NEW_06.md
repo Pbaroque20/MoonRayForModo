@@ -1,5 +1,9 @@
 # What's new in 0.6, the Pre-Production Checks update
 
+[0.6.5.3](#new-in-0653) · [0.6.5.2](#new-in-0652) · [0.6.5.1](#new-in-0651) · [0.6.5](#new-in-065) · [0.6.4.2](#new-in-0642) · [0.6.4.1](#new-in-0641) · [0.6.4](#new-in-064) · [0.6.3.4.1](#new-in-06341) · [0.6.3.4](#new-in-0634) · [0.6.3.3](#new-in-0633) · [0.6.3.2](#new-in-0632) · [0.6.3.1](#new-in-0631) · [0.6.3](#new-in-063) · [0.6.2](#new-in-062) · [0.6.1](#new-in-061) · [0.6](#modos-textures-as-modo-draws-them)
+
+All versions: **0.6** · [0.5](WHATS_NEW_05.md) · [0.4](WHATS_NEW_04.md) · [0.3.51](WHATS_NEW_0351.md) · [0.3.50](WHATS_NEW_0350.md) · [front page](../README.md)
+
 0.6 is about **every setting working in every engine**, checked by Parameter Soak Testing in three parts. An **End-to-End Property Wiring Audit** changed each property the plugin exposes, each procedural texture channel, each MoonShine graph connection and each compositor node's settings and inputs, and traced it into MoonRay, XPU2 and MoonLightIPR. **Exhaustive Matrix / Combinatorial Testing** changed each procedural setting alone and with each setting it may wait on, against Modo's own pictures across its range. A **Differential Rendering Regression Suite** rendered scenes (materials, lights, cameras, render settings, geometry, animation, outputs, Source Overrides, Processing textures) in all three engines and judged them against each other, and against Modo's own render where Modo draws the same thing. What the checks found is fixed below. The full record, with what is still open, is in [Parameter Soak Test results](PARAMETER_SOAK_RESULTS.md).
 
 **License change:** from 0.6, MoonRay for Modo, with MoonLightIPR, XPU2, XPU2 Rhea and Rhizome, is under the **Apache License 2.0** (it was MIT), the license MoonRay itself uses. Releases up to 0.5.7.1 stay under MIT. See LICENSE and NOTICE.
@@ -31,6 +35,9 @@ Install the new kit and runtime together. Coming from 0.6.5 or 0.6.5.1 there is 
 
   ![The top of the Diagnostics twice. Before: a recommendation framed in orange, its Set button lit, and Re-render with Recommended ready to press. After: what the new render took and how clean it is, beside the first.](images/diagnostics-set.png)
   <p align="right"><i>Set, and what came of it after the re-render</i></p>
+
+  ![The preview window with an attic full of toys and the Diagnostics at its right: as recommended, the render took 2 m 53 s instead of 6 m 50 s](images/diagnostics-recommended.jpg)
+  <p align="right"><i>An attic, rendered again as recommended: 2 m 53 s in place of 6 m 50 s</i></p>
 
 #### Faster
 
@@ -73,6 +80,10 @@ Install the new kit and runtime together. Coming from 0.6.5 or 0.6.5.1 there is 
 Install the new kit and runtime together. XPU2's graphics card programs are the same as 0.6.5's: if you compiled them for 0.6.5 there is nothing to compile. Coming from an older version, choose **Compile XPU2 Shaders** once (MoonRay > XPU2).
 
 - **Black squares, blotches and grain in the dark parts of XPU2 renders:** 0.6.5 still left them in some pictures taken through a dwVintageCamera with haze or dust, above all with a high *Halt at Noise*. The lens's haze lays a faint glow over the whole picture, and XPU2 took dark places that had caught little but the glow for finished; the denoiser then kept the marks as if they were part of the scene. XPU2 now measures the noise of dark places as it does that of bright ones and stops when both are equally clean, so such a render takes longer: about a quarter longer in the scene this was found in. The graphics card and the processor, rendering together, now judge the picture by all of their samples. There is nothing to compile.
+
+  ![A coffee maker through a vintage lens, rendered by XPU2: with black squares in its dark parts on the left, clean on the right](images/xpu2-dark-squares.jpg)
+  <p align="right"><i>The same render in 0.6.5 (left) and in 0.6.5.1 (right). Coffee maker by cekuhnen, CC BY</i></p>
+
 - **Grain on black things after the OptiX denoiser:** in pictures XPU2 or MoonRay took through a dwVintageCamera it left faint grain and squares there: the haze made the surface colours the denoiser goes by noisy, and it printed that noise into the picture. They are now cleaned first, where they are noisy (*Denoiser cleans its guides first* in Preferences, on by default). Fine textures stay as they were.
 
 ## New in 0.6.5
@@ -83,6 +94,17 @@ Install the new kit and runtime together. XPU2's graphics card programs changed:
 
 - **dwVintageCamera:** a camera of twenty vintage prime lenses traced through their glass (MoonRay > Add MoonRay Item > Cameras > dwVintageCamera): the Helios-44-2 58.6 mm f/2, Cooke Triplet V 35 mm, Tessar 50 mm, Sonnar 85 mm, Dagor 32 mm, Petzval Portrait 100 mm, Topogon 24 mm, Heliar 75 mm, Lowenthal Telephoto 135 mm, a 35 mm retrofocus, Japanese and German designs from 28 to 105 mm, and two triplets for a twin-lens reflex, each with its own focal length, widest aperture, iris blades and falloff. The US TLR Triplet 85 mm f/3.5 is fitted by eye to photographs taken through a Ciro-Flex's lens; the 120 mm f/3.5 is an imagined longer one, for a tighter view. Both focus from 0.91 m (three feet): for a 6 × 6 frame, set the film width to 56 mm and render a square picture. Set the aperture, from f/1.4 to f/16, and the focus from the film, or click what is to be sharp with the preview window's Focus tool; add haze and dust on the glass, up to four front filters (tinted, diffusing or thick glass, with their rings and mounts) and a lens hood; correct the vignetting; and trace red, green and blue apart for colour fringes.
 - **dwVintageFilter:** a display filter (MoonRay > Add MoonRay Item > Display Filters) that develops the picture as film: Warm negative, Silver monochrome, Portra 400, Ektar 100 or Gold 200, with grain (locked, per frame or evolving) and halation.
+
+| | |
+|---|---|
+| <img width="460" alt="The deck and tower of a grey spaceship in the dark, soft toward the edges, through a Helios lens" src="images/vintage-lens-spaceship.jpg" /> | <img width="460" alt="A blue AC Cobra on a paved square, taken through a vintage lens" src="images/vintage-lens-car.jpg" /> |
+| *Swirly Portrait: a Helios-44-2 58.6 mm f/2, in MoonLightIPR's realtime* | *An AC Cobra through a vintage lens* |
+| <img width="460" alt="An orange coffee maker, the picture's corners darkened by the lens" src="images/vintage-lens-coffee-maker.jpg" /> | <img width="460" alt="A hero with a cape, in grainy black and white" src="images/vintage-film-silver.jpg" /> |
+| *A coffee maker, with the lens's vignette. Scene by cekuhnen, CC BY* | *dwVintageFilter's Silver monochrome film* |
+
+  ![Two places on the edge of the Cobra, four times enlarged: colour fringes along its bright edges, and film grain over the paint](images/vintage-lens-car-close.jpg)
+  <p align="right"><i>Close up on the Cobra's edge: the lens parts red, green and blue, and the film lays its grain over them</i></p>
+
 - **The lens and the film in every preview:** XPU2, MoonLightIPR and MoonRay all trace the glass and show the same picture, so what you set on the lens shows in the preview at once. All three show the film as well, with RT on and while you drag: choose it in the preview's buffer list, and going between the film and the Beauty starts nothing again. To move around through this camera, MoonLightIPR is the quickest, at about 11 pictures a second in a heavy still life with an RTX 3090. Rhea draws from a single point and cannot look through the glass, so XPU2 draws those moves itself, there at one or two pictures a second. While you move, in XPU2 and MoonLightIPR, the colour fringes rest, so that the quick picture has its true colours instead of red, green and blue grain; they are back when you let go. At rest, XPU2's RT has less coloured grain on even surfaces seen through such a lens. As with a real lens, whose glass moves away from the film to focus close, the picture is a little tighter than Modo's viewport: through the 85 mm triplet by 5% focused at 4 m, 10% at 2 m and 22% at 1 m.
 - **Presets for the vintage camera and filter:** a Preset popup now heads the settings of dwVintageCamera and dwVintageFilter, so that you can start from a look. The camera has thirteen, each a lens set up for what it is good at: Swirly Portrait, Classic Portrait, Victorian Portrait, Available Light, Everyday Fifty, Street, Landscape, Aerial Survey, Long Lens, Folding Camera, Twin-Lens Reflex (on 6 × 6 film: render a square picture), Super 35 Cinema and Attic Find (hazy, dusty glass). The filter has two popups. Its Front filter has thirteen glasses to put in front of the lens, among them diffusion, mist, warming and cooling glass, yellow, orange and red for black and white film, and a step-down ring. Its Film has ten looks, among them Soft Portrait (Portra 400), Vivid Landscape (Ektar 100), Neon Night, Super 8 Home Movie, Reportage and 16 mm Newsreel. Choosing one sets the lens, glass or film at once, as one undo, and leaves what belongs to the shot alone: the focus, the hood, which filters are on the lens, the film input and how the grain moves. Change any setting after, and the popup shows Custom.
 
@@ -110,6 +132,9 @@ Install the new kit and runtime together. XPU2's graphics card programs changed:
 
   ![Two renders of a bedroom in the preview window: a noisy one left of a slanted line, a clean one right of it, and the History row below](images/history-split.jpg)
   <p align="right"><i>Two renders from the History: 5 samples a pixel left of the line, 18 and a denoiser right of it. Bedroom by SlykDrako, CC0</i></p>
+
+  ![The preview docked in Modo: two renders of a zombie parted by a slanted line, the Diagnostics beside them and the History below](images/preview-in-modo.jpg)
+  <p align="right"><i>Docked in Modo: two renders parted by the line, with the Diagnostics beside them and the History below</i></p>
 
 - **What to set for a clean picture:** *Diagnostics*, in the History, also recommends settings for the render you are looking at, worked out from how noisy each part of it is. Say first whether a denoiser will clean the picture up, with *No Denoiser* or *Denoised*: with one, about a quarter of the samples will do. Each recommendation names the settings, says why, and what time and noise to expect. *Try It* puts it into your scene and renders it, and then shows what came of it beside the render before. Undo takes it out again. Under the list, a small map of each render shows where it is noisy: grey is clean, and the brighter the amber, the noisier. Hold the pointer over a map for the numbers. Renders by XPU2 and by MoonRay XPU, Vector and Scalar have recommendations; those by MoonRay LS and MoonLightIPR have none.
 
@@ -332,6 +357,10 @@ Install the new kit and runtime together, then choose **Compile XPU2 Shaders** o
   ![An ice cloud before the sun: the bright 22 degree halo, red on its inner edge, and the faint 46 degree halo around it](images/ice-cloud-halos.png)
 
 - **dwIridescentCloud:** a cloud whose water droplets grow from small at its edges to larger in its core, so that near the sun its edges show **iridescence**: pastel pinks and greens in bands that follow the cloud's edges, as in a cap cloud over a storm cloud. Its shape is **built-in patches**, thin, broken patches of cloud as altocumulus and lenticular clouds are; a **built-in pileus**, a thin cap draped over a dome, as over a rising storm tower, smooth or, with Softness lowered, heaped in billows the size of Patch Size, its droplets growing in from its edge so that its colours fill the cap in long bands about the sun; or an OpenVDB file of your own (EmberGen, Houdini, Blender). The built-in ones are made for you from their width, thickness, patch size, coverage, softness, stretch and seed. Its droplet sizes at the edge and the core, how deep the core is in metres, and how far you see through it are its own too; made, it starts with built-in patches a kilometre across, asks for its sun and stands toward it. Colours show best in a thin cloud a few degrees beside a sun hidden behind another cloud, or just out of the picture; droplets of 1 to 2 micrometres spread them furthest from the sun.
+
+  ![A thin cloud near the sun, its edges in bands of pink, green and gold](images/iridescent-cloud.jpg)
+  <p align="right"><i>dwIridescentCloud near the sun, in MoonLightIPR</i></p>
+
 - **Sundogs and arcs:** dwIceCloud's new Crystal Orientation lets its crystals settle as they fall, as real ones do: flat plates make **sundogs** either side of the sun, the **circumzenithal arc** (a vivid rainbow-coloured smile high above the sun) and the parhelic circle; long columns make the **upper tangent arc** (a gull wing on top of the 22 degree halo) and the supralateral arc. Plates and Columns gives both. Oriented Share sets how many settle, so the 22 degree halo can stay with them, and Wobble how far they tilt: little gives sharp sundogs. The arcs move with the sun's height, as in the sky.
 
   ![An ice cloud of plates and columns under a sun 15 degrees up: the 22 degree halo with a sundog either side on the white parhelic circle, the upper tangent arc's gull wing on top of the halo, the supralateral arc above, and the rainbow-coloured circumzenithal arc high over the sun](images/ice-cloud-sundogs-arcs.png)
@@ -451,6 +480,10 @@ Install the new kit and runtime together. XPU2's graphics card programs did not 
   Where two rounding meshes meet or cross, the crease between them is rounded too, as Modo rounds it: each mesh's shape near the meeting is baked once into the cache folder, and the renderers fill the crease with a fillet of the rounding width that follows each mesh's own rounded edges.
 
 - **Dielectric Priority** (the object's MoonRay tab): overlapping glass and water, such as a drink in a glass, render as one, the higher priority taking the overlap. On with Render Settings > Overlapping Dielectrics.
+
+  ![A glass ball and a glass cube that overlap: on the left the ball ends where the cube begins, on the right it shows as a dark ball inside the cube](images/dielectric-priority.jpg)
+  <p align="right"><i>Two pieces of glass that overlap, with Dielectric Priority on (left) and off (right)</i></p>
+
 - **Render booleans:** a Render Boolean item cuts meshes at render time, in every engine.
 
   ![Render booleans: a sphere with a wedge cut out, a block of cheese with round holes, and a sphere cut by a cylinder, their cut faces shaded and casting the cut shadows](images/render-booleans.webp)

@@ -135,3 +135,27 @@ The *Check Installed Files* window as it reads after an update from 0.6.3.4, wit
 ## Film shapes (`film-gate-shapes.jpg`)
 
 The garden of `experiments/dwVintageCamera/garden.py` through dwVintageCamera's *Twin-Lens Reflex* preset, rendered by MoonRay XPU from one place on three sizes of film, each as wide in pixels as the others and as tall as *Lock film gate* makes it.
+
+## Vintage lenses and film (`vintage-lens-*.jpg`, `vintage-film-silver.jpg`)
+
+Renders with 0.6.5's dwVintageCamera and dwVintageFilter. The spaceship is from the preview window: the *Swirly Portrait* preset (Helios-44-2 58.6 mm f/2) in MoonLightIPR's realtime. The coffee maker is cekuhnen's (CC BY), from the example scenes above. `vintage-lens-car-close.jpg` is two places of `vintage-lens-car.jpg`, four times enlarged.
+
+## The preview window in 0.6.5 (`preview-in-modo.jpg`, `diagnostics-recommended.jpg`)
+
+Screenshots of Modo 16.1v9, without its title bar: two renders parted by the *Split* line, with the History and the Diagnostics; and a render made again with the settings the Diagnostics recommended.
+
+## Black squares through a vintage lens (`xpu2-dark-squares.jpg`)
+
+The coffee maker (cekuhnen, CC BY) through a dwVintageCamera, rendered by XPU2 and denoised: with 0.6.5's reading of the noise on the left, with 0.6.5.1's on the right.
+
+## Overlapping glass (`dielectric-priority.jpg`)
+
+A glass cube and a glass ball that overlap, made for this check and rendered by MoonLightIPR, with *Dielectric Priority* on and off.
+
+## An iridescent cloud (`iridescent-cloud.jpg`)
+
+A dwIridescentCloud close to the sun, rendered by MoonLightIPR.
+
+## The editors (`moonshine-editor.png`, `compositor-window.png`)
+
+The MoonShine graph editor and the Compositor as they look since 0.6.5, from the pictures under *The editors' look* above.
