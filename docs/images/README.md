@@ -111,12 +111,28 @@ The preview window in Modo 16.1v9 with Bedroom (SlykDrako, CC0), imported from t
 
 The MoonShine graph editor and the Compositor with a small graph each, before and after 0.6.4.2's look was changed.
 
+## The windows' look (`dialogs-look.png`)
+
+*Render Animation* as 0.6.5.3 draws it and as it is now, drawn by `tools/check_dialog_look.py` with Modo's own style (the folder is made up).
+
 ## Light through Dissolve (`dissolve-light.jpg`)
 
 Three balls one in another, made for this check with pictures of its own: the ground, clouds by a picture on *Dissolve*, and air by a gradient over the incidence angle on *Dissolve*. Rendered by XPU2 as 0.6.5.1 wrote the scene, and as it is written now.
 
 ## Diagnostics (`diagnostics-light.jpg`, `diagnostics-set.png`, `diagnostics-note.jpg`)
 The preview window in Modo with a coffee maker lit by three area lights (named for these pictures), rendered by XPU2 at 640 x 800 with 16 generation samples. The first has *Measure Light* done and the left light's picture clicked, with *Geometry* folded. The second is the panel's top after *Set All*, and after *Re-render with Recommended* (32 samples). As the window drew them, cut to size. The third is the same scene with its noise and the left light's picture clicked; the notes are Modo's own where they stood beside the mouse, the crosshairs are drawn in, as a window's picture holds neither.
+
+## Finer images in Diagnostics (`diagnostics-finer.png`)
+
+A part of a coffee maker's noise image as the preview window in Modo drew it, with a dot for 8 x 8 pixels as in 0.6.5.3 and with one for 4 x 4. One XPU2 render of 800 x 1000 pixels with 16 generation samples.
+
+## Shadows while you drag (`drag-shadows.jpg`)
+
+The Coffee Maker (cekuhnen, CC BY) pushed 2 cm a step across its table in XPU2's realtime, drawn by Rhea at 800 x 1000 pixels: the eighth step without and with the shadows of the drag, and the picture XPU2 finished after it.
+
+## Reset Render Settings (`reset-render-settings.png`)
+
+The top of the Render item's MoonRay form in Modo 16.1v9, in a new scene with Material Samples raised.
 
 ## Installed files (`check-installed-files.png`)
 
@@ -149,3 +165,24 @@ A \*dwIridescentCloud close to the sun, rendered by MoonLightIPR.
 ## The editors (`moonshine-editor.png`, `compositor-window.png`)
 
 The MoonShine graph editor and the Compositor as they look since 0.6.5, from the pictures under *The editors' look* above.
+
+## The transform handles (`transform-handles.jpg`)
+
+On the left the preview window in Modo, the coffee maker (cekuhnen, CC BY) in XPU2 RT with the Move tool on, cut from
+`tools/probe_rhea_drag.py`'s picture; on the right each tool's handles drawn by `tools/check_transform_handles.py`, one of them under the
+pointer.
+
+## A lamp dragged (`light-drag-warm.jpg`)
+
+The coffee maker (cekuhnen, CC BY) in XPU2 RT at 661 x 826, without a denoiser: the eighth step of its lamp's drag, with the light cache
+emptied at each step and with it left standing (rhea/DESIGN.md 60), and the finished picture with the lamp in that place.
+
+## The Texture Set window and a node on a wire (`texture-set.png`, `node-on-wire.png`)
+
+Drawn by `tools/check_graph_drop_images.py` with images made for it.
+
+## Reference space (`reference-space.png`)
+
+A cylinder of Modo's (2 m high, 48 sides) bent by a morph map, its material's *ProjectTriplanarMap* showing a checker on X and Z
+at a scale of 2.6, sent through the kit and rendered by MoonRay on the processor at 560 x 520: on the left without
+*use reference space* (vectorized), on the right with it (scalar). Cut to the bent column.
