@@ -833,7 +833,8 @@ As of 2026-10-30, where it could be checked against the code:
 2. Scene mode from the decisions; the plan builder keeps its checks as assertions. The mode is worked out and logged
    ("MoonRay XPU2 routing", `xpu2_session.cc`); the plan builder still refuses by itself.
 3. Deferral to the CPU (GPU stand-ins, deferral status, the CPU lane's retry queue), replacing `cpuOnly`. Done for
-   stand-ins; `cpuOnly` remains for light filters, shadow linking, lobe light sets and emissive volumes. Points, and
+   stand-ins; `cpuOnly` remains for shadow linking, lobe light sets, glowing volumes whose maps read image textures, and of
+   the light filters the first version's cookie and the VDB one (the others are the card's too since 2026-12-06). Points, and
    geometry and lights in motion, are the GPU's since sessions 211-213 (`XPU2_GPU_MOTION_OFF` defers them again, to
    compare).
 4. Cell seeding by suitability and ownership by deferral rate. Done (`device_suit.h`; deferred samples count as the

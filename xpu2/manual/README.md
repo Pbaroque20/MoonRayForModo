@@ -57,6 +57,10 @@ The manual has four parts:
 21. [Not done yet](#21-not-done-yet)
 22. [Further reading](#22-further-reading)
 
+**Part V. Realtime**
+
+23. [XPU2 Rhea](#23-xpu2-rhea)
+
 # Part I. The core
 
 ## 1. What XPU2 is
@@ -540,8 +544,9 @@ What the session does besides rendering:
   render's saves are the frame so far.
 - **Denoiser guides.** Albedo and normal at the first hit, for the kit's denoiser. Smart Render, MoonRay's, is greyed
   while XPU2 renders the preview, and realtime asks for no guides (`denoising.py`).
-- **Realtime** (`INDEXER.md` section 13). With the kit's RT switch on, the preview follows the scene at the realtime
-  size. A realtime frame is the GPU's alone: its first pass covers every pixel (sparse first passes, a quarter of
+- **Realtime.** With the kit's RT switch on, the preview follows the scene at the realtime size. XPU2 Rhea draws it
+  (section 23), or, where the preferences choose it (*XPU2 RT engine*), XPU2's own realtime (`INDEXER.md` section 13),
+  which is the rest of this point: a frame of it is the GPU's alone: its first pass covers every pixel (sparse first passes, a quarter of
   the pixels then the rest, are off: XPU2_SESSION_RT_SPARSE=1), launches are sized to about 15 ms and a picture goes
   out every 33 ms. The session also has `RealtimeDenoiser` (OptiX's HDR denoiser on its own high-priority stream, for
   Denoised Beauty with guides), which the 0.5 kit does not use: under XPU2 it offers no Denoised Beauty in realtime
@@ -740,6 +745,18 @@ port share one folder today; this map says which layer each file belongs to.
 
 **MoonRay port:** the tables in section 12.
 
+**Realtime:** `rhea/` and Rhea's program for the card, in section 23.
+
+**Shared with MoonRay's own renderer and MoonLightIPR.** One source for each feature that MoonRay for Modo adds to MoonRay, so that every
+engine shows the same. The names with an asterisk are proposed candidates for extending MoonRay, not DreamWorks' own classes.
+
+| Path | What it is |
+|---|---|
+| `vintage/` | \*dwVintageCamera: `lens_trace.h` traces a lens glass by glass in single precision, on card and processor, from the block of words `lens_table.h` writes; `film_picture.h` develops a picture through \*dwVintageFilter's film |
+| `rainbow/` | Water drops and ice: the phase tables of rain, fog and cloud (`rainbow_phase.h`), a rain curtain laid over the sky (`rain_overlay.h`), an iridescent cloud's depth (`cloud_depth.h`) |
+| `rounding/` | Rounded edges in the shading (`round_core.h`), and where two rounding meshes meet (`round_blend.h`) |
+| `booleans/` | Render booleans by signed distance fields (`sdf_booleans.h`) |
+
 **Host (MoonRay for Modo)**
 
 | Path | What it is |
@@ -813,10 +830,16 @@ From the design notes. Each has more detail where it's listed.
   so not adopted (the same section).
 - Material-coherent shading on the GPU, a wavefront: ruled out on 2026-11-01, the GPU lane stays one kernel. The
   profile gave it a tenth of the time at most, shadow rays being the work (`INDEXER.md` section 9).
+- Path guiding (`guide_core.h`): written and working, and left out of the build since 2026-12-09, as it lengthened the GPU
+  program's compile for everybody. `XPU2_PATH_GUIDING` 1 (`async_integrator.h`) puts it back.
 
 **MoonRay port**
 
-- On the GPU: volumes whose maps read image textures (deferred to the CPU today; VDB, heterogeneous, mapped and glowing volumes render on the card since 2026-11-07); light filters, shadow linking and lobe light sets (they keep a scene on the CPU today).
+- On the GPU (`GpuLane::cpuOnly` says why a scene stays on the CPU): volumes whose maps read image textures, whose samples are
+  deferred to the CPU and which keep the scene there if they glow (VDB, heterogeneous, mapped and glowing volumes render on the
+  card since 2026-11-07); shadow linking and lobe light sets; and of the light filters the first version's cookie, read through a
+  map shader, and the VDB filter (the others render on the card since 2026-12-06).
+- Maps XPU2 does not shade, `OpenVdbMap` among them: MoonRay XPU renders the scene (`map_admission.h` names each).
 - Deforming subdivision surfaces are checked by eye on one test scene, not yet against MoonRay (their instances are,
   2026-11-15).
 - Deep output's volume segments and deep AOVs other than the beauty and alpha (`FEATURE_PROGRESS.md`); Rhizome's deep files.
@@ -834,3 +857,67 @@ From the design notes. Each has more detail where it's listed.
 | [`BUILDING.md`](../interactive/BUILDING.md) | Build prerequisites and the pinned reference |
 | [`feature_tests/README.md`](../interactive/feature_tests/README.md) | The feature comparison scripts |
 | [`xpu2/tools/README.md`](../tools/README.md) | Kit and headless Modo tools |
+| [`rhea/DESIGN.md`](../../rhea/DESIGN.md) | XPU2 Rhea: every step of its design, with what was tried, measured and left out |
+
+# Part V. Realtime
+
+## 23. XPU2 Rhea
+
+XPU2 Rhea draws XPU2's realtime pictures. It is a surface radiance cache projector, designed by Raphael Tobar: the light XPU2 renders is
+kept on the scene's surfaces and projected into each new view. A move shows a picture at once; with the view at rest XPU2's own samples
+take its place, and the picture ends as XPU2's alone.
+
+It is part of `moonray_xpu2.exe` (`xpu2_session.cc` includes `rhea/rhea_realtime.h`), with one OptiX program of its own, compiled apart from
+the path tracer's. `rhea/DESIGN.md` is its whole record, numbered by section; the numbers below are its sections. Its first ones describe
+the probe tracer it began as.
+
+**Phase one, the picture from what is known**
+
+- *The store* (`ObjectStore`, `object_warp.h`; 30, 43, 50): cells on the scene's surfaces, by object, place, size and the way they face. A cell
+  holds the light that falls there. It learns from XPU2's samples alone, never from phase one's own colours.
+- *Live materials* (50, 52, 54), the default look: the light is looked up, and everything else is shaded anew for each view on the graphics
+  card, by XPU2's own shaders: textures, metal, mirrors, glass (`rhea_light_core.h`, `async_rhea.cu`). A material that changes by its angle
+  alone is a table (`by_angle.h`, 56); a rough reflection of the sky is one look into the environment blurred by GGX's shape (`rough_sky.h`).
+  The other looks (Hybrid, Radiance projection, Vector gradient) keep the colours seen instead, and the processor draws them.
+- *Where the view is smooth* a grid of cells is shaded and the pixels lie between; details, outlines and glints are asked for one by one (52, 61).
+- *What is not known yet* is estimated by rays to the lamps (59).
+
+**Phase two, XPU2's samples** (`phase_two.h`, 53). Five passes over the whole view, region by region from its middle, each shown once it is
+whole; then XPU2's generations to the frame's end.
+
+**Drags.** A step is where things now stand and nothing else (`cpu::placeMoved`, `cpu::updateLights`), and phase one alone draws it.
+
+- *Shadows* (59): a ray or two a point, to lamps taken by chance. What they tell is how much of a lamp's light comes, kept in cubes on the
+  surfaces from step to step, the finest cube that is sure enough of it.
+- *A lamp that is moved or edited* (60) leaves the store standing: from what a place has, less what the lamp gave as it was, and with what it
+  gives now. An environment's picture is turned with the maps blurred from it (65).
+- *Through a \*dwVintageCamera* (62): the way of each pixel through the glass, kept while the lens stays as it is. What haze and dust spread is
+  worked out from the picture (`lens_glow.h`, 63), on XPU2's realtime frames as well.
+- *The first step* (64) waits for nothing it can do without: a path on the card ends at its next surface once the frame is stopped, and the
+  store goes to the card a part at a time between launches.
+- *Card and processor are kept awake* between the steps of a drag (`GpuLane::stir`, `turnCores`; 61): at rest the card's clock is a tenth.
+
+**What was learned is kept** (`rhea_cache.h`): a scene's store goes by a key of all its light depends on, in memory while the scene is open or
+on disk, and is taken back where the key comes again.
+
+**Measured** on an RTX 3090 and an i7-4930K (6 cores), the time from one step's picture to the next:
+
+| A step of a drag | outside Modo | in Modo's window |
+|---|---|---|
+| A coffee maker's lamp | 32 ms at 661 × 826 | 46 to 48 ms at 800 × 1000, 16 to 17 pictures a second |
+| An AC Cobra's camera | 49 ms at 1080 × 608 | 105 ms at 1920 × 1080, 8 pictures a second |
+| The Cobra's HDRI turned | 51 ms at 1080 × 608 | 7 pictures a second at 1920 × 1080, beside a compile |
+
+`XPU2_SESSION_STEP_LAPS=1` tells where a step's time goes, part by part. `tests/test_rhea_*.py` check the parts on made-up scenes, and
+`tools/check_drag_pictures.py --rhea` a drag's pictures (`VALIDATING.md`).
+
+| File | What it is |
+|---|---|
+| `rhea/rhea_realtime.h` | The engine: what a command changes, both phases, what is kept between pictures |
+| `rhea/object_warp.h` | The store, the grid, the details and outlines, the points sent to the card |
+| `rhea/phase_two.h` | XPU2's passes laid over Rhea's picture |
+| `rhea/rhea_cache.h` | Stores kept by their scene's key, in memory and on disk |
+| `rhea/matter.h`, `by_angle.h`, `rough_sky.h`, `wide_light.h` | What a surface does with light; materials by their angle; the environment blurred; broad reflections smoothed |
+| `rhea/lamps_seen.h`, `lens_view.h`, `lens_glow.h` | Lamps before a surface; the way through a lens; what haze spreads |
+| `rhea/virtual_surface.h`, `view.h`, `persistent.h`, `bvd.h`, `delaunay.h`, `planes.h`, `scan.h`, `mesh_warp.h`, `posterized.h` | The geometry and the pictures of the other looks and the earlier designs |
+| `xpu2/interactive/rhea_light_core.h`, `async_rhea.cu` | The live look, one source for card and processor, and its program for the card |

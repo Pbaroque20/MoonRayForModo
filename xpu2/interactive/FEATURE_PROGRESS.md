@@ -24,7 +24,9 @@ GPU in the final build. A scene with anything not listed as done still renders, 
 | The scene's lights are those of the layer's light sets (Scene::updateLightList) | done | an environment light in no set is not seen (as MoonRay) |
 | Light culling (Light::canIlluminate, computeActiveLights), culled lights left out of the tree's choice | done | visibility AOVs within noise |
 | Light visibility flags, presence shadows | done | within noise |
-| Light filters, ray termination, shadow linking, lobe light sets | done; on the CPU lane alone, except ray termination | a scene with light filters, shadow linking or lobe light sets renders on the CPU lane alone (`cpuOnly`, async_gpu.h); no check recorded here |
+| Light filters (intensity, decay, colour ramp, rod, barn door, cookie version 2, combined) | done, both lanes since 2026-12-06 | no check recorded here |
+| Cookie light filters of version 1, VDB light filters, shadow linking, lobe light sets | done; on the CPU lane alone | such a scene renders on the CPU lane alone (`cpuOnly`, async_gpu.h); no check recorded here |
+| Ray termination | done, both lanes | no check recorded here |
 
 ## Surfaces and shading
 
