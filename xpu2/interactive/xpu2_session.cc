@@ -46,6 +46,7 @@
 #include "entity_classes.h"
 #include "aov_display.h"
 #include "../../rhea/rhea_realtime.h"
+#include "../../rhea/lens_glow.h"
 #include "../../rhea/rhea_cache.h"
 #include <scene_rdl2/scene/rdl2/RenderOutput.h>
 #include <scene_rdl2/scene/rdl2/rdl2.h>
@@ -2523,6 +2524,32 @@ public:
         if (waiter.joinable()) waiter.join();
     }
     bool ready() { return image.ready(); }
+    // Realtime through a lens with haze, dust or a filter: its rays go as through a clean glass (cpu::lensRays), and what the
+    // lens spreads is laid over each picture here, the last thing but a film (rhea/lens_glow.h), so that Rhea's pictures, XPU2's
+    // and those between the two have it alike. The plan's, before its first picture; none for any other plan.
+    void through(const cpu::Plan* plan) {
+        hazy = false;
+        if (!plan || !plan->clearLens || !plan->lens) return;
+        surface::Camera camera = plan->camera;
+        camera.map = plan->lens->rays(false).data();
+        hazy = asTheLens.init(camera, plan->width, plan->height) && asTheLens.lensView() && asTheLens.lensView()->spreads;
+    }
+    // A frame's beauty (rgba) as the lens leaves it, for the files it is written to.
+    void finish(std::vector<float>& rgba, unsigned width, unsigned height) {
+        if (rgba.size() != size_t(width) * height * 4 || !spreads("beauty", width, height, rgba.data(), 4)) return;
+        rhea::parallel(std::max(1u, std::thread::hardware_concurrency()), height, [&](size_t y) {
+            static thread_local std::vector<float> line;
+            line.resize(size_t(width) * 3);
+            float* row = &rgba[y * width * 4];
+            glow.row(unsigned(y), row, 4, line.data());
+            for (size_t x = 0; x < width; ++x) std::copy_n(&line[x * 3], 3, &row[x * 4]);
+        });
+    }
+    // Whether a picture of this key and size is one of those, and if so its light spread: glow then has its rows.
+    bool spreads(const std::string& key, unsigned width, unsigned height, const float* picture, size_t step) {
+        if (!hazy || (key != "beauty" && key != "denoised_beauty") || width != asTheLens.width || height != asTheLens.height) return false;
+        return glow.of(asTheLens.lensFrame(), picture, step, width, height, [](size_t n, const auto& f) { rhea::parallel(std::max(1u, std::thread::hardware_concurrency()), n, f); });
+    }
     template <class Sample>
     bool publish(const std::string& generation, const std::string& key, unsigned width, unsigned height, Sample sample) {
         late.have = false;  // a newer picture than the one that waits (publishSoon)
@@ -2564,6 +2591,14 @@ public:
     }
     template <class Row>
     bool publishRows(const std::string& generation, const std::string& key, unsigned width, unsigned height, const Row& row) {
+        if (!hazy) return publishAsIs(generation, key, width, height, row);
+        clean.resize(size_t(width) * height * 3);
+        rows(width, height, clean.data(), row);
+        const bool spread = spreads(key, width, height, clean.data(), 3);
+        return publishAsIs(generation, key, width, height, [&](unsigned y, float* to) { cleanRow(spread, width, y, to); });
+    }
+    template <class Row>
+    bool publishAsIs(const std::string& generation, const std::string& key, unsigned width, unsigned height, const Row& row) {
         if (f.active || sayHash()) {
             std::vector<float> rgb(size_t(width) * height * 3);
             rows(width, height, rgb.data(), row);
@@ -2583,18 +2618,31 @@ public:
         if (publishRows(generation, key, width, height, row)) return true;
         if (f.active) return false;  // the fade's ticker publishes it
         late.rgb.resize(size_t(width) * height * 3), late.drawn.clear();
-        rows(width, height, late.rgb.data(), row);
+        if (hazy) {  // (as publishRows made it)
+            const bool spread = spreads(key, width, height, clean.data(), 3);
+            rows(width, height, late.rgb.data(), [&](unsigned y, float* to) { cleanRow(spread, width, y, to); });
+        } else rows(width, height, late.rgb.data(), row);
         waits(generation, key, width, height, lock);
         return false;
     }
-    // A picture ready to draw (8-bit RGBA, rows top to bottom, its key display8_...: the kit shows it as it comes, nothing
-    // converted there), made a row at a time, draw(y, its width * 4 bytes), by several threads at once; kept as publishSoon
-    // keeps one where the kit has no room for it yet. Not while a fade is under way.
-    template <class Draw>
-    bool publishDrawn(const std::string& generation, const std::string& key, unsigned width, unsigned height, const Draw& draw, std::mutex& lock) {
+    // A picture (rgba, the film's rows) handed over ready to draw (8-bit RGBA through the kit's display transform, rows top to bottom,
+    // its key display8_...: the kit shows it as it comes, nothing converted there), its rows by several threads at once; kept as
+    // publishSoon keeps one where the kit has no room for it yet. Not while a fade is under way.
+    bool publishDrawn(const std::string& generation, const std::string& beauty, unsigned width, unsigned height, const float* rgba, const DisplayTable& table, std::mutex& lock) {
         late.have = false;
+        const std::string key = "display8_" + beauty;
+        const bool spread = spreads(beauty, width, height, rgba, 4);
         auto all = [&](void* to) {
-            rhea::parallel(std::max(1u, std::thread::hardware_concurrency()), height, [&](size_t y) { draw(unsigned(y), static_cast<std::uint8_t*>(to) + y * width * 4); });
+            rhea::parallel(std::max(1u, std::thread::hardware_concurrency()), height, [&](size_t top) {
+                const size_t y = height - 1 - top;
+                const float* from = rgba + y * width * 4;
+                std::uint8_t* drawn = static_cast<std::uint8_t*>(to) + top * width * 4;
+                if (!spread) return table.row(from, 4, width, drawn);
+                static thread_local std::vector<float> line;
+                line.resize(size_t(width) * 3);
+                glow.row(unsigned(y), from, 4, line.data());
+                table.row(line.data(), 3, width, drawn);
+            });
         };
         if (image.publishBytes(generation, key, width, height, 4, all)) {
             lastKey = key, lastW = width, lastH = height, lastAt = std::chrono::steady_clock::now();
@@ -2672,6 +2720,15 @@ public:
     }
 
 private:
+    bool hazy = false;       // through: the plan's lens spreads light
+    rhea::View asTheLens;    // the camera through that lens as it is
+    rhea::LensGlow glow;
+    std::vector<float> clean;  // the picture publishRows was last given
+    void cleanRow(bool spread, unsigned width, unsigned y, float* to) const {
+        const float* from = &clean[size_t(y) * width * 3];
+        if (spread) glow.row(y, from, 3, to);
+        else std::copy_n(from, size_t(width) * 3, to);
+    }
     uint64_t lastHash = 0, ownHash = 0;  // sayHash: the last picture handed over, and the session's own last one
     // Order-free (summed over pixels): each pixel's bits and place mixed.
     static uint64_t pixelHash(size_t i, const float* px) {
@@ -4015,6 +4072,10 @@ int session(const Args& args, const fs::path& directory) {
             if (std::getline(view, selected) && !selected.empty()) key = selected;
         }
         if (key != "beauty" && key != "denoised_beauty") return false;
+        {
+            std::lock_guard<std::mutex> lock(sharedMutex);
+            shared.through(scene.plan.get());
+        }
         const U32 w = scene.plan->width, h = scene.plan->height;
         const size_t n = size_t(w) * h;
         double handSeconds = 0;  // the pictures' hand-over
@@ -4036,7 +4097,7 @@ int session(const Args& args, const fs::path& directory) {
                     std::printf("MoonRay XPU2: Rhea: phase one fades in over the picture on screen (%.2f s)\n", rheaFadeSeconds);
             }
             if (drawn && !shared.fading())
-                shared.publishDrawn(id, "display8_" + key, w, h, [&](unsigned y, std::uint8_t* to) { displayTable.row(&r.rgba[size_t(h - 1 - y) * w * 4], 4, w, to); }, sharedMutex);
+                shared.publishDrawn(id, key, w, h, r.rgba.data(), displayTable, sharedMutex);
             else if (rheaShowLate) shared.publishSoon(id, key, w, h, rowsOf(r), sharedMutex);
             else shared.publishRows(id, key, w, h, rowsOf(r));
             handSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - handing).count();
@@ -4876,6 +4937,7 @@ int session(const Args& args, const fs::path& directory) {
                 {
                     std::lock_guard<std::mutex> lock(sharedMutex);
                     liveId = id;
+                    shared.through(scene.plan.get());
                 }
                 auto sharedReady = [&] {
                     std::lock_guard<std::mutex> lock(sharedMutex);
@@ -5490,7 +5552,6 @@ int session(const Args& args, const fs::path& directory) {
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_SPREAD")) rheaView.objectWarp.op.lightSpread = std::clamp(std::atoi(v), 0, 16);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_CONTRAST")) rheaView.objectWarp.op.lightContrast = std::clamp(std::atof(v), 0.0, 1.0);
                     rheaView.objectWarp.op.lightSorted = envOn("XPU2_SESSION_RHEA_LIGHT_SORT", true);
-                    rheaView.op.lensGlow = envOn("XPU2_SESSION_RHEA_LENS_GLOW", true);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_LIGHT_GUESS")) rheaView.objectWarp.op.lightGuess = std::clamp(std::atoi(v), 0, 256);
                     rheaView.objectWarp.op.lightFirst = envOn("XPU2_SESSION_RHEA_LIGHT_FIRST", rheaView.objectWarp.op.lightFirst);
                     rheaView.objectWarp.op.lightShadows = envOn("XPU2_SESSION_RHEA_LIGHT_SHADOWS", rheaView.objectWarp.op.lightShadows);
@@ -6048,9 +6109,9 @@ int session(const Args& args, const fs::path& directory) {
                                 const bool blend = from.ready && from.w == width && from.h == height && from.rgb.size() == clean.size();
                                 std::lock_guard<std::mutex> lock(sharedMutex);
                                 if (id == liveId && useShared)
-                                    shared.publish(id, "denoised_beauty", width, height, [&](size_t i, float* px) {
-                                        for (int c = 0; c < 3; ++c)
-                                            px[c] = blend ? from.rgb[i * 3 + c] + a * (clean[i * 3 + c] - from.rgb[i * 3 + c]) : clean[i * 3 + c];
+                                    shared.publishRows(id, "denoised_beauty", width, height, [&](unsigned y, float* to) {
+                                        for (size_t i = size_t(y) * width * 3, end = i + size_t(width) * 3; i < end; ++i)
+                                            *to++ = blend ? from.rgb[i] + a * (clean[i] - from.rgb[i]) : clean[i];
                                     });
                             } else if (t < 1) {
                                 async::RenderResult merged;
@@ -6676,13 +6737,13 @@ int session(const Args& args, const fs::path& directory) {
                         else if (denoising(view) && denoiser && denoiser->denoise(realtimePicture(result), clean)) {
                             std::lock_guard<std::mutex> lock(sharedMutex);
                             if (useShared)
-                                shared.publish(id, "denoised_beauty", width, height, [&](size_t i, float* px) {
-                                    px[0] = clean[i * 3];
-                                    px[1] = clean[i * 3 + 1];
-                                    px[2] = clean[i * 3 + 2];
-                                });
+                                shared.publishRows(id, "denoised_beauty", width, height, [&](unsigned y, float* to) { std::copy_n(&clean[size_t(y) * width * 3], size_t(width) * 3, to); });
                         } else publish(rgb, width, height);
                         if (scene.plan->aovs) {
+                            {
+                                std::lock_guard<std::mutex> lock(sharedMutex);
+                                shared.finish(result.rgba, width, height);
+                            }
                             const auto writing = Clock::now();
                             const WritingRoom room;  // room to write in near the memory ceiling, deep files too
                             std::vector<std::string> warnings;

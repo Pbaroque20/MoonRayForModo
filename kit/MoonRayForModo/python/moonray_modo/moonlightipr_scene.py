@@ -43,6 +43,8 @@ LAST_REFINABLE = False
 # A subdivision surface is refined in the session, up to this many quads; MoonRay's own limit is finer.
 SUBDIVISION_QUADS = 3000000
 SCENE_DENOISE, SCENE_WORKING_SPACE, SCENE_MOTION, SCENE_PRESENCE_SHADOWS, SCENE_FLAT_OUT = 1, 2, 4, 8, 16
+# Realtime: what a dwVintageCamera's haze, dust and filters spread is worked out from the picture, not ray by ray.
+SCENE_GLOW = 128
 # Keep Metallic Flakes (denoising.keeps_flakes): the session's denoiser sets the glitter's light apart (Renderer::setKeepFlakes).
 SCENE_KEEP_FLAKES = 32
 # A step of a followed drag (render.DRAG_SAMPLES): the session shades it as a material preview (one bounce, one light).
@@ -1730,7 +1732,8 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
                                   # A playblast's frame: every sample, as fast as the graphics card can.
                                   | (SCENE_FLAT_OUT if scene.get('_flat_out') else 0)
                                   | (SCENE_KEEP_FLAKES if denoise and keeps_flakes(scene) else 0)
-                                  | (SCENE_DRAG if scene.get('_drag') else 0)),
+                                  | (SCENE_DRAG if scene.get('_drag') else 0)
+                                  | (SCENE_GLOW if scene.get('_following') else 0)),
              # The scene's sample clamp, and from which bounce it holds, the subsurface scatterings a path may have and the roughness
              # clamp (form 'Q'); then how each further bounce in fog counts for less (form 'G').
              # Its own Sample Clamp, Clamp From Bounce and Roughness Clamp (scene_setup): MoonRay's stay MoonRay's. A scene

@@ -44,8 +44,8 @@ using namespace xpu2::interactive;
 int main() {
     std::mt19937 at(62);
     auto U = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(at); };
-    int lenses = 0, unmade = 0, missed = 0, brighter = 0, remade = 0, worn = 0, turned = 0, rings = 0, behind = 0, dull = 0, spots = 0;
-    double back = 0, near = 0, far = 0, through = 0, card = 0, light = 0, glowing = 0, least = 9, greatest = 0, without = 0, halo = 0, wall = 9;
+    int lenses = 0, unmade = 0, missed = 0, brighter = 0, remade = 0, worn = 0, turned = 0, rings = 0, behind = 0, dull = 0, spots = 0, wrong = 0;
+    double back = 0, near = 0, far = 0, through = 0, card = 0, light = 0, glowing = 0, least = 9, greatest = 0, without = 0, even = 0;
     for (int model = 0; model < 40; ++model) {
         helios::Options o;
         o.model = model, o.focus = 1500;
@@ -112,8 +112,8 @@ int main() {
         // The same glass with haze, dust, a hood and a diffusion filter before it, in a tall picture whose corners it may not cover: the
         // same bend, from the same place, and a view of it all the same.
         helios::Options used = o;
-        used.haze = 10, used.dust = 3, used.hoodLength = 50, used.plateCount = 1;
-        used.plates[0].diffusion = 1, used.plates[0].ghosts = true;
+        used.haze = 0.1, used.dust = 0.03, used.hoodLength = 50, used.plateCount = 1;  // (fractions: the camera's 10 and 3 per cent)
+        used.plates[0].diffusion = 0.05, used.plates[0].ghosts = true, used.plates[0].thickness = 5, used.plates[0].spacing = 3;
         const auto old = lenstrace::Table::of(used, 1000, nullptr);
         const double tall = std::hypot(18.0, 22.5) / L.focal;
         const auto clean = rhea::LensView::of(L, tall), dusty = rhea::LensView::of(old->lens(), tall);
@@ -129,32 +129,35 @@ int main() {
             }
         }
         // And the light it turns aside (every fourth lens). A lamp in the dark, seen through it: the lens's own samples at a few places, none
-        // of them out of focus, against a picture of the lamp dimmed and spread.
+        // of them out of focus, against a picture of the lamp through the same glass with nothing on it, which the glow is laid over.
         if (lenses % 4 == 1) {
         used.focus = 1e7;
         const auto clear = lenstrace::Table::of(used, 1000, nullptr);
         surface::Camera h = c;
         h.map = clear->words.data();
-        rhea::View hazy;
-        if (!hazy.init(h, W, H) || !hazy.lensView() || !hazy.lensView()->spreads) {
+        rhea::View hazy, clean;
+        surface::Camera wiped = h;
+        wiped.map = clear->rays(false, true).data();
+        // (Its own block for those rays, and none for a lens with nothing on it.)
+        wrong += clear->clear.empty() || wiped.map == h.map || table->rays(false, true).data() != table->words.data() || clear->rays(true, true).data() == clear->rays(true).data();
+        if (!hazy.init(h, W, H) || !hazy.lensView() || !hazy.lensView()->spreads || !clean.init(wiped, W, H) || clean.lensView()->spreads) {
             ++worn;
             continue;
         }
         const double lampX = 330, lampY = 200, lampR = 45;
         const double axisX = 0.5 * W - c.regionX, axisY = 0.5 * H - c.regionY;
         const auto seen = [&](double a, double b) { return std::hypot(a - lampX, b - lampY) < lampR ? 200.0 : 0.1; };
-        std::vector<float> drawn(size_t(W) * H * 3), more(size_t(W) * 3);
+        std::vector<float> drawn(size_t(W) * H * 4), made(size_t(W) * 3);
         for (unsigned y = 0; y < H; ++y)
             for (unsigned x = 0; x < W; ++x) {
                 double bx = x + 0.5, by = y + 0.5;
                 float much[3];
-                hazy.bent(bx, by), hazy.dims(x + 0.5, y + 0.5, much);
-                for (int k = 0; k < 3; ++k) drawn[(size_t(y) * W + x) * 3 + k] = float(seen(bx, by)) * much[k];
+                clean.bent(bx, by), clean.dims(x + 0.5, y + 0.5, much);
+                for (int k = 0; k < 3; ++k) drawn[(size_t(y) * W + x) * 4 + k] = float(seen(bx, by)) * much[k];
             }
         rhea::LensGlow glow;
         const auto each = [](size_t n, const auto& f) { for (size_t k = 0; k < n; ++k) f(k); };
-        glow.times = 1e30;  // (the lamp's light in full)
-        dull += !glow.of(hazy, drawn.data(), W, H, each);
+        dull += !glow.of(hazy.lensFrame(), drawn.data(), 4, W, H, each) || glow.of(clean.lensFrame(), drawn.data(), 4, W, H, each) || !glow.of(hazy.lensFrame(), drawn.data(), 4, W, H, each);
         for (const auto& at : {std::pair<unsigned, unsigned>{430, 200}, {480, 270}, {330, 330}, {640, 300}, {200, 420}}) {
             double sum = 0;
             constexpr int N = 40000;
@@ -166,17 +169,26 @@ int main() {
                                  float(q * std::sin(turn)), n % std::max(1, clear->lens().bands), any, ray);
                 if (ray.rgb[1] > 0) sum += ray.rgb[1] * seen(axisX - ray.d.x / ray.d.z / p, axisY - ray.d.y / ray.d.z / p) / N;
             }
-            glow.row(at.second, more.data());
-            const double mine = drawn[(size_t(at.second) * W + at.first) * 3 + 1] + more[at.first * 3 + 1];
+            const float* from = &drawn[size_t(at.second) * W * 4];
+            glow.row(at.second, from, 4, made.data());
+            const double mine = made[at.first * 3 + 1];
             glowing += std::fabs(mine / sum - 1), least = std::min(least, mine / sum), greatest = std::max(greatest, mine / sum), ++spots;
-            without += drawn[(size_t(at.second) * W + at.first) * 3 + 1] / sum;
+            without += from[at.first * 4 + 1] * hazy.lensView()->kept[1] / sum;
         }
-        // As a drag has it: a lamp's halo is left to the finished picture, a wall's light is not.
-        const auto beside = [&](double times, unsigned a, unsigned b) { return glow.times = times, glow.of(hazy, drawn.data(), W, H, each), glow.row(b, more.data()), more[a * 3 + 1]; };
-        halo = std::max(halo, double(beside(8, 480, 270) / beside(1e30, 480, 270)));
+        // A picture of one brightness: as much light as the lens's own samples bring to its middle.
+        std::fill(drawn.begin(), drawn.end(), 0.0f);
         for (unsigned y = 0; y < H; ++y)
-            for (unsigned x = 0; x < W * 3; ++x) drawn[size_t(y) * W * 3 + x] = x < W / 4 * 3 ? 9.0f : 0.3f;
-        wall = std::min(wall, double(beside(8, 480, 270) / beside(1e30, 480, 270)));
+            for (unsigned x = 0; x < W; ++x) clean.dims(x + 0.5, y + 0.5, &drawn[(size_t(y) * W + x) * 4]);
+        glow.of(hazy.lensFrame(), drawn.data(), 4, W, H, each), glow.row(H / 2, &drawn[size_t(H / 2) * W * 4], 4, made.data());
+        double all = 0;
+        for (int n = 0; n < 40000; ++n) {
+            lenstrace::Traced ray;
+            const double q = std::sqrt(U(0, 1)), turn = U(0, 6.283185307179586);
+            const auto any = [&](unsigned, float* u) { for (int k = 0; k < 4; ++k) u[k] = float(U(0, 0.9999999)); };
+            lenstrace::trace(clear->lens(), 0.0f, 0.0f, float(q * std::cos(turn)), float(q * std::sin(turn)), n % std::max(1, clear->lens().bands), any, ray);
+            all += ray.rgb[1] / 40000;
+        }
+        even = std::max(even, std::fabs(made[W / 2 * 3 + 1] / all - 1));
         }
         // Its light against the lens's own samples', at a few places from the middle out; no lighter anywhere farther out.
         float before = 1e9f;
@@ -199,7 +211,7 @@ int main() {
         }
     }
     std::printf("worn %d turned %d rings %d behind %d\n", worn, turned, rings, behind);
-    std::printf("spots %d dull %d glowing %.4f least %.4f greatest %.4f without %.4f halo %.4f wall %.4f\n", spots, dull, glowing / spots, least, greatest, without / spots, halo, wall);
+    std::printf("spots %d dull %d wrong %d glowing %.4f least %.4f greatest %.4f without %.4f even %.4f\n", spots, dull, wrong, glowing / spots, least, greatest, without / spots, even);
     std::printf("lenses %d unmade %d missed %d brighter %d remade %d back %.5f near %.4f far %.4f through %.6f card %.6f light %.4f\n", lenses, unmade, missed, brighter,
                 remade, back, near, far, through, card, light);
     // Another camera: as it was.
@@ -240,15 +252,14 @@ class LensView(unittest.TestCase):
         self.assertGreaterEqual(said['lenses'], 20, said)
         self.assertEqual((said['unmade'], said['missed'], said['brighter'], said['remade']), (0, 0, 0, 0), said)
         self.assertEqual((said['worn'], said['turned'], said['rings'], said['behind']), (0, 0, 0, 0), said)  # (haze, dust, a hood, a filter: the user's own camera has them)
-        # A lamp's light beside it, through such a lens: a thirteenth of what the lens shows there without what it spreads, all of it with (its
-        # own samples are 40,000 a place, and a tenth apart from place to place).
-        self.assertEqual((said['dull'], said['spots']), (0, 25), said)
-        self.assertLess(said['without'], 0.1, said)
+        # A lamp's light beside it, through such a lens: a tenth of what the lens shows there without what it spreads, all of it with (its
+        # own samples are 40,000 a place, and a tenth apart from place to place); and as much light as it brings to an evenly lit picture.
+        self.assertEqual((said['dull'], said['spots'], said['wrong']), (0, 25, 0), said)
+        self.assertLess(said['without'], 0.15, said)
         self.assertLess(said['glowing'], 0.12, said)
         self.assertGreater(said['least'], 0.7, said)
         self.assertLess(said['greatest'], 1.45, said)
-        self.assertLess(said['halo'], 0.1, said)
-        self.assertGreater(said['wall'], 0.999, said)
+        self.assertLess(said['even'], 0.03, said)
         # In pixels of a picture 960 wide: there and back, and off the lens's own ray (a thing nearer than 3 m, and farther).
         self.assertLess(said['back'], 0.01, said)
         self.assertLess(said['near'], 1.0, said)
@@ -277,10 +288,48 @@ class LensView(unittest.TestCase):
         light = realtime[realtime.index('    void lightOf(const cpu::Plan& b'):]
         self.assertIn('v.dims(double(i - y * w) + 0.5, double(y) + 0.5, much, true)', light)
         self.assertIn('/ much[c];', light)
-        # What the lens spreads goes over each picture shown, and into the drawing once: the finished one's, which XPU2's passes are laid over.
-        self.assertIn('lensGlow.of(nv, warped.color.data(), w, h,', realtime)
-        self.assertIn('if (last) warped.color[i * 3 + c] = all;', realtime)
-        self.assertEqual((realtime.count('fill(false, false);'), realtime.count('fill(!depthsDue, true);'), realtime.count('fill(')), (1, 1, 2))
+
+    def test_realtime_goes_through_a_clean_glass_and_gets_its_glow_at_the_hand_over(self):
+        """The user, 2026-12-30: "yes do the smooth glow in RT". A lamp's halo came as white specks, one ray in several hundred. In realtime
+        alone, whoever draws the picture (Rhea, XPU2, or both in turn) and wherever it goes: the window, its display bytes, a denoised one,
+        a file. A render's rays go as the lens turns them."""
+        scene = (XPU2 / 'cpu_scene.h').read_text(encoding='utf-8')
+        self.assertIn('plan.clearLens=glows&&plan.realtime&&plan.lens&&!plan.lens->clear.empty();', scene)
+        self.assertIn('plan.camera.map=plan.lens->rays(plan.plainLens,plan.clearLens).data();', scene)
+        self.assertIn('plan->lens->rays(plan->plainLens, plan->clearLens)', (XPU2 / 'async_gpu.h').read_text(encoding='utf-8'))
+        # Rhea draws as XPU2 traces: none of it is in its pictures, which XPU2's are laid over and learned beside.
+        self.assertNotIn('lens_glow', (ROOT / 'rhea/rhea_realtime.h').read_text(encoding='utf-8'))
+        session = (XPU2 / 'xpu2_session.cc').read_text(encoding='utf-8')
+        shared = session[session.index('class FadingShared {'):session.index('// Open Image Denoise on the processor, for a machine')]
+        self.assertIn('if (!plan || !plan->clearLens || !plan->lens) return;', shared)
+        self.assertIn('camera.map = plan->lens->rays(false).data();', shared)  # (the lens as it is)
+        self.assertIn('if (!hazy) return publishAsIs(generation, key, width, height, row);', shared)
+        self.assertEqual(shared.count('spreads(key, width, height, clean.data(), 3)'), 2)  # (a picture, and one that waits for room)
+        self.assertIn('spreads(beauty, width, height, rgba, 4)', shared)
+        # Set with the plan, before its first picture: Rhea's, ahead of the frame, and the frame's own.
+        self.assertEqual(session.count('shared.through(scene.plan.get());'), 2)
+        early = session[session.index('auto rheaEarlyPhaseOne = [&](bool atOnce) -> bool {'):]
+        self.assertLess(early.index('shared.through(scene.plan.get());'), early.index('rheaView.warpTo(*scene.plan)'))
+        self.assertIn('liveId = id;\n                    shared.through(scene.plan.get());', session)
+        self.assertLess(session.index('shared.finish(result.rgba, width, height);'), session.index('aov::writeOutputs(*scene.plan->aovs, result, width, height, warnings)'))
+        # No picture goes round it.
+        self.assertEqual(session.count('shared.publish('), 0)
+
+    def test_moonlightiprs_realtime_has_it_too(self):
+        """Marked by the kit while RT follows the scene; the film as its kernel puts a pixel on it (glassRay, cameraFrame)."""
+        kit = ROOT / 'kit/MoonRayForModo/python/moonray_modo'
+        self.assertIn("elif engine=='moonlightipr' and self._following and not output:scene=dict(scene,_following=True)", (kit / 'panel.py').read_text(encoding='utf-8'))
+        scene = (kit / 'moonlightipr_scene.py').read_text(encoding='utf-8')
+        self.assertIn("(SCENE_GLOW if scene.get('_following') else 0)", scene)
+        loader = (ROOT / 'moonlightipr/session/scene_loader.cpp').read_text(encoding='utf-8')
+        self.assertEqual((re.search(r'SCENE_GLOW = (\d+)', scene).group(1), re.search(r'SCENE_GLOW = (\d+)', loader).group(1)), ('128', '128'))
+        self.assertIn('settings.glow = lens && (sceneFlags & SCENE_GLOW) && !lens->clear.empty() ? lensOver(', loader)
+        kernel = (ROOT / 'moonlightipr/src/device/kernel.cu').read_text(encoding='utf-8')
+        self.assertIn('-lens.focal * across * (sx + params.cameraShift[0]), -lens.focal * up * (sy + params.cameraShift[1])', kernel)
+        renderer = (ROOT / 'moonlightipr/src/renderer.cpp').read_text(encoding='utf-8')
+        for line in ('scaleTo(u, halfHeight * float(params.width) / float(params.height));', 'scaleTo(v, halfHeight / aspect);',
+                     'params.cameraShift[1] = camera.filmShift[1] * float(params.width) / float(params.height);'):
+            self.assertIn(line, renderer)
 
 
 if __name__ == '__main__':

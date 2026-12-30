@@ -3187,6 +3187,8 @@ class Panel(Tools, QtWidgets.QWidget):
         # Kept with the picture, for its sampling to be said beside its size.
         if engine=='moonray':scene=dict(scene,_pixel_samples=int(grid)**2)
         if engine=='moonray' and self._following and not output:scene=dict(scene,_realtime=True)
+        # (MoonLightIPR's: a hazy vintage lens's glow smooth, moonlightipr_scene.SCENE_GLOW.)
+        elif engine=='moonlightipr' and self._following and not output:scene=dict(scene,_following=True)
         if not output:
             # Denoised Beauty is offered under XPU2's realtime too (a tester asked for it), and the list there is the
             # beauty and it alone (_limit_buffers), unless XPU2 leaves the scene to MoonRay (a dwVintageCamera's glass that it

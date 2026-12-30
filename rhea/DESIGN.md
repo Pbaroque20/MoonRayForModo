@@ -2603,24 +2603,7 @@ places it is asked for (`throughLens`); its camera is an ordinary one, and no ot
 as its last step (`throughGlass`), and what XPU2's pictures teach has that taken out first (`lightOf`, `ObjectStore::add`): the store holds the
 light that is there, whatever it is looked at through.
 
-**What haze, dust and filters spread** (`LensGlow`, lens_glow.h). The user's lens has haze at 10, which turns a third of all rays aside: they
-lift every black there is, and a drag without them was another picture than the one after it (the machine's collar at .012, and .047 at rest).
-Where they land is measured from the lens itself, once, with the rest of its view: 1,536 rays a colour for each thing that turns them (the
-particles on the lens, each filter's, a filter's glass that sends them back), each against the same ray left alone, into 24 rings by how far they
-land. A ray belongs to the first thing that turns it, and takes what comes after as any ray does: with a filter behind the haze one in eleven is
-turned twice. The hood and the filters' rings are kept apart: they stop what comes from a place in the corner, but nothing the glass turns there
-from the middle. The light goes far, so a coarse picture tells it: 32 cells along the longer side, each one's light sent to all the others and
-laid over the picture smoothly; 1.3 ms a picture. What lies beside the picture is taken for what its edge has, without its
-lamps. A lamp in the dark against 40,000 of the lens's own rays a place, 25 places, five lenses: 8 per cent apart on average, most of it the
-rays' own noise.
-
-**But not a lamp's halo.** The user's lamp is in the picture, 240 times as bright as white, and all of its light so spread is a veil brighter
-than most of the scene. That is what the lens does: the mean of XPU2's picture at rest is the same (.60 in the drag, .65 at rest). But XPU2 has
-it in white specks, one ray in several hundred, for as long as anybody looks, and what most of its pixels show is the picture without. A halo
-that goes when the mouse is let go is the worse likeness. So no cell counts for more than eight times the average cell, the others held as well
-(a fixed point, found in a few rounds): a lamp for next to nothing, a wall or a window over an eighth of the picture in full, and nothing jumps
-as one grows into the other. Whether RT should have the whole glow, at rest too and without its specks, is the user's to say
-(docs/DECISIONS_BACKLOG.md, 16).
+**What haze, dust and filters spread** is laid over the picture (`LensGlow`, lens_glow.h): 63.
 
 **Three traps.** A near plane inside the lens (1 mm from the film, in the user's scene) lies behind the pupil: a ray that begins there begins at
 less than nothing, which the card takes for no ray at all, and the picture was black but for the lamp. A ray that meets no haze and no dust is
@@ -2628,8 +2611,44 @@ the *first* of the lens's random numbers at nought, not at one: with any haze se
 light's table takes the same places of the iris for every place of the picture, or what a mean over a few hundred rays is off by shows as rings.
 
 **What a drag does not show.** What is out of focus is sharp until the mouse is let go, as with any camera, and colours do not part toward the
-corners. That is XPU2's, from the first pass after. A lamp beside the picture lights the haze in XPU2's pictures alone.
+corners. That is XPU2's, from the first pass after.
 
 **Measured** (the user's coffee maker through its lens, haze 10, dust 3, a hood of 50 mm). In Modo's window, 800 x 1000, the lamp pulled: 1.4
 pictures a second when XPU2 drew it alone, 14 now, a step in 53 to 55 ms; outside Modo, 661 x 826, 38 ms, and the camera 32. The last step beside
 the finished picture, the lens clean: .98 of its light, the orange .470 and .470, the lamp itself 334 and 334.
+
+## 63. A hazy lens in realtime: its glow worked out from the picture (2026-12-30)
+
+Haze, dust and a filter on a \*dwVintageCamera's lens turn part of the light aside: haze at 10 and dust at 3, the user's own, three rays in ten.
+Ray by ray that is a grain that hardly ends where a lamp is in the picture. One ray in several hundred meets the lamp, 240 times as bright as
+white in the user's coffee maker: white specks at rest for as long as anybody looks, where a finished, denoised render has a halo and lifted
+blacks. Rhea's drags, whose light has no grain, could show all of it at once, but it was gone when the mouse was let go. The user: "yes do the
+smooth glow in RT".
+
+**Clean rays** (`lenstrace::Table::clear`, `Plan::clearLens`). A realtime plan's rays go through the same glass with nothing on it: no haze, no
+dust, no diffusion, no light back and forth between a filter and the lens. Both lanes trace the block they are given, so that no program on the
+card is another one. What Rhea learns and draws has the clean lens's falloff alone (62), and its pictures, XPU2's and those between the two are
+of one kind. `XPU2_SESSION_RT_GLOW=0`: ray by ray, as a render.
+
+**The glow** (`LensGlow`, lens_glow.h) comes over each picture as it is handed over (`FadingShared::spreads`), the last thing but a film: in the
+window, its display bytes, a denoised picture and a frame's file. Where the light goes is measured from the lens itself, once (`LensView`): 1,536
+rays a colour for each thing that turns them (the particles on the lens, each filter's, a filter's glass that sends them back), each against the
+same ray left alone, into 24 rings by how far they land. A ray belongs to the first thing that turns it, and takes what comes after as any ray
+does: with a strong filter behind the haze one in eleven is turned twice. The hood and the filters' rings are kept apart: they stop what comes
+from a place in the corner, but nothing the glass turns there from the middle. It goes far, so a coarse picture tells it: 32 cells along the
+longer side, each one's light sent to all the others and laid over the picture smoothly.
+
+**Against the lens's own rays:** a lamp in the dark, 40,000 rays a place, 25 places, five lenses: 7.5 per cent apart on average, much of it the
+rays' own noise; an evenly lit picture: half a per cent. Beside a finished render of the user's coffee maker (100 samples a pixel, its lamp next
+to the machine) RT at rest has 1.00 of the light of the whole picture, .97 to 1.02 at nine places of ten, and 1.16 right beside the lamp, where
+the cells are coarse; a drag's last step has .98 of it.
+
+**MoonLightIPR's realtime** has it from the same two headers: the kit marks its scenes (`SCENE_GLOW`), its session gives the renderer the clean
+block and lays the glow over the picture it reads back, after its denoiser and before a film. 64 samples against 4,096 ray by ray: 1.01 of the
+light, blocks of 60 pixels 4.6 per cent apart on average.
+
+**What it does not have.** What lies beside the picture is taken for what its edge has, without its lamps: a lamp just out of the frame veils a
+finished render and not RT. And it goes the same way from everywhere, measured from the picture's middle.
+
+**Tried first:** a drag's glow without its lamps, so that nothing would jump at the release, no cell counting for more than eight times the
+average one. It is not needed any more.

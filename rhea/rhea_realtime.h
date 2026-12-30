@@ -13,7 +13,6 @@
 #include "mesh_warp.h"
 #include "phase_two.h"
 #include "object_warp.h"
-#include "lens_glow.h"
 #include "async_render.h"
 #include <atomic>
 #include <cstdio>
@@ -61,7 +60,6 @@ struct RealtimeOptions {
     bool objectAdaptive = true;     // ObjectWarp::Options::adaptive, adaptColour
     double objectAdaptColour = 0.06;
     bool objectAntialias = true;  // phase one's finished picture through FXAA (object_warp.h Fxaa)
-    bool lensGlow = true;  // what a dwVintageCamera's haze, dust and filters turn aside, spread over its picture (lens_glow.h)
     bool objectPackets = true;    // its rays four at a time, where the scene is triangles alone (ObjectWarp::Options::packets)
     bool objectFirstLook = true;  // realtime's first frame: the hits' material colours lit from the camera (ObjectWarp)
     // The store's light and albedo apart (ObjectStore::Options::albedo): the albedo in cells half as wide, multiplied by
@@ -453,23 +451,12 @@ public:
         std::atomic<size_t> landed{0};
         // (By the threads that drew it, which are still awake: parallel keeps a pool for each number of them.)
         const unsigned drew = wo.threads;
-        auto fill = [&](bool outputs, bool last) {
+        auto fill = [&](bool outputs) {
             landed = 0;
-            // What the lens's haze spreads of the whole picture over it (lens_glow.h); into the drawing itself once that is finished:
-            // XPU2's first passes are laid over it, and have it in them.
-            const bool glows = op.lensGlow && lensGlow.of(nv, warped.color.data(), w, h, [&](size_t count, const auto& f) { parallel(drew, count, f); });
-            if (glows) stepLaps()("glow");
             parallel(drew, h, [&](size_t y) {
                 size_t here = 0;
-                static thread_local std::vector<float> more;
-                if (glows) more.resize(size_t(w) * 3), lensGlow.row(unsigned(y), more.data());
                 for (size_t i = y * w; i < (y + 1) * w; ++i) {
                     std::copy_n(&warped.color[i * 3], 3, &out.rgba[i * 4]);
-                    if (glows)
-                        for (size_t c = 0; c < 3; ++c) {
-                            const float all = out.rgba[i * 4 + c] += more[(i - y * w) * 3 + c];
-                            if (last) warped.color[i * 3 + c] = all;
-                        }
                     const float d = warped.depth[i];
                     out.rgba[i * 4 + 3] = d > 0 ? 1.0f : 0.0f;
                     here += warped.state[i] == 1;
@@ -484,7 +471,7 @@ public:
         warped.stride = stride, warped.view = nv, warped.outputs = o, warped.meshed = false;
         std::function<bool()> stage;
         if (onStage) stage = [&] {
-            fill(false, false);
+            fill(false);
             return onStage(out);
         };
         if (!objectWarp.draw(nv, *traceScene, store, w, h, warped.color, warped.w, warped.depth, warped.state, warped.doubt, stage)) return false;
@@ -493,7 +480,7 @@ public:
         const auto converting = std::chrono::steady_clock::now();
         if (&out == &warpPicture) objectLaid = mine;
         depthsDue = depthsLater && &out == &warpPicture;
-        fill(!depthsDue, true);
+        fill(!depthsDue);
         convertSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - converting).count();
         stepLaps()("copied");
         warped.valid = true;
@@ -1521,7 +1508,6 @@ public:
     // pictures (false: stop, the next move has come).
     ObjectStore store;
     ObjectWarp objectWarp;
-    LensGlow lensGlow;
     const async::CpuScene* traceScene = nullptr;
     std::function<bool(const async::RenderResult&)> onStage;
     bool objectDrawn = false;  // the last warp was drawn from the store

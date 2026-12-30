@@ -11,6 +11,7 @@
 #include <vector>
 
 namespace lenstrace { struct Table; }   // vintage/lens_table.h
+namespace rhea { struct LensFrame; }     // rhea/lens_view.h
 
 namespace moonlightipr {
 
@@ -22,6 +23,9 @@ struct SceneSettings {
     bool drag = false;      // a step of a followed drag (SCENE_DRAG): sent ready to draw where the display table is loaded
     bool flatOut = false;   // every sample everywhere, as fast as the graphics card can: not paced, no rest once clean
     uint32_t colours = 1;   // the samples in which a pixel has all its colours: three through a lens that parts them
+    // Realtime through a dwVintageCamera with haze, dust or a filter (SCENE_GLOW): its rays go as through a clean glass, and what
+    // the lens spreads is laid over each picture as it is read (rhea/lens_glow.h), from where the lens lies over it. None: ray by ray.
+    std::shared_ptr<const rhea::LensFrame> glow;
 };
 
 class SceneLoader {

@@ -22,6 +22,8 @@
   ![A coffee maker through a vintage lens while its lamp is dragged: coarse and grainy before, clean now](images/vintage-lens-drag.jpg)
   <p align="right"><i>A step of dragging the lamp, in 0.6.5.3 and now. Coffee maker by cekuhnen, CC BY.</i></p>
 
+- **The glow of a hazy lens in RT:** haze, dust and diffusion filters on a \*dwVintageCamera now show their soft glow at once, in XPU2 RT and in MoonLightIPR's RT, while you drag and at rest. A lamp in the picture used to scatter white specks that took minutes to settle. Finished renders are as before.
+
 - **Smoother drags in XPU2 RT:** cameras, lights and objects follow your hand much more closely. The lamp of a coffee maker scene shows 16 pictures a second while you move it, where it was 3, and the camera of a heavy car scene 8 at 1920 × 1080, where it was 5. A drag also begins sooner: a graphics card that has gone idle is woken as you press the mouse button. And when you let go, the picture stays sharp, where parts of it used to blur for a moment.
 
 - **Texture sets in MoonShine:** *Node > Texture Set* takes a list of images and works out from their names what each one is for: color, roughness, metallic, normal, displacement and so on. Change any of them in the list, press *Create Nodes*, and they are in the graph, connected to your material. Do it again with another set and the same nodes get the new images.

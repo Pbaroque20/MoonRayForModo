@@ -433,7 +433,7 @@ public:
             }
             // A lens is one block that points nowhere (vintage/lens_trace.h).
             if (plan->lens && config.camera.map) {
-                const auto& lens = plan->lens->rays(plan->plainLens);
+                const auto& lens = plan->lens->rays(plan->plainLens, plan->clearLens);
                 config.camera.map = reinterpret_cast<const void*>(keep(lens.data(), lens.size() * sizeof lens[0]));
             }
         }

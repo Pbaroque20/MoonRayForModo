@@ -3,6 +3,7 @@
 #include "scene_loader.h"
 #include "subdivide.h"
 #include "../../vintage/lens_table.h"
+#include "../../rhea/lens_view.h"
 
 #include <algorithm>
 #include <array>
@@ -31,7 +32,8 @@ const uint32_t MESH_HAS_DATA = 1, MESH_HAS_NORMALS = 2, MESH_HAS_MATERIAL_IDS = 
                MESH_HARD_EDGES = 4096;  // its corners' normals as given follow (form 'e'): a displaced mesh's hard edges
 const uint32_t SCENE_DENOISE = 1, SCENE_WORKING_SPACE = 2, SCENE_MOTION = 4, SCENE_PRESENCE_SHADOWS = 8, SCENE_FLAT_OUT = 16,
                SCENE_KEEP_FLAKES = 32,     // Keep Metallic Flakes (Renderer::setKeepFlakes)
-               SCENE_DRAG = 64;            // a step of a followed drag: shaded as a material preview (Renderer::setDragShading)
+               SCENE_DRAG = 64,            // a step of a followed drag: shaded as a material preview (Renderer::setDragShading)
+               SCENE_GLOW = 128;           // realtime: a vintage lens's haze, dust and filters worked out from the picture (SceneSettings::glow)
 const uint32_t LAYER_UDIM = 1 << 19;    // as in src/device/shared.h
 const uint32_t IRIDESCENCE_STEPS = 512; // likewise
 const uint32_t TEXTURE_FLOAT = 1, TEXTURE_SRGB = 2, TEXTURE_WRAP_U_SHIFT = 2, TEXTURE_WRAP_V_SHIFT = 4;
@@ -117,6 +119,23 @@ helios::Options vintageLens(Reader& in, float& unit) {
         plate.ghosts = in.value<uint32_t>() != 0;
     }
     return options;
+}
+
+// Where that lens lies over a picture, for what its haze, dust and filters spread to be laid over it (rhea/lens_glow.h): the film as the
+// kernel's glassRay puts a pixel on it, from Renderer's cameraFrame. None for a lens that spreads nothing.
+std::shared_ptr<const rhea::LensFrame> lensOver(const lenstrace::Lens& lens, const Camera& camera, uint32_t width, uint32_t height) {
+    if (!width || !height) return nullptr;
+    const double half = std::tan(double(camera.verticalFovDegrees) * helios::pi / 360.0);
+    const double aspect = camera.projection == 0 && camera.projectionValues[1] > 0.0f ? camera.projectionValues[1] : 1.0;
+    const double x = 2.0 * half / height, y = x / aspect;  // from one pixel to the next
+    auto over = std::make_shared<rhea::LensFrame>();
+    over->axisX = 0.5 * width * (1.0 - camera.filmShift[0]);
+    over->axisY = 0.5 * height * (1.0 - camera.filmShift[1] * double(width) / height);
+    over->per[0] = x * x, over->per[2] = y * y;
+    double corner = 0;
+    for (int k = 0; k < 4; ++k) corner = std::max(corner, over->slope2((k & 1 ? width : 0.0) - over->axisX, (k & 2 ? height : 0.0) - over->axisY));
+    over->glass = rhea::LensView::of(lens, std::sqrt(corner));
+    return over->glass && over->glass->spreads ? over : nullptr;
 }
 
 // The packer converts every image to one of two simple files with the runtime's oiiotool:
@@ -1344,7 +1363,8 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     // Before the materials: both choose the kernel. Its words are the table's own, which goes on living with them. A step of a
     // drag, one sample a pixel, has all three colours in each ray; the release has them parted again.
     lens = lensUnit > 0.0f ? lenstrace::Table::of(lensOptions, lensUnit, lens) : nullptr;
-    renderer.setLens(lens ? std::shared_ptr<const std::vector<uint32_t>>(lens, &lens->rays((sceneFlags & SCENE_DRAG) != 0)) : nullptr);
+    settings.glow = lens && (sceneFlags & SCENE_GLOW) && !lens->clear.empty() ? lensOver(lens->lens(), camera, settings.width, settings.height) : nullptr;
+    renderer.setLens(lens ? std::shared_ptr<const std::vector<uint32_t>>(lens, &lens->rays((sceneFlags & SCENE_DRAG) != 0, settings.glow != nullptr)) : nullptr);
     renderer.setMaterials(materials.data(), materials.size(), layers.data(), layers.size(), tiles.data(), tiles.size());
     renderer.setWorkingSpace(sceneFlags & SCENE_WORKING_SPACE ? workingSpace : nullptr);
     for (auto entry = grids.begin(); entry != grids.end();) {

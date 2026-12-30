@@ -16,7 +16,7 @@
 #include <mutex>
 #include <thread>
 #include <vector>
-#include "camera_core.h"
+#include "../vintage/lens_table.h"  // (after XPU2's camera_core.h in its programs, which says whose mathematics its trace takes)
 
 namespace rhea {
 
@@ -31,6 +31,7 @@ public:
     enum { Rings = 24 };
     double ringFrom = 0, ringTimes = 1;
     float ring[Rings][3] = {}, aside[3] = {};
+    float kept[3] = {1, 1, 1};      // and what of a ray's light through the glass with nothing on it (lenstrace::Table::clear) lands where it would
     bool spreads = false;
     unsigned number = 0;            // this lens's own, among all that were made
 
@@ -98,6 +99,19 @@ public:
                                                          : float((1 - f) * ring[k][c] + f * ring[k + 1][c]);
     }
 
+    // f(0) to f(n - 1), on a few threads: a lens is traced while a picture waits for it.
+    template <class F>
+    static void several(int n, const F& f) {
+        std::atomic<int> next{0};
+        const auto work = [&] {
+            for (int k; (k = next++) < n;) f(k);
+        };
+        std::vector<std::thread> others;
+        for (int k = std::min(n, std::min(8, int(std::thread::hardware_concurrency()))); --k > 0;) others.emplace_back(work);
+        work();
+        for (auto& t : others) t.join();
+    }
+
 private:
     static constexpr int Steps = 24;
     using Table = float[Steps + 1][3];
@@ -157,18 +171,6 @@ private:
         }
         return least;
     }
-    // f(0) to f(n - 1), on a few threads: a lens is traced while a picture waits for it.
-    template <class F>
-    static void several(int n, const F& f) {
-        std::atomic<int> next{0};
-        const auto work = [&] {
-            for (int k; (k = next++) < n;) f(k);
-        };
-        std::vector<std::thread> others;
-        for (int k = std::min(n, std::min(8, int(std::thread::hardware_concurrency()))); --k > 0;) others.emplace_back(work);
-        work();
-        for (auto& t : others) t.join();
-    }
     bool make(const lenstrace::Lens& lens, double slope) {
         most = slope;
         const int bands = std::max(1, lens.bands), middle = bands > 1 ? 1 : 0;
@@ -217,13 +219,19 @@ private:
             for (auto& plate : glass.plate) plate.bore = 0;
             lit(glass, slope, bands, straight, bare);
             turnedAside(glass, lens, pass, things, bands);
+            std::vector<std::uint32_t> clean(reinterpret_cast<const std::uint32_t*>(&lens), reinterpret_cast<const std::uint32_t*>(&lens) + lens.words);
+            lenstrace::Table::wiped(*reinterpret_cast<lenstrace::Lens*>(clean.data()));
+            Table all = {};
+            lit(*reinterpret_cast<const lenstrace::Lens*>(clean.data()), slope, bands, 1.0f, all, 1);
+            for (int c = 0; c < 3; ++c) kept[c] = all[0][c] > 0 ? light[0][c] / all[0][c] : 0.0f;
         }
         return std::isfinite(ahead + bend[0] + bend[1] + bend[2] + bend[3]) && bent(0) > 0.2 && bent(0.25 * past) > 0.2 && bent(past) > 0.2 &&
                light[0][0] + light[0][1] + light[0][2] > 0;
     }
-    static void lit(const lenstrace::Lens& lens, double slope, int bands, float straight, Table& out) {
+    // (places: how many of them from the middle out, all but its first alone.)
+    static void lit(const lenstrace::Lens& lens, double slope, int bands, float straight, Table& out, int places = Steps + 1) {
         constexpr int Rays = 256;
-        several(Steps + 1, [&](int k) {
+        several(places, [&](int k) {
             for (int b = 0; b < bands; ++b)
                 for (int m = 0; m < Rays; ++m) {
                     const double q = std::sqrt((m + 0.5) / Rays), turn = 2.399963229728653 * m;
@@ -248,7 +256,7 @@ private:
         constexpr int Turns = 1536;
         ringFrom = most / 40.0, ringTimes = std::pow(2.1 * most / ringFrom, 1.0 / Rings);
         const double back = 1.0 / bent(0), widen = std::log(ringTimes);
-        double near[3] = {}, land[Rings + 1][3] = {}, past[3] = {};
+        double stays[3] = {}, land[Rings + 1][3] = {}, past[3] = {};
         std::mutex lock;
         double before = 1;  // the rays no thing before this one turned
         for (unsigned way = 0; way < 2 * things; ++way) {
@@ -285,14 +293,14 @@ private:
                 const std::lock_guard<std::mutex> hold(lock);
                 for (int c = 0; c < 3; ++c) {
                     const double each = bare[0][c] > 0 ? share / (double(Turns) * bands * bare[0][c]) : 0.0;
-                    near[c] += each * mine[0][c], past[c] += each * by[c];
+                    stays[c] += each * mine[0][c], past[c] += each * by[c];
                     for (int k = 0; k <= Rings; ++k) land[k][c] += each * mine[k + 1][c];
                 }
             });
         }
         for (int c = 0; c < 3; ++c) {
             // (Turned by less than half a cell of lens_glow.h's: it lands where it would have.)
-            const double here = 1.0 + near[c];
+            const double here = 1.0 + stays[c];
             for (int k = 0; k <= Steps; ++k) light[k][c] = float(light[k][c] * here), bare[k][c] = float(bare[k][c] * here);
             for (int k = 0; k < Rings; ++k) {
                 const double from = ringFrom * std::pow(ringTimes, k), to = from * ringTimes;
@@ -300,6 +308,33 @@ private:
             }
             aside[c] = float(past[c] / here);
         }
+    }
+};
+
+// Where such a lens lies over a picture: its axis's place, and a slope from the axis by the way there. A view's (view.h), and
+// MoonLightIPR's (moonlightipr/session).
+struct LensFrame {
+    std::shared_ptr<const LensView> glass;                // none: another camera's
+    double axisX = 0, axisY = 0, per[3] = {0, 0, 0};      // a slope's square from the way there: xx, 2 xy, yy
+
+    // The slope between two places so far apart, squared.
+    double slope2(double dx, double dy) const { return per[0] * dx * dx + per[1] * dx * dy + per[2] * dy * dy; }
+    // As much of the light as comes through at a place (none of this: false, and out as it was), and lands there; whole: with
+    // what lands beside it, which is what a finished picture's colour has of its own and of the others' light.
+    bool dims(double x, double y, float out[3], bool whole = false) const {
+        if (!glass) return false;
+        const double t2 = slope2(x - axisX, y - axisY);
+        glass->through(t2, out);
+        if (whole && glass->spreads) {
+            float open[3];
+            glass->open(t2, open);
+            for (int c = 0; c < 3; ++c) out[c] += open[c] * glass->aside[c];
+        }
+        return true;
+    }
+    // As much as would come through with nothing before the glass (LensView::open).
+    void dimsOpen(double x, double y, float out[3]) const {
+        if (glass) glass->open(slope2(x - axisX, y - axisY), out);
     }
 };
 
