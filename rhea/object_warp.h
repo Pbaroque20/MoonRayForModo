@@ -4467,6 +4467,7 @@ private:
             for (int j = 0; j < 4; ++j) v.toCamera[i][j] = nv.toCamera[i][j];
         const D3 f = nv.focal();
         v.fp[0] = f.x, v.fp[1] = f.y, v.fp[2] = f.z;
+        rl::lookFrom(s);
         if (!store.cardSlots().empty()) {  // (the card's own copy in their place there: GpuLane::rheaLight)
             v.slots = store.cardSlots().data(), v.mask = store.cardSlots().size() - 1;
             if (store.cardGrads().size() == store.cardSlots().size()) v.grads = store.cardGrads().data();

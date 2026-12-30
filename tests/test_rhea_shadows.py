@@ -220,6 +220,7 @@ static void room() {
     s.store.kind = 0, s.store.angle = wide / eye;
     const double m[4][4] = {{1, 0, 0, 0}, {0, 0, 1, 0}, {0, -1, 0, 0}, {0, 0, -eye, 1}};
     std::memcpy(s.store.toCamera, m, sizeof m);
+    rl::lookFrom(s);
     auto camera = [&](int x, int y) {
         const V3 to{(x + 0.5f - W / 2) * wide, 0, (y + 0.5f - W / 2) * wide};
         const float d = std::sqrt(to.x * to.x + eye * eye + to.z * to.z);
@@ -317,6 +318,7 @@ static void changed() {
     s.store.kind = 0, s.store.angle = wide / eye, s.store.scale = 1, s.store.levels = 4;
     const double m[4][4] = {{1, 0, 0, 0}, {0, 0, 1, 0}, {0, -1, 0, 0}, {0, 0, -eye, 1}};
     std::memcpy(s.store.toCamera, m, sizeof m);
+    rl::lookFrom(s);
     std::vector<rheastore::Entry> cells(1u << 15);
     const int level = rheastore::levelOf(wide * 1.0);
     const double size = std::ldexp(1.0, level);
@@ -387,7 +389,11 @@ static void eaves() {
     unsigned used = 0;
     rl::Settings s{};
     s.told = told.data(), s.tolds = unsigned(told.size()), s.toldUsed = &used, s.farRays = 4;
-    const auto place = [](double x, double y) { rl::Place o; o.at[0] = x, o.at[1] = y; return o; };  // (the finest cubes are two pixels wide)
+    const auto place = [](double x, double y) {  // (the finest cubes are two pixels wide, and a place is in 65536ths of them)
+        rl::Place o;
+        o.at[0] = (long long)std::floor(x * 65536), o.at[1] = (long long)std::floor(y * 65536);
+        return o;
+    };
     for (int step = 0; step < 4; ++step)
         for (double y = 0; y < 1600; y += 2.5)
             for (double x = -128; x < 128; x += 2.5) {
