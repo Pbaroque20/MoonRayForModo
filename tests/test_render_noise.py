@@ -250,15 +250,16 @@ class Measured(unittest.TestCase):
         kinds.append(['--origin', '+9+5', '--fullsize', '40x30+0+0', '--compression', 'zip', '-d', 'float'])
         for how in kinds:
             width, height = (40, 30) if '--origin' in how else (self.WIDTH, self.HEIGHT)
-            for fine in (1, 2, 4):
-                with tempfile.TemporaryDirectory() as folder, self.subTest(how=how, fine=fine):
-                    shown, readings, _ = self.picture(Path(folder), 0, 9, how=how)
-                    by_tool, found = self.small(shown, readings, folder, width, height, fine)
-                    self.assertIsNotNone(found)
-                    for one, other in zip(by_tool, found):
-                        self.assertEqual(len(one), len(other))
-                        for a, b in zip(one, other):
-                            self.assertAlmostEqual(a, b, delta=2e-4 * max(1.0, abs(a)))
+            with tempfile.TemporaryDirectory() as folder:
+                shown, readings, _ = self.picture(Path(folder), 0, 9, how=how)
+                for fine in (1, 2, 4):
+                    with self.subTest(how=how, fine=fine):
+                        by_tool, found = self.small(shown, readings, folder, width, height, fine)
+                        self.assertIsNotNone(found)
+                        for one, other in zip(by_tool, found):
+                            self.assertEqual(len(one), len(other))
+                            for a, b in zip(one, other):
+                                self.assertAlmostEqual(a, b, delta=2e-4 * max(1.0, abs(a)))
 
     @unittest.skipUnless(hasattr(dots.rows_native(), 'MR_render_dots'), 'needs an adapter that reads them')
     def test_what_the_adapter_cannot_read_is_left_to_the_tool(self):
