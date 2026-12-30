@@ -624,6 +624,131 @@ REF_P_CASES['map-ref-maps'] = [
 ]
 
 
+PROJECTOR = ('PerspectiveCamera("/projector") { ["node_xform"]=Mat4(0.965926,0,-0.258819,0, 0,1,0,0, 0.258819,0,0.965926,0, 0.8,1.0,3.5,1),'
+             ' ["focal"]=30.0, ["film_width_aperture"]=24.0, ["near"]=0.1, ["far"]=100.0 }')
+VIA = Raw('PerspectiveCamera("/projector")')
+# The same projector on the other side of the balls, looking back at the camera: these balls' UVs run the other way round, and with them
+# the normal that MoonRay makes of ref_P, so a projection in reference space meets a front face where it comes from behind.
+BEHIND = PROJECTOR.replace('0.965926,0,-0.258819,0, 0,1,0,0, 0.258819,0,0.965926,0, 0.8,1.0,3.5,1',
+                           '-0.965926,0,0.258819,0, 0,1,0,0, -0.258819,0,-0.965926,0, -0.8,1.0,-3.5,1')
+
+
+def coloured(name, cls, node):
+    return 'DwaBaseMaterial("/%s") { ["albedo"]=bind(%s("/%s"),Rgb(1,1,1)) }' % (name, cls, node)
+
+
+def placed(node, cls, source, texture):
+    """An image laid out by a projection's coordinates."""
+    return [mat('ImageMap', node, texture=path_value(texture), texture_coordinates=2),
+            'ImageMap("/%s") { ["input_texture_coordinates"]=bind(%s("/%s"),Vec3(0,0,0)) }' % (node, cls, source)]
+
+
+WHITE = [dwa('s0', albedo=(1.0, 1.0, 1.0), roughness=0.45), dwa('s1', albedo=(1.0, 1.0, 1.0), roughness=0.4),
+         dwa('s2', albedo=(1.0, 1.0, 1.0), roughness=0.5)]
+# ProjectCameraMap's first version, which gives an ImageMap its coordinates: as it comes (the image repeated outside the frame),
+# through a window of its own and on back faces, and black outside such a window.
+TEXTURED['map-camera-first'] = lambda t: [
+    PROJECTOR, mat('ProjectCameraMap', 'cam0', projector=VIA),
+    mat('ProjectCameraMap', 'cam1', projector=VIA, project_on_back_faces=True, use_custom_window_coordinates=True, window_x_min=-0.6,
+        window_y_min=-0.4, window_x_max=0.8, window_y_max=0.5),
+    mat('ProjectCameraMap', 'cam2', projector=VIA, black_outside_projection=True, use_custom_window_coordinates=True, window_x_min=-0.9,
+        window_y_min=-0.3, window_x_max=0.9, window_y_max=0.3),
+    *placed('via0', 'ProjectCameraMap', 'cam0', t['checker']), *placed('via1', 'ProjectCameraMap', 'cam1', t['stripes']),
+    *placed('via2', 'ProjectCameraMap', 'cam2', t['checker'])] + WHITE + [
+    coloured('s0', 'ImageMap', 'via0'), coloured('s1', 'ImageMap', 'via1'), coloured('s2', 'ImageMap', 'via2')]
+# The triplanar projections' first versions.
+TEXTURED['map-triplanar-first'] = lambda t: [
+    mat('ProjectTriplanarMap', 'tri3', projection_mode=2, scale=Raw('Vec3(0.6,0.6,0.6)'), translate=Raw('Vec3(-1.6,0.7,0)'),
+        number_of_textures=3, transition_width=0.3, positive_x_texture=path_value(t['checker']),
+        positive_y_texture=path_value(t['stripes']), positive_z_texture=path_value(t['checker'])),
+    mat('ProjectTriplanarMap', 'tri6', projection_mode=2, translate=Raw('Vec3(0,0.7,0)'), rotate=Raw('Vec3(0,25,10)'),
+        number_of_textures=6, randomize_rotation=True, randomize_offset=True, randomize_flip=True, random_seed=5,
+        positive_x_texture=path_value(t['checker']), positive_y_texture=path_value(t['stripes']),
+        positive_z_texture=path_value(t['checker']), negative_x_texture=path_value(t['stripes']),
+        negative_y_texture=path_value(t['checker']), negative_z_texture=path_value(t['stripes']),
+        positive_x_rotation=30.0, negative_y_scale=Raw('Vec2(0.5,0.7)'), positive_y_active=False, negative_x_wrap_around=False),
+    mat('ProjectTriplanarNormalMap', 'tn3', projection_mode=2, translate=Raw('Vec3(1.6,0.7,0)'), scale=Raw('Vec3(0.5,0.5,0.5)'),
+        number_of_textures=3, positive_x_texture=path_value(t['bump']), positive_y_texture=path_value(t['bump']),
+        positive_z_texture=path_value(t['bump'])),
+    dwa('s0', albedo=(1.0, 1.0, 1.0), roughness=0.45), dwa('s1', albedo=(1.0, 1.0, 1.0), roughness=0.4),
+    dwa('s2', albedo=(0.5, 0.7, 0.4), roughness=0.3, specular=1.0, input_normal=Raw('ProjectTriplanarNormalMap("/tn3")')),
+    coloured('s0', 'ProjectTriplanarMap', 'tri3'), coloured('s1', 'ProjectTriplanarMap', 'tri6')]
+# A ball turned by its own transform: a normal map's way out of reference space goes through it in the first version.
+TURNED = ('RdlMeshGeometry("/ball%d") { ["node_xform"]=Mat4(0.766044,0,-0.642788,0, 0.219846,0.939693,0.262003,0,'
+          ' 0.604023,-0.342020,0.719846,0, %s,1) }')
+
+
+def turned(ball, x):
+    """That transform about the ball's own centre, (x, 0.7, 0)."""
+    m = ((0.766044, 0, -0.642788), (0.219846, 0.939693, 0.262003), (0.604023, -0.342020, 0.719846))
+    c = (x, 0.7, 0.0)
+    return TURNED % (ball, ','.join('%.6f' % (c[k] - sum(c[j] * m[j][k] for j in range(3))) for k in range(3)))
+
+
+# The projections in reference space: the balls carry a ref_P stretched and turned against them, so that its normals are not theirs.
+REF_P_TEXTURED = {
+    'map-projection-ref': lambda t: [
+        mat('ProjectPlanarMap', 'planar', projection_mode=2, scale=Raw('Vec3(1.4,1.4,1.4)'), translate=Raw('Vec3(-1.6,0.7,0)'),
+            rotate=Raw('Vec3(0,180,0)'), use_reference_space=True, project_on_back_faces=False),
+        mat('ProjectSphericalMap', 'spherical', projection_mode=2, translate=Raw('Vec3(0,0.7,0)'), rotate=Raw('Vec3(0,30,0)'),
+            use_reference_space=True),
+        mat('ProjectCylindricalMap', 'cylindrical', projection_mode=2, translate=Raw('Vec3(1.6,0.2,0)'), black_outside_projection=False,
+            use_reference_space=True),
+        *placed('via0', 'ProjectPlanarMap', 'planar', t['checker']), *placed('via1', 'ProjectSphericalMap', 'spherical', t['stripes']),
+        *placed('via2', 'ProjectCylindricalMap', 'cylindrical', t['checker'])] + WHITE + [
+        coloured('s0', 'ImageMap', 'via0'), coloured('s1', 'ImageMap', 'via1'), coloured('s2', 'ImageMap', 'via2')],
+    'map-triplanar-ref': lambda t: [
+        turned(1, 0.0),
+        mat('ProjectTriplanarMap', 'tri3', projection_mode=2, scale=Raw('Vec3(0.6,0.6,0.6)'), translate=Raw('Vec3(-1.6,0.7,0)'),
+            use_reference_space=True, number_of_textures=3, transition_width=0.3, positive_x_texture=path_value(t['checker']),
+            positive_y_texture=path_value(t['stripes']), positive_z_texture=path_value(t['checker'])),
+        mat('ProjectTriplanarMap_v2', 'tri1', projection_mode=2, translate=Raw('Vec3(0,0.7,0)'), number_of_textures=1,
+            input_position_source=1, transition_width=0.6, positive_x_texture=path_value(t['stripes'])),
+        BEHIND, mat('ProjectCameraMap', 'cam', projector=VIA, use_reference_space=True, black_outside_projection=True),
+        *placed('via2', 'ProjectCameraMap', 'cam', t['checker'])] + WHITE + [
+        coloured('s0', 'ProjectTriplanarMap', 'tri3'), coloured('s1', 'ProjectTriplanarMap_v2', 'tri1'), coloured('s2', 'ImageMap', 'via2')],
+    'map-projected-normals-ref': lambda t: [
+        turned(0, -1.6),
+        *[mat(cls, node, projection_mode=2, scale=Raw('Vec3(0.5,0.5,0.5)'), translate=Raw('Vec3(%s,0.7,0)' % x), number_of_textures=3,
+              positive_x_texture=path_value(t['bump']), positive_y_texture=path_value(t['bump']), positive_z_texture=path_value(t['bump']), **ask)
+          for cls, node, x, ask in (('ProjectTriplanarNormalMap', 'tn', '-1.6', {'use_reference_space': True}),
+                                    ('ProjectTriplanarNormalMap_v2', 'tn2', '0', {'input_position_source': 1}))],
+        mat('ProjectPlanarNormalMap', 'pn', projection_mode=2, scale=Raw('Vec3(0.8,0.8,0.8)'), translate=Raw('Vec3(1.6,0.7,0)'),
+            rotate=Raw('Vec3(0,20,0)'), texture=path_value(t['bump']), use_reference_space=True),
+        dwa('s0', albedo=(0.8, 0.5, 0.3), roughness=0.3, specular=1.0, input_normal=Raw('ProjectTriplanarNormalMap("/tn")')),
+        dwa('s1', albedo=(0.4, 0.6, 0.8), roughness=0.25, specular=1.0, input_normal=Raw('ProjectTriplanarNormalMap_v2("/tn2")')),
+        dwa('s2', albedo=(0.5, 0.7, 0.4), roughness=0.3, specular=1.0, input_normal=Raw('ProjectPlanarNormalMap("/pn")'))],
+    'map-noise-ref': lambda t: [
+        mat('NoiseMap_v2', 'perlin', space=5, frequency_multiplier=3.0, max_level=4.5, color_A=(0.1, 0.2, 0.5), color_B=(0.9, 0.8, 0.6)),
+        mat('NoiseWorleyMap_v3', 'worley', space=5, frequency=4.0, F1=-1.0, F2=1.0, max_level=2.5, color_A=(0.9, 0.85, 0.3),
+            color_B=(0.2, 0.1, 0.3)),
+        mat('NoiseWorleyMap_v2', 'cells', space=5, frequency=6.0, output_mode=2, distance_method=2),
+        dwa('s0', roughness=0.4), dwa('s1', roughness=0.4), dwa('s2', roughness=0.4),
+        coloured('s0', 'NoiseMap_v2', 'perlin'), coloured('s1', 'NoiseWorleyMap_v3', 'worley'), coloured('s2', 'NoiseWorleyMap_v2', 'cells')],
+    'map-gradient-ref': lambda t: [
+        mat('GradientMap', 'gradient', space=5, color_A=(0.2, 0.7, 0.3), color_B=(0.9, 0.5, 0.1), start=Raw('Vec3(-2.3,0.2,0)'),
+            end=Raw('Vec3(-1.0,1.2,0.3)')),
+        mat('RampMap', 'ramp', ramp_type=0, space=5, positions=Raw('{0.0, 0.5, 1.0}'), interpolations=Raw('{1, 1, 1}'),
+            colors=Raw('{Rgb(0.9,0.2,0.1), Rgb(0.2,0.8,0.3), Rgb(0.1,0.3,0.9)}')),
+        mat('UVTransformMap', 'uv', space=5, rotation_angle=30.0, rotation_axis=Raw('Vec3(0.3,1,0.2)'), scale=Raw('Vec2(1.5,1.5)')),
+        mat('ImageMap', 'via', texture=path_value(t['stripes']), texture_coordinates=2),
+        'ImageMap("/via") { ["input_texture_coordinates"]=bind(UVTransformMap("/uv"),Vec3(0,0,0)) }',
+        dwa('s0', roughness=0.4), dwa('s1', roughness=0.4), dwa('s2', roughness=0.4),
+        coloured('s0', 'GradientMap', 'gradient'), coloured('s1', 'RampMap', 'ramp'), coloured('s2', 'ImageMap', 'via')],
+    'map-camera-ref': lambda t: [
+        BEHIND,
+        mat('ProjectCameraMap_v2', 'cam', projector=VIA, texture=path_value(t['checker']), use_reference_space=True),
+        mat('ProjectCameraNormalMap', 'camnorm', projector=VIA, texture=path_value(t['bump']), use_reference_space=True),
+        mat('ProjectCylindricalMap', 'cylindrical', projection_mode=2, translate=Raw('Vec3(1.6,0.2,0)'), use_reference_space=True,
+            project_on_outward_surfaces=False, project_on_inward_surfaces=True, black_outside_projection=False),
+        *placed('via2', 'ProjectCylindricalMap', 'cylindrical', t['stripes']),
+        dwa('s0', albedo=(1.0, 1.0, 1.0), roughness=0.45),
+        dwa('s1', albedo=(0.6, 0.65, 0.7), roughness=0.3, specular=1.0, input_normal=Raw('ProjectCameraNormalMap("/camnorm")')),
+        dwa('s2', albedo=(1.0, 1.0, 1.0), roughness=0.5),
+        coloured('s0', 'ProjectCameraMap_v2', 'cam'), coloured('s2', 'ImageMap', 'via2')],
+}
+
+
 def box(cx, cy, cz, sx, sy, sz):
     """A closed box, its faces counter-clockwise seen from outside."""
     x0, x1, y0, y1, z0, z1 = cx - sx, cx + sx, cy - sy, cy + sy, cz - sz, cz + sz
@@ -730,7 +855,8 @@ def scene(grid, materials, curves=(), ref_p=False, volumes=None, displaced=None)
         ' ["lights_visible_in_camera"]=false, ["two_stage_output"]=false, ["enable_motion_blur"]=false,'
         ' ["enable_dof"]=false }' % (WIDTH, HEIGHT, grid),
         # A slight downward look: the camera turned 12 degrees about X.
-        'PerspectiveCamera("/camera") { ["node_xform"]=Mat4(1,0,0,0, 0,0.978148,0.207912,0, 0,-0.207912,0.978148,0,'
+        # (Until 2026-12-29 it was turned up by mistake, and the balls stood cut off at the picture's lower edge.)
+        'PerspectiveCamera("/camera") { ["node_xform"]=Mat4(1,0,0,0, 0,0.978148,-0.207912,0, 0,0.207912,0.978148,0,'
         ' 0,1.9,6.2,1), ["focal"]=40.0, ["film_width_aperture"]=36.0, ["near"]=0.01, ["far"]=1000.0 }',
         'SceneVariables { ["camera"]=PerspectiveCamera("/camera") }',
         'EnvLight("/sky") { ["intensity"]=0.35, ["color"]=Rgb(0.8,0.9,1.0) }',
@@ -757,6 +883,10 @@ def scene(grid, materials, curves=(), ref_p=False, volumes=None, displaced=None)
         if ref_p and name.startswith('ball'):
             centre = [sum(v[k] for v in m[0]) / len(m[0]) for k in range(3)]
             rest = [tuple(centre[k] + 1.1 * (v[k] - centre[k]) for k in range(3)) for v in m[0]]
+            if ref_p == 'bent':
+                apart = [tuple(v[k] - centre[k] for k in range(3)) for v in m[0]]
+                rest = [(centre[0] + 1.3 * (0.9 * x - 0.436 * y), centre[1] + 0.8 * (0.436 * x + 0.9 * y), centre[2] + 1.1 * z + 0.2 * x)
+                        for x, y, z in apart]
             lines.append('UserData("/refp_%s") { ["vec3f_key"]="ref_P", ["vec3f_values_0"]={%s}, ["rate"]=4 }'
                          % (name, ','.join('Vec3(%.6g,%.6g,%.6g)' % v for v in rest)))
             declaration = declaration[:-2] + ', ["primitive_attributes"]={UserData("/refp_%s")} }' % name
@@ -856,7 +986,8 @@ def curve_case(case):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--output', type=Path, required=True)
-    p.add_argument('--cases', nargs='+', default=list(CASES) + list(TEXTURED) + list(CURVES) + list(REF_P_CASES) + list(VOLUMES) + list(DISPLACEMENT))
+    p.add_argument('--cases', nargs='+', default=list(CASES) + list(TEXTURED) + list(CURVES) + list(REF_P_CASES) + list(REF_P_TEXTURED) + list(VOLUMES) +
+                   list(DISPLACEMENT))
     a = p.parse_args()
     out = a.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
@@ -877,9 +1008,12 @@ def main():
                 materials = REF_P_CASES[case]
             elif case in VOLUMES:
                 materials = VOLUMES[case]['materials']
+            elif case in REF_P_TEXTURED:
+                materials = REF_P_TEXTURED[case](textures(d / 'assets'))
             else:
                 materials = TEXTURED[case](textures(d / 'assets')) if case in TEXTURED else CASES[case]
-            (d / 'scene.rdla').write_text(scene(grid, materials, curves, case in REF_P_CASES, VOLUMES.get(case), displaced), encoding='utf-8')
+            ref_p = 'bent' if case in REF_P_TEXTURED else case in REF_P_CASES
+            (d / 'scene.rdla').write_text(scene(grid, materials, curves, ref_p, VOLUMES.get(case), displaced), encoding='utf-8')
             entry['scenes'][str(grid)] = str(d / 'scene.rdla')
     (out / 'report.json').write_text(json.dumps(report, indent=2) + '\n', encoding='utf-8')
     print(out / 'report.json')

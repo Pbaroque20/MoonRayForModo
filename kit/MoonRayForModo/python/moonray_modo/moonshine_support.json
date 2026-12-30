@@ -2056,16 +2056,16 @@
    "moonlightipr": [
     "not shown",
     ""
+   ],
+   "xpu2": [
+    "falls back",
+    "XPU2 has no OpenVdbMap: the frame is drawn by MoonRay"
    ]
   },
   "ProjectCameraMap": {
    "moonlightipr": [
     "not shown",
     ""
-   ],
-   "xpu2": [
-    "falls back",
-    "XPU2 has no ProjectCameraMap: the frame is drawn by MoonRay"
    ]
   },
   "ProjectCameraMap_v2": {

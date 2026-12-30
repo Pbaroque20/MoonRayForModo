@@ -900,7 +900,9 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
     render_meshes = [piece for mesh in render_meshes for piece in (apart([mesh], doubles) if mixed(mesh) else [mesh])]
     from . import reference_points
     if reference_points.wanted(scene.get('materials')):
-        render_meshes = [reference_points.with_rest(mesh) for mesh in render_meshes]
+        facing = reference_points.facing(scene.get('materials'))
+        turned = lambda mesh: reference_points.with_rest_normals(mesh) if (face_tags.worn(mesh) | {mesh.get('material', '')}) & facing else mesh
+        render_meshes = [turned(reference_points.with_rest(mesh)) for mesh in render_meshes]
     # The objects an object casts no shadow onto, as MoonRay's shadow receiver set: the meshes of those objects, which
     # are known by their place among the meshes about to be written.
     receiver_records = [('object', identity, settings) for identity, settings in sorted(scene.get('production', {}).get('objects', {}).items())]

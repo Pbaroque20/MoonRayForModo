@@ -196,17 +196,25 @@ when the scene is prepared; the renderers get an ordinary mesh:
 
 `shade_mapnodes.h` runs a material's maps as a program (`map_admission.h` builds it): ImageMap (with UDIM sets),
 UsdUVTexture, UsdTransform2d and UsdPrimvarReader, AttributeMap, the projections (ProjectPlanarMap,
-ProjectSphericalMap, ProjectCylindricalMap, ProjectTriplanarMap_v2 with its random per-face transforms,
-ProjectCameraMap_v2 from a perspective or orthographic camera), UVTransformMap, NoiseMap_v2, NoiseWorleyMap_v2 and
+ProjectSphericalMap, ProjectCylindricalMap, both versions of ProjectTriplanarMap with their random per-face transforms,
+both of ProjectCameraMap from a perspective or orthographic camera), UVTransformMap, NoiseMap_v2, NoiseWorleyMap_v2 and
 _v3, GradientMap, RampMap, the colour corrects (ColorCorrect, Contrast, GainOffset, Gamma, Hsv, HueShift, Saturation,
 TMI and Legacy), BlendMap, ClampMap, RemapMap, OpMap, the conversions, Switch maps, TwoSidedMap and LODMap; the normal
-maps ImageNormalMap, ProjectPlanarNormalMap, ProjectTriplanarNormalMap_v2, ProjectCameraNormalMap, CombineNormalMap,
+maps ImageNormalMap, ProjectPlanarNormalMap, both versions of ProjectTriplanarNormalMap, ProjectCameraNormalMap, CombineNormalMap,
 SwitchNormalMap and RgbToNormalMap; and the kit's ModoTextureMap, ModoNormalMap and ModoProceduralMap (Modo's procedural textures
 through the object, by `native-port/maps/ModoProcedural/modo_patterns.h`, which MoonRay's map and MoonLightIPR's kernel share;
-world and texture spaces, the object space refused, which the kit does not write). Projections read P and N
-(reference space, ref_P and ref_N, is refused); textures must be complete stored mip pyramids. The first ProjectTriplanarMap and
-ProjectTriplanarNormalMap give what their second versions give but in reference space, and the kit writes them as those
-(`map_library.written`); the first ProjectCameraMap is another map, and is refused.
+world and texture spaces, the object space refused, which the kit does not write). Textures must be complete stored mip
+pyramids. The first ProjectCameraMap is another map than the second: it gives no colour but the coordinates an ImageMap
+reads its texture by, and (0, 0, -1) where the projector does not reach.
+
+Projections read P and N, or in reference space a mesh's ref_P and ref_N (`projectionInput`). A mesh without ref_N gets
+the normal MoonRay makes of ref_P's derivatives along the UVs: the flat triangle's, and on the side the UVs run round,
+so where they are mirrored a projection that leaves back faces out covers what faces away. The first triplanar normal
+map leaves reference space through the object's own transform, the second and ProjectPlanarNormalMap through the turn
+between the two normals. The noises, GradientMap, RampMap and UVTransformMap read ref_P in their reference space too.
+Refused are positions out of another map (`input_position_source` 2), screen space and a projector of another kind of
+camera. ProjectCylindricalMap in reference space is held against MoonRay's scalar mode: its vector code takes the
+axis's world components for render space's, and the pattern turns with the camera.
 
 Texture lookups follow XPU's: MoonRay's vector shading reads textures through `CPP_oiioTexture` and
 `CPP_oiioUdimTexture` (`BasicTexture.cc`, `UdimTexture.cc`), which pass OIIO `dsdx, dsdy, dtdx, dtdy` where it takes

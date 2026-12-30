@@ -436,30 +436,6 @@ X2_HD inline Color sampleDeformation(const MapParams& P, const State& st) {
     }
 }
 
-// SHADER_DATA_getRefN: ref_N, else the normal of ref_P's partials (across a curve, with the view direction); flipped
-// when leaving the surface. False when neither gives one.
-X2_HD inline bool referenceNormal(const State& st, V3& out) {
-    float v[3];
-    out = V3{0, 0, 0};
-    if (primValue(st, primKey("ref_N", PrimVec3f), v)) {
-        out = V3{v[0], v[1], v[2]};
-    } else if (primProvided(st, primKey("ref_P", PrimVec3f))) {
-        float ds[3] = {0, 0, 0}, dt[3] = {0, 0, 0};
-        primPartials(st, primKey("ref_P", PrimVec3f), ds, dt);
-        V3 a{ds[0], ds[1], ds[2]}, b{dt[0], dt[1], dt[2]};
-        if (isZero(lengthSqr(a))) return false;
-        a = normalize(a);
-        if (isZero(lengthSqr(b))) b = cross(a, cross(a, normalize(renderVector(st, st.wo))));
-        const V3 n = cross(a, normalize(b));
-        if (isZero(lengthSqr(n))) return false;
-        out = n;
-    } else {
-        return false;
-    }
-    if (!st.entering) out = -out;
-    return true;
-}
-
 // DirectionalMap: how the normal (a normal map's unadapted, ref_N, or N) faces a direction (the object's axis, toward
 // its origin, the viewer, or a world direction), as a cosine or linear falloff, biased and smoothstepped, between two
 // colours. Its object: its own, else the hit geometry. All in render space.
@@ -755,9 +731,7 @@ X2_HD inline Color sampleDistortNormal(const MapParams& P, const State& st) {
     if (space == int(SpaceTexture)) {
         pos = V3{st.s, st.t, 0.f};
     } else if (space == int(SpaceReference)) {
-        float r[3] = {0, 0, 0};
-        primValue(st, primKey("ref_P", PrimVec3f), r);
-        pos = V3{r[0], r[1], r[2]};
+        pos = referencePoint(st);
     } else if (space == 7) {
         pos = P.c(X2_OFF(Q, input_texture_coordinates));
     } else {

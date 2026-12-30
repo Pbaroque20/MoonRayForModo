@@ -256,7 +256,7 @@ enum MapAttrType : U32 { MapAttrBool, MapAttrInt, MapAttrFloat, MapAttrRgb, MapA
 #define X2_MAP_KIND(kind, cls, list) kind,
 enum MapKind : U32 { X2_MAPS(X2_MAP_KIND) MapSwitchColor, MapSwitchFloat, MapProjectTriplanar, MapProjectCamera, MapRgbToNormal, MapSwitchNormal,
                      MapCombineNormal, MapProjectTriplanarNormal, MapProjectPlanarNormal,
-                     MapProjectCameraNormal, MapKindCount };
+                     MapProjectCameraNormal, MapProjectCameraUv, MapKindCount };
 #undef X2_MAP_KIND
 #define X2_MAP_STRUCT(kind, cls, list) struct kind##Params { list(X2_MAP_FIELD) };
 X2_MAPS(X2_MAP_STRUCT)
@@ -270,30 +270,33 @@ struct MapSwitchFloatParams {
     float choice;
     float input[64];
 };
-// ProjectTriplanarMap_v2, prepared on the host (moonshine projection::updateTriplanarMap): the projector's
-// world-to-object and normal transform, the transition width power, each cube face's texture, and the textures
-// (one, three or six): the scene's texture index (-1: it did not load, MoonRay's fatal colour), whether active,
-// wrapped and linearised, and its 2D transform (Xform3f rows vx, vy, vz, p).
+// The projections that hold their own textures read the hit, or reference space (reference: projectionInput).
+// ProjectTriplanarMap and its second version, prepared on the host (moonshine projection::updateTriplanarMap): the
+// projector's world-to-object and normal transform, the transition width power, each cube face's texture, and the
+// textures (one, three or six): the scene's texture index (-1: it did not load, MoonRay's fatal colour), whether
+// active, wrapped and linearised, and its 2D transform (Xform3f rows vx, vy, vz, p).
 struct MapTriplanarTexture {
     float texture, active, wrap, gamma;
     float xform[12];
 };
 // ProjectCameraMap_v2, prepared on the host: world to the projector camera's screen (4x4, row vectors, its window
 // from the texture's or a custom aspect ratio), the world normal into its camera space, and its switches. Its
-// texture is the header's (clamped).
+// texture is the header's (clamped). The first version (MapProjectCameraUv) has a window of its own and no texture.
 struct MapProjectCameraParams {
     float worldToScreen[16], normalToCamera[12];
-    float projectOnBackFaces, blackOutsideProjection, normalEncoding, pad;  // ProjectCameraNormalMap: always black outside
+    float projectOnBackFaces, blackOutsideProjection, normalEncoding, reference;  // ProjectCameraNormalMap: always black outside
 };
 // ProjectPlanarNormalMap, prepared on the host: the projector's world-to-object and normal transform, the
 // transition width power (of 0.5), the normal encoding and wrap. Its texture is the header's (read linear).
 struct MapProjectPlanarNormalParams {
     float toObject[12], normalToObject[12];
-    float transitionWidthPower, normalEncoding, wrap, pad;
+    float transitionWidthPower, normalEncoding, wrap, reference;
 };
 struct MapTriplanarParams {
     float toObject[12], normalToObject[12];
-    float transitionWidthPower, normalEncoding, pad0[2];  // ProjectTriplanarNormalMap_v2: 0 [0, 1], 1 [-1, 1]
+    float transitionWidthPower, normalEncoding;  // a normal map's: 0 [0, 1], 1 [-1, 1]
+    // Reference space, and how a normal map leaves it: by the hit object's space (the first version) or by the surface's frames.
+    float reference, byObject;
     float indices[6], pad1[2];
     MapTriplanarTexture textures[6];
 };
@@ -899,6 +902,12 @@ X2_HD inline Color sampleModoTexture(const MapParams& P, const State& st, const 
 
 // Shading spaces (shading/ispc/Xform.ispc transformPoint from render space).
 enum ShadingSpace : U32 { SpaceRender = 0, SpaceCamera, SpaceWorld, SpaceScreen, SpaceObject, SpaceReference, SpaceTexture };
+// The surface's rest position, ref_P (required where a map asks for reference space).
+X2_HD inline V3 referencePoint(const State& st) {
+    float p[3] = {0, 0, 0};
+    primValue(st, primKey("ref_P", PrimVec3f), p);
+    return V3{p[0], p[1], p[2]};
+}
 // P in a space; objectMatrix: the map's own object (world to object), else the hit geometry's.
 X2_HD inline V3 spacePoint(const State& st, U32 space, const float* objectMatrix) {
     switch (space) {
@@ -908,8 +917,9 @@ X2_HD inline V3 spacePoint(const State& st, U32 space, const float* objectMatrix
     case SpaceObject:
         if (objectMatrix) return xformPoint(objectMatrix, st.P);
         return st.worldToObject ? xformPoint(st.worldToObject, st.P) : st.P;
+    case SpaceReference: return referencePoint(st);
     case SpaceTexture: return V3{st.s, st.t, 0.0f};
-    default: return st.P;  // screen and reference spaces are refused at admission
+    default: return st.P;  // screen space is refused at admission
     }
 }
 // GradientMap's falloffs.
@@ -1158,18 +1168,81 @@ X2_HD inline Color sampleUsdPrimvar(const MapParams& P, const State& st) {
     }
 }
 
+// SHADER_DATA_getRefN: ref_N, else the normal of ref_P's partials (across a curve, with the view direction); flipped
+// when leaving the surface. False when neither gives one.
+X2_HD inline bool referenceNormal(const State& st, V3& out) {
+    float v[3];
+    out = V3{0, 0, 0};
+    if (primValue(st, primKey("ref_N", PrimVec3f), v)) {
+        out = V3{v[0], v[1], v[2]};
+    } else if (primProvided(st, primKey("ref_P", PrimVec3f))) {
+        float ds[3] = {0, 0, 0}, dt[3] = {0, 0, 0};
+        primPartials(st, primKey("ref_P", PrimVec3f), ds, dt);
+        V3 a{ds[0], ds[1], ds[2]}, b{dt[0], dt[1], dt[2]};
+        if (isZero(lengthSqr(a))) return false;
+        a = normalize(a);
+        if (isZero(lengthSqr(b)))
+            b = cross(a, cross(a, normalize(st.worldToRender ? xformVector(st.worldToRender, st.wo) : st.wo)));
+        const V3 n = cross(a, normalize(b));
+        if (isZero(lengthSqr(n))) return false;
+        out = n;
+    } else {
+        return false;
+    }
+    if (!st.entering) out = -out;
+    return true;
+}
+// What a projection reads (lib/map/primvar's getPosition and getNormal), in world space: the hit's position, its screen
+// derivatives and its normal, or in reference space ref_P's (required) and the reference normal, which getNormal turns
+// back when leaving the surface. False without a reference normal (MoonRay's missing ref_N).
+struct ProjectionInput {
+    V3 P, dPdx, dPdy, N;
+};
+X2_CALL bool projectionInput(const State& st, bool reference, ProjectionInput& in) {
+    if (!reference) {
+        in = ProjectionInput{st.P, statedPdx(st), statedPdy(st), st.N};
+        return true;
+    }
+    const U32 key = primKey("ref_P", PrimVec3f);
+    float p[3] = {0, 0, 0}, ds[3] = {0, 0, 0}, dt[3] = {0, 0, 0};
+    primValue(st, key, p);
+    primPartials(st, key, ds, dt);
+    const V3 s{ds[0], ds[1], ds[2]}, t{dt[0], dt[1], dt[2]};
+    in.P = V3{p[0], p[1], p[2]};
+    in.dPdx = s * st.dsdx + t * st.dtdx;
+    in.dPdy = s * st.dsdy + t * st.dtdy;
+    const bool found = referenceNormal(st, in.N);
+    if (!st.entering) in.N = -in.N;
+    return found;
+}
+// A normal map's blended normal, in reference space's world, on the surface as it stands: out of the frame of the reference
+// normal and the dPds attribute (else ref_P's s partial), into the hit's.
+X2_HD inline V3 referenceToSurface(const State& st, V3 n) {
+    float s[3] = {0, 0, 0}, t[3];
+    if (!primValue(st, primKey("dPds", PrimVec3f), s)) primPartials(st, primKey("ref_P", PrimVec3f), s, t);
+    V3 refN;
+    referenceNormal(st, refN);
+    const V3 local = globalToLocal(frame(normalize(refN), normalize(V3{s[0], s[1], s[2]})), n);
+    return localToGlobal(frame(st.N, normalize(st.dPds)), local);
+}
+
 // Texture coordinates from a projector, the third component a mask (-1: ImageMap shows black there).
 // Without a valid projector, ProjectCylindricalMap's vector code returns black, the others (0, 0, -1).
 X2_HD inline Color sampleProjection(const MapNodeHeader& h, const MapParams& P, const State& st, U32 attributeFloats) {
     if (!h.object) return h.kind == MapProjectCylindrical ? rgb(0.0f) : Color{0.0f, 0.0f, -1.0f};
     const float* toObject = P.p + attributeFloats;
     const float* normalToObject = toObject + 12;
-    const V3 pos = xformPoint(toObject, st.P);
+    const U32 space = h.kind == MapProjectPlanar      ? X2_OFF(MapProjectPlanarParams, use_reference_space)
+                      : h.kind == MapProjectSpherical ? X2_OFF(MapProjectSphericalParams, use_reference_space)
+                                                      : X2_OFF(MapProjectCylindricalParams, use_reference_space);
+    ProjectionInput in;
+    const bool turned = projectionInput(st, P.p[space] != 0.0f, in);
+    const V3 pos = xformPoint(toObject, in.P);
     if (h.kind == MapProjectPlanar) {
         using Q = MapProjectPlanarParams;
         const Q& q = *reinterpret_cast<const Q*>(P.p);
-        // The shading normal in the projector's space: a back face when it points away (z < 0).
-        if (q.project_on_back_faces == 0 && xformVector(normalToObject, st.N).z < 0.f) return Color{0.0f, 0.0f, -1.0f};
+        // The normal in the projector's space: a back face when it points away (z < 0).
+        if (q.project_on_back_faces == 0 && (!turned || xformVector(normalToObject, in.N).z < 0.f)) return Color{0.0f, 0.0f, -1.0f};
         Color uvw{pos.x + 0.5f, pos.y + 0.5f, 1.0f};
         if (q.black_outside_projection != 0) uvw.z = (uvw.x < 0.f || uvw.x > 1.f || uvw.y < 0.f || uvw.y > 1.f) ? -1.f : 1.f;
         return uvw;
@@ -1188,7 +1261,10 @@ X2_HD inline Color sampleProjection(const MapNodeHeader& h, const MapParams& P, 
     using Q = MapProjectCylindricalParams;
     const Q& q = *reinterpret_cast<const Q*>(P.p);
     if (q.project_on_inward_surfaces == 0 || q.project_on_outward_surfaces == 0) {
-        const V3 n = xformVector(normalToObject, normalize(st.N));
+        // (In reference space as the scalar code has it: the vector code takes the normal's world components for render
+        // space's, so that its answer turns with the camera.)
+        if (!turned) return Color{0.0f, 0.0f, -1.0f};
+        const V3 n = xformVector(normalToObject, normalize(in.N));
         const V3 pc{pos.x, 0.0f, pos.z};
         const float pDotN = dot(pc, st.entering ? n : -n);
         if ((q.project_on_inward_surfaces == 0 && pDotN < 0.0f) || (q.project_on_outward_surfaces == 0 && pDotN > 0.0f))
@@ -1206,10 +1282,10 @@ X2_HD inline Color sampleProjection(const MapNodeHeader& h, const MapParams& P, 
     return r;
 }
 
-// ProjectTriplanarMap_v2's sample (PROJECTION_fillTriplanarTextures): the hit and its differentials in the
+// ProjectTriplanarMap's sample, both versions (PROJECTION_fillTriplanarTextures): the hit and its differentials in the
 // projector's space; per cube face whose axis weighs at least BLEND_EPSILON, the position swizzled onto the face
 // through its texture's 2D transform, centred, and looked up as BasicTexture does (no T flip, the derivatives as
-// given); the faces the normal looks along blended by the weights. ProjectTriplanarNormalMap_v2
+// given); the faces the normal looks along blended by the weights. ProjectTriplanarNormalMap
 // (PROJECTION_fillTriplanarNormalTextures) reads each face's texel as a tangent-space normal in the frame of the
 // projector-space normal and the face's tangent, blends them and their lengths, and returns the blend in render space
 // at the blended length (N without a projector).
@@ -1218,13 +1294,14 @@ X2_CALL U32 sampleTriplanar(const MapNodeHeader& h, const MapParams& P, const St
     const MapTriplanarParams& q = *reinterpret_cast<const MapTriplanarParams*>(P.p);
     const Color fatal{1.0f, 0.0f, 1.0f};
     const bool normalMap = h.kind == MapProjectTriplanarNormal;
-    if (!h.object) {
+    ProjectionInput in;
+    if (!h.object || !projectionInput(st, q.reference != 0.0f, in)) {
         out = normalMap ? st.N : fatal;
         return tex::Ready;
     }
-    const V3 pos = xformPoint(q.toObject, st.P);
-    const V3 pdx = xformPoint(q.toObject, st.P + statedPdx(st)) - pos, pdy = xformPoint(q.toObject, st.P + statedPdy(st)) - pos;
-    const V3 n = normalize(xformVector(q.normalToObject, st.N));
+    const V3 pos = xformPoint(q.toObject, in.P);
+    const V3 pdx = xformPoint(q.toObject, in.P + in.dPdx) - pos, pdy = xformPoint(q.toObject, in.P + in.dPdy) - pos;
+    const V3 n = normalize(xformVector(q.normalToObject, in.N));
     const float twp = q.transitionWidthPower;
     V3 blend{powf(fabsf(n.x), twp), powf(fabsf(n.y), twp), powf(fabsf(n.z), twp)};
     blend = blend / (blend.x + blend.y + blend.z);
@@ -1291,7 +1368,8 @@ X2_CALL U32 sampleTriplanar(const MapNodeHeader& h, const MapParams& P, const St
                      (n.z > 0.0f ? lengths[2] : lengths[5]) * blend.z;
     // transformNormal from the projector's space: its world-to-object transposed
     const float* m = q.toObject;
-    const V3 r{m[0] * b.x + m[4] * b.y + m[8] * b.z, m[1] * b.x + m[5] * b.y + m[9] * b.z, m[2] * b.x + m[6] * b.y + m[10] * b.z};
+    V3 r{m[0] * b.x + m[4] * b.y + m[8] * b.z, m[1] * b.x + m[5] * b.y + m[9] * b.z, m[2] * b.x + m[6] * b.y + m[10] * b.z};
+    if (q.reference != 0.0f) r = q.byObject != 0.0f ? renderToWorldNormal(st.worldToObject, r) : referenceToSurface(st, r);
     out = normalize(r) * bl;
     return tex::Ready;
 }
@@ -1303,10 +1381,11 @@ template <class Tex>
 X2_CALL U32 sampleProjectPlanarNormal(const MapNodeHeader& h, const MapParams& P, const State& st, const Tex& tex, Color& out) {
     const MapProjectPlanarNormalParams& q = *reinterpret_cast<const MapProjectPlanarNormalParams*>(P.p);
     out = st.N;
-    if (!h.object || h.texture == MapNoTexture) return tex::Ready;
-    const V3 pos = xformPoint(q.toObject, st.P);
-    const V3 pdx = xformPoint(q.toObject, st.P + statedPdx(st)) - pos, pdy = xformPoint(q.toObject, st.P + statedPdy(st)) - pos;
-    const V3 n = normalize(xformVector(q.normalToObject, st.N));
+    ProjectionInput in;
+    if (!h.object || h.texture == MapNoTexture || !projectionInput(st, q.reference != 0.0f, in)) return tex::Ready;
+    const V3 pos = xformPoint(q.toObject, in.P);
+    const V3 pdx = xformPoint(q.toObject, in.P + in.dPdx) - pos, pdy = xformPoint(q.toObject, in.P + in.dPdy) - pos;
+    const V3 n = normalize(xformVector(q.normalToObject, in.N));
     // swizzleTriplanarFace onto face 2 (+Z)
     const V3 U{pos.x, -pos.y, -pos.z}, dx{pdx.x, pdx.y, -pdx.z}, dy{pdy.x, pdy.y, -pdy.z};
     const float s = U.x + 0.5f, t = U.y + 0.5f;
@@ -1337,11 +1416,33 @@ X2_CALL U32 sampleProjectPlanarNormal(const MapNodeHeader& h, const MapParams& P
     }
     const V3 bn = (n.x > 0.0f ? o[0] : o[3]) * blend.x + (n.y > 0.0f ? o[1] : o[4]) * blend.y + (n.z > 0.0f ? o[2] : o[5]) * blend.z;
     const float* m = q.toObject;  // transformNormal from the projector's space: its world-to-object transposed
-    const V3 r{m[0] * bn.x + m[4] * bn.y + m[8] * bn.z, m[1] * bn.x + m[5] * bn.y + m[9] * bn.z, m[2] * bn.x + m[6] * bn.y + m[10] * bn.z};
+    V3 r{m[0] * bn.x + m[4] * bn.y + m[8] * bn.z, m[1] * bn.x + m[5] * bn.y + m[9] * bn.z, m[2] * bn.x + m[6] * bn.y + m[10] * bn.z};
+    if (q.reference != 0.0f) r = referenceToSurface(st, r);
     out = normalize(r) * (len * (blend.x + blend.y + blend.z));
     return tex::Ready;
 }
 
+// A world position in a projector's screen space (transformH).
+X2_HD inline V3 projectorScreen(const float* m, V3 p) {
+    const float x = p.x * m[0] + p.y * m[4] + p.z * m[8] + m[12], y = p.x * m[1] + p.y * m[5] + p.z * m[9] + m[13],
+                z = p.x * m[2] + p.y * m[6] + p.z * m[10] + m[14], w = p.x * m[3] + p.y * m[7] + p.z * m[11] + m[15];
+    return V3{x / w, y / w, z / w};
+}
+// ProjectCameraMap's sample, the first version: it has no texture, and gives an ImageMap its coordinates instead, the
+// hit's place in the projector's window with the mask of the projections above: -1 on a face turned from the projector
+// unless back faces take it, and outside the window when asked.
+X2_HD inline Color sampleProjectCameraUv(const MapNodeHeader& h, const MapParams& P, const State& st) {
+    const MapProjectCameraParams& q = *reinterpret_cast<const MapProjectCameraParams*>(P.p);
+    const Color none{0.0f, 0.0f, -1.0f};
+    if (!h.object) return none;
+    ProjectionInput in;
+    const bool turned = projectionInput(st, q.reference != 0.0f, in);
+    if (q.projectOnBackFaces == 0.0f && !(turned && xformVector(q.normalToCamera, in.N).z > 0.0f)) return none;
+    const V3 ps = projectorScreen(q.worldToScreen, in.P);
+    Color uvw{ps.x * 0.5f + 0.5f, ps.y * 0.5f + 0.5f, 1.0f};
+    if (q.blackOutsideProjection != 0.0f && (uvw.x < 0.f || uvw.x > 1.f || uvw.y < 0.f || uvw.y > 1.f)) uvw.z = -1.0f;
+    return uvw;
+}
 // ProjectCameraMap_v2's sample: the hit in the projector's screen space; black outside [-1, 1] when asked, or on a
 // face turned from the projector unless back faces take it; else its texture at the screen position mapped to
 // [0, 1], as BasicTexture looks it up.
@@ -1352,15 +1453,13 @@ X2_CALL U32 sampleProjectCamera(const MapNodeHeader& h, const MapParams& P, cons
     out = normalMap ? st.N : rgb(0.0f);
     if (!h.object) return tex::Ready;
     const float* m = q.worldToScreen;
-    auto screen = [m](V3 p) {  // transformH
-        const float x = p.x * m[0] + p.y * m[4] + p.z * m[8] + m[12], y = p.x * m[1] + p.y * m[5] + p.z * m[9] + m[13],
-                    z = p.x * m[2] + p.y * m[6] + p.z * m[10] + m[14], w = p.x * m[3] + p.y * m[7] + p.z * m[11] + m[15];
-        return V3{x / w, y / w, z / w};
-    };
-    const V3 ps = screen(st.P), dx = screen(st.P + statedPdx(st)) - ps, dy = screen(st.P + statedPdy(st)) - ps;
+    ProjectionInput in;
+    const bool turned = projectionInput(st, q.reference != 0.0f, in);
+    const V3 ps = projectorScreen(m, in.P), dx = projectorScreen(m, in.P + in.dPdx) - ps, dy = projectorScreen(m, in.P + in.dPdy) - ps;
     if (q.blackOutsideProjection != 0.0f && (ps.x < -1.f || ps.x > 1.f || ps.y < -1.f || ps.y > 1.f)) return tex::Ready;
+    if (q.projectOnBackFaces == 0.0f && !turned) return tex::Ready;
     V3 nc{0.0f, 0.0f, -1.0f};
-    if (q.projectOnBackFaces == 0.0f) nc = normalize(xformVector(q.normalToCamera, st.N));
+    if (q.projectOnBackFaces == 0.0f) nc = normalize(xformVector(q.normalToCamera, in.N));
     if (normalMap) {
         // ProjectCameraNormalMap: the texel, decoded and taken in the frame of N and dPds. On a face turned away MoonRay
         // decodes the shading normal itself as if it were a texel: its render-space components.
@@ -1394,7 +1493,7 @@ X2_CALL U32 sampleProjectCamera(const MapNodeHeader& h, const MapParams& P, cons
 }
 
 // UVTransformMap's sample: the hit's texture coordinates, or P in world, render (also camera: MoonRay's render
-// space is the camera's) or its object's space; turned by the prepared rotation (about the centre in the plane, about
+// space is the camera's), its object's or reference space; turned by the prepared rotation (about the centre in the plane, about
 // the axis in 3D spaces) when the angle is not zero; then scaled and offset.
 X2_HD inline Color sampleUVTransform(const MapParams& P, const State& st) {
     using Q = MapUVTransformParams;
@@ -1405,6 +1504,7 @@ X2_HD inline Color sampleUVTransform(const MapParams& P, const State& st) {
     if (space == 6) pos = V3{st.s, st.t, 0.0f};
     else if (space == 2) pos = st.P;
     else if (space == 4) pos = st.worldToObject ? xformPoint(st.worldToObject, st.P) : st.P;
+    else if (space == 5) pos = referencePoint(st);
     else pos = st.worldToRender ? xformPoint(st.worldToRender, st.P) : st.P;
     if (!isZero(q.rotation_angle))
         pos = V3{pos.x * rot[0] + (pos.y * rot[3] + pos.z * rot[6]) + rot[9], pos.x * rot[1] + (pos.y * rot[4] + pos.z * rot[7]) + rot[10],
@@ -2346,6 +2446,12 @@ X2_CALL U32 sampleMapCaseProjectCylindrical(const MapNodeHeader& h, const MapPar
     return tex::Invalid;
 }
 template <class Tex>
+X2_CALL U32 sampleMapCaseProjectCameraUv(const MapNodeHeader& h, const MapParams& P, const State& st, const Tex& tex, Color& out) {
+    (void)tex;
+    out = sampleProjectCameraUv(h, P, st);
+    return tex::Ready;
+}
+template <class Tex>
 X2_CALL U32 sampleMapCaseNoise(const MapNodeHeader& h, const MapParams& P, const State& st, const Tex& tex, Color& out) {
     (void)h; (void)P; (void)st; (void)tex; (void)out;
     {
@@ -2501,6 +2607,7 @@ X2_CALL U32 sampleMap(const MapNodeHeader& h, const MapParams& P, const State& s
     case MapProjectTriplanarNormal: return sampleMapCaseProjectTriplanar(h, P, st, tex, out);
     case MapProjectCamera: return sampleMapCaseProjectCamera(h, P, st, tex, out);
     case MapProjectCameraNormal: return sampleMapCaseProjectCamera(h, P, st, tex, out);
+    case MapProjectCameraUv: return sampleMapCaseProjectCameraUv(h, P, st, tex, out);
     case MapProjectPlanarNormal: return sampleMapCaseProjectPlanarNormal(h, P, st, tex, out);
     case MapRgbToNormal: return sampleMapCaseRgbToNormal(h, P, st, tex, out);
     case MapColorCorrectLegacy: return sampleMapCaseColorCorrectLegacy(h, P, st, tex, out);

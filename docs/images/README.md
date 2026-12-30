@@ -159,3 +159,9 @@ A dwIridescentCloud close to the sun, rendered by MoonLightIPR.
 ## The editors (`moonshine-editor.png`, `compositor-window.png`)
 
 The MoonShine graph editor and the Compositor as they look since 0.6.5, from the pictures under *The editors' look* above.
+
+## Reference space (`reference-space.png`)
+
+A cylinder of Modo's (2 m high, 48 sides) bent by a morph map, its material's *ProjectTriplanarMap* showing a checker on X and Z
+at a scale of 2.6, sent through the kit and rendered by MoonRay on the processor at 560 x 520: on the left without
+*use reference space* (vectorized), on the right with it (scalar). Cut to the bent column.

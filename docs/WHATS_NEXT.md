@@ -23,5 +23,11 @@
 - **Fixed:** a render goes on when you maximize the preview's viewport and when you put it back. Modo makes the viewport anew each time, and the kit used to start over with an empty preview.
 - **Fixed:** clicking an object in the preview answers at once in heavy scenes. The first click near a mesh of millions of polygons could take many seconds, and such a mesh got no orange outline.
 - **Fixed:** the *Geometry* section of the Diagnostics said "Faces rendered: 0" after a render by MoonRay.
-- **Fixed:** XPU2 renders materials with a *ProjectTriplanarMap* or a *ProjectTriplanarNormalMap*. It used to leave the whole scene to MoonRay XPU, and asked for the nodes' newer versions. The graph keeps the nodes it has.
+- **Fixed:** XPU2 renders materials with a *ProjectTriplanarMap*, a *ProjectTriplanarNormalMap* or a *ProjectCameraMap*. It used to leave the whole scene to MoonRay XPU. Your graphs stay as they are.
+- **Fixed:** nodes set to *use reference space* work, in MoonRay and in XPU2. Projections, noises, gradients, ramps and UV transforms then follow the mesh's own shape, so a pattern stays in place on a mesh that a deformer bends. These surfaces used to come out pink or black, and XPU2 left the scene to MoonRay XPU.
+
+  ![A bent column with a checker pattern: on the left the pattern cuts through it, on the right it bends with it](images/reference-space.png)
+  <p align="right"><i>A pattern projected on a bent column, without and with "use reference space".</i></p>
+
 - **Fixed:** a mesh that holds nothing but curves stopped a scene set to *As modeled* from rendering at all. This came with 0.6.4.2.
+- **Fixed:** the graph editor marks *OpenVdbMap* as a node that XPU2 leaves to MoonRay XPU.

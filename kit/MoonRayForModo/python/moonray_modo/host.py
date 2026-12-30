@@ -1300,7 +1300,7 @@ def asked_anew(now, then, reading, meshes):
     """What edited materials (now, by tag) ask of the meshes that they were read without, as these materials (then) asked for;
     '' where nothing. reading: the scene the weight maps wanted are asked of (painted_wanted)."""
     from . import coordinates, reference_points, shader_tree_masks
-    # Rest positions come with the meshes: a material that now asks for them (glitter turned on) reads them again.
+    # Rest positions come with the meshes: a material that now asks for them (glitter, a node in reference space) reads them again.
     return ('UVs' if coordinates.asked(now) != coordinates.asked(then)
             else 'rest positions' if reference_points.wanted(now) != reference_points.wanted(then)
             else 'tension or parts' if tension_maps(now) != tension_maps(then)
@@ -1649,7 +1649,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
             except (ValueError, LookupError) as exc:
                 warnings.append('Instance %s: %s.' % (instance.name, exc))
         asking = result['materials'] if reads_meshes else {}
-        # Rest positions, where a material reads its surface in reference space (glitter): reference_points.
+        # Rest positions, where a material reads its surface in reference space (glitter, a graph's node): reference_points.
         from . import reference_points
         rest_wanted = reference_points.wanted(asking)
         # Base-mesh points too where a Tension layer compares the mesh with them: tension.
