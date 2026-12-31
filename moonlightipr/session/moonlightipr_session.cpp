@@ -259,6 +259,25 @@ int warm(int argc, char** argv) {
     return 0;
 }
 
+// A kernel compiled in a process of its own (warm), below the rest of the machine's work, while another draws the scene. Not where the kit
+// has warm-ups switched off (MOONRAY_MODO_MOONLIGHTIPR_WARM=0: test runs), and each once.
+void compileBeside(const std::string& kernel, uint32_t features) {
+    static std::vector<uint32_t> asked;
+    const char* off = std::getenv("MOONRAY_MODO_MOONLIGHTIPR_WARM");
+    if ((off && off[0] == '0') || std::find(asked.begin(), asked.end(), features) != asked.end()) return;
+    asked.push_back(features);
+    char self[MAX_PATH] = "";
+    if (!GetModuleFileNameA(nullptr, self, MAX_PATH)) return;
+    std::string line = "\"" + std::string(self) + "\" --warm \"" + kernel + "\" " + std::to_string(features);
+    STARTUPINFOA start = {};
+    start.cb = sizeof(start);
+    PROCESS_INFORMATION made = {};
+    if (!CreateProcessA(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr, nullptr, &start, &made)) return;
+    CloseHandle(made.hThread);
+    CloseHandle(made.hProcess);
+    std::cout << "MoonLightIPR draws this scene with a program that has more in it than it needs; its own is compiled meanwhile (" << features << ")" << std::endl;
+}
+
 int main(int argc, char** argv) {
     if (argc >= 3 && std::string(argv[1]) == "--warm") return warm(argc, argv);
     if (argc < 2) {
@@ -269,6 +288,7 @@ int main(int argc, char** argv) {
         // A kernel compiled for the first time keeps the preview waiting for a minute or more: said, so that the host
         // can say why nothing is shown.
         moonlightipr::setCompileNotice([](bool compiling) { event(compiling ? "COMPILING" : "COMPILED", compilingFor); });
+        moonlightipr::setCompileBeside([kernel = std::string(argv[1])](uint32_t features) { compileBeside(kernel, features); });
         moonlightipr::Renderer renderer(argv[1]);
         // Every AOV gathered beside the beauty from the first sample, so that choosing one, or exporting them, renders
         // nothing again.

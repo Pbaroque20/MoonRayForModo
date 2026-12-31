@@ -6,6 +6,7 @@
 #include "transform_blend.h"
 #include "glitter_host.h"
 #include "card_picture.h"
+#include "ready_kernels.h"
 #include "../../native-port/picture_depths.h"
 #include "step_log.h"
 
@@ -54,6 +55,23 @@ void tellCompiling(bool compiling) {
 }
 
 void setCompileNotice(std::function<void(bool)> notice) { compileNotice = std::move(notice); }
+
+namespace {
+std::function<void(uint32_t)> compileBeside;
+
+// The graphics driver, as what was compiled for it is known by: the file OptiX itself is in.
+std::string driverMark() {
+    char path[MAX_PATH] = "";
+    const HMODULE optix = GetModuleHandleA("nvoptix.dll");
+    if (!optix || !GetModuleFileNameA(optix, path, MAX_PATH)) return "unknown";
+    std::error_code ignored;
+    const auto size = std::filesystem::file_size(path, ignored);
+    const auto written = std::filesystem::last_write_time(path, ignored).time_since_epoch().count();
+    return std::string(path) + "|" + std::to_string(size) + "|" + std::to_string(written);
+}
+}
+
+void setCompileBeside(std::function<void(uint32_t)> compile) { compileBeside = std::move(compile); }
 
 namespace {
 
@@ -564,6 +582,16 @@ struct Renderer::Impl {
         return best;
     }
 
+    // Those of them that are compiled (ready_kernels.h), and whether another may stand in for one that is not: not where one is compiled ahead
+    // (prepareKernel), nor with MOONLIGHTIPR_EXACT_KERNEL=1.
+    std::unique_ptr<ReadyKernels> readyKernels;
+    bool standIns = true;
+    ReadyKernels& readyOnes() {
+        if (!readyKernels) readyKernels.reset(new ReadyKernels(cacheFolder.empty() ? std::string() : cacheFolder + "\\MoonLightIPRCompiled.txt", driverMark()));
+        return *readyKernels;
+    }
+    std::string pathOf(unsigned features) const { return features == FEATURE_ALL ? kernelPath : variantPath(features); }
+
     void specialize(unsigned features) {
         wantedFeatures = features;
         wantedLens = lens != nullptr;
@@ -577,6 +605,16 @@ struct Renderer::Impl {
             else features = FEATURE_ALL;
         }
         if (pipeline && features == kernelFeatures) return;
+        if (standIns && !std::getenv("MOONLIGHTIPR_EXACT_KERNEL")) {
+            const auto file = [this](unsigned made) { return pathOf(made); };
+            const unsigned stand = kernelToUse(features, pipeline ? (long long)kernelFeatures : -1, readyOnes().compiled(file), LENS_KERNEL);
+            if (stand != features) {
+                if (compileBeside) compileBeside(features);
+                if (pipeline && stand == kernelFeatures) return;
+                features = stand;
+                path = pathOf(stand);
+            }
+        }
         ML_CHECK(cudaDeviceSynchronize());  // a queued launch may still run the pipeline
         destroyPipeline();
         createPipeline(path);
@@ -598,6 +636,7 @@ struct Renderer::Impl {
 
     // A kernel compiled is written down, once, for the warm-up after the next install (usedKernels).
     void remember(unsigned features) {
+        readyOnes().add(features, [this](unsigned made) { return pathOf(made); });
         if (usedList().empty()) return;
         const std::vector<uint32_t> known = used();
         if (std::find(known.begin(), known.end(), features) != known.end()) return;
@@ -3480,9 +3519,18 @@ void Renderer::stir() {
 
 void Renderer::synchronize() { ML_CHECK(cudaDeviceSynchronize()); }
 
-void Renderer::prepareKernel(uint32_t features) { impl->specialize(features & (FEATURE_ALL | LENS_KERNEL)); }
+void Renderer::prepareKernel(uint32_t features) {
+    impl->standIns = false;
+    impl->specialize(features & (FEATURE_ALL | LENS_KERNEL));
+    impl->standIns = true;
+}
 
-std::vector<uint32_t> Renderer::usedKernels() const { return impl->used(); }
+std::vector<uint32_t> Renderer::usedKernels() const {
+    // And the one with every feature last, which stands in for any that is not compiled yet (ready_kernels.h).
+    std::vector<uint32_t> found = impl->used();
+    if (std::find(found.begin(), found.end(), uint32_t(FEATURE_ALL)) == found.end()) found.push_back(FEATURE_ALL);
+    return found;
+}
 
 size_t Renderer::freeMemory() const {
     size_t free = 0, total = 0;

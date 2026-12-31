@@ -536,6 +536,10 @@ void setCompileNotice(std::function<void(bool compiling)> notice);
 
 // Every setter restarts accumulation. Errors are reported as std::runtime_error.
 // The display's transform as a table (session/display_lut.h): size x size x size RGBA colours, a value v looked up at log2(1 + shaper v) * scale
+// Called with the features of a kernel that a scene wants and that was never compiled here, another one that has been standing in for it: for
+// whoever compiles it meanwhile, in a process of its own (moonlightipr_session --warm). The next scene that wants it finds it ready.
+void setCompileBeside(std::function<void(uint32_t features)> compile);
+
 // of its side. number tells it from every other table: each is sent to the card once.
 struct DisplayLattice {
     const uint8_t* colours = nullptr;
@@ -719,8 +723,8 @@ public:
     // disk cache first where it is not there: ahead of a scene that will want it (moonlightipr_session --warm). A number
     // of usedKernels, which says whether it is one for a vintage lens (setLens) as well.
     void prepareKernel(uint32_t features);
-    // The kernels this machine's scenes have used, as their features, the plain one (0) first: each one compiled is
-    // written down beside OptiX's cache, so that the next install's warm-up compiles them before they are asked for.
+    // The kernels this machine's scenes have used, as their features, the plain one (0) first and the one with them all last: each
+    // one compiled is written down beside OptiX's cache, so that the next install's warm-up compiles them before they are asked for.
     std::vector<uint32_t> usedKernels() const;
 
 private:

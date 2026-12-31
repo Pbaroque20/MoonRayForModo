@@ -288,12 +288,16 @@ class Session(QtCore.QObject):
         before = getattr(self, 'asked', None)
         if (before is None or not before['snapshot'].get('_drag') or self.closed or self.stopping or not self.running()
                 or not getattr(self, 'takes_steps', False)): return False
-        self.latest = self.asked = dict(before, snapshot=snapshot, id=generation)
+        numbered = {key: before['snapshot'][key] for key in ('_numbers',) if key in before['snapshot']}
+        self.latest = self.asked = dict(before, snapshot=dict(snapshot, **numbered), id=generation)
         if self.sent is None: self._dispatch()
         return True
 
     def _launch(self):
         request = self.latest
+        # Its materials keep their places while the scene is open (text_numbers.places), in the steps of a drag as well (step).
+        from . import scene_watch
+        snapshot = dict(snapshot, _numbers='scene %s' % scene_watch.identity())
         if not request or self.closed or self.running(): return
         # The MoonRay or XPU2 of the same renderer still ending (killed as this was chosen) is waited for, this one tried
         # again a moment later: never two on the graphics card at once.

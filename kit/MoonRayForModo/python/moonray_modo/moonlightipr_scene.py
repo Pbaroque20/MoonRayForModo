@@ -720,6 +720,15 @@ def seen_by(item):
     return (1 if camera else 0) | (2 if indirect else 0) | (4 if reflection else 0) | (8 if refraction else 0) | (16 if shadow else 0)
 
 
+def _dressed(face_materials, material_index):
+    """Which materials a mesh's faces wear and their places in the table, which its payload is written with. (Of those alone: with every material's in
+    a mesh's signature, one more in the scene had all of them packed again.)"""
+    if face_materials is None:
+        return ()
+    default = material_index['']
+    return tuple(sorted((tag, material_index.get(tag, default)) for tag in face_tags.run(face_materials)[0]))
+
+
 def cage_payload(mesh, material_index, slots, warnings):
     """A subdivision surface as its control cage, which the session refines.
 
@@ -745,7 +754,7 @@ def cage_payload(mesh, material_index, slots, warnings):
     if level < wanted:
         warnings.append('MoonLightIPR subdivides %s %d times rather than %d, to stay under %d quads.' % (mesh['name'], level, wanted, SUBDIVISION_QUADS))
     signature = ('cage', content(vertices), content(faces), content(face_materials) if face_materials is not None else '', level,
-                 tuple(sorted(material_index.items())) if face_materials is not None else (),
+                 _dressed(face_materials, material_index),
                  tuple((slot, content(values)) for slot, values in sets), content(creases) if creases else '')
     cached = _packed.get(signature)
     if cached:
@@ -1231,7 +1240,7 @@ def mesh_payload(mesh, material_index, slots, simplified=None, rest=False):
     # Keyed by content, so a mesh recaptured into new lists is not triangulated again.
     signature = (content(vertices), content(faces), content(normals) if normals else '',
                  content(face_materials) if face_materials is not None else '', smooth, content(resting) if resting is not None else '',
-                 tuple(sorted(material_index.items())) if face_materials is not None else (),
+                 _dressed(face_materials, material_index),
                  tuple((slot, content(values)) for slot, values in sets), content(closing) if closing is not None else '',
                  (simplified['triangles'], round(simplified['error'], 6)) if simplified else None,
                  # How its n-gons are cut (polygons.rules, the MoonRay Source Override "N-gons triangulated cleanly").
@@ -1453,11 +1462,14 @@ _MATERIALS_HELD = {}
 _COMPILER_STATE = ('textures', 'slots', 'grids', 'layers', 'tiles', 'tile_runs', 'missing')
 
 
-def _materials_compiled(compiler, materials, runtime, side, textures, width):
-    """The materials' records, compiled into compiler; taken from the last pack where nothing they come from changed."""
+def _materials_compiled(compiler, materials, runtime, side, textures, width, material_index=None):
+    """The materials' records by their places (material_index; by the order of their tags without), compiled into compiler; taken from the last pack
+    where nothing they come from changed. A place that no material has holds the first's."""
     import json
+    order = sorted(materials) if material_index is None else sorted(materials, key=material_index.get)
     try:
-        key = json.dumps([materials, str(runtime), side, textures, width], sort_keys=True, default=str)
+        key = json.dumps([materials, str(runtime), side, textures, width, order if material_index is None else [[tag, material_index[tag]] for tag in order]],
+                         sort_keys=True, default=str)
     except (TypeError, ValueError):
         key = None
     held = _MATERIALS_HELD.get('state') if key is not None and _MATERIALS_HELD.get('key') == key else None
@@ -1465,7 +1477,11 @@ def _materials_compiled(compiler, materials, runtime, side, textures, width):
         for name, value in held.items():
             setattr(compiler, name, _copied(value))
         return list(_MATERIALS_HELD['records'])
-    records = [compiler.material(materials[tag], tag or 'base material') for tag in sorted(materials)]
+    made = [compiler.material(materials[tag], tag or 'base material') for tag in order]
+    records = made if material_index is None else [made[0]] * (material_index[order[-1]] + 1)
+    if material_index is not None:
+        for tag, record in zip(order, made):
+            records[material_index[tag]] = record
     _MATERIALS_HELD.clear()
     if key is not None:
         _MATERIALS_HELD.update(key=key, records=list(records),
@@ -1854,7 +1870,10 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime, p
     from .moonlightipr_layered import two_sided
     backs = two_sided(materials)
     materials = absent(scene.get('meshes', []), materials)
-    material_index = {tag: index for index, tag in enumerate(sorted(materials))}
+    # Where each is in the table the session is sent: in a preview, where it was put first (text_numbers.places). By their order alone, a material
+    # given to a cube moved the others along, and every mesh of a car, which has its faces' materials by their places, was sent and built again: 4 s.
+    from .text_numbers import places
+    material_index = dict(zip(sorted(materials), places(scene, 'moonlightipr materials', sorted(materials))))
     for tag, back in backs.items():
         materials[tag] = dict(materials[tag], _back_index=material_index[back])
     # A Render's images at their full size, realtime's no larger than MAX_TEXTURE_SIDE (moonlightipr_materials).
@@ -1872,7 +1891,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime, p
     if not (dielectrics.on(scene.get('render_settings')) and dielectrics_override()):
         materials = {tag: ({k: v for k, v in m.items() if k != dielectrics.KEY} if isinstance(m, dict) and m.get(dielectrics.KEY) else m)
                      for tag, m in materials.items()}
-    records = _materials_compiled(compiler, materials, runtime, realtime_side, scene.get('_moonlightipr_textures'), width)
+    records = _materials_compiled(compiler, materials, runtime, realtime_side, scene.get('_moonlightipr_textures'), width, material_index)
     # Lights now, since a filter's ramp or a light's picture adds to the images.
     # Where each light is when the shutter closes: lights move as the camera and the meshes do.
     closing = {'distant': [], 'local': []}
