@@ -20,6 +20,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
 sys.path.insert(0, str(ROOT / 'tests'))
 from moonray_modo import moved_picture, shared_image  # noqa: E402
+from test_edits_at_once import _function  # noqa: E402
 from test_large_shared_frames import LargeFrames  # noqa: E402
 
 COMPILER = ROOT / 'toolchain/msys64/ucrt64/bin/g++.exe'
@@ -201,6 +202,114 @@ class Asked(unittest.TestCase):
         for more in (dict(closed=True), dict(film_key='a film'), dict(moonlightipr_newest=8), dict(moonlightipr=SimpleNamespace(resting=None)), dict(moonlightipr=SimpleNamespace(resting=(7, None))),
                      dict(step_cameras={}), dict(using_moonlightipr=False), dict(using_moonlightipr=False, using_session=True, shown_serial=4)):
             self.assertIsNone(lies(renderer(**more)), more)
+
+
+class Ahead(unittest.TestCase):
+    """Where a camera that is dragged will be when the next picture is on screen."""
+
+    @staticmethod
+    def turned(angle, place=(0.0, 0.0, 0.0), size=1.0):
+        s, c = math.sin(angle), math.cos(angle)
+        return [c * size, 0.0, -s * size, 0.0, 0.0, size, 0.0, 0.0, s * size, 0.0, c * size, 0.0] + list(place) + [1.0]
+
+    def test_a_steady_way_goes_on(self):
+        way = []
+        for step in range(4):
+            moved_picture.went(way, self.turned(0.02 * step, (0.1 * step, 0.0, 1.0), 2.0), now=5.0 + 0.03 * step)
+        # (Three steps of 30 ms further on: the same turn and the same way again for each, as large as it is.)
+        for got, wanted in zip(moved_picture.ahead(way, 0.09, now=5.09), self.turned(0.02 * 6, (0.6, 0.0, 1.0), 2.0)):
+            self.assertAlmostEqual(got, wanted, 9)
+        # Asked for a while after it was last seen to move, as Modo was busy: that while is of its way too.
+        for got, wanted in zip(moved_picture.ahead(way, 0.09, now=5.12), self.turned(0.02 * 7, (0.7, 0.0, 1.0), 2.0)):
+            self.assertAlmostEqual(got, wanted, 9)
+
+    def test_nothing_to_go_by(self):
+        way = []
+        self.assertIsNone(moved_picture.ahead(way, 0.1, now=1.0))
+        for angle, at, lead, known in ((0.0, 1.0, 0.1, False),       # its first place
+                                       (0.1, 1.01, 0.1, False),      # two moves right after each other
+                                       (0.2, 1.04, 0.0, False),      # how long a picture takes is not known
+                                       (0.3, 1.05, 0.1, True)):
+            moved_picture.went(way, self.turned(angle), now=at)
+            self.assertEqual(moved_picture.ahead(way, lead, now=at) is not None, known, at)
+
+    def test_a_hand_that_rests(self):
+        way = []
+        for step in range(4):
+            moved_picture.went(way, self.turned(0.02 * step), now=5.0 + 0.03 * step)
+        moved_picture.went(way, self.turned(0.06), now=5.12)                    # (looked at again: it did not move)
+        self.assertEqual((len(way), moved_picture.rests(way, now=5.12), moved_picture.rests(way, now=5.16)), (4, False, True))
+        self.assertIsNone(moved_picture.ahead(way, 0.09, now=5.16))
+        # And one that goes on after a rest is not led by the way before it.
+        moved_picture.went(way, self.turned(0.08), now=5.30)
+        self.assertIsNone(moved_picture.ahead(way, 0.09, now=5.30))
+
+    def test_how_long_a_picture_takes(self):
+        clock, renderer = [10.0], SimpleNamespace()
+        with mock.patch.object(moved_picture.time, 'perf_counter', lambda: clock[0]):
+            self.assertEqual(moved_picture.lead(renderer), moved_picture.AHEAD_FIRST)
+            for serial in range(1, 30):
+                moved_picture.noted(renderer, serial, {'camera': {'matrix': [serial]}})
+                clock[0] += 0.05
+                picture = SimpleNamespace(depths=object())
+                moved_picture.told(renderer, picture, serial)
+                self.assertEqual(picture.camera, {'matrix': [serial]})
+            self.assertAlmostEqual(moved_picture.lead(renderer), 0.075, 6)          # there after 50 ms, and on screen for 50
+            self.assertEqual((len(renderer.step_cameras), sorted(renderer.step_times)), (16, sorted(renderer.step_cameras)))
+            # (A pause between two drags says nothing of how fast they come.)
+            clock[0] += 9.0
+            moved_picture.told(renderer, SimpleNamespace(depths=object()), 29)
+            self.assertAlmostEqual(moved_picture.lead(renderer), 0.075, 6)
+            renderer.step_takes = [3.0]
+            self.assertEqual(moved_picture.lead(renderer), moved_picture.AHEAD_MOST)
+
+    def test_the_renderer_alone_is_led(self):
+        led = _function('panel.py', '_led')
+        moved = []
+
+        def panel(**more):
+            said = dict(_nav=None, _camera_place=self.turned(0.0), preview=SimpleNamespace(moving=(1, 2), drawing=object()), renderer=object(),
+                        preferences={'drags/moved': True}, _drag_count=moved.append, _carry_camera=lambda scene, carried, place: dict(scene, camera=place))
+            said.update(more)
+            return SimpleNamespace(**said)
+        scene, places = {'camera': 'where it is'}, []
+        with mock.patch.object(moved_picture, 'lead', lambda renderer: 0.1), mock.patch.object(moved_picture, 'ahead', lambda way, lead: places.append(way[-1][1]) or ['ahead']):
+            one = panel()
+            self.assertEqual(led(one, scene, {'camera'}), {'camera': ['ahead']})
+            self.assertEqual((one._led_from, scene, moved), ({'camera'}, {'camera': 'where it is'}, ['led ahead']))
+            # Pulled in the preview itself, from where the hand is, which Modo's camera follows a step behind.
+            led(panel(_nav={'moved': True, 'matrix': self.turned(0.4)}), scene, {'camera'})
+            self.assertEqual(places[-1], self.turned(0.4))
+            for other in (dict(preview=SimpleNamespace(moving=None, drawing=object())), dict(preview=SimpleNamespace(moving=(1, 2), drawing=False)),
+                          dict(preferences={'drags/moved': False}), dict(_camera_place=None)):
+                one = panel(**other)
+                self.assertIs(led(one, scene, {'camera'}), scene)
+                self.assertIsNone(one._led_from)
+            self.assertIs(led(panel(), scene, set()), scene)
+        with mock.patch.object(moved_picture, 'lead', lambda renderer: 0.0):
+            one = panel()
+            self.assertIs(led(one, scene, {'camera'}), scene)
+            self.assertIsNone(one._led_from)
+
+    def test_all_else_goes_by_where_it_is(self):
+        """The scene kept (the outlines over the picture, the next step, the release) has the camera where it is."""
+        step_on = _function('panel.py', '_step_on', DRAG_MARKS=('_drag', '_xpu2_drag', '_camera_delta'))
+        handed = []
+        panel = SimpleNamespace(_step_before={'camera': 'before'}, renderer=SimpleNamespace(step=lambda scene, before: handed.append(scene) or True),
+                                refine_timer=SimpleNamespace(stop=lambda: None), detail_timer=SimpleNamespace(start=lambda: None), _set_rendering=lambda on: None)
+        exact, meshes = {'camera': {'matrix': 'here'}}, object()
+        exact['meshes'] = meshes
+        step = dict(exact, camera={'matrix': 'ahead'}, _drag=True)
+        self.assertTrue(step_on(panel, step, exact))
+        self.assertIs(handed[0], step)
+        self.assertEqual(panel._kept_capture, exact)
+        self.assertEqual(panel._ipr_refine_scene, dict(exact, _drag=True))
+        self.assertIs(panel._step_before, step)
+        body = (PACKAGE / 'panel.py').read_text(encoding='utf-8')
+        tick = body[body.index('    def _live_tick(self):'):body.index('    def stop(self):')]
+        self.assertEqual(tick.count('scene if rests else self._led(scene,carried)'), 2)
+        self.assertEqual(tick.count("if self._led_from:self._led_from=None;step="), 2)     # (a step that cannot be gone on to is of where it is)
+        self.assertIn('if rests:polled=set(self._led_from);self._led_from=None;', tick)                  # (once: it rests on)
 
 
 if __name__ == '__main__':

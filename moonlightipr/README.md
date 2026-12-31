@@ -766,6 +766,11 @@ for this engine and for XPU2's RT alike:
 - *What it cannot know* is filled in or stays until the next picture, 30 to 120 ms later: what comes out
   from behind something, or into the view in a quick turn, is the mean of what lies along that edge, of
   more of it the further it is, so that it runs out softly; and a reflection goes with its surface.
+- *A step's picture is made from where the camera will be once it is on screen* (`moved_picture.ahead`):
+  the way it went in the last tenth of a second goes on for as long as pictures take to come. The
+  preview shows it from where the camera really is, so that a wrong guess costs nothing but a wider
+  strip; a hand that rests gets one from where it is, and so does the release. In a quick turn round
+  the AC Cobra 12 % of the window lay past the last picture's edge on average, and 4 % now.
 - Only a perspective camera's pictures are moved, a \*dwVintageCamera's among them (as its glass sees
   it); one through a film's grain, an AOV, or a graphics driver without what it takes are shown as they
   come. *Move the picture with the camera* in the Preview Preferences turns it off.

@@ -2792,6 +2792,12 @@ first picture is there. The kit asks for them (`XPU2_SESSION_DRAG_DEPTHS=1`); a 
 edge of something nearer it goes on, and where it finds nothing there that the picture shows, the mean of what is seen along that edge stands for
 it, of the more the further behind it the ray is. So it is where a quick turn looks past the picture's own edge. 0.2 to 0.4 ms on the card.
 
+**Made for where the camera will be.** A picture of Rhea's is there 170 ms after its step was handed over and stays for 100, so that in a quick
+turn a good part of the window looked past it. A step's camera is led ahead by that long, on the way it went in the last tenth of a second
+(`moved_picture.ahead`). The preview shows the picture from where the camera really is: a guess that is wrong costs a wider strip and no more. A
+hand that rests gets a picture from where it is, and the release is one. Of the window 28 % lay past the picture's edge on average in a turn of
+36 degrees a second round the AC Cobra, and 10 % now.
+
 **After**, the camera moved every 30 ms, the light warm:
 
 | In Modo's window | Pictures a second | Different views a second | A view is late by | The first after |

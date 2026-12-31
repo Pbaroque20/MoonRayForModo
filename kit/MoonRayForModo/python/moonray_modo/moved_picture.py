@@ -13,6 +13,7 @@ Drawn in the preview's own OpenGL (viewer.Preview.paintGL), by Windows' OpenGL l
 are shown as they come."""
 import ctypes
 import math
+import time
 from ctypes import POINTER, WINFUNCTYPE, c_char_p, c_float, c_int, c_ubyte, c_uint, c_void_p
 
 VERTEX = b'''#version 130
@@ -133,18 +134,91 @@ def lens(scene, matrix=None):
 
 
 def noted(renderer, serial, scene):
-    """The camera of a scene handed to a renderer (render.Renderer) under this number, for its picture; of the last few."""
+    """The camera of a scene handed to a renderer (render.Renderer) under this number, for its picture, and when that was; of the last few."""
     held = renderer.__dict__.setdefault('step_cameras', {})
     held[serial] = lens(scene)
+    renderer.__dict__.setdefault('step_times', {})[serial] = time.perf_counter()
     for old in sorted(held)[:-16]:
         del held[old]
+        renderer.step_times.pop(old, None)
 
 
 def told(renderer, picture, serial):
     """A drag's picture told which camera it was made with, where it says how deep it lies: the preview moves it on with the camera
-    (viewer.seen_from)."""
-    if getattr(picture, 'depths', None) is not None:
-        picture.camera = renderer.__dict__.get('step_cameras', {}).get(serial)
+    (viewer.seen_from). How long it took to come, and how long after the one before it, is kept for the next steps (lead)."""
+    if getattr(picture, 'depths', None) is None:
+        return
+    picture.camera = renderer.__dict__.get('step_cameras', {}).get(serial)
+    now, began = time.perf_counter(), renderer.__dict__.get('step_times', {}).get(serial)
+    last, renderer.__dict__['step_came'] = renderer.__dict__.get('step_came'), now
+    if began is None:
+        return
+    for name, took in (('step_takes', now - began), ('step_apart', now - last if last else None)):
+        if took is not None and took < 0.5:
+            held = renderer.__dict__.setdefault(name, [])
+            held.append(took)
+            del held[:-5]
+
+
+def lead(renderer):
+    """How long after a step of a drag is handed over its picture is on screen, the middle of the while it stays there: seconds. (Of the last few
+    the one in the middle: one that Modo was busy for takes far longer. A guess before there are any.)"""
+    takes, apart = (sorted(renderer.__dict__.get(name) or [0.0]) for name in ('step_takes', 'step_apart'))
+    return min(takes[len(takes) // 2] + 0.5 * apart[len(apart) // 2], AHEAD_MOST) if takes[-1] else AHEAD_FIRST
+
+
+# How far a camera is led ahead of the hand, at first and at most, how far back its way is looked at for that, and for how long it has not
+# moved where it rests (seconds).
+AHEAD_FIRST, AHEAD_MOST, WAY_BACK, RESTS = 0.1, 0.25, 0.11, 0.06
+
+
+def went(way, matrix, now=None):
+    """Where a camera that a drag moves has come to, as soon as that is known: noted in its way, [(seconds, its world matrix), ...], the latest last."""
+    if not way or list(way[-1][1]) != list(matrix):
+        way.append((time.perf_counter() if now is None else now, list(matrix)))
+        del way[:-24]
+
+
+def rests(way, now=None):
+    """Whether it has not moved for a while (and not merely between two looks at it, Modo busy)."""
+    return not way or (time.perf_counter() if now is None else now) - way[-1][0] > RESTS
+
+
+def ahead(way, lead, now=None):
+    """Where a camera that a drag moves will be, lead seconds from now, for the renderer to make its next picture from: seen from there, little of
+    what the hand turns to is missing in it. way: when it was where (went). None where it rests, or its way is not known yet: the picture is
+    then made from where it is.
+
+    A guess that is wrong costs nothing but that: the preview shows the picture from where the camera really is (viewer.seen_from)."""
+    now = time.perf_counter() if now is None else now
+    if lead <= 0.0 or rests(way, now):
+        return None
+    came, matrix = way[-1]
+    then = next(entry for entry in way if came - entry[0] <= WAY_BACK)
+    since = came - then[0]
+    if since < 0.025:           # (two moves right after each other say nothing)
+        return None
+    share = (now + lead - came) / since
+    was, axes = [then[1][k:k + 3] for k in (0, 4, 8)], [list(matrix[k:k + 3]) for k in (0, 4, 8)]
+    lengths = [math.sqrt(sum(v * v for v in axis)) or 1.0 for axis in axes]
+    before = [math.sqrt(sum(v * v for v in axis)) or 1.0 for axis in was]
+    one, two = [[v / l for v in axis] for axis, l in zip(was, before)], [[v / l for v in axis] for axis, l in zip(axes, lengths)]
+    # The turn since then (a row of the one times it is the row of the other), and the same again for lead: about its axis.
+    turn = [[sum(one[k][i] * two[k][j] for k in range(3)) for j in range(3)] for i in range(3)]
+    spin = [turn[1][2] - turn[2][1], turn[2][0] - turn[0][2], turn[0][1] - turn[1][0]]
+    sine = 0.5 * math.sqrt(sum(v * v for v in spin))
+    angle = math.atan2(sine, 0.5 * (turn[0][0] + turn[1][1] + turn[2][2] - 1.0))
+    if sine > 1e-7:
+        x, y, z = (v / (2.0 * sine) for v in spin)
+        s, c = math.sin(angle * share), math.cos(angle * share)
+        on = [[c + x * x * (1 - c), x * y * (1 - c) + z * s, x * z * (1 - c) - y * s], [y * x * (1 - c) - z * s, c + y * y * (1 - c), y * z * (1 - c) + x * s],
+              [z * x * (1 - c) + y * s, z * y * (1 - c) - x * s, c + z * z * (1 - c)]]
+        two = [[sum(row[k] * on[k][j] for k in range(3)) for j in range(3)] for row in two]
+    made = list(matrix)
+    for k in range(3):
+        made[4 * k:4 * k + 3] = [v * lengths[k] for v in two[k]]
+        made[12 + k] = matrix[12 + k] + share * (matrix[12 + k] - then[1][12 + k])
+    return made
 
 
 def seen(camera, width, height):
