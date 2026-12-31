@@ -23,7 +23,8 @@ NAVIGATION_STEP_MS = 30
 # The preview's camera list shows the render camera in this yellow (panel._camera_colour).
 RENDER_CAMERA_YELLOW = '#f2d24b'
 
-RENDER_TIP = 'Render the current scene. The previous image stays until its replacement is ready.'
+RENDER_TIP = ('Render the current scene. The previous image stays until its replacement is ready. The first render after RT goes on from what RT has '
+              'read of the scene and starts sooner; press Render once more to have the scene read anew.')
 STOP_TIP = 'Stop the render in progress and stop following scene changes.'
 PAUSE_TIP = 'Pause the render: it is saved where it stands, and Continue takes it up from there.'
 # Every word the Render button says, its width set from the longest so that it keeps one width whatever it says; the
@@ -2700,7 +2701,13 @@ class Panel(Tools, QtWidgets.QWidget):
         # preview's own camera (host.through).
         from .render_booleans import places_ahead
         with host.by_engine(self._engine()),host.through(self._preview_camera()),places_ahead(self._xpu2_drags()):
-            return self._capture_read(reuse,transform_items)
+            scene=self._capture_read(reuse,transform_items)
+        self._read_settings=self._settings_read();self._read_key=self._reading_key(self._read_settings)
+        return scene
+
+    def _reading_key(self,settings=None):
+        """What the reading kept (_geometry_cache) is held for (_kept_in_step): _capture_key, through the preview's own camera."""
+        with host.through(self._preview_camera()):return self._capture_key(settings)
 
     def _reading_in_place(self):
         """The reading kept (_geometry_cache) with everything where Modo now has it, before an edit is read from it. A drag
@@ -2843,6 +2850,28 @@ class Panel(Tools, QtWidgets.QWidget):
         # (threading.Thread.start waits until the new thread runs, some milliseconds of Modo's at each edit.)
         _thread.start_new_thread(work,())
 
+    def _assets_found(self):
+        """Whether a file the scene names was found to be another one than when the scene was read (_assets_signed), of what was found since this was
+        last asked."""
+        results=self.__dict__.get('_asset_results');other=False
+        while results:
+            found_scene,baseline,found=results.pop(0)
+            if found_scene is not self._asset_scene:continue
+            if baseline:self._asset_signature=found
+            elif self._asset_signature is not None and found!=self._asset_signature:other=True
+        return other
+
+    def _files_stand(self):
+        """Whether the files the scene names stand as they did when it was read. Realtime looks once a second, on a thread of its own; a render that goes
+        on from its reading looks before it does, for a picture painted on and saved since is to be in it."""
+        if self._assets_found():return False
+        from .assets import changed,signature
+        from .textures import facts
+        stood=self._asset_signature
+        if stood is not None:return signature(None,[name for name,_ in stood])==stood
+        read=facts()
+        return not changed(read,signature(None,list(read)))
+
     def _standing(self,document,scene):
         from .incremental import standing
         return standing(document,scene)
@@ -2951,7 +2980,7 @@ class Panel(Tools, QtWidgets.QWidget):
             # where the items stand; where nothing moves, that reading is the scene (no vectors to gather, the meshes not
             # read again), else it is read with its motion. (Realtime asks the same before it comes here.)
             from .animation import shutter_moves
-            first=frame=self._capture()
+            first=frame=self._capture() if frame is None else frame
             try:moving=shutter_moves(self._geometry_cache,self._settings_values()['surface']==2) if self._geometry_cache is not None else None
             except Exception:moving=None
             self.changes.consume()
@@ -2963,6 +2992,8 @@ class Panel(Tools, QtWidgets.QWidget):
             # asked of it, as an edit does (_live_tick). Read here whole, the first drag after RT was switched on found
             # no reading kept and read a tester's car again in its first step, 5 s with the picture stale.
             if self._following:frame=self._capture()
+            # (Else read by itself, what Modo told of up to now taken off the list with it: the reading kept is none to go on from.)
+            else:self._read_key=None
         try:
             held=capture_current(self._settings_values()['surface']==2,frame=frame)
         except ValueError as exc:
@@ -3171,6 +3202,8 @@ class Panel(Tools, QtWidgets.QWidget):
             # Whether realtime made it: the reading kept (_geometry_cache) is then in step with what Modo has told since
             # (_kept_in_step). A render's reading may have been read with its shutter's ends, the scene kept as it was.
             self._kept_followed=bool(self._following)
+            # (A draft looks at the scene in a way of its own: realtime after it reads the scene whole, as ever.)
+            if self.draft.isChecked():self._read_key=None
         # The render before this one is kept as a take first, if it ended only now (takes_view).
         self.takes.settle()
         # A render to files is shown as it comes, over a picture that was being held as well.
@@ -3740,11 +3773,15 @@ class Panel(Tools, QtWidgets.QWidget):
         except Exception as exc:
             self._reading_failed(exc,began)
 
-    def _capture_key(self):
-        """What, beside the scene's own contents, a reading of the scene depends on (the engine at KEY_ENGINE)."""
+    def _settings_read(self):
+        """The scene's settings without those of how its pictures are shown."""
+        return {k:v for k,v in self._settings_values().items() if k not in ('display','preview_buffer','aovs','moonlightipr_aovs','recovery','compositor')}
+
+    def _capture_key(self,settings=None):
+        """What, beside the scene's own contents, a reading of the scene depends on (the engine at KEY_ENGINE). settings: _settings_read, where the
+        caller has it."""
         import modo
-        settings={k:v for k,v in self._settings_values().items() if k not in ('display','preview_buffer','aovs','moonlightipr_aovs','recovery','compositor')}
-        return (repr(sorted(settings.items(),key=lambda entry:entry[0])),lx.service.Selection().GetTime(),self._scene_mark(),self._engine(),
+        return (repr(sorted((self._settings_read() if settings is None else settings).items(),key=lambda entry:entry[0])),lx.service.Selection().GetTime(),self._scene_mark(),self._engine(),
                 self._motion_wanted(),self.runtime_path())
 
     def _material_step(self,items):
@@ -3825,21 +3862,27 @@ class Panel(Tools, QtWidgets.QWidget):
         held Modo a minute and a half (the user, 2026-12-23: "there should only be one scene load")."""
         if now==kept:return True
         if not isinstance(now,tuple) or not isinstance(kept,tuple) or len(now)!=len(kept):return False
-        if now[:KEY_ENGINE]+now[KEY_ENGINE+1:]!=kept[:KEY_ENGINE]+kept[KEY_ENGINE+1:]:return False
+        # (The settings of the render alone, its samples for one, go into any reading: realtime takes them so, _live_tick.)
+        if now[0]!=kept[0] and not scene_settings.render_alone(self._settings_read(),getattr(self,'_read_settings',None)):return False
+        if now[1:KEY_ENGINE]+now[KEY_ENGINE+1:]!=kept[1:KEY_ENGINE]+kept[KEY_ENGINE+1:]:return False
         read=self._geometry_cache.get('_evaluated_data')
         if read is None:return True
         with host.by_engine(self._engine()):return bool(read.get('_modo_displaced',True))==host.displaced_by_modo()
 
     def _kept_in_step(self):
-        """Whether the reading kept (_geometry_cache) is in step with all Modo has told since (changes): the scene is
-        followed, the last picture was realtime's (_kept_followed: each reading it made took in what had been told up to
-        then), nothing told since needs the scene read whole, and it was read for the same scene, settings, time
-        and runtime (_capture_key), and for the same engine or one that reads the scene alike (_read_alike)."""
-        if not self._following or self._geometry_cache is None or not getattr(self,'_kept_followed',False):return False
-        if not self.changes.registered or self.changes.full:return False
-        try:
-            import modo
-            return self._scene_mark()==self._scene_id and self._read_alike(self._capture_key(),getattr(self,'_kept_key',None))
+        """Whether the reading kept (_geometry_cache) is in step with all Modo has told since (changes): each reading took in what had
+        been told up to then, nothing told since needs the scene read whole, and it was made for the same scene, settings, time and
+        runtime (_read_key), and for the same engine or one that reads the scene alike (_read_alike).
+
+        For realtime, and for the first render after it (_kept_followed: the last picture was realtime's): that goes on from what
+        realtime has read, where it read the scene whole once more, ten seconds of Modo's thread with a car of 20 million triangles
+        (the user, 2026-12-31: "yes build it that way"). A render after a render reads the scene anew, should realtime ever have
+        missed something."""
+        if self._geometry_cache is None or getattr(self,'_read_key',None) is None:return False
+        if not (self._following or getattr(self,'_kept_followed',False)):return False
+        # (What was only added, taken away, hidden or arranged anew is read by itself: incremental.grown.)
+        if self.changes.told()[0]:return False
+        try:return self._scene_mark()==self._scene_id and self._read_alike(self._reading_key(),self._read_key)
         except Exception:return False
 
     def _reading_as_saved(self):
@@ -3858,14 +3901,20 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _followed_reading(self):
         """The scene read as an edit followed is (_live_tick), where the reading kept still holds (_kept_in_step): its
-        meshes kept, only what was told of since read again (incremental.classify), and a drag's items looked at again.
-        Asked when realtime is switched on again and by the tools that look at the scene (_scene_now). None where the
-        scene must be read whole. What was told is not taken off the list: realtime takes it up as ever."""
+        meshes kept, only what was told of since read again (incremental.together, grown), and a drag's items looked at again.
+        Asked when realtime is switched on again, by the first render after it, and by the tools that look at the scene
+        (_scene_now). None where the scene must be read whole. What was told is not taken off the list: realtime takes it up as
+        ever."""
         if not self._kept_in_step():return None
+        try:
+            if not self._following and not self._files_stand():return None
+        except Exception:return None
         import modo
-        from .incremental import classify
-        items=set(self.changes.items)|set(getattr(self,'_drag_moved',None) or ())
-        try:reuse=classify(modo.Scene(),items,self._geometry_cache) if items else True
+        from .incremental import grown,together
+        _,items,new,gone,seen,tree=self.changes.told();items|=set(getattr(self,'_drag_moved',None) or ())
+        try:
+            reuse=(grown(modo.Scene(),items,self._geometry_cache,new,gone,seen=seen,tree=tree) if new or gone or seen or tree else
+                   together(modo.Scene(),items,self._geometry_cache) if items else True)
         except Exception:return None
         if not reuse:return None
         return self._capture(reuse,items if reuse in ('transforms','materials') else None)
@@ -4378,17 +4427,11 @@ class Panel(Tools, QtWidgets.QWidget):
             # Periodic reconciliation covers host notifications omitted by some
             # procedural mesh providers. Normal idle ticks do not capture geometry.
             now=clock.monotonic()
-            asset_changed=False
             # The periodic checks wait for the button too; they would turn a drag that can be
             # followed into a full capture.
             # What the asset thread found (_assets_signed), of the scene as last read: its files as they were then, or
             # as they are now, changed or not.
-            results=self.__dict__.get('_asset_results')
-            while results:
-                found_scene,baseline,found=results.pop(0)
-                if found_scene is not self._asset_scene:continue
-                if baseline:self._asset_signature=found
-                elif self._asset_signature is not None and found!=self._asset_signature:asset_changed=True
+            asset_changed=self._assets_found()
             if not held and now-self._asset_check_time>=1 and self._asset_signature is not None and not getattr(self,'_asset_busy',False):
                 self._asset_check_time=now;self._assets_signed(self._asset_scene,False)
             full=full or asset_changed
@@ -4422,9 +4465,9 @@ class Panel(Tools, QtWidgets.QWidget):
                 self.release_timer.start();return
             reuse=not full and (not changed or render_alone) and bool(items or gone or seen or tree or settling or released or render_alone) and self._geometry_cache is not None
             if reuse:
-                from .incremental import classify,grown
+                from .incremental import classify,grown,together
                 reuse=(grown(modo.Scene(),items,self._geometry_cache,new,gone,self._drag_reshaped if held else None,seen,tree) if new or gone or seen or tree else
-                       classify(modo.Scene(),items,self._geometry_cache,self._drag_reshaped if held else None) if items else True)
+                       (classify if held else together)(modo.Scene(),items,self._geometry_cache,self._drag_reshaped if held else None) if items else True)
                 self.renderer.added=bool(reuse and not held and (new or gone or seen or tree))
             # (Read whole once in a drag, as anything else is, below: its first move may give a new Render Boolean a place of its own.)
             if cutting and reuse not in (True,'transforms') and getattr(self,'_live_drag_read',False):

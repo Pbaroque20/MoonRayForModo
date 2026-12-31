@@ -2174,7 +2174,9 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                 continue
             for index, transform in enumerate(mesh['instances']):
                 instance = dict(mesh,name=mesh['name']+' / instance %d'%index,
-                                identity=mesh['identity']+'|'+mesh['instance_ids'][index],matrix=transform,uv_sets=dict(mesh['uv_sets']))
+                                identity=mesh['identity']+'|'+mesh['instance_ids'][index],matrix=transform,uv_sets=dict(mesh['uv_sets']),
+                                # (Which item it stands by: incremental.stands_by.)
+                                instance_item=mesh['instance_ids'][index])
                 instance.pop('instances')
                 instance.pop('instance_ids',None)
                 for key,descriptor in projected.items():

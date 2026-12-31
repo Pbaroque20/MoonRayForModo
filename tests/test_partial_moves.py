@@ -144,6 +144,23 @@ class Refresh(unittest.TestCase):
         self.assertIs(snapshot['meshes'][0]['matrix'], read)
         self.assertEqual(snapshot['meshes'][1]['matrix'], THERE)
 
+    def test_an_instance_read_as_a_mesh_of_its_own_stands_where_it_does(self):
+        # A texture projected onto it from where it stands (host._snapshot). Each such instance jumped onto its mesh once that was moved.
+        there, else_where = list(THERE), [2.0] + list(THERE)[1:]
+        meshes = [{'identity': 'wheel|False||wheel', 'instance_item': 'wheel', 'matrix': HERE},
+                  {'identity': 'wheel|False||wheelInst', 'instance_item': 'wheelInst', 'matrix': HERE}, {'identity': 'door|0|evaluated_material_2|0', 'matrix': HERE}]
+        snapshot = {'meshes': [dict(mesh) for mesh in meshes]}
+        found = scene([item('wheel', 'mesh'), item('wheelInst', 'meshInst'), item('door', 'mesh')], kinds={'meshInst': ['wheelInst']})
+        self.assertEqual([incremental.stands_by(mesh) for mesh in meshes], ['wheel', 'wheelInst', 'door'])
+        self.assertEqual(incremental.stands_by({'identity': 'a|b|c|d', 'source_item': 'body'}), 'body')
+        host_py = (Path(__file__).resolve().parents[1] / 'kit/MoonRayForModo/python/moonray_modo/host.py').read_text(encoding='utf-8')
+        self.assertIn("instance_item=mesh['instance_ids'][index])", host_py)
+        with host({'wheel': there, 'wheelInst': else_where, 'door': HERE}):
+            incremental.refresh_transforms(found, snapshot, None)
+            self.assertEqual([mesh['matrix'] for mesh in snapshot['meshes']], [there, else_where, HERE])
+            placed, moved = incremental.out_of_place(found, {'meshes': meshes})
+        self.assertEqual(([mesh['matrix'] for mesh in placed['meshes']], moved), ([there, else_where, HERE], {'wheel', 'wheelInst'}))
+
     def test_a_cut_face_and_a_mesh_of_no_item_keep_their_places(self):
         # The user, 2026-12-13: a Render Boolean dragged with MoonLightIPR's RT on, "render unavailable" on the release.
         # A scene with channel modifiers has every mesh placed again, and a cut face's item (it has none) was asked for.

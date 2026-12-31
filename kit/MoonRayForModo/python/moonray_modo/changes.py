@@ -559,6 +559,11 @@ class Changes(lxifc.SceneItemListener):
         """Whether items made and taken away are all that was told of beside items: every doubt is of one of them."""
         those=set(self.new)|set(self.gone)
         return bool(those or self.seen or self.tree) and not self._full and all(named<=those if each else named&those or places and named&self.places for named,places,each in self.doubts)
+    def told(self):
+        """What consume(grown=True) would hand out, left to be handed out: whether the whole scene is to be read again, the items something was told of,
+        those new, those gone, whether something was hidden or shown, and what of the Shader Tree is arranged anew."""
+        if self.registered and self._grown():return False,set(self.items)|set(self.new),dict(self.new),dict(self.gone),self.seen,set(self.tree)
+        return bool(self.full or not self.registered),set(self.items),{},{},False,set()
     def consume(self,grown=False):
         """(whether the whole scene is to be read again, the items something was told of), all of it forgotten here. grown: the caller takes
         in new items, and leaves out those gone, by themselves (consumed_new, consumed_gone; consumed_seen: and looks at which are rendered now);

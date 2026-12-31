@@ -40,6 +40,12 @@ def deformed_meshes(scene):
     return shapes.bent(scene)
 
 
+def stands_by(mesh):
+    """The item a mesh stands where it does by: its own, or the instance's, of an instance that is read as a mesh of its own (a texture is projected
+    onto it from where it stands: host._snapshot). By its mesh's, every instance jumped onto it as it was moved."""
+    return mesh.get('source_item') or mesh.get('instance_item') or mesh['identity'].split('|')[0]
+
+
 def projected_items(cache):
     """The items of a reading's meshes whose materials are projected onto them from where they stand (not by UV), whose
     coordinates a move changes. None where the reading cannot tell."""
@@ -267,6 +273,39 @@ def _all_of_it(why):
     return False
 
 
+PLACES=frozenset(('translation','rotation','scale'))
+
+
+def together(scene, identities, cache, known=None):
+    """As classify, for edits of several kinds at once: something moved, a material and a mesh edited, as they gather while nothing follows the
+    scene, or as one script makes them. Each kind is judged by itself, and one reading takes in what they ask for. (Judged as one, a part moved and
+    its colour changed had the whole scene read.)"""
+    found=classify(scene, identities, cache, known)
+    if found is not False:return found
+    kinds={}
+    for identity in identities:
+        kind=scene.item(identity).type
+        kinds.setdefault('shading' if _judged_as(kind) in MATERIALS else 'place' if kind in PLACES else kind if kind in ('mesh','txtrLocator') else '',set()).add(identity)
+    if len(kinds)<2:return False
+    dirty,layers,shaded,placed,plain=set(),set(),False,False,True
+    for those in kinds.values():
+        found=classify(scene, those, cache, known)
+        if found is False:return False
+        if found is True:continue
+        if found=='transforms':placed=True;continue
+        shaded=shaded or found=='materials' or 'layers' in found
+        if found=='materials':
+            if layers is not None:layers|={identity for identity in those if _judged_as(scene.item(identity).type) in MATERIALS}
+            continue
+        plain=False;dirty|=set(found.get('dirty_meshes') or ());placed=placed or bool(found.get('placements'))
+        if 'layers' in found:layers=None if layers is None or found['layers'] is None else layers|set(found['layers'])
+    if plain and not (placed and shaded):return 'transforms' if placed else 'materials' if shaded else True
+    made={'dirty_meshes':dirty}
+    if placed:made['placements']=True
+    made.update({'layers':layers} if shaded else {'shading_kept':True})
+    return made
+
+
 def shown_items(scene):
     """The meshes and the instances of meshes that Modo renders now, by identity (host.render_visible)."""
     from .host import render_visible
@@ -302,7 +341,7 @@ def grown(scene, identities, cache, new, gone, known=None, seen=False, tree=()):
             item=scene.item(identity)
             owners=item.itemGraph('xfrmCore').forward() if item.type in ('translation','rotation','scale','transform') else ()
             if not owners or not all(owner.id in new for owner in owners):others.add(identity)
-        rest=classify(scene,others,cache,known) if others else True
+        rest=together(scene,others,cache,known) if others else True
         if rest is False:return _all_of_it('an edit beside it: %s%s'%(', '.join(sorted(others)[:4]),': '+GROWN[0] if GROWN else ''))
         made=(dict(rest) if isinstance(rest,dict) else {'placements':True} if rest=='transforms' else {'layers':{
             identity for identity in others if _judged_as(scene.item(identity).type) in MATERIALS}} if rest=='materials' else {'shading_kept':True})
@@ -514,7 +553,7 @@ def standing(scene,snapshot):
                 for held,identity in zip(mesh['instances'],named):
                     if not stands(held,identity.split('|')[0]):loose.add(identity.split('|')[0])
                 continue
-            identity=mesh.get('source_item') or mesh['identity'].split('|')[0]
+            identity=stands_by(mesh)
             if not stands(mesh.get('matrix'),identity):loose.add(identity)
         return bool(where),loose
     except Exception:return False,set()
@@ -625,7 +664,7 @@ def item_matrices(scene,snapshot):
     for mesh in snapshot['meshes']:
         # Volumetric fog is placed anew at every reading (volumetrics.capture), where its light and the camera stand.
         if mesh.get('volumetric'):continue
-        for identity in [mesh.get('source_item') or mesh['identity'].split('|')[0]]+_instance_items(mesh):
+        for identity in [stands_by(mesh)]+_instance_items(mesh):
             if identity not in where:where[identity]=world_matrix(scene.item(identity))
     return where
 
@@ -638,7 +677,7 @@ def follow_items(scene,snapshot,before):
     now=item_matrices(scene,snapshot)
     for mesh in snapshot['meshes']:
         if mesh.get('volumetric'):continue
-        identity=mesh.get('source_item') or mesh['identity'].split('|')[0]
+        identity=stands_by(mesh)
         # An Ocean Plane's mesh takes its item's height alone (ocean_plane.lift).
         if now[identity]!=before.get(identity):mesh['matrix']=lift(now[identity]) if mesh.get('_ocean_plane') else now[identity]
         items=_instance_items(mesh)
@@ -698,7 +737,7 @@ def refresh_transforms(scene,snapshot,identities=None,loose=()):
             for index,(held,now) in enumerate(zip(before,mesh['instances'])):
                 if now is not held:still(mesh,('instances_close','instances_frame'),now,index)
         else:
-            identity=mesh.get('source_item') or mesh['identity'].split('|')[0]
+            identity=stands_by(mesh)
             if identity in loose:continue
             # An Ocean Plane's mesh takes its item's height alone (ocean_plane.lift): its rings stand under the camera.
             if targets is None or identity in targets:
@@ -762,7 +801,7 @@ def out_of_place(scene,snapshot,loose=()):
                         moved.update(identity.split('|')[0] for held,identity,new in zip(mesh['instances'],named,placed) if new is not held)
                         mesh=dict(mesh,instances=placed)
             elif mesh.get('matrix'):
-                identity=mesh.get('source_item') or mesh['identity'].split('|')[0]
+                identity=stands_by(mesh)
                 if identity not in loose and off(mesh['matrix'],now(identity)):
                     moved.add(identity);mesh=dict(mesh,matrix=now(identity))
         except (RuntimeError,LookupError,AttributeError,TypeError):pass

@@ -182,7 +182,7 @@ class Panel(unittest.TestCase):
         source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
         tick = source[source.index('    def _live_tick(self):'):]
         asked = tick.index('if reuse is True and items and not settling and not released and self._films_alone(items):')
-        self.assertLess(tick.index('classify(modo.Scene(),items,self._geometry_cache,self._drag_reshaped if held else None) if items else True'), asked)
+        self.assertLess(tick.index('(classify if held else together)(modo.Scene(),items,self._geometry_cache,self._drag_reshaped if held else None) if items else True'), asked)
         self.assertLess(asked, tick.index('scene = self._capture(reuse'))
 
 

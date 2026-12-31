@@ -197,6 +197,13 @@ STEPS = [('a light', light), ('a cube', cube), ('a copy', lambda: again(largest(
          ('and on', lambda: valued('material', 'enable', 'true')), ('its group fainter', lambda: valued('mask', 'opacity', '0.5')),
          ('its group off', lambda: valued('mask', 'enable', 'false')), ('its group on', lambda: valued('mask', 'enable', 'true')),
          ('the cube edited', edited), ('the largest edited', lambda: (held.update(largest=largest()), edited('largest'))),
+         # Edits of several kinds at once, as they gather with RT off and as a script makes them (incremental.together).
+         ('moved and coloured at once', lambda: (moved(held['cube'], 0.2, 0.3, 0.1), valued('material', 'diffCol.R', '0.4'))),
+         ('the largest moved, the cube edited, its colour another', lambda: (moved(largest(), 0.03, 0.02, 0.01), edited(), valued('material', 'diffCol.G', '0.7'))),
+         # (The image is projected onto the cube and its instance from where each stands.)
+         ('the cube moved', lambda: moved(held['cube'], 0.15, 0.1, 0.05)), ('its instance moved', lambda: moved(held['second'], 0.7, 0.2, 0.1)),
+         ('its image laid otherwise, a move and a light', lambda: (laid('imageMap', 'projAxis', '0'), moved(held['cube'], 0.1, 0.1, 0.1), brighter('light'))),
+         ('an instance, a move and a colour', lambda: (again(largest(), 'fourth', True), moved(held['cube'], 0.3, 0.1, 0.2), valued('material', 'diffCol.B', '0.2'))),
          # (It asks for places on the surface that the meshes were read without: those that wear it are read again, host.asked_of.)
          ('a noise on what the largest wears', lambda: shaded('noise', worn(largest()), 'worn')), ('that noise gone', lambda: unshaded('worn')), ('the noise gone', lambda: unshaded('noise')),
          ('its material gone', group_gone), ('the copy hidden', lambda: shown('copy', 'allOff')),
@@ -317,7 +324,7 @@ def tried(path):
             row = {'step': name, 'way': 'evaluated' if way else 'modeled', 'new': new, 'gone': away}
             said['steps'].append(row)
             reuse = False if full else (incremental.grown(modo.Scene(), items, cache[way], new, away, seen=seen, tree=tree) if new or away or seen or tree
-                                        else incremental.classify(modo.Scene(), items, cache[way]) if items else True)
+                                        else incremental.together(modo.Scene(), items, cache[way]) if items else True)
             row['read'] = 'whole: %s' % (why if full else incremental.GROWN or 'classify') if reuse is False else str(reuse)
             whole, row['whole'] = read(way)
             if reuse is False:

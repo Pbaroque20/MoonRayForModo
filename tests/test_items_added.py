@@ -89,7 +89,10 @@ class Told(unittest.TestCase):
     def grown(self, notices):
         """(whether the whole scene is to be read, what is new, what is gone) after these."""
         self.tell(notices)
+        told = self.held.told()
+        self.assertEqual(self.held.told(), told)     # (looked at alone: a render after RT goes by it, panel._followed_reading)
         whole, items = self.held.consume(grown=True)
+        self.assertEqual(told, (whole, items, self.held.consumed_new, self.held.consumed_gone, self.held.consumed_seen, set(self.held.consumed_tree)))
         self.assertLessEqual(set(self.held.consumed_new), items)
         self.assertFalse(self.held.full)
         return whole, self.held.consumed_new, self.held.consumed_gone
@@ -248,6 +251,26 @@ class Read(unittest.TestCase):
         self.assertEqual(self.grown(mesh, items=['imageMap004'], judged='materials')[0], {'dirty_meshes': {'mesh049'}, 'layers': {'imageMap004'}})
         self.assertEqual(self.grown(mesh, items=['mesh010'], judged={'dirty_meshes': {'mesh010'}, 'shading_kept': True})[0],
                          {'dirty_meshes': {'mesh010', 'mesh049'}, 'shading_kept': True})
+
+    def test_edits_of_several_kinds_at_once(self):
+        """A part moved and its colour changed with RT off, or by one script, had the scene read whole (incremental.together)."""
+        answers = {'imageMap004': 'materials', 'translation002': 'transforms', 'mesh010': {'dirty_meshes': {'mesh010', 'wrapped'}, 'shading_kept': True},
+                   'areaLight009': True, 'txtrLocator003': {'dirty_meshes': set(), 'layers': None}, 'deform001': False,
+                   'rotation007': {'dirty_meshes': {'copies'}, 'placements': True}}
+        scene = SimpleNamespace(item=lambda identity: SimpleNamespace(id=identity, type=kind_of(identity)))
+
+        def classify(scene, identities, cache, known=None):
+            kinds = {kind_of(identity) for identity in identities}
+            return answers[min(identities)] if len(kinds) == 1 else False
+        with mock.patch.object(incremental, 'classify', classify):
+            for items, read in ((('imageMap004', 'translation002'), {'dirty_meshes': set(), 'placements': True, 'layers': {'imageMap004'}}),
+                                (('translation002', 'areaLight009'), 'transforms'), (('imageMap004', 'areaLight009'), 'materials'),
+                                (('mesh010', 'translation002'), {'dirty_meshes': {'mesh010', 'wrapped'}, 'placements': True, 'shading_kept': True}),
+                                (('mesh010', 'rotation007', 'imageMap004'),
+                                 {'dirty_meshes': {'mesh010', 'wrapped', 'copies'}, 'placements': True, 'layers': {'imageMap004'}}),
+                                (('txtrLocator003', 'imageMap004', 'translation002'), {'dirty_meshes': set(), 'placements': True, 'layers': None}),
+                                (('translation002',), 'transforms'), (('deform001', 'translation002'), False), (('deform001',), False)):
+                self.assertEqual(incremental.together(scene, set(items), {}), read, items)
 
     def test_what_still_has_the_scene_read(self):
         mesh = {'mesh049': 'mesh'}

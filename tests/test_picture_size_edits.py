@@ -4,6 +4,7 @@
 read again: 11 s of Modo's thread for a car of 20 million triangles, the processor and the graphics card idle (the user, 2026-12-30:
 "at high resolutions, both cpu/gpu stalls for more than 30 seconds")."""
 import hashlib
+import importlib
 import re
 import sys
 import types
@@ -167,15 +168,16 @@ class Told(unittest.TestCase):
         patch = mock.patch.dict(sys.modules, {'lxifc': lxifc})
         patch.start()
         self.addCleanup(patch.stop)
-        held = sys.modules.pop('moonray_modo.changes', None)
+        # (Made anew over this Modo: `from moonray_modo import changes` gives the package's own where another test has had it made.)
+        held, own = sys.modules.pop('moonray_modo.changes', None), vars(moonray_modo).pop('changes', None)
 
         def back():
-            sys.modules.pop('moonray_modo.changes', None)
-            if held is not None:
-                sys.modules['moonray_modo.changes'] = held
-                moonray_modo.changes = held
+            for names, name, was in ((sys.modules, 'moonray_modo.changes', held), (vars(moonray_modo), 'changes', own)):
+                names.pop(name, None)
+                if was is not None:
+                    names[name] = was
         self.addCleanup(back)
-        from moonray_modo import changes
+        changes = importlib.import_module('moonray_modo.changes')
         self.held = changes.Changes.__new__(changes.Changes)
         self.held.full, self.held.items, self.held.channel_items, self.held.registered, self.held._records = False, set(), set(), True, {'a': 'record'}
 

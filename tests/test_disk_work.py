@@ -336,10 +336,11 @@ class Watched(unittest.TestCase):
             panel._asset_scene = {}
             __import__('time').sleep(0.15)
         self.assertEqual(panel._asset_results, [])
-        # The live tick takes the first for how the files stand and the second for a change.
-        tick = source[source.index('    def _live_tick(self):'):]
-        self.assertIn('if baseline:self._asset_signature=found\n', tick)
-        self.assertIn('elif self._asset_signature is not None and found!=self._asset_signature:asset_changed=True', tick)
+        # The live tick takes the first for how the files stand and the second for a change (_assets_found; tests/test_rt_on_keeps_reading.py).
+        self.assertIn('asset_changed=self._assets_found()', source[source.index('    def _live_tick(self):'):])
+        found = source[source.index('    def _assets_found(self):'):source.index('    def _files_stand(self):')]
+        self.assertIn('if baseline:self._asset_signature=found\n', found)
+        self.assertIn('elif self._asset_signature is not None and found!=self._asset_signature:other=True', found)
 
 
 class Told(unittest.TestCase):
