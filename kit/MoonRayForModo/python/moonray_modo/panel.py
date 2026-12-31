@@ -4342,7 +4342,7 @@ class Panel(Tools, QtWidgets.QWidget):
         try:
             import modo
             full,items=self.changes.consume(grown=True);time=lx.service.Selection().GetTime()
-            new,gone,seen=self.changes.consumed_new,self.changes.consumed_gone,self.changes.consumed_seen
+            new,gone,seen,tree=self.changes.consumed_new,self.changes.consumed_gone,self.changes.consumed_seen,self.changes.consumed_tree
             # The camera looked through, moved by navigating a viewport that looks through it: Modo tells of that only
             # once the mouse is let go, so where it stands is looked at while MoonLightIPR follows a drag.
             from . import drag_timing
@@ -4404,7 +4404,7 @@ class Panel(Tools, QtWidgets.QWidget):
             settling=not held and getattr(self,'_live_digest_pending',False)
             # A drag held at its first samples, let go with nothing more told: its scene is sampled to the end all the same.
             released=not held and getattr(self,'_drag_held',False)
-            if not (full or items or gone or seen or changed or settling or released):
+            if not (full or items or gone or seen or tree or changed or settling or released):
                 if not held:self._fit_dragged=False
                 self._drag_count('nothing told');return
             self._drag_told(items)
@@ -4420,12 +4420,12 @@ class Panel(Tools, QtWidgets.QWidget):
                 self._drag_count('waited: a Render Boolean')
                 self.changes.put_back(full,items)
                 self.release_timer.start();return
-            reuse=not full and (not changed or render_alone) and bool(items or gone or seen or settling or released or render_alone) and self._geometry_cache is not None
+            reuse=not full and (not changed or render_alone) and bool(items or gone or seen or tree or settling or released or render_alone) and self._geometry_cache is not None
             if reuse:
                 from .incremental import classify,grown
-                reuse=(grown(modo.Scene(),items,self._geometry_cache,new,gone,self._drag_reshaped if held else None,seen) if new or gone or seen else
+                reuse=(grown(modo.Scene(),items,self._geometry_cache,new,gone,self._drag_reshaped if held else None,seen,tree) if new or gone or seen or tree else
                        classify(modo.Scene(),items,self._geometry_cache,self._drag_reshaped if held else None) if items else True)
-                self.renderer.added=bool(reuse and not held and (new or gone or seen))
+                self.renderer.added=bool(reuse and not held and (new or gone or seen or tree))
             # (Read whole once in a drag, as anything else is, below: its first move may give a new Render Boolean a place of its own.)
             if cutting and reuse not in (True,'transforms') and getattr(self,'_live_drag_read',False):
                 self._drag_count('waited: a Render Boolean')

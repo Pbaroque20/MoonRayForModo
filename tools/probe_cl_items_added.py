@@ -140,6 +140,29 @@ def thinner():
         return
 
 
+def arranged(name, place, under=None):
+    # A layer put elsewhere in the Shader Tree, as its being pulled there does.
+    into = modo.Scene().item(under or held[name]) if under else modo.Scene().item(held[name]).parent
+    lx.eval('texture.parent {%s} %d item:{%s}' % (into.id, place, held[name]))
+
+
+def valued(name, channel, value):
+    item = modo.Scene().item(held[name])
+    lx.eval('item.channel {%s$%s} %s item:{%s}' % (item.type, channel, value, item.id))
+
+
+def own_material():
+    held['material'] = next(item.id for item in modo.Scene().items('advancedMaterial') if item.parent and item.parent.type == 'mask'
+                            and item.parent.channel('ptag').get() == 'Added material')
+    held['mask'] = modo.Scene().item(held['material']).parent.id
+
+
+def laid(name, channel, value):
+    # How a texture is laid on: its locator's.
+    locator = next(item for item in modo.Scene().item(held[name]).itemGraph('shadeLoc').forward() if item.type == 'txtrLocator')
+    lx.eval('item.channel txtrLocator$%s %s item:{%s}' % (channel, value, locator.id))
+
+
 def unshaded(name):
     lx.eval('select.item {%s} set' % held[name])
     lx.eval('texture.delete')
@@ -168,7 +191,12 @@ def edited(name='cube'):
 STEPS = [('a light', light), ('a cube', cube), ('a copy', lambda: again(largest(), 'copy', False)), ('an instance', lambda: again(largest(), 'instance', True)),
          ('an instance of the cube', lambda: again(held['cube'], 'second', True)), ('a light and a cube', lambda: (light(), cube('other'))),
          ('an instance and a move', lambda: (again(largest(), 'third', True), moved(held['cube'], 0.1, 0.2, 0.3))), ('the cube coloured', coloured),
-         ('a noise on it', lambda: shaded('noise')), ('an image on it', pictured), ('the cube edited', edited), ('the largest edited', lambda: (held.update(largest=largest()), edited('largest'))),
+         ('a noise on it', lambda: shaded('noise')), ('an image on it', pictured), ('the noise under the image', lambda: arranged('noise', 1)), ('and back', lambda: arranged('noise', 3)),
+         ('the image projected', lambda: laid('imageMap', 'projType', 'planar')), ('the noise as a bump', lambda: valued('noise', 'effect', 'bump')),
+         ('smoothed otherwise', lambda: (own_material(), valued('material', 'smAngle', '10.0'))), ('its material off', lambda: valued('material', 'enable', 'false')),
+         ('and on', lambda: valued('material', 'enable', 'true')), ('its group fainter', lambda: valued('mask', 'opacity', '0.5')),
+         ('its group off', lambda: valued('mask', 'enable', 'false')), ('its group on', lambda: valued('mask', 'enable', 'true')),
+         ('the cube edited', edited), ('the largest edited', lambda: (held.update(largest=largest()), edited('largest'))),
          # (It asks for places on the surface that the meshes were read without: those that wear it are read again, host.asked_of.)
          ('a noise on what the largest wears', lambda: shaded('noise', worn(largest()), 'worn')), ('that noise gone', lambda: unshaded('worn')), ('the noise gone', lambda: unshaded('noise')),
          ('its material gone', group_gone), ('the copy hidden', lambda: shown('copy', 'allOff')),
@@ -284,11 +312,11 @@ def tried(path):
         why = sorted(set(outright))[:3] + [sorted(doubt[0]) for doubt in told.doubts
                                                 if not (doubt[0] <= those if doubt[2] else doubt[0] & those or doubt[1] and doubt[0] & told.places)][:4]
         full, items = told.consume(grown=True)
-        new, away, seen = dict(told.consumed_new), dict(told.consumed_gone), told.consumed_seen
+        new, away, seen, tree = dict(told.consumed_new), dict(told.consumed_gone), told.consumed_seen, set(told.consumed_tree)
         for way in ways:
             row = {'step': name, 'way': 'evaluated' if way else 'modeled', 'new': new, 'gone': away}
             said['steps'].append(row)
-            reuse = False if full else (incremental.grown(modo.Scene(), items, cache[way], new, away, seen=seen) if new or away or seen
+            reuse = False if full else (incremental.grown(modo.Scene(), items, cache[way], new, away, seen=seen, tree=tree) if new or away or seen or tree
                                         else incremental.classify(modo.Scene(), items, cache[way]) if items else True)
             row['read'] = 'whole: %s' % (why if full else incremental.GROWN or 'classify') if reuse is False else str(reuse)
             whole, row['whole'] = read(way)

@@ -92,6 +92,7 @@ The middle column is what that part takes today, so that it is the most that cou
 | Where | What it takes today | What it would need |
 |---|---|---|
 | A Render after something was changed | 1 s on the AC Cobra, 10 on the Lamborghini: the kit reads the whole scene from Modo, to be safe | What RT has read taken for it: a decision (backlog, 17) |
+| A Mesh Light added, a \*dwOcean edited, anything added in a scene with curves, fur or particles | the scene is read whole, 1 s on the AC Cobra, 10 on the Lamborghini | Each kind read by itself as well |
 | A heavy mesh copied | 1.5 s on the AC Cobra: Modo draws its own views of it first, and the preview's window waits with them | A picture window of the renderer's own |
 | The halation of a \*dwVintageFilter | 310 of the film's 378 ms at 1840 x 1035 | One blur over the whole picture in place of one for each block |
 | A light's picture read before anything else at opening | 1.9 s of a start of the Lamborghini | Read beside the rest |

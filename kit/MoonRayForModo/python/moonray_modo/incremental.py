@@ -23,6 +23,12 @@ GROWS=NEW_LIGHTS|SHADES|BARE|{'mesh','meshInst'}
 def grows(kind):
     return kind in GROWS or bool(kind) and _judged_as(kind) in GROWS
 
+
+def arranges(kind):
+    """Whether an item is one the Shader Tree's materials are made of, by where it is in it: a group, a material, a texture layer. (Where a
+    texture lies is told by its place.)"""
+    return bool(kind) and _judged_as(kind) in SHADES-{'txtrLocator','videoStill','imageFolder'}
+
 def deformers(scene):
     """Whether the scene has anything that deforms a mesh. Where Modo cannot be asked, it is taken to have."""
     bent=deformed_meshes(scene)
@@ -204,6 +210,10 @@ def classify(scene, identities, cache, known=None):
             if places and not others and all(environment_locator(item) for item in places):return True
     except (RuntimeError,LookupError,AttributeError):pass
     if types<=LIGHTS|MATERIALS:return 'materials'
+    # How a texture is laid on, at its locator (its projection, its axis, its UV map, whether it repeats): the materials are read again, and of the
+    # meshes those that wear one that asks for other places on the surface now (host.asked_of). Not where Modo displaces the meshes by a texture.
+    if 'txtrLocator' in types and types<=LIGHTS|MATERIALS|{'txtrLocator'} and not cache.get('extra_geometry') and not (cache.get('_evaluated_data') or {}).get('_modo_displaced'):
+        return {'dirty_meshes':set(),'layers':None}
     if types<=LIGHTS|{'translation','rotation','scale'}:
         owners=[]
         try:
@@ -263,11 +273,13 @@ def shown_items(scene):
     return frozenset(item.id for kind in ('mesh','meshInst') for item in scene.items(kind,superType=False) if render_visible(item))
 
 
-def grown(scene, identities, cache, new, gone, known=None, seen=False):
+def grown(scene, identities, cache, new, gone, known=None, seen=False, tree=()):
     """What is to be read again where items were made or taken away (new, gone: their identities and what they are, changes.Changes.consume)
     beside an edit of others: as classify has it, with the meshes that are new, and those gone, among its dirty_meshes. A light made read a
     car's scene whole, 1.4 s of Modo's thread (2026-12-31). seen: something was hidden or shown again: the meshes that are rendered now and were
-    not (the kept reading's _shown_items) are as new ones, those the other way round as gone."""
+    not (the kept reading's _shown_items) are as new ones, those the other way round as gone. tree: what of the Shader Tree is arranged anew
+    (changes.Changes._arranged): all materials are read again, and of the meshes those that one asks for something else (host.asked_of). A layer
+    pulled over another had the scene read whole, 1.1 s for a car and 9 for the DeLorean."""
     GROWN[:]=[]
     others=sorted(kind for kind in set(new.values())|set(gone.values()) if not grows(kind))
     if others:return _all_of_it('a %s'%', '.join(others))
@@ -280,12 +292,13 @@ def grown(scene, identities, cache, new, gone, known=None, seen=False):
             for held,those in ((new,now-before),(gone,before-now)):
                 for identity in those:held.setdefault(identity,scene.item(identity).type)
         except (RuntimeError,LookupError,AttributeError) as exc:return _all_of_it('%s: %s'%(type(exc).__name__,exc))
+    tree=set(tree)-set(new)-set(gone)
     meshes={identity for held in (new,gone) for identity,kind in held.items() if kind in ('mesh','meshInst')}
     shades={identity for held in (new,gone) for identity,kind in held.items() if kind in SHADES}
     try:
         # The places of what is new are read with it.
         others=set()
-        for identity in set(identities)-set(new):
+        for identity in set(identities)-set(new)-tree:
             item=scene.item(identity)
             owners=item.itemGraph('xfrmCore').forward() if item.type in ('translation','rotation','scale','transform') else ()
             if not owners or not all(owner.id in new for owner in owners):others.add(identity)
@@ -310,8 +323,17 @@ def grown(scene, identities, cache, new, gone, known=None, seen=False):
             # The materials of the tags these are under. (Of one that is gone, that cannot be asked: all of them.)
             made.pop('shading_kept',None)
             made['layers']=None if shades&set(gone) else set(made.get('layers') or ())|layers|shown
+        if tree:
+            # (A fur grows by a texture's effect, a particle's place may.)
+            if cache.get('extra_geometry') or cache.get('particle_items'):return _all_of_it('curves, points or particles')
+            if cache.get('_evaluated_data') is not None:
+                within=tree|{child.id for identity in tree if scene.item(identity).type=='mask' for child in scene.item(identity).children(recursive=True)}
+                under=_under(scene,cache['_evaluated_data'],within,within)
+                if under is None:return _all_of_it('a layer under no material tag')
+                meshes|=under-set(gone)
+            made.pop('shading_kept',None);made['layers']=None
         if not meshes:
-            if not shades:return rest
+            if not shades and not tree:return rest
             made.setdefault('dirty_meshes',set())
             return made
         # One mesh more or fewer is read as an edited one is (classify), under the same conditions.

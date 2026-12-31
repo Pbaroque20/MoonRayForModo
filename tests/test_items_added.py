@@ -146,6 +146,31 @@ class Told(unittest.TestCase):
         self.assertTrue(self.grown('Add locator005; Link parent mesh010 locator005; Child locator005; Parent mesh010')[0])
         self.assertTrue(self.grown('Remove locator005; Unlink parent mesh010 locator005; Child locator005; Parent mesh010; Deleted')[0])
 
+    def test_the_shader_tree_arranged_anew(self):
+        """A layer, a material or a group of them pulled elsewhere in the Shader Tree, switched on or off, given another effect: all materials are
+        read again, and nothing said of the meshes. Each had the whole scene read, 9 s for the DeLorean (2026-12-31)."""
+        # (As Modo tells it in its window, the texture's place and its transforms given other names.)
+        pulled = ('Unlink parent noise079 mask044; Child mask044; Parent noise079; Link parent noise079 mask011; Child mask011; Parent noise079; '
+                  'Name scale048; Name rotation049; Name translation050; Name txtrLocator046')
+        for notices, which in ((pulled, 'noise079'), ('Child polyRender010; Parent mask044', 'mask044'), ('Value noise079 effect', 'noise079'),
+                               ('Value noise079 enable', 'noise079'), ('Value advancedMaterial045 enable', 'advancedMaterial045'),
+                               ('Value mask044 opacity', 'mask044'), ('Name noise079', 'noise079'), ('Value advancedMaterial045 smAngle', 'advancedMaterial045')):
+            self.assertEqual(self.grown(notices), (False, {}, {}), notices)
+            self.assertEqual(self.held.consumed_tree, {which}, notices)
+        # What a group masks by may be an item or a group of them; and whoever does not look for it reads the whole scene.
+        self.assertTrue(self.grown('Value mask044 ptag')[0])
+        self.assertTrue(self.grown(pulled + '; Value mask044 ptyp')[0])
+        self.tell(pulled)
+        self.assertEqual((self.held.consume()[0], self.held.consumed_tree), (True, set()))
+        # Put back for a drag's release: as it was.
+        self.tell(pulled)
+        self.held.put_back(*self.held.consume(grown=True))
+        self.assertTrue(self.held.full)
+        self.assertEqual((self.held.consume(grown=True)[0], self.held.consumed_tree), (False, {'noise079'}))
+        # A material made is told of so as well, and is new.
+        self.grown(MATERIAL)
+        self.assertLessEqual(self.held.consumed_tree, set(self.held.consumed_new))
+
     def test_a_link_by_which_another_may_change(self):
         # What is new bends, copies or places one that stays: the notice names both.
         for link in ('deformers mesh010 mesh049', 'source replicator003 mesh049', 'constraint mesh049 mesh010'):
@@ -193,7 +218,8 @@ class Read(unittest.TestCase):
                 mock.patch.object(incremental, 'touches_particles', lambda *a: False), mock.patch.object(incremental, 'deformed_meshes', lambda scene: more.get('bent', set())), \
                 mock.patch.dict(sys.modules, {'moonray_modo.layers': layers}), mock.patch.object(sys.modules['moonray_modo'], 'layers', layers, create=True), \
                 mock.patch.object(incremental, 'shown_items', lambda scene: more.get('now')):
-            return incremental.grown(scene, set(items) | set(new), {'_evaluated_data': {}} if cache is None else cache, new, gone or {}, seen='now' in more), asked
+            return incremental.grown(scene, set(items) | set(new), {'_evaluated_data': {}} if cache is None else cache, new, gone or {}, seen='now' in more,
+                                     tree=more.get('tree', ())), asked
 
     def test_a_light_asks_nothing_of_the_meshes(self):
         light = {'areaLight001': 'areaLight', 'lightMaterial044': 'lightMaterial'}
@@ -266,6 +292,34 @@ class Read(unittest.TestCase):
         self.assertEqual(self.grown({'videoStill001': 'videoStill', 'four:videoStill001': 'videoStill'}, cache={}, shown_by={'videoStill001': 'imageMap004'})[0],
                          {'dirty_meshes': set(), 'layers': {'imageMap004'}})
 
+    def test_the_shader_tree_arranged_anew(self):
+        # As written: all materials, and of the meshes those that one asks for something else (host.asked_of). What was edited in it is no edit apart.
+        self.assertEqual(self.grown({}, items=['noise079'], tree=['noise079'], cache={}), ({'dirty_meshes': set(), 'layers': None}, []))
+        self.assertEqual(self.grown({}, items=['mesh010', 'mask044'], tree=['mask044'], judged={'dirty_meshes': {'mesh010'}, 'shading_kept': True}, cache={}),
+                         ({'dirty_meshes': {'mesh010'}, 'layers': None}, [{'mesh010'}]))
+        self.assertEqual(self.grown({'noise079': 'noise'}, tree=['noise079'], cache={})[0], {'dirty_meshes': set(), 'layers': {'noise079'}})   # (new)
+        for held in ({'extra_geometry': [1]}, {'particle_items': ['a']}):
+            self.assertFalse(self.grown({}, items=['noise079'], tree=['noise079'], cache=held)[0], held)
+        # Evaluated by Modo: the surfaces that had it, and those under the tag it has now.
+        read = {'_evaluated_data': {'surfaces': [{'source_item': 'mesh010', 'material': 'paint', 'layers': ['advancedMaterial001']},
+                                                 {'source_item': 'mesh011', 'material': 'evaluated_material_3', 'source_material': 'glass', 'layers': ['noise079']},
+                                                 {'source_item': 'mesh012', 'material': 'steel', 'layers': []}]}}
+        self.assertEqual(self.grown({}, items=['noise079'], tree=['noise079'], cache=read, under='paint')[0], {'dirty_meshes': {'mesh010', 'mesh011'}, 'layers': None})
+        self.assertFalse(self.grown({}, items=['noise079'], tree=['noise079'], cache=read, under='')[0])
+
+    def test_how_a_texture_is_laid_on(self):
+        # Its locator's projection, axis or UV map: an edit of the materials, whose meshes are asked. (Read whole, 1 to 9 s.)
+        def judged(cache, *kinds):
+            scene = SimpleNamespace(item=lambda identity: SimpleNamespace(id=identity, type=identity, itemGraph=lambda graph: SimpleNamespace(forward=list, reverse=list)),
+                                    items=lambda kind, superType=True: [])
+            return incremental.classify(scene, set(kinds), cache)
+        asked = {'dirty_meshes': set(), 'layers': None}
+        self.assertEqual(judged({}, 'txtrLocator'), asked)
+        self.assertEqual(judged({}, 'txtrLocator', 'imageMap', 'areaLight'), asked)
+        self.assertEqual(judged({'_evaluated_data': {'surfaces': []}}, 'txtrLocator'), asked)
+        for cache in ({'_evaluated_data': {'_modo_displaced': True}}, {'extra_geometry': [1]}):
+            self.assertIs(judged(cache, 'txtrLocator'), False, cache)
+
     def test_an_instance_is_listed_with_its_mesh(self):
         """A scene read as written: a mesh carries its instances, which ask nothing of its points."""
         cache = {'meshes': [{'identity': 'mesh223|True|uv', 'instance_ids': ['mesh223', 'meshInst007']}, {'identity': 'mesh224|False|uv|meshInst009'},
@@ -289,8 +343,8 @@ class Followed(unittest.TestCase):
         source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
         tick = source[source.index('    def _live_tick(self):'):source.index('    def stop(self):')]
         self.assertIn('full,items=self.changes.consume(grown=True)', tick)
-        self.assertIn('if not (full or items or gone or seen or changed or settling or released):', tick)
-        self.assertIn('reuse=(grown(modo.Scene(),items,self._geometry_cache,new,gone,self._drag_reshaped if held else None,seen) if new or gone or seen else', tick)
+        self.assertIn('if not (full or items or gone or seen or tree or changed or settling or released):', tick)
+        self.assertIn('reuse=(grown(modo.Scene(),items,self._geometry_cache,new,gone,self._drag_reshaped if held else None,seen,tree) if new or gone or seen or tree else', tick)
         # A scene that has more in it is not told of as what it had, moved.
         self.assertEqual(tick.count('not (new or gone or seen)'), 3)
 

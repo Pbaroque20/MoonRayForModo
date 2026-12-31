@@ -240,20 +240,30 @@ class Changes(lxifc.SceneItemListener):
     # those: for each notice, the items it names. Modo tells of a new item's place, of what it hangs from and of its name before it tells
     # of the item itself, so that only all of it together says which it was (consume).
     # seen: an item was hidden or shown again, so that other meshes may be rendered now (incremental.grown looks at which).
+    # tree: what of the Shader Tree has another place in it, is on or off, or has another effect (_arranged).
     @property
-    def full(self):return bool(self._full or self.new or self.gone or self.doubts or self.hung or self.seen)
+    def full(self):return bool(self._full or self.new or self.gone or self.doubts or self.hung or self.seen or self.tree)
     @full.setter
     def full(self,value):
         self._full=value
         if value:self.edits+=1
         else:self._nothing_new()
     def _nothing_new(self):
-        self.new={};self.gone={};self.lost=set();self.places=set();self.doubts=[];self.hung=0;self.seen=False
-    new,gone,lost,places,doubts,hung,seen={},{},frozenset(),frozenset(),(),0,False
-    consumed_new,consumed_gone,consumed_seen={},{},False
+        self.new={};self.gone={};self.lost=set();self.places=set();self.doubts=[];self.hung=0;self.seen=False;self.tree=set()
+    new,gone,lost,places,doubts,hung,seen,tree={},{},frozenset(),frozenset(),(),0,False,frozenset()
+    consumed_new,consumed_gone,consumed_seen,consumed_tree={},{},False,frozenset()
     def shown(self):
         """Something is rendered now that was not, or the other way round."""
         self.seen=True;self.edits+=1;self._hear()
+    def _arranged(self,item):
+        """What the materials are made of is arranged anew: a layer, a material or a group of them was put elsewhere in the Shader Tree, switched
+        on or off, or given another effect. Which materials are other ones for it is asked of all of them (incremental.grown), and of the meshes
+        those that wear one that asks them for something else. False for what is not of the tree."""
+        identity,kind=self._own(item)
+        from .incremental import arranges
+        if identity is None or not arranges(kind):return False
+        if 'doubts' not in self.__dict__:self._nothing_new()
+        self.tree.add(identity);self.edits+=1;self._hear();return True
     def __init__(self):
         self._nothing_new();self.consumed_new={};self.consumed_gone={}
         self.full=True;self.items=set();self.service=lx.service.Listener();self.registered=False
@@ -363,8 +373,11 @@ class Changes(lxifc.SceneItemListener):
         if name=='itemGroups':return self._schematic(source) or self._schematic(target)
         return name=='groups' and (self._beside(source) or self._beside(target))
     def renamed(self,item,*args):
-        """An item renamed: the scene is read again, unless it is one of the Schematic's own, a group with no member yet, or new."""
-        if not self._beside(item):self._doubt(item)
+        """An item renamed: the scene is read again, unless it is one of the Schematic's own, a group with no member yet, or new. No reading
+        goes by the name of a transform or of the place a texture lies at (Modo gives them others as a layer is pulled elsewhere in the Shader
+        Tree); a layer's or a material's is in what is said of the materials."""
+        if self._beside(item) or self._place(item) is not None or self._own(item)[1]=='txtrLocator':return
+        if not self._arranged(item):self._doubt(item)
     def item_changed(self,item,*args):
         """An item removed: the scene is read again, unless it is one of the Schematic's own or of a kind that goes by itself."""
         if self._beside(item):return
@@ -387,6 +400,7 @@ class Changes(lxifc.SceneItemListener):
     def unlinked(self,graph,source,target,*args):
         if self._schematic_link(graph,source,target):return
         name=self._graph_name(graph)
+        if name=='parent' and self._arranged(source):return
         self._doubt(source,target,places=name!='xfrmCore',each=name!='xfrmCore' and not self._plain(name,source,target))
     # An item moved for the first time is given a place of its own: Modo adds a transform item and joins it to the
     # item moved. That is a move like any other, not a change to what the scene holds, and is told of as one: taken
@@ -417,8 +431,8 @@ class Changes(lxifc.SceneItemListener):
         """An item put under another: the scene is read again, unless it is one of the Schematic's own, or new."""
         if self._schematic(item):return
         identity=self._place(item)
-        if identity is None:self._doubt(item)
-        else:self.items.add(identity)
+        if identity is not None:self.items.add(identity)
+        elif not self._arranged(item):self._doubt(item)
     def hangs(self,item,*args):
         """What hangs from an item is another now: told beside the notice of what was put there, or taken away (parented)."""
         if self._schematic(item):return
@@ -427,6 +441,7 @@ class Changes(lxifc.SceneItemListener):
         if self._schematic_link(graph,source,target):return
         # (Modo hands the graph's name; asked as an object, every link was taken for a change to the scene.)
         name=self._graph_name(graph)
+        if name=='parent' and self._arranged(source):return
         if name!='xfrmCore':self._doubt(source,target,each=not self._plain(name,source,target));return
         for item in (source,target):
             identity=self._place(item)
@@ -501,6 +516,8 @@ class Changes(lxifc.SceneItemListener):
         """Whether an item is one of the scene's things that stand somewhere (a mesh, a group of them, a light), not of the Shader Tree."""
         try:return bool(item.TestType(self._kind('locator')))
         except (AttributeError,RuntimeError,TypeError):return False
+    # Of those, what is a matter of the materials alone. (What a group masks by, its tag and the kind of it, may be more: an item, a group of them.)
+    ARRANGES=frozenset(('enable','opacity','effect','smooth','smAngle'))
     def _reaches_out(self,item,name):
         """Whether a channel set may change more of the scene than its item's own part in it: the scene is then read again. A
         layer's or a material's opacity is its material's like any value of it, and so is a texture layer switched on or off
@@ -535,19 +552,19 @@ class Changes(lxifc.SceneItemListener):
             if identity in self.gone or identity in self.lost:return
             if item.Type()==self._kind('polyRender') and not of_the_picture(name):self.full=True
             elif name in ('visible','render') and self._stands(item):self.shown();return
-            elif self._reaches_out(item,name):self._doubt(item)
+            elif self._reaches_out(item,name) and not (name in self.ARRANGES and self._arranged(item)):self._doubt(item)
             self.items.add(identity);self.channel_items.add(identity);self._hear()
         except (RuntimeError,LookupError):self.full=True
     def _grown(self):
         """Whether items made and taken away are all that was told of beside items: every doubt is of one of them."""
         those=set(self.new)|set(self.gone)
-        return bool(those or self.seen) and not self._full and all(named<=those if each else named&those or places and named&self.places for named,places,each in self.doubts)
+        return bool(those or self.seen or self.tree) and not self._full and all(named<=those if each else named&those or places and named&self.places for named,places,each in self.doubts)
     def consume(self,grown=False):
         """(whether the whole scene is to be read again, the items something was told of), all of it forgotten here. grown: the caller takes
         in new items, and leaves out those gone, by themselves (consumed_new, consumed_gone; consumed_seen: and looks at which are rendered now);
-        they are the whole scene for any other."""
+        they are the whole scene for any other. So is the Shader Tree arranged anew (consumed_tree)."""
         alone=grown and self.registered and self._grown()
-        self.consumed_new,self.consumed_gone,self.consumed_seen=(self.new,self.gone,self.seen) if alone else ({},{},False)
+        self.consumed_new,self.consumed_gone,self.consumed_seen,self.consumed_tree=(self.new,self.gone,self.seen,self.tree) if alone else ({},{},False,set())
         result=(not alone and self.full or not self.registered,set(self.items)|set(self.consumed_new))
         self.full=False;self.items.clear();self._told=False
         self.consumed_channels=set(self.channel_items);self.channel_items.clear()
@@ -562,6 +579,7 @@ class Changes(lxifc.SceneItemListener):
         where moonlight has trouble updating")."""
         self._full=self._full or bool(full);items=set(items);self.items.update(items-set(self.consumed_new))
         self.new={**self.consumed_new,**self.new};self.gone={**self.consumed_gone,**self.gone};self.seen=self.seen or self.consumed_seen
+        self.tree=set(self.tree)|set(self.consumed_tree)
         self.channel_items.update(items&self.consumed_channels)
     def close(self):
         if self.registered:

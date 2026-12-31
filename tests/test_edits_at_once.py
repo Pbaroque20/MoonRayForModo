@@ -383,7 +383,7 @@ class SceneWriterWays(unittest.TestCase):
         # Something new in the scene is waited for longer, that once: Modo draws all its views again before it says anything.
         self.assertIn("quick,wait=(ADDED,ADDED_WAIT) if self.__dict__.pop('added',False) else (QUICK,QUICK_WAIT)", begin)
         self.assertIn('ADDED=.2;ADDED_WAIT=250', source)
-        self.assertIn('self.renderer.added=bool(reuse and not held and (new or gone or seen))', (PACKAGE / 'panel.py').read_text(encoding='utf-8'))
+        self.assertIn('self.renderer.added=bool(reuse and not held and (new or gone or seen or tree))', (PACKAGE / 'panel.py').read_text(encoding='utf-8'))
 
 
 class SentToTheSession(unittest.TestCase):
