@@ -84,11 +84,7 @@ class Alone(unittest.TestCase):
         from moonray_modo import incremental
 
         class Item:
-            def __init__(self, curves):
-                self.curves = curves
-
-            def channel(self, name):
-                return types.SimpleNamespace(get=lambda: self.curves)
+            type = 'mesh'
 
         class Scene:
             replicators = ()
@@ -96,13 +92,16 @@ class Alone(unittest.TestCase):
             def item(self, identity):
                 if identity == 'gone':
                     raise LookupError(identity)
-                return Item(identity == 'hair')
+                return Item()
 
             def items(self, kind, superType=True):
                 return self.replicators
         scene = Scene()
         self.assertEqual(incremental.read_alone(scene, {'tyre'}, {}), '')
-        for identities, cache in (({'hair'}, {}), ({'gone'}, {}), ({'tyre'}, {'extra_geometry': [{}]}), ({'tyre'}, {'particle_items': ['a']})):
+        # (Curves, fur and loose points stay as they were, but for those of the meshes read: extra_geometry.Kept.)
+        for cache in ({'extra_geometry': [{}], '_extras_told': {}}, {'particle_items': ['rain']}):
+            self.assertEqual(incremental.read_alone(scene, {'tyre'}, cache), '', cache)
+        for identities, cache in (({'gone'}, {}), ({'tyre'}, {'extra_geometry': [{}]}), ({'tyre'}, {'particle_items': ['tyre']})):
             self.assertTrue(incremental.read_alone(scene, identities, cache), (identities, cache))
         scene.replicators = (1,)
         self.assertTrue(incremental.read_alone(scene, {'tyre'}, {}))

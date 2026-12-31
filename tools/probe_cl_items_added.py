@@ -3,11 +3,14 @@
 # Copyright 2026 Raphael Tobar
 """Command-line check: a scene that lights, meshes and instances are added to and taken from, read for that alone (incremental.grown), against
 the same scene read whole. After each step both readings must be the same, as modeled and as Modo evaluates it. MOONRAY_PROBE_SCENES: the
-scenes, one after another with ;, none of them saved (without it, a small one made here). MOONRAY_PROBE_OUT: where items_added.json goes."""
+scenes, one after another with ;, none of them saved (without it, a small one made here; "curves": one made here with curves, hair, fur and
+loose points, and steps of its own). MOONRAY_PROBE_OUT: where items_added.json goes."""
 import hashlib
 import json
+import math
 import os
 import pathlib
+import random
 import struct
 import sys
 import time
@@ -22,7 +25,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 result = {'scenes': [], 'errors': []}
 held = {}
 # What a reading says of itself and not of the scene.
-OF_THE_READING = ('_full_capture', '_evaluated_data', '_materials_read', '_notices_again', '_captured', '_left_out')
+OF_THE_READING = ('_full_capture', '_evaluated_data', '_materials_read', '_notices_again', '_captured', '_left_out', '_extras_told')
 
 
 def save():
@@ -217,6 +220,93 @@ STEPS = [('a light', light), ('a cube', cube), ('a copy', lambda: again(largest(
          ('the cube gone with its instance', lambda: gone('cube'))]
 
 
+def lines(name, about, count, curl):
+    # A mesh of so many strands of seven points that stand on a ball about a place.
+    mesh = modo.Scene().addMesh(name)
+    held[name.lower()] = mesh.id
+    chance = random.Random(count)
+    with mesh.geometry as g:
+        polygons = g.internalMesh.PolygonAccessor()
+        for _ in range(count):
+            a, b = chance.uniform(.05, 1.4), chance.uniform(0, 2 * math.pi)
+            way = (math.sin(a) * math.cos(b), math.cos(a), math.sin(a) * math.sin(b))
+            places = [tuple(about[k] + way[k] * (.3 + .02 * j) - (curl * j * j if k == 1 else 0) for k in range(3)) for j in range(7)]
+            storage = lx.object.storage('p', len(places))
+            storage.set(tuple(g.vertices.new(place).id for place in places))
+            polygons.New(lx.symbol.iPTYP_LINE, storage, len(places), 0)
+    return mesh
+
+
+def hairy():
+    # Strands drawn as they are, hair grown from guides on a scalp, a skin with fur, and a mesh of points alone.
+    lines('Strands', (0.0, 0.0, 0.0), 12, .001).channel('curves').set(1)
+    lx.eval('item.create mesh')
+    held['scalp'] = chosen().id
+    chosen().name = 'Scalp'
+    lx.eval('tool.set prim.sphere on')
+    for name, value in (('cenX', 2), ('cenY', 0), ('cenZ', 0), ('sizeX', .3), ('sizeY', .3), ('sizeZ', .3)):
+        lx.eval('tool.attr prim.sphere %s %s' % (name, value))
+    lx.eval('tool.doApply')
+    lx.eval('tool.set prim.sphere off')
+    guides = lines('Guides', (2.0, 0.0, 0.0), 20, .002)
+    modo.Scene().select(guides)
+    lx.eval('moonray.object.override 1')
+    lx.eval('moonray.object.hair 1')
+    from lxserv import moonray_commands as commands
+    lx.eval('moonray.object.hair_scalp %d' % next(i for i, (_, label) in enumerate(commands.scalp_choices()) if label == 'Scalp'))
+    skin = modo.Scene().addMesh('Skin')
+    held['skin'] = skin.id
+    with skin.geometry as g:
+        grid = [[g.vertices.new((-3 + .1 * i, 0.0, .1 * j)) for i in range(6)] for j in range(6)]
+        for j in range(5):
+            for i in range(5):
+                g.polygons.new([grid[j][i], grid[j + 1][i], grid[j + 1][i + 1], grid[j][i + 1]])
+    lx.eval('select.item {%s} set' % skin.id)
+    lx.eval('select.typeFrom polygon;item true')
+    lx.eval('select.all')
+    lx.eval('poly.setMaterial {Pelt} {0.6 0.4 0.3} 0.8 0.04 true false')
+    lx.eval('select.typeFrom item;polygon true')
+    shaded('furMaterial', 'Pelt', 'fur')
+    for key, value in (('dist', .05), ('length', .05), ('width', .5)):
+        modo.Scene().item(held['fur']).channel(key).set(value)
+    dots = modo.Scene().addMesh('Dots')
+    held['dots'] = dots.id
+    with dots.geometry as g:
+        for i in range(9):
+            g.vertices.new((.1 * i, 1.0, 0.0))
+
+
+def shines(name, start):
+    # A Mesh Light's Prototype chosen, or let go of.
+    if start:
+        lx.eval('select.item {%s} set' % held['meshLight'])
+        lx.eval('light.mesh mesh:{%s}' % held[name])
+    else:
+        modo.Scene().item(held['meshLight']).itemGraph('shadeLoc') << modo.Scene().item(held[name]).itemGraph('shadeLoc')
+
+
+def native(kind, name):
+    lx.eval('item.create moonray.%s' % kind)
+    held[name] = chosen().id
+
+
+OF_CURVES = [('a light', light), ('a cube', cube), ('an instance of it', lambda: again(held['cube'], 'second', True)), ('the cube coloured', coloured),
+             ('a noise on it', lambda: shaded('noise')), ('the noise as a bump', lambda: valued('noise', 'effect', 'bump')), ('its texture laid otherwise', lambda: laid('noise', 'projAxis', '0')),
+             ('the cube edited', edited), ('the strands edited', lambda: edited('strands')), ('the scalp edited', lambda: edited('scalp')), ('the guides edited', lambda: edited('guides')),
+             ('the skin edited', lambda: edited('skin')), ('the points edited', lambda: edited('dots')),
+             ('the strands not rendered', lambda: valued('strands', 'curves', 0)), ('and again', lambda: valued('strands', 'curves', 1)),
+             ('as polygons', lambda: valued('strands', 'polygons', 1)), ('the cube edited beside them', edited), ('and as curves', lambda: valued('strands', 'polygons', 0)),
+             ('the strands hidden', lambda: shown('strands', 'off')), ('the strands shown', lambda: shown('strands', 'default')),
+             ('a copy of them', lambda: again(held['strands'], 'more', False)), ('a copy of the skin', lambda: again(held['skin'], 'pelt', False)),
+             ('the skin moved', lambda: moved(held['skin'], 0.1, 0.0, 0.2)), ('the copy of the skin gone', lambda: gone('pelt')),
+             ("the skin's group fainter", lambda: valued('pelt group', 'opacity', '0.5')), ('the copy gone', lambda: gone('more')),
+             ('a mesh light', lambda: lamp('meshLight')), ('its mesh chosen', lambda: shines('cube', True)), ('it brighter', lambda: brighter('meshLight')),
+             ('its mesh edited', edited), ('its mesh let go of', lambda: shines('cube', False)), ('chosen again', lambda: shines('cube', True)), ('the mesh light gone', lambda: gone('meshLight')),
+             ('an ocean', lambda: native('OceanPlaneGeometry', 'ocean')), ('its wind stronger', lambda: valued('ocean', 'mr_wind_speed', '17.0')), ('the ocean gone', lambda: gone('ocean')),
+             ('a ball', lambda: native('SphereGeometry', 'ball')), ('the ball larger', lambda: valued('ball', 'mr_radius', '0.4')), ('the ball gone', lambda: gone('ball')),
+             ('the scalp gone', lambda: gone('scalp')), ('the strands gone', lambda: gone('strands')), ('the skin gone', lambda: gone('skin')), ('the points gone', lambda: gone('dots'))]
+
+
 def canon(scene):
     from moonray_modo.scene_digest import brief
     # A stack's material is numbered as the reading came to it: named here by what is in it.
@@ -233,6 +323,24 @@ def canon(scene):
             value = sorted(set(value))
         made[key] = value
     return made
+
+
+def surface(mesh):
+    """A mesh as its faces' corners, in whatever order it lists its points and faces: read straight from the mesh, or by Modo's render cache."""
+    points = [tuple(round(float(v), 5) for v in point) for point in mesh['vertices']]
+    uvs, faces, at = mesh.get('uvs') or [], [], 0
+    for face in mesh['faces']:
+        corners = [points[i] + (tuple(round(float(v), 4) for v in uvs[at + k]) if uvs else ()) for k, i in enumerate(face)]
+        at += len(face)
+        first = corners.index(min(corners))
+        faces.append(tuple(corners[first:] + corners[:first]))
+    return sorted(faces)
+
+
+def same_surfaces(one, other):
+    """Of two readings, the meshes that differ in how they list their points alone."""
+    held = {mesh['identity']: mesh for mesh in other['meshes']}
+    return {mesh['identity'] for mesh in one['meshes'] if mesh['identity'] in held and len(mesh['faces']) < 5000 and surface(mesh) == surface(held[mesh['identity']])}
 
 
 def apart(one, other, at='', found=None):
@@ -283,7 +391,11 @@ def tried(path):
     from moonray_modo import changes, geometry_cache, incremental, material_edit
     said = {'scene': os.path.basename(path) if path else 'made here', 'steps': []}
     result['scenes'].append(said)
-    if path:
+    if path == 'curves':
+        lx.eval('scene.new')
+        hairy()
+        held['pelt group'] = next(item.id for item in modo.Scene().items('mask') if item.channel('ptag').get() == 'Pelt')
+    elif path:
         lx.eval('!scene.open {%s} normal' % path)
     else:
         lx.eval('scene.new')
@@ -309,7 +421,7 @@ def tried(path):
     changes.Changes.full = changes.Changes.full.setter(full_said)
     told = changes.Changes()
     told.consume()
-    for name, step in STEPS:
+    for name, step in OF_CURVES if path == 'curves' else STEPS:
         result['at'] = name
         save()
         outright.clear()
@@ -337,6 +449,12 @@ def tried(path):
             row['full'] = bool(part.get('_full_capture'))
             row['again'] = [str(what)[:160] for what in material_edit.AGAIN]
             row['apart'] = apart(canon(part), canon(whole))
+            if row['apart'] and way:
+                alike = same_surfaces(part, whole)
+                numbered = sorted(mesh['material'] for mesh in part['meshes'])
+                kept_apart = [line for line in row['apart'] if not (line.split('/')[-1].split(':')[0] in ('faces', 'vertices', 'uvs', 'normals') or '/uv_sets/' in line)
+                              or line.split('/')[2].split('|')[0] not in {name.split('|')[0] for name in alike}]
+                row['listed otherwise'], row['apart'] = len(row['apart']) - len(kept_apart), kept_apart
             cache[way] = kept(part)
         save()
     told.close()

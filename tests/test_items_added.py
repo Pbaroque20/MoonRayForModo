@@ -136,11 +136,16 @@ class Told(unittest.TestCase):
 
     def test_what_is_told_of_the_others(self):
         for notices in ('Parent mesh010', 'Name mesh010', 'Link parent mesh010 locator002; Child locator002; Parent mesh010', 'Add replicator005',
-                        'Link deformers mesh010 deform001', 'Remove replicator005; Deleted', 'Add meshLight003', 'Value mask010 ptag',
+                        'Link deformers mesh010 deform001', 'Remove replicator005; Deleted', 'Value mask010 ptag', 'Link shadeLoc meshLight003 locator002',
                         'Remove scale009; Unlink xfrmCore scale009 mesh010; Name scale009; Deleted',      # its scale taken from an item that stays
                         'Package mesh010', 'Tag mesh010', 'Child locator002'):
             self.assertEqual(self.grown(notices), (True, {}, {}), notices)
             self.assertEqual(self.grown(LIGHT + ';' + notices)[0], notices != 'Child locator002', notices)
+        # A Mesh Light is as any light, and the mesh it is to shine from, or shines from no longer, an edit of both.
+        self.assertEqual(self.grown('Add meshLight003'), (False, {'meshLight003': 'meshLight'}, {}))
+        for notice in ('Link shadeLoc meshLight003 mesh010', 'Unlink shadeLoc meshLight003 mesh010'):
+            self.tell(notice)
+            self.assertEqual(self.held.consume(grown=True), (False, {'meshLight003', 'mesh010'}), notice)
         # A mesh, or a group of them, with a package of its own may be a Render Boolean.
         self.assertTrue(self.grown(COPY + '; Package mesh049')[0])
         self.assertTrue(self.grown('Add locator005; Package locator005')[0])
@@ -208,6 +213,7 @@ class Read(unittest.TestCase):
                 raise LookupError(identity)
             named = lambda other: [SimpleNamespace(id=other, type=kind_of(other))] if other else []
             return SimpleNamespace(id=identity, type=kinds[identity], channel=lambda name: SimpleNamespace(get=lambda: more.get('curves', False)),
+                                   children=lambda recursive=False: [SimpleNamespace(type=kind) for kind in more.get('within', ())],
                                    itemGraph=lambda graph: SimpleNamespace(forward=lambda: named(owners.get(identity)),
                                                                            reverse=lambda: named((more.get('shown_by') or {}).get(identity))))
         scene, asked = SimpleNamespace(item=item, items=lambda kind, superType=True: more.get(kind, [])), []
@@ -234,12 +240,36 @@ class Read(unittest.TestCase):
     def test_a_volume_of_moonrays_asks_nothing_either(self):
         # A fog, a cloud, a rain: MoonRay's own items, read at each reading as its lights are. One added, or each value of it, read the scene whole.
         self.assertEqual(self.grown({'fog001': 'moonray.FogVolume'}), (True, []))
-        self.assertFalse(self.grown({'sea001': 'moonray.OceanPlaneGeometry'})[0])      # (it is made a mesh, and its water a material)
+        # A *dwOcean, a ball: made a mesh, and its water a material, at each reading. Not one in a material that nothing rendered wore.
+        for held in ({}, {'curves': 'Water', 'cache': {'materials': {'Water': {}}}}):
+            self.assertEqual(self.grown({'sea001': 'moonray.OceanPlaneGeometry'}, **held), (True, []), held)
+        self.assertFalse(self.grown({'sea001': 'moonray.OceanPlaneGeometry'}, curves='Water')[0])
         lights = ['sunLight', 'areaLight', 'cylinderLight', 'photometryLight', 'domeLight', 'portal', 'meshLight', 'moonray.IceCloudVolume', 'moonray.RainVolume',
                   'moonray.BarnDoorLightFilter']
         for kind in lights:
             scene = SimpleNamespace(item=lambda identity, kind=kind: SimpleNamespace(id=identity, type=kind))
             self.assertIs(incremental.classify(scene, {'a'}, {}), True, kind)
+        for tag, asked in (('', True), ('Water', False), ('Sand', True)):
+            sea = SimpleNamespace(id='a', type='moonray.OceanPlaneGeometry', channel=lambda name, tag=tag: SimpleNamespace(get=lambda: tag))
+            self.assertIs(incremental.classify(SimpleNamespace(item=lambda identity, sea=sea: sea), {'a'}, {'materials': {'Sand': {}}}), asked, tag)
+
+    def test_curves_and_fur_stay_but_those_of_what_changed(self):
+        """A scene with curves, fur or loose points was read whole for a cube added to it (extra_geometry.Kept has the rest)."""
+        mesh, had = {'mesh049': 'mesh'}, {'extra_geometry': [1], '_extras_told': {}}
+        asked = ({'dirty_meshes': {'mesh049'}, 'shading_kept': True}, [])
+        self.assertEqual(self.grown(mesh, cache=had), asked)
+        self.assertEqual(self.grown(mesh, cache=had, curves=True), asked)                            # (one with curves of its own)
+        self.assertFalse(self.grown(mesh, cache={'extra_geometry': [1]})[0])                         # a reading kept by an older kit
+        self.assertFalse(self.grown(mesh, cache=dict(had, _evaluated_data={}), curves=True)[0])      # (Modo's render cache makes them)
+        self.assertEqual(self.grown(mesh, cache=dict(had, _evaluated_data={})), asked)
+        self.assertFalse(self.grown({}, mesh, cache=dict(had, particle_items=['mesh049']))[0])
+        self.assertEqual(self.grown({}, mesh, cache=dict(had, particle_items=['mesh010']))[0], asked[0])
+
+    def test_a_mesh_light_gone_gives_its_mesh_back(self):
+        cache = {'lights': [{'identity': 'meshLight003', 'shape': {'prototype': 'mesh010'}}, {'identity': 'areaLight001'}]}
+        self.assertEqual(self.grown({}, {'meshLight003': 'meshLight'}, cache=cache), ({'dirty_meshes': {'mesh010'}, 'shading_kept': True}, []))
+        self.assertEqual(self.grown({}, {'meshLight003': 'meshLight', 'mesh010': 'mesh'}, cache=cache)[0], {'dirty_meshes': {'mesh010'}, 'shading_kept': True})
+        self.assertEqual(self.grown({'meshLight003': 'meshLight'}, cache={}), (True, []))
 
     def test_a_mesh_is_read_as_an_edited_one(self):
         mesh = {'mesh049': 'mesh'}
@@ -323,6 +353,11 @@ class Read(unittest.TestCase):
         self.assertEqual(self.grown({'noise079': 'noise'}, tree=['noise079'], cache={})[0], {'dirty_meshes': set(), 'layers': {'noise079'}})   # (new)
         for held in ({'extra_geometry': [1]}, {'particle_items': ['a']}):
             self.assertFalse(self.grown({}, items=['noise079'], tree=['noise079'], cache=held)[0], held)
+        # Curves and fur stay as they are, but where a Fur material is arranged, or a group with one in it.
+        had = {'extra_geometry': [1], '_extras_told': {}}
+        self.assertEqual(self.grown({}, items=['mask044'], tree=['mask044'], cache=had)[0], {'dirty_meshes': set(), 'layers': None})
+        self.assertFalse(self.grown({}, items=['mask044'], tree=['mask044'], cache=had, within=['imageMap', 'furMaterial'])[0])
+        self.assertFalse(self.grown({}, items=['furMaterial001'], tree=['furMaterial001'], cache=had)[0])
         # Evaluated by Modo: the surfaces that had it, and those under the tag it has now.
         read = {'_evaluated_data': {'surfaces': [{'source_item': 'mesh010', 'material': 'paint', 'layers': ['advancedMaterial001']},
                                                  {'source_item': 'mesh011', 'material': 'evaluated_material_3', 'source_material': 'glass', 'layers': ['noise079']},

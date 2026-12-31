@@ -7,8 +7,8 @@ from . import shapes
 LIGHTS={'camera','sunLight','pointLight','areaLight','spotLight','cylinderLight','photometryLight','domeLight','portal','meshLight','lightMaterial',
         'environment','envMaterial'}
 # The lights a reading finds anew each time (host.snapshot's scene.items('light')), with their materials: one made or taken away asks nothing
-# of the meshes. Not a Mesh Light, whose mesh is no surface of the scene any more.
-NEW_LIGHTS=frozenset(('sunLight','pointLight','areaLight','spotLight','cylinderLight','photometryLight','domeLight','portal','lightMaterial'))
+# of the meshes, but for the mesh that a Mesh Light taken away shone from, which is a surface of the scene again (grown).
+NEW_LIGHTS=frozenset(('sunLight','pointLight','areaLight','spotLight','cylinderLight','photometryLight','domeLight','portal','meshLight','lightMaterial'))
 from . import face_tags
 MATERIALS={'advancedMaterial','material.moonrayMoonShine','material.moonrayMaterialX','imageMap','constant','checker','noise','grid','dots','cellular','wood','weave','ripples','gradient','videoStill','imageFolder'}
 # And of the Shader Tree: a material, the group it comes in, a texture and where it lies. They are read with the materials of the tags they
@@ -129,14 +129,45 @@ def _renders_curves(item):
 
 def _judged_as(kind):
     """The type an edited item is judged by. A native material added from Add Layer has a type of its own; it is a material
-    like the rest. MoonRay's display and light filters (a film, a Toon filter, a barn door) and its volumes (a fog, a cloud, a
-    rain) are as its lights are: read at each reading (entities.collect), nothing of the meshes or the materials made from them.
-    Another film chosen had the whole scene read again, 1.4 s of Modo's thread on a car (2026-12-26), and so had each value of a
-    *dwIceCloud, up to 2026-12-31."""
+    like the rest. MoonRay's display and light filters (a film, a Toon filter, a barn door), its volumes (a fog, a cloud, a
+    rain) and its shapes (a *dwOcean, a ball) are as its lights are: read at each reading (entities.collect), nothing of the meshes or the
+    materials made from them (but see _wears_anew). Another film chosen had the whole scene read again, 1.4 s of Modo's thread on a car
+    (2026-12-26), and so had each value of a *dwIceCloud or a *dwOcean, up to 2026-12-31."""
     if kind.startswith('material.dw.') or kind=='material.mtlx':return 'advancedMaterial'
-    from .entities import TYPE_PREFIX,catalog
-    if kind.startswith(TYPE_PREFIX) and (catalog().get(kind[len(TYPE_PREFIX):]) or {}).get('category') in ('displayfilter','lightfilter','volume'):return 'lightMaterial'
+    if _category(kind) in ('displayfilter','lightfilter','volume','geometry'):return 'lightMaterial'
     return kind
+
+
+def _category(kind):
+    """What one of MoonRay's own items is, by its type; None for any other."""
+    from .entities import TYPE_PREFIX,catalog
+    return (catalog().get(kind[len(TYPE_PREFIX):]) or {}).get('category') if kind.startswith(TYPE_PREFIX) else None
+
+
+def _wears_anew(scene,identities,cache):
+    """Whether one of MoonRay's shapes among these items wears a material of Modo's that nothing rendered wore when the scene was read: it is not
+    in what was read (host.snapshot hands on those that are worn)."""
+    from .entities import TYPE_PREFIX,channels
+    for identity in identities:
+        try:item=scene.item(identity)
+        except LookupError:continue
+        if _category(item.type)!='geometry':continue
+        tag=next((str(item.channel(channel).get() or '').strip() for key,channel,*_ in channels(item.type[len(TYPE_PREFIX):]) if key=='modo_material'),'')
+        if tag and tag not in (cache.get('materials') or {}):return True
+    return False
+
+
+def _extras_stay(cache):
+    """Whether the curves, loose points and fur of a reading can stay as they are, but for those of the items an edit concerns (extra_geometry.Kept)."""
+    return not cache.get('extra_geometry') or cache.get('_extras_told') is not None
+
+
+def _arranges_fur(scene,tree):
+    """Whether what is arranged anew in the Shader Tree has a Fur material in it: what it grows on is its group's say."""
+    for identity in tree:
+        item=scene.item(identity)
+        if item.type=='furMaterial' or item.type=='mask' and any(child.type=='furMaterial' for child in item.children(recursive=True)):return True
+    return False
 
 
 def moved_or_camera(scene, identities):
@@ -153,12 +184,10 @@ def moved_or_camera(scene, identities):
 
 def read_alone(scene, identities, cache):
     """Why these meshes of a reading as written cannot be read again by themselves; '' where they can."""
-    # (A mesh with Modo's Render Curves on may have curves to render now that it had none, as it was just switched on: read whole, as a
-    # scene with curves is.)
     try:
-        if any(_renders_curves(scene.item(identity)) for identity in identities):return 'a mesh rendered as curves'
+        for identity in identities:scene.item(identity)
     except LookupError:return 'a mesh that is gone'
-    if cache.get('extra_geometry') or cache.get('particle_items'):return 'curves, points or particles'
+    if not _extras_stay(cache) or touches_particles(scene,identities,cache):return 'curves, points or particles'
     return 'replicators' if scene.items('replicator',superType=False) else ''
 
 
@@ -178,16 +207,17 @@ def classify(scene, identities, cache, known=None):
         identities=set(identities)-picture
         if not identities:return True
     types={_judged_as(scene.item(identity).type) for identity in identities}
+    if _wears_anew(scene,identities,cache):return _all_of_it('a material that nothing else wears')
     if 'mesh' in types and types<=LIGHTS|MATERIALS|{'mesh'}:
         # Modo's evaluated geometry too, where each mesh's geometry is its own (own_geometry): the surfaces of the meshes
         # edited are read again, from themselves or from its render cache, the others kept (evaluated.capture); every
         # surface's placement, an instance's or a replica's among them, is read anew all the same. An interior's edit:
         # 2.5 s to read by the render cache; a car with channel modifiers and instances read whole at each edit, 28 s.
         evaluated=cache.get('_evaluated_data') is not None
-        # A mesh with Modo's Render Curves on may have curves to render now that it had none (it was just switched on):
-        # read whole, as a scene with curves is.
-        if any(scene.item(identity).type=='mesh' and _renders_curves(scene.item(identity)) for identity in identities):return _all_of_it('a mesh rendered as curves')
-        if cache.get('extra_geometry'):return _all_of_it('curves, points or particles')
+        # A mesh with Modo's Render Curves on may have curves to render now that it had none (it was just switched on): Modo's render cache
+        # makes them, and is asked for all of it.
+        if evaluated and any(scene.item(identity).type=='mesh' and _renders_curves(scene.item(identity)) for identity in identities):return _all_of_it('a mesh rendered as curves')
+        if not _extras_stay(cache):return _all_of_it('curves, points or particles')
         try:
             edited={identity for identity in identities if scene.item(identity).type=='mesh'}
             if evaluated:
@@ -218,7 +248,7 @@ def classify(scene, identities, cache, known=None):
     if types<=LIGHTS|MATERIALS:return 'materials'
     # How a texture is laid on, at its locator (its projection, its axis, its UV map, whether it repeats): the materials are read again, and of the
     # meshes those that wear one that asks for other places on the surface now (host.asked_of). Not where Modo displaces the meshes by a texture.
-    if 'txtrLocator' in types and types<=LIGHTS|MATERIALS|{'txtrLocator'} and not cache.get('extra_geometry') and not (cache.get('_evaluated_data') or {}).get('_modo_displaced'):
+    if 'txtrLocator' in types and types<=LIGHTS|MATERIALS|{'txtrLocator'} and _extras_stay(cache) and not (cache.get('_evaluated_data') or {}).get('_modo_displaced'):
         return {'dirty_meshes':set(),'layers':None}
     if types<=LIGHTS|{'translation','rotation','scale'}:
         owners=[]
@@ -322,6 +352,7 @@ def grown(scene, identities, cache, new, gone, known=None, seen=False, tree=()):
     GROWN[:]=[]
     others=sorted(kind for kind in set(new.values())|set(gone.values()) if not grows(kind))
     if others:return _all_of_it('a %s'%', '.join(others))
+    if _wears_anew(scene,new,cache):return _all_of_it('a material that nothing else wears')
     new,gone=({identity:_judged_as(kind) for identity,kind in held.items()} for held in (new,gone))
     if seen:
         try:
@@ -333,6 +364,9 @@ def grown(scene, identities, cache, new, gone, known=None, seen=False, tree=()):
         except (RuntimeError,LookupError,AttributeError) as exc:return _all_of_it('%s: %s'%(type(exc).__name__,exc))
     tree=set(tree)-set(new)-set(gone)
     meshes={identity for held in (new,gone) for identity,kind in held.items() if kind in ('mesh','meshInst')}
+    # What a Mesh Light taken away shone from: a surface of the scene again.
+    back={shape['prototype'] for light in cache.get('lights') or () for shape in [light.get('shape')] if shape and light.get('identity') in gone and shape.get('prototype')}-set(gone)
+    meshes|=back
     shades={identity for held in (new,gone) for identity,kind in held.items() if kind in SHADES}
     try:
         # The places of what is new are read with it.
@@ -363,8 +397,8 @@ def grown(scene, identities, cache, new, gone, known=None, seen=False, tree=()):
             made.pop('shading_kept',None)
             made['layers']=None if shades&set(gone) else set(made.get('layers') or ())|layers|shown
         if tree:
-            # (A fur grows by a texture's effect, a particle's place may.)
-            if cache.get('extra_geometry') or cache.get('particle_items'):return _all_of_it('curves, points or particles')
+            # (A particle's place may be a texture's say.)
+            if not _extras_stay(cache) or cache.get('particle_items') or _arranges_fur(scene,tree):return _all_of_it('fur, or particles')
             if cache.get('_evaluated_data') is not None:
                 within=tree|{child.id for identity in tree if scene.item(identity).type=='mask' for child in scene.item(identity).children(recursive=True)}
                 under=_under(scene,cache['_evaluated_data'],within,within)
@@ -377,19 +411,19 @@ def grown(scene, identities, cache, new, gone, known=None, seen=False, tree=()):
             return made
         # One mesh more or fewer is read as an edited one is (classify), under the same conditions.
         evaluated=cache.get('_evaluated_data') is not None
-        if cache.get('extra_geometry') or touches_particles(scene,set(new),cache):return _all_of_it('curves, points or particles')
+        if not _extras_stay(cache) or touches_particles(scene,set(new),cache) or set(gone)&set(cache.get('particle_items') or ()):return _all_of_it('curves, points or particles')
         if evaluated and not own_geometry(scene):
             # What bends or makes the meshes of this scene does so to those made or read again here only by a link, which is told of.
             bent=deformed_meshes(scene)
             if bent is None or bent&meshes:return _all_of_it('meshes that others shape')
         if not evaluated and scene.items('replicator',superType=False):return _all_of_it('replicators')
-        if any(kind=='mesh' and _renders_curves(scene.item(identity)) for identity,kind in new.items()):return _all_of_it('a mesh rendered as curves')
+        if evaluated and any(kind=='mesh' and _renders_curves(scene.item(identity)) for identity,kind in new.items()):return _all_of_it('a mesh rendered as curves')
         of=set()
         if not evaluated:
             # Read as written, a mesh carries its instances: theirs are listed anew (host.instances_again), and it is read only where it was
             # not there to be instanced, or each instance is a mesh of its own (a texture projected onto it from where it stands).
             of,held,alone=_instanced(scene,cache,new,gone)
-            meshes={identity for identity in meshes if (new.get(identity) or gone.get(identity))=='mesh'}
+            meshes={identity for identity in meshes if (new.get(identity) or gone.get(identity))=='mesh'}|back
             again={identity for identity in of if identity not in held or identity in alone}
             meshes|=again;of-=meshes
         made['dirty_meshes']=set(made.get('dirty_meshes') or ())|meshes
@@ -869,7 +903,7 @@ def named_among(snapshot,identities,aside=()):
 # Parts of a scene sent that name items only as who they are, never by where they stand, or that are the items' own
 # records made new by a drag (placed_records): a light's light links, an object's settings and Cryptomatte name, a
 # MoonRay item naming another (a filter its light, a mesh light its mesh: written from that one's record).
-NAMES_ONLY=('lights','entities','asset_owners','production','native_light_links','cryptomatte_objects','motion_policies','warnings','_notices_again','_left_out')
+NAMES_ONLY=('lights','entities','asset_owners','production','native_light_links','cryptomatte_objects','motion_policies','warnings','_notices_again','_extras_told','_left_out')
 
 
 def named_by_place(snapshot,identities,aside=()):

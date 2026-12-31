@@ -3459,7 +3459,7 @@ class Panel(Tools, QtWidgets.QWidget):
         # An ocean's waves move with the time (nodes.expand_ocean): another frame is another sea.
         from .nodes import has_ocean
         if timeless and has_ocean(scene):timeless=False
-        dropped=('preview_buffer','display','aovs','moonlightipr_aovs','recovery','_geometry_revision','denoising','compositor','_left_out')+(('time','frame') if timeless else ())
+        dropped=('preview_buffer','display','aovs','moonlightipr_aovs','recovery','_geometry_revision','_extras_told','denoising','compositor','_left_out')+(('time','frame') if timeless else ())
         render_scene={key:value for key,value in scene.items() if key not in dropped}
         stored=self._settings_values();get=self.preferences.get
         # The preview's share as it now is: with Fit to window, the window's size counts (a resize is a new picture). Not of a

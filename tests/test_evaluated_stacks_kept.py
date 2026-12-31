@@ -153,9 +153,10 @@ class Lines(unittest.TestCase):
     def test_an_edit_of_materials_takes_them_from_the_reading(self):
         reads = []
 
-        def collect(scene, warnings, production, tubes=None):
-            reads.append(1)
+        def collect(scene, warnings, production, tubes=None, kept=None, told=None):
+            reads.append(kept and (sorted(kept.again), kept.of('wire')))
             warnings.append('Lines: a notice')
+            told['wire'] = ['Lines: a notice']
             return [{'source_item': 'wire', 'points': [1, 2, 3]}, {'source_item': 'given', 'points': []}]
         data, scene = {}, None
         # Both as the reading finds them when it asks: a test before this one may have left the package with other modules
@@ -164,15 +165,20 @@ class Lines(unittest.TestCase):
         lines = importlib.import_module('moonray_modo.extra_geometry')
         with mock.patch.object(lines, 'collect', collect), mock.patch.object(settings, 'scene_settings', lambda: {}):
             for turn in range(2):
-                said = []
-                entries = host.evaluated_extras([{'source_item': 'given'}], scene, said, data)
+                said, told = [], {'given': ['Fur: a notice']}
+                entries = host.evaluated_extras([{'source_item': 'given'}], scene, said, data, data.pop('_lines', None), told=told)
                 self.assertEqual(([entry['source_item'] for entry in entries], said), (['given', 'wire'], ['Lines: a notice']))
+                self.assertEqual(told, {'given': ['Fur: a notice'], 'wire': ['Lines: a notice']})
                 entries[1]['changed'] = True   # (what the reading's use adds is not kept)
                 self.assertNotIn('changed', data['_lines'][0][0])
-            self.assertEqual(len(reads), 1)
-            data.pop('_lines')
+            self.assertEqual(reads, [None])
+            # An edit of meshes: read again, all but what is not of these.
+            host.evaluated_extras([], scene, [], {}, data['_lines'], {'cube'})
+            self.assertEqual(reads[1:], [(['cube'], ([{'source_item': 'wire', 'points': [1, 2, 3]}], ['Lines: a notice']))])
+            # None kept, or kept by a kit that did not say whose notices they were.
             host.evaluated_extras([], scene, [], data)
-            self.assertEqual(len(reads), 2)
+            host.evaluated_extras([], scene, [], {}, ([], ['Lines: a notice']), {'cube'})
+            self.assertEqual(reads[2:], [None, None])
 
 
 if __name__ == '__main__':

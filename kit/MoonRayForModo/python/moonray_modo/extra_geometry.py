@@ -879,11 +879,63 @@ def without_fur_bases(meshes,extras,warnings):
     return kept
 
 
-def furs(scene,warnings,meshes):
+def owner(entry):
+    """The item an entry of the extra geometry is of."""
+    return str(entry.get('source_item') or str(entry.get('identity','')).split('|')[0])
+
+
+class Kept:
+    """What the reading before had of curves, points and fur, by the item each is of (entries), and what it said of each of these (told), for
+    an edit's reading: all of it but the items edited, made or taken away, and those whose own hang on one of them, stays (again: these alone
+    are read). Up to 2026-12-31 a scene that had any was read whole for a cube added to it, a second for a car and ten for a heavy one."""
+
+    def __init__(self,entries,told,again):
+        self.entries={};self.told=told or {};self.again=set(again)
+        for entry in entries or ():
+            # (A file's, attached to an item, is attached anew: attach.)
+            if not entry.get('_external_asset'):self.entries.setdefault(owner(entry),[]).append(entry)
+
+    @classmethod
+    def beside(cls,scene,changed,before):
+        """Of the reading before, where these items are other ones now; None where it does not say what it said of each."""
+        if before.get('_extras_told') is None:return None
+        kept=cls(before.get('extra_geometry'),before['_extras_told'],changed)
+        # (Render Curve as Polygons' tubes are among the meshes, as wide as so many pixels too.)
+        kept.again|=hanging(scene,set(changed),kept.entries)|{owner(mesh) for mesh in before.get('meshes') or () if mesh.get('screen_radius')}
+        return kept
+
+    def of(self,item):
+        """An item's entries, each a record of its own as a reading makes it, and what was said of them."""
+        return [dict(entry) for entry in self.entries.get(item,())],list(self.told.get(item,()))
+
+
+def hanging(scene,changed,entries):
+    """Of the items that have curves or fur (entries, by item), those whose are other ones where the items changed are: hair grown on one of
+    them, the fur of a material that follows the curves of one. And curves as wide as so many pixels, which hang on where the camera stands."""
+    from . import options,properties
+    from .host import channel
+    found={item for item,those in entries.items() if any(entry.get('screen_radius') for entry in those)}
+    if not changed:return found
+    for identity in set(entries)-changed-found:
+        try:values=options.object_values(properties.read(scene.item(identity)))
+        except LookupError:continue
+        if not values['override'] or not values['hair'] or not values['hair_scalp']:continue
+        scalp=str(values['hair_scalp'])
+        try:scalp=scene.item(scalp).id
+        except LookupError:pass
+        if scalp in changed:found.add(identity)
+    furred={item for item,those in entries.items() if any('|fur|' in str(entry.get('identity','')) for entry in those)}-changed
+    for layer in scene.items('furMaterial') if furred else ():
+        if str(channel(layer,'guides','none') or 'none')=='none' or channel(layer,'guideSurf',1):continue
+        if changed&{source.id for source in layer.itemGraph('shadeLoc').forward()}:return found|furred
+    return found
+
+
+def furs(scene,warnings,meshes,kept=None,told=None):
     """The fur of every mesh that wears a Fur material, for a scene whose surfaces Modo itself worked out (it does
     so where a material group is tied to an item): Modo hands over the surfaces and not the fibres. A mesh that
     comes out of that in one material of its own has its fur in it, which is how the fur of an item's own group is
-    coloured."""
+    coloured. kept, told: as collect has them."""
     import lx,modo
     from .host import render_visible
     # No Fur material in the scene, no fur: not a mesh of it need be asked for its polygons.
@@ -899,10 +951,16 @@ def furs(scene,warnings,meshes):
         for material in used:wearers[material]=wearers.get(material,0)+1
     made=[]
     for item in scene.items('mesh',superType=False):
-        if not render_visible(item):continue
-        mesh=modo.meshgeometry.MeshProvider.meshFromMeshChannel(item._item,'deformed')
-        polygons=lx.object.Polygon(mesh.PolygonAccessor());points=lx.object.Point(mesh.PointAccessor())
-        entries=fur_entries(scene,item,mesh,polygons,points,warnings)
+        if kept is not None and item.id not in kept.again:
+            entries,said=kept.of(item.id);warnings.extend(said)
+            # (In the material its polygons are tagged with, as it was read: which of them are the item's own is asked below, of all of the scene.)
+            entries=[dict(entry,material=str(entry['identity']).rsplit('|curves|',1)[-1]) for entry in entries if '|fur|' in str(entry.get('identity',''))]
+        elif render_visible(item):
+            mesh=modo.meshgeometry.MeshProvider.meshFromMeshChannel(item._item,'deformed')
+            polygons=lx.object.Polygon(mesh.PolygonAccessor());points=lx.object.Point(mesh.PointAccessor())
+            before=len(warnings);entries=fur_entries(scene,item,mesh,polygons,points,warnings);said=warnings[before:]
+        else:continue
+        if told is not None and said:told.setdefault(item.id,[]).extend(said)
         if not entries:continue
         # Its own: the materials no other item is in. Modo names them itself here, not after the polygons' tags.
         own=worn.get(item.id,set())
@@ -917,99 +975,112 @@ def furs(scene,warnings,meshes):
 WALK_LIMIT=20000
 
 
-def collect(scene,warnings,controls,tubes=None):
-    import lx,modo,lxu.utils
-    from .host import render_visible,world_matrix,first_map
+def collect(scene,warnings,controls,tubes=None,kept=None,told=None):
+    """The curves, loose points and fur of the scene's meshes. tubes: the reading's meshes, which Render Curve as Polygons' are added to. kept
+    (Kept): the items it does not name to be read again have theirs from the reading before. told: is given what is said of each item's."""
+    from .host import render_visible
     objects=controls.get('objects',{});result=[]
     for item in scene.items('mesh',superType=False):
-        if not render_visible(item):continue
-        settings=objects.get(item.id,{})
-        mesh=modo.meshgeometry.MeshProvider.meshFromMeshChannel(item._item,'deformed')
-        polygons=lx.object.Polygon(mesh.PolygonAccessor());points=lx.object.Point(mesh.PointAccessor())
-        from .host import polygon_hidden
-        splines=lines=0;point_ids=set();hidden=polygon_hidden(polygons,lx.object.StringTag(polygons))
-        # A heavy mesh the scene reader has just found to hold only surface polygons has no curves or loose points to look for.
-        from . import mesh_reader
-        known=mesh_reader.SURFACES_ONLY.get(item.id)==(mesh.PolygonCount(),mesh.PointCount())
-        if not known and mesh.PolygonCount()>WALK_LIMIT:
-            # Not read yet (a reading of Modo's evaluated geometry reads no mesh itself): the native reader says in one go
-            # whether a heavy mesh has any line or curve polygons, before a walk over each of them in Python.
-            whole=mesh_reader.read(mesh)
-            if whole is not None and not whole.lines and not whole.small:
-                mesh_reader.SURFACES_ONLY[item.id]=(mesh.PolygonCount(),mesh.PointCount());known=True
-        for i in range(0 if known else mesh.PolygonCount()):
-            polygons.SelectByIndex(i);kind=lxu.utils.decodeID4(polygons.Type())
-            if kind in ('CURV','BEZR','BSPL','LINE','OPNT') and hidden():continue
-            splines+=kind in ('CURV','BEZR','BSPL');lines+=kind=='LINE'
-            if kind=='OPNT':point_ids.update(int(polygons.VertexByIndex(v)) for v in range(polygons.VertexCount()))
-        shape=curve_shape(item,settings)
-        if (splines or lines) and shape is not None:
-            id_tag=settings.get('strand_id_tag','')
-            if id_tag and (len(id_tag)!=4 or not id_tag.isascii()):raise ValueError('Strand ID tag must contain four characters')
-            try:
-                strands=polylines(mesh,polygons,points,id_tag,item)
-                # The line polygons' own point lists, which the splines' reading keeps (sampled): Curve Start and End keep
-                # whole segments of these (span).
-                lines_read={id(strand) for strand,_,_ in strands}
-                if splines:strands=sampled(mesh,polygons,shape['samples'],id_tag,item,strands,shape.get('refine'))
-            except (LookupError,RuntimeError,TypeError,AttributeError) as exc:
-                raise ValueError('Cannot read evaluated curves for '+item.name+': '+str(exc))
-            if shape.get('span'):
-                cut=lambda strand:span(strand,*shape['span'],line=id(strand) in lines_read,polygons=bool(shape.get('polygons')))
-                strands=[(kept,tag,stable) for kept,tag,stable in ((cut(strand),tag,stable) for strand,tag,stable in strands) if kept]
-            if shape.get('pixels') is not None or shape.get('gradient') is not None:
-                shape=dict(shape,width_at=widths(scene,item,shape,warnings))
-            if shape.get('polygons'):
-                # Render Curve as Polygons: Modo's own tubes, as meshes (tubes: the reading's meshes, read as written). Read
-                # as Modo evaluates the scene, its render cache gives them already (tools/probe_cl_curve_polygons.py), and
-                # the curves were there twice: nothing more is made of them here then.
-                if tubes is not None:tubes.extend(tube_meshes(item,strands,shape,world_matrix(item)))
-                continue
-            if shape.get('hair'):
-                # A cluster left at no width is sized from its guides, a sixth of their length across; and no strand is so
-                # thick that the strands of a cluster run into one another, which is what made a lock look like one rod.
-                growing=dict(shape['hair'])
-                if growing['width']<=0:
-                    lengths=[sum(math.dist(a,b) for a,b in zip(points,points[1:])) for points,_,_ in strands if len(points)>1]
-                    growing['width']=1000.0*(sum(lengths)/len(lengths) if lengths else 0.06)/6.0
-                strands=grown(scene,item,strands,growing,warnings)
-                apart=growing['width']/1000.0/(12.0*math.sqrt(max(1,growing['count'])))
-                shape=dict(shape,root=min(shape['root'],apart),tip=min(shape['tip'],apart))
-            if shape.get('hair'):
-                # Hair that grew as it did before is the geometry it was before: the same lists, not new ones alike.
-                kept=(item.id,item.name,tuple(sorted((k,v) for k,v in shape.items() if k!='hair')),settings.get('material',''),tuple(world_matrix(item)))
-                held=BATCHED.get(kept)
-                if held is None or held[0] is not strands:
-                    if len(BATCHED)>=8:BATCHED.pop(next(iter(BATCHED)))
-                    held=BATCHED[kept]=(strands,batches(item.id,item.name,strands,shape,settings.get('material',''),world_matrix(item)))
-                made=[dict(entry) for entry in held[1]]
-            else:
-                made=batches(item.id,item.name,strands,shape,settings.get('material',''),world_matrix(item))
-            from . import primitive_attributes
-            carried=primitive_attributes.read(item)
-            for entry in made:
-                if carried:entry['attributes']=carried
-            result+=made
-        try:result+=fur_entries(scene,item,mesh,polygons,points,warnings)
-        except (LookupError,RuntimeError,TypeError,AttributeError,ValueError) as exc:warnings.append('Fur on %s could not be read: %s'%(item.name,exc))
-        if not mesh.PolygonCount() or point_ids or settings.get('points'):
-            vertices=[];stable=[];id_name=settings.get('point_id_map','')
-            id_map=first_map(mesh,lx.symbol.i_VMAP_WEIGHT,id_name) if id_name else None
-            if id_name and id_map is None:raise ValueError('Missing point ID weight map: '+id_name)
-            storage=lx.object.storage();storage.setType('f');storage.setSize(1)
-            for i in range(mesh.PointCount()):
-                points.SelectByIndex(i)
-                if settings.get('points') or not mesh.PolygonCount() or int(points.ID()) in point_ids:
-                    vertices.append(list(points.Pos()))
-                    if id_map is not None:
-                        if not points.MapValue(id_map,storage):raise ValueError('Point has no persistent ID value: '+item.name)
-                        raw=storage.get();value=raw[0] if isinstance(raw,(list,tuple)) else raw
-                        if not math.isfinite(value) or int(value)!=value or abs(value)>16777216:raise ValueError('Point IDs must be exact float integers within +/-16777216')
-                        stable.append(int(value))
-            if vertices:result.append(dict(kind='points',identity=item.id+'|points',source_item=item.id,name=item.name,vertices=vertices,radius=float(settings.get('radius',.001)),material=settings.get('material',''),matrix=world_matrix(item)))
-            if vertices and id_map is not None:
-                if len(set(stable))!=len(stable):raise ValueError('Duplicate point IDs: '+item.name)
-                result[-1]['ids']=stable
+        # (One hidden or shown since is among those read again.)
+        if kept is not None and item.id not in kept.again:found,said=kept.of(item.id);warnings.extend(said)
+        elif render_visible(item):before=len(warnings);found=_of_mesh(scene,item,warnings,objects.get(item.id,{}),tubes);said=warnings[before:]
+        else:continue
+        if told is not None and said:told.setdefault(item.id,[]).extend(said)
+        result+=found
+    return result
+
+
+def _of_mesh(scene,item,warnings,settings,tubes):
+    """One mesh item's (collect)."""
+    import lx,modo,lxu.utils
+    from .host import world_matrix,first_map
+    result=[]
+    mesh=modo.meshgeometry.MeshProvider.meshFromMeshChannel(item._item,'deformed')
+    polygons=lx.object.Polygon(mesh.PolygonAccessor());points=lx.object.Point(mesh.PointAccessor())
+    from .host import polygon_hidden
+    splines=lines=0;point_ids=set();hidden=polygon_hidden(polygons,lx.object.StringTag(polygons))
+    # A heavy mesh the scene reader has just found to hold only surface polygons has no curves or loose points to look for.
+    from . import mesh_reader
+    known=mesh_reader.SURFACES_ONLY.get(item.id)==(mesh.PolygonCount(),mesh.PointCount())
+    if not known and mesh.PolygonCount()>WALK_LIMIT:
+        # Not read yet (a reading of Modo's evaluated geometry reads no mesh itself): the native reader says in one go
+        # whether a heavy mesh has any line or curve polygons, before a walk over each of them in Python.
+        whole=mesh_reader.read(mesh)
+        if whole is not None and not whole.lines and not whole.small:
+            mesh_reader.SURFACES_ONLY[item.id]=(mesh.PolygonCount(),mesh.PointCount());known=True
+    for i in range(0 if known else mesh.PolygonCount()):
+        polygons.SelectByIndex(i);kind=lxu.utils.decodeID4(polygons.Type())
+        if kind in ('CURV','BEZR','BSPL','LINE','OPNT') and hidden():continue
+        splines+=kind in ('CURV','BEZR','BSPL');lines+=kind=='LINE'
+        if kind=='OPNT':point_ids.update(int(polygons.VertexByIndex(v)) for v in range(polygons.VertexCount()))
+    shape=curve_shape(item,settings)
+    if (splines or lines) and shape is not None:
+        id_tag=settings.get('strand_id_tag','')
+        if id_tag and (len(id_tag)!=4 or not id_tag.isascii()):raise ValueError('Strand ID tag must contain four characters')
+        try:
+            strands=polylines(mesh,polygons,points,id_tag,item)
+            # The line polygons' own point lists, which the splines' reading keeps (sampled): Curve Start and End keep
+            # whole segments of these (span).
+            lines_read={id(strand) for strand,_,_ in strands}
+            if splines:strands=sampled(mesh,polygons,shape['samples'],id_tag,item,strands,shape.get('refine'))
+        except (LookupError,RuntimeError,TypeError,AttributeError) as exc:
+            raise ValueError('Cannot read evaluated curves for '+item.name+': '+str(exc))
+        if shape.get('span'):
+            cut=lambda strand:span(strand,*shape['span'],line=id(strand) in lines_read,polygons=bool(shape.get('polygons')))
+            strands=[(kept,tag,stable) for kept,tag,stable in ((cut(strand),tag,stable) for strand,tag,stable in strands) if kept]
+        if shape.get('pixels') is not None or shape.get('gradient') is not None:
+            shape=dict(shape,width_at=widths(scene,item,shape,warnings))
+        if shape.get('polygons'):
+            # Render Curve as Polygons: Modo's own tubes, as meshes (tubes: the reading's meshes, read as written). Read
+            # as Modo evaluates the scene, its render cache gives them already (tools/probe_cl_curve_polygons.py), and
+            # the curves were there twice: nothing more is made of them here then.
+            if tubes is not None:tubes.extend(tube_meshes(item,strands,shape,world_matrix(item)))
+            return result
+        if shape.get('hair'):
+            # A cluster left at no width is sized from its guides, a sixth of their length across; and no strand is so
+            # thick that the strands of a cluster run into one another, which is what made a lock look like one rod.
+            growing=dict(shape['hair'])
+            if growing['width']<=0:
+                lengths=[sum(math.dist(a,b) for a,b in zip(points,points[1:])) for points,_,_ in strands if len(points)>1]
+                growing['width']=1000.0*(sum(lengths)/len(lengths) if lengths else 0.06)/6.0
+            strands=grown(scene,item,strands,growing,warnings)
+            apart=growing['width']/1000.0/(12.0*math.sqrt(max(1,growing['count'])))
+            shape=dict(shape,root=min(shape['root'],apart),tip=min(shape['tip'],apart))
+        if shape.get('hair'):
+            # Hair that grew as it did before is the geometry it was before: the same lists, not new ones alike.
+            kept=(item.id,item.name,tuple(sorted((k,v) for k,v in shape.items() if k!='hair')),settings.get('material',''),tuple(world_matrix(item)))
+            held=BATCHED.get(kept)
+            if held is None or held[0] is not strands:
+                if len(BATCHED)>=8:BATCHED.pop(next(iter(BATCHED)))
+                held=BATCHED[kept]=(strands,batches(item.id,item.name,strands,shape,settings.get('material',''),world_matrix(item)))
+            made=[dict(entry) for entry in held[1]]
+        else:
+            made=batches(item.id,item.name,strands,shape,settings.get('material',''),world_matrix(item))
+        from . import primitive_attributes
+        carried=primitive_attributes.read(item)
+        for entry in made:
+            if carried:entry['attributes']=carried
+        result+=made
+    try:result+=fur_entries(scene,item,mesh,polygons,points,warnings)
+    except (LookupError,RuntimeError,TypeError,AttributeError,ValueError) as exc:warnings.append('Fur on %s could not be read: %s'%(item.name,exc))
+    if not mesh.PolygonCount() or point_ids or settings.get('points'):
+        vertices=[];stable=[];id_name=settings.get('point_id_map','')
+        id_map=first_map(mesh,lx.symbol.i_VMAP_WEIGHT,id_name) if id_name else None
+        if id_name and id_map is None:raise ValueError('Missing point ID weight map: '+id_name)
+        storage=lx.object.storage();storage.setType('f');storage.setSize(1)
+        for i in range(mesh.PointCount()):
+            points.SelectByIndex(i)
+            if settings.get('points') or not mesh.PolygonCount() or int(points.ID()) in point_ids:
+                vertices.append(list(points.Pos()))
+                if id_map is not None:
+                    if not points.MapValue(id_map,storage):raise ValueError('Point has no persistent ID value: '+item.name)
+                    raw=storage.get();value=raw[0] if isinstance(raw,(list,tuple)) else raw
+                    if not math.isfinite(value) or int(value)!=value or abs(value)>16777216:raise ValueError('Point IDs must be exact float integers within +/-16777216')
+                    stable.append(int(value))
+        if vertices:result.append(dict(kind='points',identity=item.id+'|points',source_item=item.id,name=item.name,vertices=vertices,radius=float(settings.get('radius',.001)),material=settings.get('material',''),matrix=world_matrix(item)))
+        if vertices and id_map is not None:
+            if len(set(stable))!=len(stable):raise ValueError('Duplicate point IDs: '+item.name)
+            result[-1]['ids']=stable
     return result
 
 # Alembic meshes read this session, by file, its state and the time of the sample read.

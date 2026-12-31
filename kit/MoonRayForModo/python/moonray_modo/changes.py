@@ -392,6 +392,13 @@ class Changes(lxifc.SceneItemListener):
             else:self.gone[identity]=kind
             self.edits+=1;self._hear();return
         self.full=True;self._removed_other=True
+    def _shines(self,name,source,target):
+        """A mesh chosen for a Mesh Light to shine from, or no longer (its Prototype): the light and the mesh are read again, which is a surface of
+        the scene or is not. Told of as any other link, it had the whole scene read."""
+        if name!='shadeLoc':return False
+        found={kind:identity for identity,kind in (self._own(source),self._own(target))}
+        if set(found)!={'meshLight','mesh'}:return False
+        self.items.update(found.values());self.edits+=1;self._hear();return True
     def deleted(self,*args):
         """Items deleted, as Modo tells after the removal of each (which names it): the scene is read again unless all
         that went since were the Schematic's own."""
@@ -400,7 +407,7 @@ class Changes(lxifc.SceneItemListener):
     def unlinked(self,graph,source,target,*args):
         if self._schematic_link(graph,source,target):return
         name=self._graph_name(graph)
-        if name=='parent' and self._arranged(source):return
+        if name=='parent' and self._arranged(source) or self._shines(name,source,target):return
         self._doubt(source,target,places=name!='xfrmCore',each=name!='xfrmCore' and not self._plain(name,source,target))
     # An item moved for the first time is given a place of its own: Modo adds a transform item and joins it to the
     # item moved. That is a move like any other, not a change to what the scene holds, and is told of as one: taken
@@ -441,7 +448,7 @@ class Changes(lxifc.SceneItemListener):
         if self._schematic_link(graph,source,target):return
         # (Modo hands the graph's name; asked as an object, every link was taken for a change to the scene.)
         name=self._graph_name(graph)
-        if name=='parent' and self._arranged(source):return
+        if name=='parent' and self._arranged(source) or self._shines(name,source,target):return
         if name!='xfrmCore':self._doubt(source,target,each=not self._plain(name,source,target));return
         for item in (source,target):
             identity=self._place(item)
