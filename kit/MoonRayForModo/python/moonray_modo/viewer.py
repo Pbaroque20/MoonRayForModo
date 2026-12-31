@@ -52,10 +52,6 @@ class _PreviewBody:
         # (selection_outline.Outline), painted last.
         self.transform = None
         self.outline = None
-        # A drag's picture moved on with the camera (moved_picture): (the camera it was made with, the one it is seen from now), None for a
-        # picture shown as it is; where the camera a drag moves stands; and the card's part, False where there is none to be had.
-        self.moving = self.standing = self.drawing = None
-        self.readied = False
         # Which of the picture is shown: all of it, or one of red, green and blue as greys.
         self.channel = 'rgb'
         self._single = None
@@ -196,85 +192,7 @@ class _PreviewBody:
             QtGui.QImage.Format_ARGB32 if self.paper else QtGui.QImage.Format_RGB32)
         self._single = None
         self._curved = None
-        # A drag's picture that says how deep it lies and from where it was made is moved on with the camera until the next (seen_from).
-        self.moving = None
-        if self.image is image and getattr(image, 'depths', None) is not None and getattr(image, 'camera', None):
-            from . import moved_picture
-            then = moved_picture.seen(image.camera, image.width(), image.height())
-            if then is not None:
-                now = moved_picture.seen(self.standing, image.width(), image.height()) if self.standing else None
-                self.moving = (then, now or then)
-        if self.moving is None:
-            self.standing = None
         self.update()
-
-    def get_ready(self):
-        """Realtime follows drags: the card's part is made with the next painting, not at a drag's first move, which it would hold up for 0.1 s."""
-        if self.drawing is None and not self.readied:
-            self.readied = True
-            self.update()
-
-    def _card(self):
-        """The card's part, made here the first time (in native painting); RuntimeError where there is none to be had."""
-        if self.drawing is None:
-            from . import moved_picture
-            self.drawing = moved_picture.Drawing()
-        return self.drawing
-
-    def _no_drawing(self, why):
-        # (No OpenGL that does it: from now on each picture as it comes.)
-        self.drawing = False
-        from . import drag_timing
-        drag_timing.log('a drag\'s pictures are not moved on with the camera here: %s' % why)
-
-    def lies(self, held):
-        """How deep the picture at rest that is shown lies, and the camera it was made with (render.picture_lies): a drag that begins moves it on until
-        its own first picture is there."""
-        if held is None or self.moving is not None or self.image.isNull():
-            return
-        from . import moved_picture
-        then = moved_picture.seen(held[1], self.image.width(), self.image.height())
-        if then is None:
-            return
-        self.image.depths, self.image.camera, self.image.place = held[0], held[1], None
-        self.moving = (then, then)
-
-    def seen_from(self, camera):
-        """Where the camera that a drag moves is now (as a scene has it): the picture there is is shown as it is seen from there until the next
-        one comes. Whether it is another view of it. Forgotten with the first picture that is not a drag's."""
-        self.standing = camera
-        if self.moving is None:
-            return False
-        from . import moved_picture
-        now = moved_picture.seen(camera, self.image.width(), self.image.height())
-        if now is None or now == self.moving[1]:
-            return False
-        self.moving = (self.moving[0], now)
-        self.update()
-        return True
-
-    def _draw_moved(self, painter):
-        """Draw the picture as it is seen from where the camera is now. False where it is to be drawn as it is."""
-        if (self.moving is None or self.drawing is False or self.paper or self.channel != 'rgb' or abs(self.gamma - 1.0) >= 1e-6 or self.compare.mode is not None
-                or not isinstance(self, QtWidgets.QOpenGLWidget)):
-            return False
-        depths, area, scale = self.image.depths, self.image_rect(), self.devicePixelRatioF()
-        painter.beginNativePainting()
-        try:
-            drawing = self._card()
-            if self.image.place is None:
-                import ctypes
-                self.image.place = ctypes.addressof(ctypes.c_char.from_buffer(self.image.bits()))
-            drawing.give(self.image.cacheKey(), self.image.place, self.image.width(), self.image.height(), depths, self.image.format() == QtGui.QImage.Format_RGBX8888)
-            tall = round(self.height() * scale)
-            window = (round(area.x() * scale), tall - round((area.y() + area.height()) * scale), round(area.width() * scale), round(area.height() * scale))
-            drawing.draw(window, self.moving[0], self.moving[1], depths.nearest)
-        except Exception as exc:
-            self._no_drawing(exc)
-            return False
-        finally:
-            painter.endNativePainting()
-        return True
 
     def clear(self):
         """Show no picture, as before the first render."""
@@ -539,14 +457,6 @@ class _PreviewBody:
         # context and framebuffer; no dependency on Modo's external-render queue.
         painter = QtGui.QPainter(self)
         try:
-            if self.readied and self.drawing is None and isinstance(self, QtWidgets.QOpenGLWidget):
-                painter.beginNativePainting()
-                try:
-                    self._card()
-                except Exception as exc:      # (whatever it is: the picture is painted all the same)
-                    self._no_drawing(exc)
-                finally:
-                    painter.endNativePainting()
             if self.paper:
                 # The draft's paper is the frame the camera renders, and no more: what of the view lies outside the
                 # frame is black, so that where the picture ends is plain to see.
@@ -573,7 +483,7 @@ class _PreviewBody:
                 painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
                 if comparing:
                     self.compare.paint(painter)
-                elif not self._draw_moved(painter):
+                else:
                     painter.drawImage(self.image_rect(), self.shown())
                 if self.overlay is not None and not self.overlay.isNull() and not comparing:
                     painter.drawImage(self.image_rect(), self.overlay)
@@ -858,10 +768,6 @@ class Preview(_PreviewBody,QtWidgets.QOpenGLWidget):
     region_drawn=QtCore.Signal(float,float,float,float)
     hovered=QtCore.Signal(int,int)
     clicked=QtCore.Signal(int,int,int)
-
-    def initializeGL(self):
-        # (Another window, another context: what was made in the last one is gone with it.)
-        self.drawing=None
 
 
 class SoftwarePreview(_PreviewBody,QtWidgets.QWidget):

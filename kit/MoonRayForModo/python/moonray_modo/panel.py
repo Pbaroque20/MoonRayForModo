@@ -85,8 +85,6 @@ LIVE_REST=2.0
 ASSETS_AFTER=.6
 # How often a drag that XPU2 RT follows is looked at, in milliseconds (Panel._look_every).
 DRAG_LOOK_MS=30
-# How often the picture there is follows the viewport's camera in a drag (_peek): each picture of a screen of 60 a second.
-DRAG_PEEK_MS=16
 # The longest reading (seconds) a value pulled in MoonLightIPR is followed with, where its material cannot be read alone.
 PULL_READ=0.4
 # What marks a scene sent as a step of a drag (MoonLightIPR's _drag, XPU2 RT's _xpu2_drag and _camera_delta): left out of
@@ -239,8 +237,6 @@ class Panel(Tools, QtWidgets.QWidget):
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self._out_of_commands(self._live_tick))
         self._look_now=self._out_of_commands(self._look_at_once)
-        self.peek_timer=QtCore.QTimer(self);self.peek_timer.setTimerType(QtCore.Qt.PreciseTimer);self.peek_timer.setInterval(DRAG_PEEK_MS)
-        self.peek_timer.timeout.connect(self._out_of_commands(self._peek))
         self.refine_timer=QtCore.QTimer(self);self.refine_timer.setSingleShot(True);self.refine_timer.setInterval(750)
         self.refine_timer.timeout.connect(self._out_of_commands(self._refine_ipr))
         # MoonLightIPR's meshes cut finer once the scene has been left alone this long (moonlightipr_detail).
@@ -897,8 +893,6 @@ class Panel(Tools, QtWidgets.QWidget):
             if dx or dy:
                 nav['moved']=True
                 nav['matrix']=camera_navigation.step(nav['matrix'],nav['kind'],dx,dy,max(1,self.preview.height()),nav['distance'],nav['fov'],nav.get('pivot'))
-                # The picture follows the hand at once; the scene does at the drag's pace (paced).
-                self._seen_at(nav['matrix'])
                 if nav['kind']=='dolly' and nav.get('pivot') is None:nav['distance']=max(camera_navigation.NEAREST_PIVOT,nav['distance']-(dx-dy)*2.0*nav['distance']*math.tan(nav['fov']/2.0)*camera_navigation.DOLLY_SHARE/max(1,self.preview.height()))
                 nav['pending']=True
                 nav['paced'](nav)
@@ -3139,20 +3133,15 @@ class Panel(Tools, QtWidgets.QWidget):
         if paused:self.start.setText('Pausing');self.start.setToolTip('The render is pausing, saved where it stands.')
         else:self.start.setText('Stopping');self.start.setToolTip('The render is stopping, keeping what is rendered.')
 
-    def _step_on(self,scene,exact=None):
+    def _step_on(self,scene):
         """A drag's next step (XPU2 RT, MoonLightIPR), of the camera alone or of the lights and objects the one before it moved, handed over as
         that was (render.Renderer.step). Nothing _submit looks up changes while they are dragged: an edit, a setting or the time
         that does is seen by _live_tick, whose reading goes to _submit. False where no such step went before it, or it cannot be
-        gone on from. exact: the scene with the camera where it is, where the step has it ahead of that (_led)."""
+        gone on from."""
         before,self._step_before=getattr(self,'_step_before',None),None
         if before is None or not self.renderer.step(scene,before):return False
         self._step_before=scene
         self.refine_timer.stop();self.detail_timer.start()
-        if exact is not None and exact.get('camera') is not scene.get('camera'):
-            scene=dict(scene,**exact)
-            if '_camera_delta' in scene:
-                from . import rdla
-                scene['_camera_delta']=rdla.camera_delta(exact)
         self._kept_capture={key:value for key,value in scene.items() if key not in DRAG_MARKS}
         self._readings=getattr(self,'_readings',0)+1;self._kept_reading=self._readings
         self._ipr_refine_scene=scene
@@ -4168,7 +4157,7 @@ class Panel(Tools, QtWidgets.QWidget):
             if getattr(self,'_drag_camera',None):
                 self._release_camera=set(self._drag_camera)
                 self._release_place=getattr(self,'_drag_place',None);self._release_began=getattr(self,'_drag_began',None)
-            self._drag_camera=set();self._drag_place=self._drag_began=self._led_from=None;self._camera_way=[]
+            self._drag_camera=set();self._drag_place=self._drag_began=None
             return set()
         if polled:
             if not getattr(self,'_drag_camera',None):
@@ -4274,44 +4263,6 @@ class Panel(Tools, QtWidgets.QWidget):
         read in 0.50 s in place of 0.28, and written as much slower (2026-12-23)."""
         if self._following and not self.disposed:self.renderer.hold_work(True);self._look_soon()
 
-    def _seen_at(self,matrix):
-        """The picture there is, shown as it is seen from where the camera that a drag moves is now (its world matrix) until the renderer has the
-        next one (moved_picture). Whether it is another view of it."""
-        if not matrix or not getattr(self,'_kept_capture',None) or not getattr(self,'_following',False) or not self.preferences.get('drags/moved'):return False
-        from .moved_picture import lens,went
-        went(self.__dict__.setdefault('_camera_way',[]),matrix)
-        camera=lens(self._kept_capture,matrix)
-        if self.preview.moving is None:self.preview.lies(self.renderer.picture_lies())
-        return bool(camera) and self.preview.seen_from(camera)
-
-    def _led(self,scene,carried):
-        """A drag's step, its camera where the hand will have it by the time the step's picture is on screen (moved_picture.ahead): for the renderer
-        alone. The preview shows that picture from where the camera really is, and all else goes by that. The scene as it is where its
-        pictures are not moved so, or the camera rests."""
-        self._led_from=None
-        nav=getattr(self,'_nav',None) or {}
-        place=nav['matrix'] if nav.get('moved') else getattr(self,'_camera_place',None)
-        if not carried or not place or len(place)!=16 or self.preview.moving is None or not self.preview.drawing or not self.preferences.get('drags/moved'):return scene
-        from . import moved_picture
-        way=self.__dict__.setdefault('_camera_way',[]);moved_picture.went(way,place)
-        led=moved_picture.ahead(way,moved_picture.lead(self.renderer))
-        made=scene if led is None else self._carry_camera(scene,carried,led)
-        if made is not scene:self._led_from=set(carried);self._drag_count('led ahead')
-        return made
-
-    def _peek(self):
-        """Between two looks at a drag of the viewport's camera: where that is, for the picture alone, which follows it at once. What the looks go
-        by stays as they left it."""
-        from .interaction import dragging
-        if self.disposed or not getattr(self,'_following',False) or not dragging() or not getattr(self,'_drag_camera',None) or getattr(self,'_nav',None):
-            self.peek_timer.stop();return
-        held={name:getattr(self,name,None) for name in ('_camera_seen','_camera_place','_camera_item','_camera_views')}
-        try:
-            self._camera_moved()
-            place=self._camera_place
-        finally:self.__dict__.update(held)
-        self._seen_at(place)
-
     def _look_soon(self):
         """A drag that XPU2 RT or MoonLightIPR follows, looked at as soon as Modo has told of a move and is done with it, not at the timer's
         next turn (up to 30 ms on, and 60 at a drag's first move); the looks stay as far apart (DRAG_LOOK_MS)."""
@@ -4332,7 +4283,6 @@ class Panel(Tools, QtWidgets.QWidget):
     def _look_every(self,dragged=False):
         """How often Modo's scene is looked at (_live_tick). While realtime follows a drag (XPU2's, MoonLightIPR's), twice as often: a step of it
         is made at a look, so that the renderer set out from where the mouse had been up to 60 ms before, and waited where it was done sooner."""
-        if not self.preview.readied and self.preferences.get('drags/moved') and (self._engine()=='moonlightipr' or self._rt_capable()):self.preview.get_ready()
         wanted=DRAG_LOOK_MS if dragged else 60 if self._engine()=='moonlightipr' or self._rt_capable() else 150
         if self.timer.interval()!=wanted:self.timer.setInterval(wanted)
 
@@ -4397,10 +4347,6 @@ class Panel(Tools, QtWidgets.QWidget):
             from . import drag_timing
             looked=drag_timing.now()
             polled=self._camera_moved() if held and (ipr or xdrag) and not full else set()
-            # The hand rests, and the last step's picture was made from ahead of it (_led): one from where it is.
-            from . import moved_picture
-            rests=held and not polled and not items and bool(getattr(self,'_led_from',None)) and moved_picture.rests(self._camera_way)
-            if rests:polled=set(self._led_from);self._led_from=None;self._drag_count('put back where the hand rests')
             # The camera this drag has moved (a viewport navigated through it), kept to the release: every step of the drag
             # carries where it now stands, not only those whose poll found it moved further. A step told of something else
             # (the camera item's own notice, a light) was built on the capture kept from the drag's start, its camera where
@@ -4616,13 +4562,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 # polygons) took longer than the next came, each abandoned the one before, and none reached XPU2 during
                 # the drag (2026-12-14).
                 if fast is not None and not camera_alone and xdrag:camera_alone=_camera_alone(fast,self._kept_capture)
-                if fast is not None:
-                    moved.update(told);self._moves_only=getattr(self,'_moves_only',0)+1;self._drag_count('moves only')
-                    # The picture there is, as it is seen from where the camera is now, until the renderer has the next (moved_picture).
-                    # (Pulled in the preview itself, it is there already: _navigation_event.)
-                    if carried and not (getattr(self,'_nav',None) or {}).get('moved'):
-                        if self._seen_at((fast.get('camera') or {}).get('matrix')):self._drag_count('moved on')
-                        if self.preview.moving is not None and not self.peek_timer.isActive():self.peek_timer.start()
+                if fast is not None:moved.update(told);self._moves_only=getattr(self,'_moves_only',0)+1;self._drag_count('moves only')
                 else:
                     from .incremental import REFUSED
                     if cutting:
@@ -4739,19 +4679,15 @@ class Panel(Tools, QtWidgets.QWidget):
                 # phase sends rays of its own to the lights (rhea/DESIGN.md 59). Sent as an edit, for XPU2 to render, as
                 # long as that phase showed such a step unlit, each was stopped by the next before any of it was seen:
                 # a light pulled under XPU2 RT showed nothing until the release.
-                def marked(made):
-                    step=dict(made,_xpu2_drag=True)
-                    if camera_alone:
-                        from . import rdla
-                        delta=rdla.camera_delta(made)
-                        if delta:step['_camera_delta']=delta;self._drag_count('camera alone')
-                    return step
-                step=marked(scene if rests else self._led(scene,carried))
+                step=dict(scene,_xpu2_drag=True)
+                if camera_alone:
+                    from . import rdla
+                    delta=rdla.camera_delta(scene)
+                    if delta:step['_camera_delta']=delta;self._drag_count('camera alone')
                 drag_timing.add('step',drag_timing.now()-stepping)
                 sending=drag_timing.now()
-                if self._step_on(step,scene):self._drag_count('went on from the step before')
+                if self._step_on(step):self._drag_count('went on from the step before')
                 else:
-                    if self._led_from:self._led_from=None;step=marked(scene)
                     self._submit(step,digest=('live-drag',object()))
                     self._step_before=step
                 drag_timing.add('send',drag_timing.now()-sending)
@@ -4761,10 +4697,9 @@ class Panel(Tools, QtWidgets.QWidget):
                 # car's materials and settings, ~16 ms a step). The last of the drag is hashed once it is let go. A step
                 # is rendered to its first sample alone and held there (render.DRAG_SAMPLES).
                 self._drag_scene=fast;self._drag_held=True;self._drag_followed=True
-                step=dict(scene if rests else self._led(scene,carried),_drag=True)
-                if self._step_on(step,scene):self._drag_count('went on from the step before')
+                step=dict(scene,_drag=True)
+                if self._step_on(step):self._drag_count('went on from the step before')
                 else:
-                    if self._led_from:self._led_from=None;step=dict(scene,_drag=True)
                     self._submit(step,digest=('live-drag',object()))
                     self._step_before=step
             elif held and vdrag and reuse=='materials':

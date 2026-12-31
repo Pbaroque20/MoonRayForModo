@@ -40,7 +40,6 @@
 #include "../../moonlightipr/session/display_lut.h"
 #include "../../native-port/modo_shared_image.h"
 #include "../../native-port/modo_film_image.h"
-#include "../../native-port/picture_depths.h"
 #include <OpenImageIO/imageio.h>
 #include "aov_write.h"
 #include "aov_deep_write.h"
@@ -2778,30 +2777,15 @@ public:
         waits(generation, key, width, height, lock);
         return false;
     }
-    // Whether the kit moves pictures on by their depths, and those of one written for it.
-    static bool depthsAsked() {
-        static const bool asked = [] {
-            const char* v = std::getenv("XPU2_SESSION_DRAG_DEPTHS");
-            return v && v[0] == '1';
-        }();
-        return asked;
-    }
-    static void layDepths(void* to, const std::vector<float>& depths, unsigned width, unsigned height) {
-        PictureDepths::write(to, width, height, [&](size_t i) { return depths[i]; },
-                             [](size_t n, const auto& f) { rhea::parallel(std::max(1u, std::thread::hardware_concurrency()), n, f); });
-    }
     // A picture (rgba, the film's rows) handed over ready to draw (8-bit RGBA through the kit's display transform, rows top to bottom,
     // its key display8_...: the kit shows it as it comes, nothing converted there), its rows by several threads at once; kept as
-    // publishSoon keeps one where the kit has no room for it yet. Not while a fade is under way. depths: how deep what each pixel shows lies, handed
-    // over with it where the kit asks (XPU2_SESSION_DRAG_DEPTHS=1; native-port/picture_depths.h).
+    // publishSoon keeps one where the kit has no room for it yet. Not while a fade is under way.
     // each: how many floats a pixel has (three where the drawing itself is given). painted: its pixels are through the transform already, each
     // as soon as its colour stood (rows top to bottom), and only copied.
     bool publishDrawn(const std::string& generation, const std::string& beauty, unsigned width, unsigned height, const float* rgba, const DisplayTable& table, std::mutex& lock,
-                      const std::vector<float>* depths = nullptr, unsigned each = 4, const std::uint8_t* painted = nullptr) {
+                      unsigned each = 4, const std::uint8_t* painted = nullptr) {
         late.have = false;
-        const size_t colours = size_t(width) * height * 4;
-        const size_t beside = depthsAsked() && depths && depths->size() == size_t(width) * height ? PictureDepths::bytes(width, height) : 0;
-        const std::string key = (beside ? "display8z_" : "display8_") + beauty;
+        const std::string key = "display8_" + beauty;
         const bool spread = !painted && spreads(beauty, width, height, rgba, each);
         auto all = [&](void* to) {
             rhea::parallel(std::max(1u, std::thread::hardware_concurrency()), height, [&](size_t top) {
@@ -2818,13 +2802,12 @@ public:
                 glow.row(unsigned(y), from, each, line.data());
                 table.row(line.data(), 3, width, drawn);
             });
-            if (beside) layDepths(static_cast<char*>(to) + colours, *depths, width, height);
         };
-        if (image.publishBytes(generation, key, width, height, 4, all, beside)) {
+        if (image.publishBytes(generation, key, width, height, 4, all)) {
             lastKey = key, lastW = width, lastH = height, lastAt = std::chrono::steady_clock::now();
             return true;
         }
-        late.drawn.resize(colours + beside);
+        late.drawn.resize(size_t(width) * height * 4);
         all(late.drawn.data());
         waits(generation, key, width, height, lock);
         return false;
@@ -2955,8 +2938,7 @@ private:
             if (!stop && late.have && !image.ready()) continue;
             if (!stop && late.have && !late.drawn.empty()) {
                 late.have = false;
-                if (image.publishBytes(late.generation, late.key, late.w, late.h, 4, [&](void* to) { std::memcpy(to, late.drawn.data(), late.drawn.size()); },
-                                       late.drawn.size() - size_t(late.w) * late.h * 4))
+                if (image.publishBytes(late.generation, late.key, late.w, late.h, 4, [&](void* to) { std::memcpy(to, late.drawn.data(), late.drawn.size()); }))
                     lastKey = late.key, lastW = late.w, lastH = late.h, lastAt = std::chrono::steady_clock::now();
             } else if (!stop && late.have) {
                 const std::vector<float> rgb = std::move(late.rgb);
@@ -3485,7 +3467,6 @@ int session(const Args& args, const fs::path& directory) {
     // lock before the picture: its fade's ticker holds it till the picture is gone.)
     std::mutex sharedMutex;
     FadingShared shared;
-    ModoSharedImage restingDepths;      // how deep the picture at rest lies (native-port/picture_depths.h), by itself
     // The film the kit looks at (film.txt in the session's folder: modo_film_image.h's line; none: the pictures as they are).
     if (useShared) shared.image.watch(directory / "film.txt");
     Outlines outlines(envOn("MOONRAY_MODO_BUCKETS", false));
@@ -4400,7 +4381,7 @@ int session(const Args& args, const fs::path& directory) {
             if (!straight && rheaView.drawnColours()) rheaView.layDepths();  // (its colours, where only the drawing has them yet)
             const float* colours = rheaView.drawnColours();
             if (straight)
-                shared.publishDrawn(id, key, w, h, colours ? colours : r.rgba.data(), displayTable, sharedMutex, rheaView.drawnDepths(), colours ? 3 : 4,
+                shared.publishDrawn(id, key, w, h, colours ? colours : r.rgba.data(), displayTable, sharedMutex, colours ? 3 : 4,
                                     colours && rheaView.objectWarp.painted ? rheaPainted.data() : nullptr);
             else if (rheaShowLate) shared.publishSoon(id, key, w, h, rowsOf(r), sharedMutex);
             else shared.publishRows(id, key, w, h, rowsOf(r));
@@ -4466,9 +4447,6 @@ int session(const Args& args, const fs::path& directory) {
             FadingShared::rows(w, h, lastDenoised.rgb.data(), rowsOf(*first));
             lastDenoised.w = w, lastDenoised.h = h, lastDenoised.id = id, lastDenoised.ready = true;
         }
-        // How deep a picture at rest lies, once: a drag that follows moves it on until its own first picture is there.
-        if (const auto* deep = rheaDragStep ? nullptr : rheaView.drawnDepths(); deep && FadingShared::depthsAsked() && deep->size() == n && restingDepths.ready())
-            restingDepths.publishBytes(id, "depths8z_beauty", w, h, 0, [&](void* to) { FadingShared::layDepths(to, *deep, w, h); }, PictureDepths::bytes(w, h));
         rheaPhaseOneDone = rheaView.warpComplete();
         rheaStagesShown = rheaPhaseOneDone ? stage + 1 : stage;
         const rhea::ObjectWarp& ow = rheaView.objectWarp;

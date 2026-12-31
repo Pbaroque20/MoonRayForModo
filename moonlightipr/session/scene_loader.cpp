@@ -825,7 +825,6 @@ void SceneLoader::finish(SceneHead& head) {
     // coffee maker's 32 and 1.5 of the AC Cobra's 30, on an RTX 3090.)
     const bool drag = (head.flags & SCENE_DRAG) != 0;
     settings.drag = drag;
-    settings.pinhole = head.camera.projection == 0 && !head.camera.draft;
     settings.colours = lens && !drag && lens->lens().bands > 1 ? 3u : 1u;
     renderer.setDragShading(drag);
     // MOONLIGHTIPR_DRAG_GLASS=n: how many (to compare).

@@ -43,12 +43,11 @@ public:
         });
     }
     // A picture of bytesPerPixel bytes a pixel, written whole by fill(its memory): 12 (three floats) for a picture to
-    // convert, 4 for one ready to draw (8-bit RGBA, rows top to bottom, its key display8_...: shared_image.py). beside: so many bytes
-    // more after them, of what goes with it (its depths, picture_depths.h, its key display8z_...).
+    // convert, 4 for one ready to draw (8-bit RGBA, rows top to bottom, its key display8_...: shared_image.py).
     template<class Fill>
-    bool publishBytes(const std::string& generation,const std::string& key,unsigned width,unsigned height,size_t bytesPerPixel,Fill fill,size_t beside=0) {
+    bool publishBytes(const std::string& generation,const std::string& key,unsigned width,unsigned height,size_t bytesPerPixel,Fill fill) {
         if(!width || !height || !ready())return false;
-        const size_t bytes=size_t(width)*height*bytesPerPixel+beside;
+        const size_t bytes=size_t(width)*height*bytesPerPixel;
         if(taken() && bytes==mappedBytes) {
             // The last picture taken: this one in its place.
             ResetEvent(ack);

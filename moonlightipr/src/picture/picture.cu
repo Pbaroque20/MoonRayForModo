@@ -156,30 +156,6 @@ extern "C" __global__ void pictureDrawn(const float4* picture, const uchar4* lat
         make_uchar4((unsigned char)drawn[0], (unsigned char)drawn[1], (unsigned char)drawn[2], 255);
 }
 
-// One over the depth of some of a picture's pixels (0: nothing is there), evenly spread: a thread each. aovs: the geometry AOVs, slots of them a
-// pixel, the depth in slot (native-port/picture_depths.h, which tells from these what the nearest is to be).
-extern "C" __global__ void pictureSomeDepths(const float4* aovs, unsigned slots, unsigned slot, unsigned pixels, unsigned count, float* some) {
-    const unsigned i = thread();
-    if (i >= count) return;
-    const float depth = aovs[(unsigned long long)i * pixels / count * slots + slot].x;
-    some[i] = depth > 1e-6f && depth < 1e15f ? 1.0f / depth : 0.0f;
-}
-
-// And of all of them, as shares of the nearest's in two bytes, rows top to bottom: each that of the nearest of a pixel and the eight about it.
-extern "C" __global__ void pictureDepths(const float4* aovs, unsigned slots, unsigned slot, unsigned width, unsigned height, float nearest, unsigned short* out) {
-    const unsigned i = thread();
-    if (i >= width * height) return;
-    const unsigned px = i % width, py = i / width;
-    float least = 1e15f;
-    for (unsigned y = py ? py - 1 : 0; y <= py + 1 && y < height; ++y)
-        for (unsigned x = px ? px - 1 : 0; x <= px + 1 && x < width; ++x) {
-            const float depth = aovs[(size_t(y) * width + x) * slots + slot].x;
-            if (depth > 1e-6f && depth < least) least = depth;
-        }
-    const float share = least < 1e15f && nearest > 0.0f ? 1.0f / least / nearest * 65535.0f + 0.5f : 0.0f;
-    out[size_t(height - 1 - py) * width + px] = (unsigned short)(share < 65535.0f ? share : 65535.0f);
-}
-
 // How far the mean of a square's even samples lies from the mean of them all, summed over its pixels (Renderer::Impl::converge): a
 // thread a square, those done left as they are.
 extern "C" __global__ void pictureNoise(const float4* all, const float4* even, const unsigned char* done, unsigned width, unsigned height, unsigned square,

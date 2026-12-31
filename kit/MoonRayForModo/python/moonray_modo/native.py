@@ -547,12 +547,6 @@ def ipr_drag_size():
     return {'full': '0', 'half': '1'}.get(str(_setting('moonlightipr/drag_size', 'auto')), '')
 
 
-def moved_pictures():
-    """Whether a drag's last picture is moved on with the camera until the next one is there (moved_picture; Preview Preferences, Move the picture
-    with the camera): the renderers hand over then how deep each lies, which takes them some milliseconds a picture."""
-    return str(_setting('drags/moved', 'false')).lower() in ('true', '1')
-
-
 def rotation_keys():
     """Whether MoonRay XPU places a part turning while the shutter is open at the render camera's Rotation Motion Keys
     along its arc (patches/native-windows/features/rotation-keys.patch; camera_motion), as XPU2 does. Off is MoonRay as its source has it: 64
@@ -1379,8 +1373,6 @@ def xpu2_environment(runtime):
     return {'PATH': str(root) + os.pathsep + environment(runtime)['PATH'], 'RDL2_DSO_PATH': str(root),
             'REZ_MOONRAY_ROOT': str(root), 'MOONRAY_XPU2_MOONRAY': str(Path(runtime) / 'moonray.exe'),
             'XPU2_SESSION_CHAIN': '1' if xpu2_chain() else '0',
-            # A drag's pictures with how deep they lie, for the preview to move them on with the camera (moved_picture).
-            'XPU2_SESSION_DRAG_DEPTHS': '1' if moved_pictures() else '0',
             # XPU2 RT's engine: Rhea's frames where the scene lets them (rhea/rhea_realtime.h), else XPU2's.
             'XPU2_SESSION_RT_ENGINE': xpu2_rt_engine(),
             # Rhea's outlines and style (Preferences: Rhea style) are told as each frame begins (persistent.write_outlines,

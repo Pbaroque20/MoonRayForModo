@@ -171,9 +171,7 @@ class Drags(unittest.TestCase):
         # A light's or a MoonRay item's marked a drag's as well: sent as edits, each stopped the one before it, and a light pulled
         # showed nothing until the release.
         steps = text.split('elif fast is not None and xdrag:', 1)[1]
-        steps = steps[:steps.index('self._submit(step')]
-        self.assertIn('step=dict(made,_xpu2_drag=True)', steps)
-        self.assertIn('step=marked(scene if rests else self._led(scene,carried))', steps)
+        self.assertIn('step=dict(scene,_xpu2_drag=True)', steps[:steps.index('self._submit(step')])
 
 
 class Session(unittest.TestCase):

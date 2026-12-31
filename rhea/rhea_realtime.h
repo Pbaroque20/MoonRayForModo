@@ -558,9 +558,6 @@ public:
     // whoever may read them later, they were 33 MB of a step at 1920 x 1080, 3 ms.
     bool depthsLater = false, depthsDue = false, coloursLater = false, coloursDue = false;
     double convertSeconds = 0;  // the last picture laid out and copied from the drawing
-    // How deep what each pixel of the last picture drawn shows lies, along the view (0: nothing is there), for a perspective camera's: the kit's
-    // preview moves the picture on with the camera by it (native-port/picture_depths.h). Null for any other.
-    const std::vector<float>* drawnDepths() const { return warped.view.kind == View::Perspective && !warped.depth.empty() ? &warped.depth : nullptr; }
     // The colours of the last picture drawn, three a pixel, while they are nowhere else (coloursLater); null: its picture has them.
     const float* drawnColours() const { return coloursDue && !warped.color.empty() ? warped.color.data() : nullptr; }
     void layDepths() {

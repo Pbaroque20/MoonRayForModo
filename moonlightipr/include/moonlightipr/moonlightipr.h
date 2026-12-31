@@ -683,10 +683,6 @@ public:
     // bottom, all of it done on the card and copied from it once; spread, where there is any, laid over it first. False: the card does not
     // do it, and the caller has to.
     bool readDrawn(const DisplayLattice& table, bool clean, uint8_t* rgba, const SpreadLight* spread = nullptr);
-    // How deep what the picture shows lies (native-port/picture_depths.h), of its last sample: the bytes it takes, 0 where the card does not make
-    // it or the geometry AOVs are not gathered; and those bytes.
-    size_t depthBytes();
-    void readDepths(void* to);
     // Keep Metallic Flakes (the kit's Render Settings > Denoising): the light MoonRay's glitter reflects to the camera is
     // set aside from the picture the denoiser is given, denoised on its own, and put back half as rendered, half
     // denoised, so that flakes of a pixel or less keep their sparkle. Only where a material has glitter; a render begins

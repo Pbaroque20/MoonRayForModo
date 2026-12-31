@@ -23,7 +23,6 @@ struct SceneSettings {
     uint32_t targetSamples = 0;
     bool denoise = false;
     bool drag = false;      // a step of a followed drag (SCENE_DRAG): sent ready to draw where the display table is loaded
-    bool pinhole = false;   // a perspective camera's: its pictures can be moved on with it (Renderer::readDepths)
     bool flatOut = false;   // every sample everywhere, as fast as the graphics card can: not paced, no rest once clean
     uint32_t colours = 1;   // the samples in which a pixel has all its colours: three through a lens that parts them
     // Realtime through a dwVintageCamera with haze, dust or a filter (SCENE_GLOW): its rays go as through a clean glass, and what

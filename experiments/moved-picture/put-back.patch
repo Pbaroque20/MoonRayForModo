@@ -1,0 +1,1150 @@
+diff --git b/kit/MoonRayForModo/python/moonray_modo/moonlightipr_session.py a/kit/MoonRayForModo/python/moonray_modo/moonlightipr_session.py
+index bd316155..72905d20 100644
+--- b/kit/MoonRayForModo/python/moonray_modo/moonlightipr_session.py
++++ a/kit/MoonRayForModo/python/moonray_modo/moonlightipr_session.py
+@@ -305,7 +305,7 @@ class Session(QtCore.QObject):
+                                or native.glass_alpha() != self.glass or native.thin_glass_shadows() != self.thin_glass
+                                or native.mirror_outside_total() != self.mirror_past
+                                or native.open_mesh_refraction() != self.open_refraction
+-                               or native.ipr_drag_size() != self.drag_size):
++                               or native.ipr_drag_size() != self.drag_size or native.moved_pictures() != self.moved):
+             self.stopping = True; self.process.kill(); return
+         if self.stopping: return
+         if not self.running(): self._launch()
+@@ -337,6 +337,7 @@ class Session(QtCore.QObject):
+         self.mirror_past = native.mirror_outside_total()
+         self.open_refraction = native.open_mesh_refraction()
+         self.drag_size = native.ipr_drag_size()
++        self.moved = native.moved_pictures()
+         # A scene made ready for the process before this one left out what that one held.
+         self._abandon()
+         self._begun = False
+@@ -356,6 +357,8 @@ class Session(QtCore.QObject):
+         env.insert('MOONRAY_MODO_OPEN_MESH_REFRACTION', '1' if self.open_refraction else '0')
+         # How large a drag's pictures are drawn (native.ipr_drag_size, moonlightipr_session.cpp's DragSize).
+         env.insert('MOONLIGHTIPR_QUARTER', self.drag_size)
++        # A drag's pictures with how deep they lie, for the preview to move them on with the camera (moved_picture).
++        env.insert('MOONLIGHTIPR_DRAG_DEPTHS', '1' if self.moved else '0')
+         self.process.setProcessEnvironment(env); self.process.setWorkingDirectory(str(self.root))
+         self.process.setProgram(str(self.directory / EXECUTABLE))
+         self.process.setArguments([str(self.directory / PROGRAM)])
+@@ -527,8 +530,8 @@ class Session(QtCore.QObject):
+     def _room(self, line):
+         """Where a picture ready to draw is copied to (picture_room), let go of as one comes that is not."""
+         room = self.__dict__.get('room')
+-        if ' display8_' not in line:
+-            if room is not None: room.let_go()
++        if ' display8_' not in line and ' display8z_' not in line:
++            if room is not None and ' depths8z_' not in line: room.let_go()
+             return None
+         if room is None:
+             from .picture_room import Room
+@@ -548,6 +551,9 @@ class Session(QtCore.QObject):
+                     from . import drag_timing
+                     reading = drag_timing.now()
+                     packet = receive(line, self.process.processId(), self._room(line))
++                    if packet[1] == 'depths':
++                        # How deep the picture at rest lies (render.picture_lies): (which it is of, that).
++                        self.resting = (packet[0], packet[4]); continue
+                     drag_timing.add('read', drag_timing.now() - reading)
+                     # A frame of a scene that has since been replaced is acknowledged but not shown, but for a step of a
+                     # drag's, its only frame, sent once the next step is on its way (drag_steps): shown unless a newer
+diff --git b/kit/MoonRayForModo/python/moonray_modo/native.py a/kit/MoonRayForModo/python/moonray_modo/native.py
+index 46275e37..14f6150c 100644
+--- b/kit/MoonRayForModo/python/moonray_modo/native.py
++++ a/kit/MoonRayForModo/python/moonray_modo/native.py
+@@ -547,6 +547,12 @@ def ipr_drag_size():
+     return {'full': '0', 'half': '1'}.get(str(_setting('moonlightipr/drag_size', 'auto')), '')
+ 
+ 
++def moved_pictures():
++    """Whether a drag's last picture is moved on with the camera until the next one is there (moved_picture; Preview Preferences, Move the picture
++    with the camera): the renderers hand over then how deep each lies, which takes them some milliseconds a picture."""
++    return str(_setting('drags/moved', 'false')).lower() in ('true', '1')
++
++
+ def rotation_keys():
+     """Whether MoonRay XPU places a part turning while the shutter is open at the render camera's Rotation Motion Keys
+     along its arc (patches/native-windows/features/rotation-keys.patch; camera_motion), as XPU2 does. Off is MoonRay as its source has it: 64
+@@ -1373,6 +1379,8 @@ def xpu2_environment(runtime):
+     return {'PATH': str(root) + os.pathsep + environment(runtime)['PATH'], 'RDL2_DSO_PATH': str(root),
+             'REZ_MOONRAY_ROOT': str(root), 'MOONRAY_XPU2_MOONRAY': str(Path(runtime) / 'moonray.exe'),
+             'XPU2_SESSION_CHAIN': '1' if xpu2_chain() else '0',
++            # A drag's pictures with how deep they lie, for the preview to move them on with the camera (moved_picture).
++            'XPU2_SESSION_DRAG_DEPTHS': '1' if moved_pictures() else '0',
+             # XPU2 RT's engine: Rhea's frames where the scene lets them (rhea/rhea_realtime.h), else XPU2's.
+             'XPU2_SESSION_RT_ENGINE': xpu2_rt_engine(),
+             # Rhea's outlines and style (Preferences: Rhea style) are told as each frame begins (persistent.write_outlines,
+diff --git b/kit/MoonRayForModo/python/moonray_modo/panel.py a/kit/MoonRayForModo/python/moonray_modo/panel.py
+index a29e959c..164c8bc9 100644
+--- b/kit/MoonRayForModo/python/moonray_modo/panel.py
++++ a/kit/MoonRayForModo/python/moonray_modo/panel.py
+@@ -85,6 +85,8 @@ LIVE_REST=2.0
+ ASSETS_AFTER=.6
+ # How often a drag that XPU2 RT follows is looked at, in milliseconds (Panel._look_every).
+ DRAG_LOOK_MS=30
++# How often the picture there is follows the viewport's camera in a drag (_peek): each picture of a screen of 60 a second.
++DRAG_PEEK_MS=16
+ # The longest reading (seconds) a value pulled in MoonLightIPR is followed with, where its material cannot be read alone.
+ PULL_READ=0.4
+ # What marks a scene sent as a step of a drag (MoonLightIPR's _drag, XPU2 RT's _xpu2_drag and _camera_delta): left out of
+@@ -237,6 +239,8 @@ class Panel(Tools, QtWidgets.QWidget):
+         self.timer = QtCore.QTimer(self)
+         self.timer.timeout.connect(self._out_of_commands(self._live_tick))
+         self._look_now=self._out_of_commands(self._look_at_once)
++        self.peek_timer=QtCore.QTimer(self);self.peek_timer.setTimerType(QtCore.Qt.PreciseTimer);self.peek_timer.setInterval(DRAG_PEEK_MS)
++        self.peek_timer.timeout.connect(self._out_of_commands(self._peek))
+         self.refine_timer=QtCore.QTimer(self);self.refine_timer.setSingleShot(True);self.refine_timer.setInterval(750)
+         self.refine_timer.timeout.connect(self._out_of_commands(self._refine_ipr))
+         # MoonLightIPR's meshes cut finer once the scene has been left alone this long (moonlightipr_detail).
+@@ -893,6 +897,8 @@ class Panel(Tools, QtWidgets.QWidget):
+             if dx or dy:
+                 nav['moved']=True
+                 nav['matrix']=camera_navigation.step(nav['matrix'],nav['kind'],dx,dy,max(1,self.preview.height()),nav['distance'],nav['fov'],nav.get('pivot'))
++                # The picture follows the hand at once; the scene does at the drag's pace (paced).
++                self._seen_at(nav['matrix'])
+                 if nav['kind']=='dolly' and nav.get('pivot') is None:nav['distance']=max(camera_navigation.NEAREST_PIVOT,nav['distance']-(dx-dy)*2.0*nav['distance']*math.tan(nav['fov']/2.0)*camera_navigation.DOLLY_SHARE/max(1,self.preview.height()))
+                 nav['pending']=True
+                 nav['paced'](nav)
+@@ -3133,15 +3139,20 @@ class Panel(Tools, QtWidgets.QWidget):
+         if paused:self.start.setText('Pausing');self.start.setToolTip('The render is pausing, saved where it stands.')
+         else:self.start.setText('Stopping');self.start.setToolTip('The render is stopping, keeping what is rendered.')
+ 
+-    def _step_on(self,scene):
++    def _step_on(self,scene,exact=None):
+         """A drag's next step (XPU2 RT, MoonLightIPR), of the camera alone or of the lights and objects the one before it moved, handed over as
+         that was (render.Renderer.step). Nothing _submit looks up changes while they are dragged: an edit, a setting or the time
+         that does is seen by _live_tick, whose reading goes to _submit. False where no such step went before it, or it cannot be
+-        gone on from."""
++        gone on from. exact: the scene with the camera where it is, where the step has it ahead of that (_led)."""
+         before,self._step_before=getattr(self,'_step_before',None),None
+         if before is None or not self.renderer.step(scene,before):return False
+         self._step_before=scene
+         self.refine_timer.stop();self.detail_timer.start()
++        if exact is not None and exact.get('camera') is not scene.get('camera'):
++            scene=dict(scene,**exact)
++            if '_camera_delta' in scene:
++                from . import rdla
++                scene['_camera_delta']=rdla.camera_delta(exact)
+         self._kept_capture={key:value for key,value in scene.items() if key not in DRAG_MARKS}
+         self._readings=getattr(self,'_readings',0)+1;self._kept_reading=self._readings
+         self._ipr_refine_scene=scene
+@@ -4157,7 +4168,7 @@ class Panel(Tools, QtWidgets.QWidget):
+             if getattr(self,'_drag_camera',None):
+                 self._release_camera=set(self._drag_camera)
+                 self._release_place=getattr(self,'_drag_place',None);self._release_began=getattr(self,'_drag_began',None)
+-            self._drag_camera=set();self._drag_place=self._drag_began=None
++            self._drag_camera=set();self._drag_place=self._drag_began=self._led_from=None;self._camera_way=[]
+             return set()
+         if polled:
+             if not getattr(self,'_drag_camera',None):
+@@ -4263,6 +4274,44 @@ class Panel(Tools, QtWidgets.QWidget):
+         read in 0.50 s in place of 0.28, and written as much slower (2026-12-23)."""
+         if self._following and not self.disposed:self.renderer.hold_work(True);self._look_soon()
+ 
++    def _seen_at(self,matrix):
++        """The picture there is, shown as it is seen from where the camera that a drag moves is now (its world matrix) until the renderer has the
++        next one (moved_picture). Whether it is another view of it."""
++        if not matrix or not getattr(self,'_kept_capture',None) or not getattr(self,'_following',False) or not self.preferences.get('drags/moved'):return False
++        from .moved_picture import lens,went
++        went(self.__dict__.setdefault('_camera_way',[]),matrix)
++        camera=lens(self._kept_capture,matrix)
++        if self.preview.moving is None:self.preview.lies(self.renderer.picture_lies())
++        return bool(camera) and self.preview.seen_from(camera)
++
++    def _led(self,scene,carried):
++        """A drag's step, its camera where the hand will have it by the time the step's picture is on screen (moved_picture.ahead): for the renderer
++        alone. The preview shows that picture from where the camera really is, and all else goes by that. The scene as it is where its
++        pictures are not moved so, or the camera rests."""
++        self._led_from=None
++        nav=getattr(self,'_nav',None) or {}
++        place=nav['matrix'] if nav.get('moved') else getattr(self,'_camera_place',None)
++        if not carried or not place or len(place)!=16 or self.preview.moving is None or not self.preview.drawing or not self.preferences.get('drags/moved'):return scene
++        from . import moved_picture
++        way=self.__dict__.setdefault('_camera_way',[]);moved_picture.went(way,place)
++        led=moved_picture.ahead(way,moved_picture.lead(self.renderer))
++        made=scene if led is None else self._carry_camera(scene,carried,led)
++        if made is not scene:self._led_from=set(carried);self._drag_count('led ahead')
++        return made
++
++    def _peek(self):
++        """Between two looks at a drag of the viewport's camera: where that is, for the picture alone, which follows it at once. What the looks go
++        by stays as they left it."""
++        from .interaction import dragging
++        if self.disposed or not getattr(self,'_following',False) or not dragging() or not getattr(self,'_drag_camera',None) or getattr(self,'_nav',None):
++            self.peek_timer.stop();return
++        held={name:getattr(self,name,None) for name in ('_camera_seen','_camera_place','_camera_item','_camera_views')}
++        try:
++            self._camera_moved()
++            place=self._camera_place
++        finally:self.__dict__.update(held)
++        self._seen_at(place)
++
+     def _look_soon(self):
+         """A drag that XPU2 RT or MoonLightIPR follows, looked at as soon as Modo has told of a move and is done with it, not at the timer's
+         next turn (up to 30 ms on, and 60 at a drag's first move); the looks stay as far apart (DRAG_LOOK_MS)."""
+@@ -4283,6 +4332,7 @@ class Panel(Tools, QtWidgets.QWidget):
+     def _look_every(self,dragged=False):
+         """How often Modo's scene is looked at (_live_tick). While realtime follows a drag (XPU2's, MoonLightIPR's), twice as often: a step of it
+         is made at a look, so that the renderer set out from where the mouse had been up to 60 ms before, and waited where it was done sooner."""
++        if not self.preview.readied and self.preferences.get('drags/moved') and (self._engine()=='moonlightipr' or self._rt_capable()):self.preview.get_ready()
+         wanted=DRAG_LOOK_MS if dragged else 60 if self._engine()=='moonlightipr' or self._rt_capable() else 150
+         if self.timer.interval()!=wanted:self.timer.setInterval(wanted)
+ 
+@@ -4347,6 +4397,10 @@ class Panel(Tools, QtWidgets.QWidget):
+             from . import drag_timing
+             looked=drag_timing.now()
+             polled=self._camera_moved() if held and (ipr or xdrag) and not full else set()
++            # The hand rests, and the last step's picture was made from ahead of it (_led): one from where it is.
++            from . import moved_picture
++            rests=held and not polled and not items and bool(getattr(self,'_led_from',None)) and moved_picture.rests(self._camera_way)
++            if rests:polled=set(self._led_from);self._led_from=None;self._drag_count('put back where the hand rests')
+             # The camera this drag has moved (a viewport navigated through it), kept to the release: every step of the drag
+             # carries where it now stands, not only those whose poll found it moved further. A step told of something else
+             # (the camera item's own notice, a light) was built on the capture kept from the drag's start, its camera where
+@@ -4562,7 +4616,13 @@ class Panel(Tools, QtWidgets.QWidget):
+                 # polygons) took longer than the next came, each abandoned the one before, and none reached XPU2 during
+                 # the drag (2026-12-14).
+                 if fast is not None and not camera_alone and xdrag:camera_alone=_camera_alone(fast,self._kept_capture)
+-                if fast is not None:moved.update(told);self._moves_only=getattr(self,'_moves_only',0)+1;self._drag_count('moves only')
++                if fast is not None:
++                    moved.update(told);self._moves_only=getattr(self,'_moves_only',0)+1;self._drag_count('moves only')
++                    # The picture there is, as it is seen from where the camera is now, until the renderer has the next (moved_picture).
++                    # (Pulled in the preview itself, it is there already: _navigation_event.)
++                    if carried and not (getattr(self,'_nav',None) or {}).get('moved'):
++                        if self._seen_at((fast.get('camera') or {}).get('matrix')):self._drag_count('moved on')
++                        if self.preview.moving is not None and not self.peek_timer.isActive():self.peek_timer.start()
+                 else:
+                     from .incremental import REFUSED
+                     if cutting:
+@@ -4679,15 +4739,19 @@ class Panel(Tools, QtWidgets.QWidget):
+                 # phase sends rays of its own to the lights (rhea/DESIGN.md 59). Sent as an edit, for XPU2 to render, as
+                 # long as that phase showed such a step unlit, each was stopped by the next before any of it was seen:
+                 # a light pulled under XPU2 RT showed nothing until the release.
+-                step=dict(scene,_xpu2_drag=True)
+-                if camera_alone:
+-                    from . import rdla
+-                    delta=rdla.camera_delta(scene)
+-                    if delta:step['_camera_delta']=delta;self._drag_count('camera alone')
++                def marked(made):
++                    step=dict(made,_xpu2_drag=True)
++                    if camera_alone:
++                        from . import rdla
++                        delta=rdla.camera_delta(made)
++                        if delta:step['_camera_delta']=delta;self._drag_count('camera alone')
++                    return step
++                step=marked(scene if rests else self._led(scene,carried))
+                 drag_timing.add('step',drag_timing.now()-stepping)
+                 sending=drag_timing.now()
+-                if self._step_on(step):self._drag_count('went on from the step before')
++                if self._step_on(step,scene):self._drag_count('went on from the step before')
+                 else:
++                    if self._led_from:self._led_from=None;step=marked(scene)
+                     self._submit(step,digest=('live-drag',object()))
+                     self._step_before=step
+                 drag_timing.add('send',drag_timing.now()-sending)
+@@ -4697,9 +4761,10 @@ class Panel(Tools, QtWidgets.QWidget):
+                 # car's materials and settings, ~16 ms a step). The last of the drag is hashed once it is let go. A step
+                 # is rendered to its first sample alone and held there (render.DRAG_SAMPLES).
+                 self._drag_scene=fast;self._drag_held=True;self._drag_followed=True
+-                step=dict(scene,_drag=True)
+-                if self._step_on(step):self._drag_count('went on from the step before')
++                step=dict(scene if rests else self._led(scene,carried),_drag=True)
++                if self._step_on(step,scene):self._drag_count('went on from the step before')
+                 else:
++                    if self._led_from:self._led_from=None;step=dict(scene,_drag=True)
+                     self._submit(step,digest=('live-drag',object()))
+                     self._step_before=step
+             elif held and vdrag and reuse=='materials':
+diff --git b/kit/MoonRayForModo/python/moonray_modo/persistent.py a/kit/MoonRayForModo/python/moonray_modo/persistent.py
+index 5134c3e2..28d340d8 100644
+--- b/kit/MoonRayForModo/python/moonray_modo/persistent.py
++++ a/kit/MoonRayForModo/python/moonray_modo/persistent.py
+@@ -249,6 +249,12 @@ def taken_away(session):
+     return session.__dict__.setdefault('gone',{})
+ 
+ 
++def started_as(session):
++    """What a session is started as, for its signature: False MoonRay's, True XPU2's, 'moved' XPU2's that hands over how deep a drag's pictures lie
++    (native.moved_pictures, which it is told as it starts)."""
++    return xpu2_chosen(session) and ('moved' if native.moved_pictures() else True)
++
++
+ def xpu2_chosen(session):
+     """Whether XPU2 is a session's to try: chosen in the preferences, or, for the material widget (always_xpu2),
+     whatever the preview's choice, where its shaders are compiled (else MoonRay renders the widget, as before). A
+@@ -390,7 +396,7 @@ class Session(QtCore.QObject):
+         # A change of the toon preference is read by MoonRay only as it starts: it starts again.
+         # An animation asking for XPU2 by name (output_xpu2) where MoonRay XPU renders the preview, or the preview after
+         # it, starts it again with the other; where XPU2 renders the preview, nothing changes.
+-        signature=(str(runtime),threads,mode,bucket_size,moonray_mode)+native.source_switches()+(xpu2_chosen(self),)
++        signature=(str(runtime),threads,mode,bucket_size,moonray_mode)+native.source_switches()+(started_as(self),)
+         self.latest=request
+         retry=getattr(self,'_retry_xpu2',False);self._retry_xpu2=False
+         # XPU2 has its own pair even if the selected MoonRay folder is AVX-only.
+@@ -604,7 +610,7 @@ class Session(QtCore.QObject):
+         self.select_view(self.view)
+         self.partial='';self.applied=None;self.sent=request;self._takes=frozenset();self.undo='';self.finished=None;self.counted='';self.__dict__.pop('gone',None)
+         self.steps=[request['id']] if request.get('drag') else []  # (none of the process before it: submit)
+-        self.signature=(str(request['runtime']),request['threads'],request['mode'],request['bucket_size'],request.get('moonray_mode'))+native.source_switches()+(xpu2_chosen(self),)
++        self.signature=(str(request['runtime']),request['threads'],request['mode'],request['bucket_size'],request.get('moonray_mode'))+native.source_switches()+(started_as(self),)
+         metadata=json.loads((request['runtime']/'modo-session.json').read_text(encoding='utf-8'))
+         self.scene_memory=metadata.get('scene_memory',False)
+         prepared=request.get('prepared') or {}
+@@ -764,13 +770,16 @@ class Session(QtCore.QObject):
+                         except (ValueError,OSError):pass
+                         continue
+                     room=self.__dict__.get('room')
+-                    if ' display8_' in line:
++                    if ' display8_' in line or ' display8z_' in line:
+                         # (Copied once, to where the window draws it from; let go of as a picture comes that is not ready to draw.)
+                         if room is None:
+                             from .picture_room import Room
+                             room=self.room=Room()
+-                    elif room is not None:room.let_go();room=None
++                    elif room is not None and ' depths8z_' not in line:room.let_go();room=None
+                     packet=receive(line,self.process.processId(),room)
++                    if packet[1]=='depths':
++                        # How deep the picture at rest lies (render.picture_lies): (which it is of, that).
++                        self.resting=(packet[0],packet[4]);continue
+                     drag_timing.add('read',drag_timing.now()-reading)
+                     if not self.stopping and not self.closed and self.latest and (packet[0]==self.latest['id'] or packet[0] in self.__dict__.get('steps',())):self.memory_image.emit(packet)
+                 except (ValueError,OSError) as exc:
+diff --git b/kit/MoonRayForModo/python/moonray_modo/picture_room.py a/kit/MoonRayForModo/python/moonray_modo/picture_room.py
+index 14880407..6451e060 100644
+--- b/kit/MoonRayForModo/python/moonray_modo/picture_room.py
++++ a/kit/MoonRayForModo/python/moonray_modo/picture_room.py
+@@ -17,7 +17,7 @@ MOST = 4
+ 
+ class Room:
+     def __init__(self):
+-        # [the image whose memory it is, the image last handed out on it (weakly: whether anybody holds it still)]
++        # [the image whose memory it is, the image last handed out on it (weakly: whether anybody holds it still), room for its depths]
+         self.held = []
+ 
+     def __call__(self, width, height):
+@@ -34,15 +34,23 @@ class Room:
+             image = QtGui.QImage(width, height, QtGui.QImage.Format_RGBX8888)
+             if image.isNull() or image.bytesPerLine() != width * 4:
+                 raise OSError('no memory for a picture of %d x %d' % (width, height))
+-            entry = [image, None]
++            entry = [image, None, None]
+         else:
+             mine.remove(entry)
+         place = ctypes.addressof(ctypes.c_char.from_buffer(entry[0].bits()))
+         shown = QtGui.QImage(entry[0])
++        shown.place = place         # (for OpenGL: asked of the image itself, Qt would copy it first)
+         entry[1] = weakref.ref(shown)
+         self.held = mine + [entry]      # (the longest unused first)
+         return place, shown
+ 
++    def depths(self, image, count):
++        """Room for how deep a picture just handed out lies (moved_picture.Depths): so many numbers of two bytes, that image's own for as long as it is held."""
++        entry = next(entry for entry in self.held if entry[1] is not None and entry[1]() is image)
++        if entry[2] is None or len(entry[2]) < count:
++            entry[2] = (ctypes.c_uint16 * count)()
++        return entry[2]
++
+     def let_go(self):
+         """No more such pictures for now: their memory is given back (an image still held keeps its own)."""
+         self.held = []
+diff --git b/kit/MoonRayForModo/python/moonray_modo/preferences.py a/kit/MoonRayForModo/python/moonray_modo/preferences.py
+index 1b89f5e5..12bb3653 100644
+--- b/kit/MoonRayForModo/python/moonray_modo/preferences.py
++++ a/kit/MoonRayForModo/python/moonray_modo/preferences.py
+@@ -155,6 +155,9 @@ KEYS = {
+     # MoonLightIPR follows a drag step by step, each step at its first sample, the picture still from the mouse pressed to
+     # the release (opt-in); off, a drag is rendered once the mouse is let go.
+     'moonlightipr/follow_drags': (False, bool),
++    # A drag's last picture moved on with the camera while the next is drawn (moved_picture). Off unless switched on: the user, 2026-12-31: "when you
++    # drag fast you lose some of the object for milliseconds, and it is not comfortable. but it is smooth".
++    'drags/moved': (False, bool),
+     # How large a followed drag's pictures are drawn (native.ipr_drag_size): whole; at half their width and height, enlarged as they are
+     # denoised; or so where a whole one takes long.
+     'moonlightipr/drag_size': ('auto', str),
+@@ -214,8 +217,7 @@ class Preferences:
+         # it had of its own (MoonLightIPR's, XPU2 realtime's) are let go.
+         # And 0.6.3's open_mesh_refraction: on where it had been touched, it kept car windows mirrors after 0.6.3.2 made
+         # the switch off by default (the user's machine, 2026-12-12); its successor is open_sheet_refraction.
+-        # And drags/moved, a drag's picture moved on with the camera, in no release (experiments/moved-picture).
+-        for gone in ('preview_motion', 'preview_motion_default', 'xpu2_motion', 'open_mesh_refraction', 'drags/moved'):
++        for gone in ('preview_motion', 'preview_motion_default', 'xpu2_motion', 'open_mesh_refraction'):
+             if native.settings_value(gone) is not None:
+                 self.store.remove(gone)
+                 wrote = True
+@@ -492,6 +494,10 @@ class Dialog(QtWidgets.QDialog):
+                                            'How large the pictures of a followed drag are drawn. Half size draws a quarter of the pixels and has the '
+                                            "graphics card's denoiser enlarge them: two to three times as many pictures a second, a little softer until the mouse "
+                                            'is let go. Automatic does so where a full picture would take longer than a thirtieth of a second'))
++        form.addRow('', check('drags/moved', 'Move the picture with the camera',
++                          'While you drag the camera in RT, the last picture moves along with it until the renderer has the next one: smoother, and at '
++                          'once with your hand. In a fast drag, parts that the last picture did not show are missing for a moment. Off, each picture is '
++                          'shown as it comes'))
+         form.addRow('', check('moonlightipr/hold_first', 'Hold at first samples',
+                           'Realtime (RT on) shows each change at its first samples and holds the picture there. Alt-click '
+                           'the picture to refine it to its RT pixel samples. Off, the picture refines by itself'))
+diff --git b/kit/MoonRayForModo/python/moonray_modo/render.py a/kit/MoonRayForModo/python/moonray_modo/render.py
+index 5a663357..49d60532 100644
+--- b/kit/MoonRayForModo/python/moonray_modo/render.py
++++ a/kit/MoonRayForModo/python/moonray_modo/render.py
+@@ -482,6 +482,7 @@ class Renderer(QtCore.QObject):
+         self.session_files[self.session_serial]=self.current_base
+         steps=self.drag_steps;steps[self.session_serial]=scene
+         for old in sorted(steps)[:-16]:del steps[old]
++        from .moved_picture import noted;noted(self,self.session_serial,scene)
+         self._started()
+         return True
+ 
+@@ -500,6 +501,7 @@ class Renderer(QtCore.QObject):
+         if not session.step(dict(scene,_flat_out=True),self.moonlightipr_serial+1):return False
+         self.moonlightipr_serial+=1;self.generation+=1
+         self.active=dict(active,snapshot=scene,generation=self.generation)
++        from .moved_picture import noted;noted(self,self.moonlightipr_serial,scene)
+         return True
+ 
+     def resume_denoise(self,output,runtime,settings,alpha=False):
+@@ -930,6 +932,7 @@ class Renderer(QtCore.QObject):
+         once=getattr(self,'moonlightipr_once',None)
+         # A step of a drag: its first samples alone (DRAG_SAMPLES), flat out, the picture then held until the next step.
+         drag=bool(request['snapshot'].get('_drag'))
++        from .moved_picture import noted;noted(self,self.moonlightipr_serial,request['snapshot'])
+         self.moonlightipr_gathering=DRAG_SAMPLES if drag else (getattr(self,'moonlightipr_samples',None) or once
+                                      or getattr(self,'moonlightipr_preview_samples',None) or MOONLIGHTIPR_SAMPLES)
+         # A Render (realtime off) gathers all its samples, flat out: neither paced nor stopped once clean.
+@@ -1143,6 +1146,7 @@ class Renderer(QtCore.QObject):
+             if (packet[1]=='display8_film')!=bool(film):return
+             self.moonlightipr_frame=None;self.moonlightipr_newest=packet[0]
+             if film:self._film_shown(self.active['snapshot'])
++            from .moved_picture import told;told(self,packet[4],packet[0])
+             self.buffers.show_ready(packet[2],packet[3],packet[4])
+             self.frames_shown=getattr(self,'frames_shown',0)+1
+             if film:self._moonlightipr_hold_first(packet[0])
+@@ -1158,6 +1162,17 @@ class Renderer(QtCore.QObject):
+             self._moonlightipr_flush()
+         self._moonlightipr_hold_first(packet[0])
+ 
++    def picture_lies(self):
++        """How deep the picture at rest on screen lies and the camera it was made with, for the drag that begins to move it on (viewer.lies); None
++        where the renderer has not said so of this very picture."""
++        if self.closed or getattr(self,'film_key',''):return None
++        own=getattr(self,'using_moonlightipr',False)
++        if not own and not self.using_session:return None
++        held=getattr(self.moonlightipr if own else self.session,'resting',None)
++        camera=(self.__dict__.get('step_cameras') or {}).get(held[0]) if held else None
++        shown=getattr(self,'moonlightipr_newest' if own else 'shown_serial',None)
++        return (held[1],camera) if camera and held[1] is not None and held[0]==shown else None
++
+     def _moonlightipr_hold_first(self,serial):
+         """Preview Preferences > Hold at first samples (moonlightipr/hold_first; the user, 2026-12-15: "when let go the
+         renderer doesn't continue accumulating pixel samples, it freezes at its lowest pixel sample, but when the user
+@@ -1616,6 +1631,7 @@ class Renderer(QtCore.QObject):
+             if label is not None:self.status.emit(label+' · '+self.backend_status)
+             if self.using_session:
+                 self.session_serial+=1
++                from .moved_picture import noted;noted(self,self.session_serial,snapshot)
+                 # Only this render's own progress lines count towards its estimate.
+                 if self.progress_state:self.progress_state.generation=self.session_serial
+                 self.session_files[self.session_serial]=self.current_base
+@@ -1861,6 +1877,7 @@ class Renderer(QtCore.QObject):
+             # the other was chosen.
+             if gather is None and (key=='display8_film')==bool(film):
+                 if film:self._film_shown(snapshot)
++                from .moved_picture import told;told(self,pixels,serial)
+                 self.buffers.show_ready(width,height,pixels)
+                 self.frames_shown=getattr(self,'frames_shown',0)+1
+             return
+diff --git b/kit/MoonRayForModo/python/moonray_modo/shared_image.py a/kit/MoonRayForModo/python/moonray_modo/shared_image.py
+index 97458c40..fa007db1 100644
+--- b/kit/MoonRayForModo/python/moonray_modo/shared_image.py
++++ a/kit/MoonRayForModo/python/moonray_modo/shared_image.py
+@@ -1,7 +1,7 @@
+ # SPDX-License-Identifier: Apache-2.0
+ # Copyright 2026 Raphael Tobar
+ """Read only an existing immutable renderer mapping; acknowledge in every exit path."""
+-import ctypes,re
++import ctypes,re,struct
+ from ctypes import wintypes
+ # A picture of any size is taken whole, as the renderers hand it over (modo_shared_image.h): there is no limit to its
+ # bytes. It was 64 MB, so a 4K picture was not taken and the preview stayed black until the render was done. Its sides
+@@ -25,9 +25,28 @@ def _api():
+   _API=api
+  return _API
+ 
++# What comes before a picture's depths (native-port/picture_depths.h): how wide and how high they are, one over the depth of the nearest.
++DEPTHS=struct.Struct('<IIfI')
++
++def _depths(api,mapping,view,at,width,height,image,room):
++ """How deep a picture lies, which stands after it; None where that is not what it should be."""
++ across,down,nearest,_=DEPTHS.unpack(ctypes.string_at(view+at,DEPTHS.size))
++ if not 0<across<=width or not 0<down<=height or not 0<nearest<float('inf'):return None
++ count=across*down
++ whole=api.MapViewOfFile(mapping,4,0,0,at+DEPTHS.size+2*count)
++ if not whole:return None
++ try:
++  from .moved_picture import Depths
++  numbers=room.depths(image,count) if room is not None else (ctypes.c_uint16*count)()
++  ctypes.memmove(numbers,whole+at+DEPTHS.size,2*count)
++  return Depths(across,down,nearest,numbers)
++ finally:api.UnmapViewOfFile(whole)
++
+ def receive(line,pid,room=None):
+  """A picture a renderer handed over: (generation, key, width, height, its bytes). room: where one that is ready to draw goes instead
+- (picture_room.Room): the image that holds it is given in place of its bytes."""
++ (picture_room.Room): the image that holds it is given in place of its bytes. Where how deep it lies comes with it (its key display8z_...:
++ native-port/picture_depths.h), the image has that (depths) and the key is the picture's own. That of a picture at rest comes by itself
++ (depths8z_...): the key is then depths, and it in place of the bytes."""
+  parts=line.split()
+  if len(parts)!=6 or parts[0]!='@@MODO_SHARED':raise ValueError('Malformed image publication')
+  _,generation,key,width,height,name=parts
+@@ -37,16 +56,20 @@ def receive(line,pid,room=None):
+  ack=api.OpenEventW(2,False,name+'_ack');mapping=None;view=None
+  try:
+   # A picture ready to draw (display8_..., MoonLightIPR's drag steps: display_table) is 8-bit RGBA; others three floats.
+-  size=width*height*(4 if key.startswith('display8_') else 12)
++  alone=key.startswith('depths8z_');deep=alone or key.startswith('display8z_')
++  size=0 if alone else width*height*(4 if deep or key.startswith('display8_') else 12)
+   if generation<0 or not 0<width<=16384 or not 0<height<=16384 or not re.fullmatch('[A-Za-z0-9_]{1,64}',key):raise ValueError('Invalid image dimensions or buffer key')
+   if not ack:raise Withdrawn('Image acknowledgment event unavailable')
+   mapping=api.OpenFileMappingW(4,False,name)
+   if not mapping:raise Withdrawn('Image mapping unavailable')
+-  view=api.MapViewOfFile(mapping,4,0,0,size)
++  view=api.MapViewOfFile(mapping,4,0,0,size+(DEPTHS.size if deep else 0))
+   if not view:raise OSError('Cannot map image pixels')
++  if alone:return generation,'depths',width,height,_depths(api,mapping,view,0,width,height,None,None)
++  if deep:key='display8_'+key[10:]
+   if room is not None and key.startswith('display8_'):
+    place,image=room(width,height)
+    ctypes.memmove(place,view,size)
++   if deep:image.depths=_depths(api,mapping,view,size,width,height,image,room)
+    return generation,key,width,height,image
+   return generation,key,width,height,ctypes.string_at(view,size)
+  finally:
+diff --git b/kit/MoonRayForModo/python/moonray_modo/viewer.py a/kit/MoonRayForModo/python/moonray_modo/viewer.py
+index c09a3ee7..21e7c9ce 100644
+--- b/kit/MoonRayForModo/python/moonray_modo/viewer.py
++++ a/kit/MoonRayForModo/python/moonray_modo/viewer.py
+@@ -52,6 +52,10 @@ class _PreviewBody:
+         # (selection_outline.Outline), painted last.
+         self.transform = None
+         self.outline = None
++        # A drag's picture moved on with the camera (moved_picture): (the camera it was made with, the one it is seen from now), None for a
++        # picture shown as it is; where the camera a drag moves stands; and the card's part, False where there is none to be had.
++        self.moving = self.standing = self.drawing = None
++        self.readied = False
+         # Which of the picture is shown: all of it, or one of red, green and blue as greys.
+         self.channel = 'rgb'
+         self._single = None
+@@ -192,8 +196,86 @@ class _PreviewBody:
+             QtGui.QImage.Format_ARGB32 if self.paper else QtGui.QImage.Format_RGB32)
+         self._single = None
+         self._curved = None
++        # A drag's picture that says how deep it lies and from where it was made is moved on with the camera until the next (seen_from).
++        self.moving = None
++        if self.image is image and getattr(image, 'depths', None) is not None and getattr(image, 'camera', None):
++            from . import moved_picture
++            then = moved_picture.seen(image.camera, image.width(), image.height())
++            if then is not None:
++                now = moved_picture.seen(self.standing, image.width(), image.height()) if self.standing else None
++                self.moving = (then, now or then)
++        if self.moving is None:
++            self.standing = None
+         self.update()
+ 
++    def get_ready(self):
++        """Realtime follows drags: the card's part is made with the next painting, not at a drag's first move, which it would hold up for 0.1 s."""
++        if self.drawing is None and not self.readied:
++            self.readied = True
++            self.update()
++
++    def _card(self):
++        """The card's part, made here the first time (in native painting); RuntimeError where there is none to be had."""
++        if self.drawing is None:
++            from . import moved_picture
++            self.drawing = moved_picture.Drawing()
++        return self.drawing
++
++    def _no_drawing(self, why):
++        # (No OpenGL that does it: from now on each picture as it comes.)
++        self.drawing = False
++        from . import drag_timing
++        drag_timing.log('a drag\'s pictures are not moved on with the camera here: %s' % why)
++
++    def lies(self, held):
++        """How deep the picture at rest that is shown lies, and the camera it was made with (render.picture_lies): a drag that begins moves it on until
++        its own first picture is there."""
++        if held is None or self.moving is not None or self.image.isNull():
++            return
++        from . import moved_picture
++        then = moved_picture.seen(held[1], self.image.width(), self.image.height())
++        if then is None:
++            return
++        self.image.depths, self.image.camera, self.image.place = held[0], held[1], None
++        self.moving = (then, then)
++
++    def seen_from(self, camera):
++        """Where the camera that a drag moves is now (as a scene has it): the picture there is is shown as it is seen from there until the next
++        one comes. Whether it is another view of it. Forgotten with the first picture that is not a drag's."""
++        self.standing = camera
++        if self.moving is None:
++            return False
++        from . import moved_picture
++        now = moved_picture.seen(camera, self.image.width(), self.image.height())
++        if now is None or now == self.moving[1]:
++            return False
++        self.moving = (self.moving[0], now)
++        self.update()
++        return True
++
++    def _draw_moved(self, painter):
++        """Draw the picture as it is seen from where the camera is now. False where it is to be drawn as it is."""
++        if (self.moving is None or self.drawing is False or self.paper or self.channel != 'rgb' or abs(self.gamma - 1.0) >= 1e-6 or self.compare.mode is not None
++                or not isinstance(self, QtWidgets.QOpenGLWidget)):
++            return False
++        depths, area, scale = self.image.depths, self.image_rect(), self.devicePixelRatioF()
++        painter.beginNativePainting()
++        try:
++            drawing = self._card()
++            if self.image.place is None:
++                import ctypes
++                self.image.place = ctypes.addressof(ctypes.c_char.from_buffer(self.image.bits()))
++            drawing.give(self.image.cacheKey(), self.image.place, self.image.width(), self.image.height(), depths, self.image.format() == QtGui.QImage.Format_RGBX8888)
++            tall = round(self.height() * scale)
++            window = (round(area.x() * scale), tall - round((area.y() + area.height()) * scale), round(area.width() * scale), round(area.height() * scale))
++            drawing.draw(window, self.moving[0], self.moving[1], depths.nearest)
++        except Exception as exc:
++            self._no_drawing(exc)
++            return False
++        finally:
++            painter.endNativePainting()
++        return True
++
+     def clear(self):
+         """Show no picture, as before the first render."""
+         if not self.image.isNull():
+@@ -457,6 +539,14 @@ class _PreviewBody:
+         # context and framebuffer; no dependency on Modo's external-render queue.
+         painter = QtGui.QPainter(self)
+         try:
++            if self.readied and self.drawing is None and isinstance(self, QtWidgets.QOpenGLWidget):
++                painter.beginNativePainting()
++                try:
++                    self._card()
++                except Exception as exc:      # (whatever it is: the picture is painted all the same)
++                    self._no_drawing(exc)
++                finally:
++                    painter.endNativePainting()
+             if self.paper:
+                 # The draft's paper is the frame the camera renders, and no more: what of the view lies outside the
+                 # frame is black, so that where the picture ends is plain to see.
+@@ -483,7 +573,7 @@ class _PreviewBody:
+                 painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
+                 if comparing:
+                     self.compare.paint(painter)
+-                else:
++                elif not self._draw_moved(painter):
+                     painter.drawImage(self.image_rect(), self.shown())
+                 if self.overlay is not None and not self.overlay.isNull() and not comparing:
+                     painter.drawImage(self.image_rect(), self.overlay)
+@@ -769,6 +859,10 @@ class Preview(_PreviewBody,QtWidgets.QOpenGLWidget):
+     hovered=QtCore.Signal(int,int)
+     clicked=QtCore.Signal(int,int,int)
+ 
++    def initializeGL(self):
++        # (Another window, another context: what was made in the last one is gone with it.)
++        self.drawing=None
++
+ 
+ class SoftwarePreview(_PreviewBody,QtWidgets.QWidget):
+     """Embedded graph thumbnails need no additional OpenGL context in Modo."""
+diff --git b/moonlightipr/include/moonlightipr/moonlightipr.h a/moonlightipr/include/moonlightipr/moonlightipr.h
+index ecc0375f..f73f27f7 100644
+--- b/moonlightipr/include/moonlightipr/moonlightipr.h
++++ a/moonlightipr/include/moonlightipr/moonlightipr.h
+@@ -683,6 +683,10 @@ public:
+     // bottom, all of it done on the card and copied from it once; spread, where there is any, laid over it first. False: the card does not
+     // do it, and the caller has to.
+     bool readDrawn(const DisplayLattice& table, bool clean, uint8_t* rgba, const SpreadLight* spread = nullptr);
++    // How deep what the picture shows lies (native-port/picture_depths.h), of its last sample: the bytes it takes, 0 where the card does not make
++    // it or the geometry AOVs are not gathered; and those bytes.
++    size_t depthBytes();
++    void readDepths(void* to);
+     // Keep Metallic Flakes (the kit's Render Settings > Denoising): the light MoonRay's glitter reflects to the camera is
+     // set aside from the picture the denoiser is given, denoised on its own, and put back half as rendered, half
+     // denoised, so that flakes of a pixel or less keep their sparkle. Only where a material has glitter; a render begins
+diff --git b/moonlightipr/session/moonlightipr_session.cpp a/moonlightipr/session/moonlightipr_session.cpp
+index 2d298728..90155f2f 100644
+--- b/moonlightipr/session/moonlightipr_session.cpp
++++ a/moonlightipr/session/moonlightipr_session.cpp
+@@ -321,6 +321,10 @@ int main(int argc, char** argv) {
+         std::vector<float> pixels;
+         // A followed drag's pictures sent ready to draw (display_lut.h), in a mapping of their own (another size).
+         ModoSharedImage displayImage;
++        // Whether a drag's pictures go out with their depths (MOONLIGHTIPR_DRAG_DEPTHS=1: the kit asks, native-port/picture_depths.h).
++        const char* const askedDepths = std::getenv("MOONLIGHTIPR_DRAG_DEPTHS");
++        const bool depthsToo = askedDepths && askedDepths[0] == '1';
++        std::string deepOf;     // the last picture at rest they went out of
+         DisplayTable displayTable;
+         // And whether they are drawn at a quarter (DragSize): settled as a drag begins, for all of it.
+         DragSize dragSize;
+@@ -577,7 +581,10 @@ int main(int argc, char** argv) {
+                     if (!displayImage.ready()) return false;
+                     if (!showDenoised) whole();     // (looked at as it is rendered since)
+                     samplesSent(generation, renderer.sampleCount());
+-                    const bool sent = displayImage.publishBytes(generation, "display8_beauty", settings.width, settings.height, 4, [&](void* target) {
++                    // With how deep it lies, for the preview to move it on with the camera while the next is drawn.
++                    const size_t deep = depthsToo && settings.pinhole ? renderer.depthBytes() : 0;
++                    const bool sent = displayImage.publishBytes(generation, deep ? "display8z_beauty" : "display8_beauty", settings.width, settings.height, 4, [&](void* target) {
++                        if (deep) renderer.readDepths(static_cast<char*>(target) + size_t(settings.width) * settings.height * 4);
+                         uint8_t* rgba = static_cast<uint8_t*>(target);
+                         // All of it on the card, and across once, what a hazy lens spreads laid over it there; but where the card will not.
+                         const moonlightipr::DisplayLattice table{displayTable.colors(), displayTable.size(), displayTable.shaper(), displayTable.across(),
+@@ -597,7 +604,7 @@ int main(int argc, char** argv) {
+                         pixels.resize(size_t(settings.width) * settings.height * 3);
+                         readPicture(settings, pixels.data());
+                         displayTable.apply(pixels.data(), settings.width, settings.height, rgba);
+-                    });
++                    }, deep);
+                     if (sent) published = renderer.sampleCount();
+                     if (sent) dragSize.took(std::chrono::duration<double>(std::chrono::steady_clock::now() - rendered).count(), settings.width, settings.height, renderer.quartered());
+                     moonlightipr::stepLog()("made ready to draw");
+@@ -606,14 +613,19 @@ int main(int argc, char** argv) {
+                 }
+                 const bool sent = send(settings, generation);
+                 if (sent) published = renderer.sampleCount();
++                // How deep a picture at rest lies, once: a drag that follows moves it on until its own first picture is there.
++                if (sent && depthsToo && settings.pinhole && !settings.drag && deepOf != generation && displayImage.ready())
++                    if (const size_t deep = renderer.depthBytes(); deep && displayImage.publishBytes(generation, "depths8z_beauty", settings.width, settings.height, 0,
++                                                                                                     [&](void* to) { renderer.readDepths(to); }, deep))
++                        deepOf = generation;
+                 moonlightipr::stepLog()("handed over");
+                 moonlightipr::stepLog().say(generation + " sent, " + std::to_string(renderer.sampleCount()) + " samples");
+                 return sent;
+             };
+             moonlightipr::stepLog().begin();
+             while (renderer.sampleCount() < settings.targetSamples && !renderer.converged() && !interrupted()) {
+-                // (A drag's picture is drawn alone: its geometry AOVs are gathered again once it is let go.)
+-                renderer.setGeometryAovs(!settings.drag || aovShown >= 0);
++                // (A drag's picture is drawn alone, but for its depths: its geometry AOVs are gathered again once it is let go.)
++                renderer.setGeometryAovs(!settings.drag || aovShown >= 0 || (depthsToo && settings.pinhole && drawsItself()));
+                 rendered = std::chrono::steady_clock::now();
+                 renderer.render();
+                 if (renderer.sampleCount() >= 16) sendDemand();
+diff --git b/moonlightipr/session/scene_loader.cpp a/moonlightipr/session/scene_loader.cpp
+index 83786cec..bf224f71 100644
+--- b/moonlightipr/session/scene_loader.cpp
++++ a/moonlightipr/session/scene_loader.cpp
+@@ -825,6 +825,7 @@ void SceneLoader::finish(SceneHead& head) {
+     // coffee maker's 32 and 1.5 of the AC Cobra's 30, on an RTX 3090.)
+     const bool drag = (head.flags & SCENE_DRAG) != 0;
+     settings.drag = drag;
++    settings.pinhole = head.camera.projection == 0 && !head.camera.draft;
+     settings.colours = lens && !drag && lens->lens().bands > 1 ? 3u : 1u;
+     renderer.setDragShading(drag);
+     // MOONLIGHTIPR_DRAG_GLASS=n: how many (to compare).
+diff --git b/moonlightipr/session/scene_loader.h a/moonlightipr/session/scene_loader.h
+index d9bbd218..61b3ea4e 100644
+--- b/moonlightipr/session/scene_loader.h
++++ a/moonlightipr/session/scene_loader.h
+@@ -23,6 +23,7 @@ struct SceneSettings {
+     uint32_t targetSamples = 0;
+     bool denoise = false;
+     bool drag = false;      // a step of a followed drag (SCENE_DRAG): sent ready to draw where the display table is loaded
++    bool pinhole = false;   // a perspective camera's: its pictures can be moved on with it (Renderer::readDepths)
+     bool flatOut = false;   // every sample everywhere, as fast as the graphics card can: not paced, no rest once clean
+     uint32_t colours = 1;   // the samples in which a pixel has all its colours: three through a lens that parts them
+     // Realtime through a dwVintageCamera with haze, dust or a filter (SCENE_GLOW): its rays go as through a clean glass, and what
+diff --git b/moonlightipr/src/card_picture.h a/moonlightipr/src/card_picture.h
+index 6c5ae1f0..bc56fcba 100644
+--- b/moonlightipr/src/card_picture.h
++++ a/moonlightipr/src/card_picture.h
+@@ -16,7 +16,7 @@ namespace moonlightipr {
+ 
+ class CardPicture {
+ public:
+-    enum Step { Light, Parted, Back, Threes, Cells, Drawn, Noise, Steps };
++    enum Step { Light, Parted, Back, Threes, Cells, Drawn, Noise, SomeDepths, Depths, Steps };
+ 
+     CardPicture() = default;
+     CardPicture(const CardPicture&) = delete;
+@@ -31,7 +31,8 @@ public:
+         tried_ = true;
+         const char* host = std::getenv("MOONLIGHTIPR_PICTURES_HOST");
+         if (host && host[0] == '1') return false;
+-        static const char* const names[Steps] = {"pictureLight", "pictureParted", "pictureBack", "pictureThrees", "pictureCells", "pictureDrawn", "pictureNoise"};
++        static const char* const names[Steps] = {"pictureLight", "pictureParted", "pictureBack", "pictureThrees", "pictureCells", "pictureDrawn", "pictureNoise",
++                                                 "pictureSomeDepths", "pictureDepths"};
+         cudaError_t said = cudaLibraryLoadData(&library_, CardPicturePtx, nullptr, nullptr, 0, nullptr, nullptr, 0);
+         if (said != cudaSuccess) library_ = nullptr;
+         for (int i = 0; i < Steps && said == cudaSuccess; ++i) said = cudaLibraryGetKernel(&kernels_[i], library_, names[i]);
+diff --git b/moonlightipr/src/picture/picture.cu a/moonlightipr/src/picture/picture.cu
+index 54e4c036..7ab4bf5a 100644
+--- b/moonlightipr/src/picture/picture.cu
++++ a/moonlightipr/src/picture/picture.cu
+@@ -156,6 +156,30 @@ extern "C" __global__ void pictureDrawn(const float4* picture, const uchar4* lat
+         make_uchar4((unsigned char)drawn[0], (unsigned char)drawn[1], (unsigned char)drawn[2], 255);
+ }
+ 
++// One over the depth of some of a picture's pixels (0: nothing is there), evenly spread: a thread each. aovs: the geometry AOVs, slots of them a
++// pixel, the depth in slot (native-port/picture_depths.h, which tells from these what the nearest is to be).
++extern "C" __global__ void pictureSomeDepths(const float4* aovs, unsigned slots, unsigned slot, unsigned pixels, unsigned count, float* some) {
++    const unsigned i = thread();
++    if (i >= count) return;
++    const float depth = aovs[(unsigned long long)i * pixels / count * slots + slot].x;
++    some[i] = depth > 1e-6f && depth < 1e15f ? 1.0f / depth : 0.0f;
++}
++
++// And of all of them, as shares of the nearest's in two bytes, rows top to bottom: each that of the nearest of a pixel and the eight about it.
++extern "C" __global__ void pictureDepths(const float4* aovs, unsigned slots, unsigned slot, unsigned width, unsigned height, float nearest, unsigned short* out) {
++    const unsigned i = thread();
++    if (i >= width * height) return;
++    const unsigned px = i % width, py = i / width;
++    float least = 1e15f;
++    for (unsigned y = py ? py - 1 : 0; y <= py + 1 && y < height; ++y)
++        for (unsigned x = px ? px - 1 : 0; x <= px + 1 && x < width; ++x) {
++            const float depth = aovs[(size_t(y) * width + x) * slots + slot].x;
++            if (depth > 1e-6f && depth < least) least = depth;
++        }
++    const float share = least < 1e15f && nearest > 0.0f ? 1.0f / least / nearest * 65535.0f + 0.5f : 0.0f;
++    out[size_t(height - 1 - py) * width + px] = (unsigned short)(share < 65535.0f ? share : 65535.0f);
++}
++
+ // How far the mean of a square's even samples lies from the mean of them all, summed over its pixels (Renderer::Impl::converge): a
+ // thread a square, those done left as they are.
+ extern "C" __global__ void pictureNoise(const float4* all, const float4* even, const unsigned char* done, unsigned width, unsigned height, unsigned square,
+diff --git b/moonlightipr/src/renderer.cpp a/moonlightipr/src/renderer.cpp
+index b0a0bb9c..db8992fd 100644
+--- b/moonlightipr/src/renderer.cpp
++++ a/moonlightipr/src/renderer.cpp
+@@ -7,6 +7,7 @@
+ #include "glitter_host.h"
+ #include "card_picture.h"
+ #include "ready_kernels.h"
++#include "../../native-port/picture_depths.h"
+ #include "step_log.h"
+ 
+ #include <cuda_runtime.h>
+@@ -453,6 +454,7 @@ struct Renderer::Impl {
+     Buffer beauty, albedo, normal, denoised, lighting, paramsBuffer;
+     CardPicture pictures;       // what is done with a picture on its way to the screen, on the card
+     Buffer leaving, squareNoise, drawnThrough;   // a picture as it leaves the card; each square's noise; the display's table
++    Buffer someDepths, deepness;                 // how deep the picture lies (Renderer::readDepths)
+     Buffer cellLight, laidOver;                  // the light of a picture's cells, and what a hazy lens lays over it from that (SpreadLight)
+     uint64_t drawnTable = 0;    // which table that is (Renderer::readDrawn)
+     Buffer stirred;             // memory cleared to keep the card awake (Renderer::stir)
+@@ -3431,6 +3433,24 @@ bool Renderer::readDrawn(const DisplayLattice& table, bool clean, uint8_t* rgba,
+     return true;
+ }
+ 
++size_t Renderer::depthBytes() {
++    return impl->params.aovs && impl->geometryAovs && impl->pictures.ready() ? PictureDepths::bytes(impl->params.width, impl->params.height) : 0;
++}
++
++void Renderer::readDepths(void* to) {
++    const unsigned width = impl->params.width, height = impl->params.height, some = std::min(4096u, width * height);
++    impl->someDepths.reserve(some * sizeof(float));
++    ML_CHECK(impl->pictures.run(CardPicture::SomeDepths, some, impl->aov.ptr, unsigned(AOV_SLOTS), unsigned(AOV_DEPTH), width * height, some, impl->someDepths.ptr));
++    std::vector<float> looked(some);
++    ML_CHECK(cudaMemcpy(looked.data(), reinterpret_cast<void*>(impl->someDepths.ptr), some * sizeof(float), cudaMemcpyDeviceToHost));
++    const PictureDepths head{width, height, PictureDepths::closest(looked), 0};
++    impl->deepness.reserve(size_t(width) * height * 2);
++    ML_CHECK(impl->pictures.run(CardPicture::Depths, size_t(width) * height, impl->aov.ptr, unsigned(AOV_SLOTS), unsigned(AOV_DEPTH), width, height, head.nearest,
++                                impl->deepness.ptr));
++    std::memcpy(to, &head, sizeof head);
++    ML_CHECK(cudaMemcpy(static_cast<char*>(to) + sizeof head, reinterpret_cast<void*>(impl->deepness.ptr), size_t(width) * height * 2, cudaMemcpyDeviceToHost));
++}
++
+ void Renderer::setGeometryAovs(bool on) { impl->geometryAovs = on; }
+ 
+ void Renderer::setAovs(bool on) {
+diff --git b/native-port/modo_film_image.h a/native-port/modo_film_image.h
+index 4cc4bad5..f44d7d8c 100644
+--- b/native-port/modo_film_image.h
++++ a/native-port/modo_film_image.h
+@@ -223,7 +223,7 @@ public:
+         });
+     }
+     template <class Fill>
+-    bool publishBytes(const std::string& generation, const std::string& key, unsigned width, unsigned height, size_t bytesPerPixel, Fill fill) {
++    bool publishBytes(const std::string& generation, const std::string& key, unsigned width, unsigned height, size_t bytesPerPixel, Fill fill, size_t beside = 0) {
+         const bool beauty = bytesPerPixel == 3 * sizeof(float) && developed(key);
+         std::lock_guard<std::mutex> lock(mutex);
+         if (film && beauty) {
+@@ -234,7 +234,7 @@ public:
+             return true;
+         }
+         std::lock_guard<std::mutex> hold(door);
+-        if (!image.publishBytes(generation, key, width, height, bytesPerPixel, fill)) return false;
++        if (!image.publishBytes(generation, key, width, height, bytesPerPixel, fill, beside)) return false;
+         held = {generation, key, width, height, beauty};
+         if (beauty) returning = false;
+         return true;
+diff --git b/native-port/modo_shared_image.h a/native-port/modo_shared_image.h
+index fd1d5179..a8bf6e1a 100644
+--- b/native-port/modo_shared_image.h
++++ a/native-port/modo_shared_image.h
+@@ -43,11 +43,12 @@ public:
+         });
+     }
+     // A picture of bytesPerPixel bytes a pixel, written whole by fill(its memory): 12 (three floats) for a picture to
+-    // convert, 4 for one ready to draw (8-bit RGBA, rows top to bottom, its key display8_...: shared_image.py).
++    // convert, 4 for one ready to draw (8-bit RGBA, rows top to bottom, its key display8_...: shared_image.py). beside: so many bytes
++    // more after them, of what goes with it (its depths, picture_depths.h, its key display8z_...).
+     template<class Fill>
+-    bool publishBytes(const std::string& generation,const std::string& key,unsigned width,unsigned height,size_t bytesPerPixel,Fill fill) {
++    bool publishBytes(const std::string& generation,const std::string& key,unsigned width,unsigned height,size_t bytesPerPixel,Fill fill,size_t beside=0) {
+         if(!width || !height || !ready())return false;
+-        const size_t bytes=size_t(width)*height*bytesPerPixel;
++        const size_t bytes=size_t(width)*height*bytesPerPixel+beside;
+         if(taken() && bytes==mappedBytes) {
+             // The last picture taken: this one in its place.
+             ResetEvent(ack);
+diff --git b/rhea/rhea_realtime.h a/rhea/rhea_realtime.h
+index 969e2aac..39158d50 100644
+--- b/rhea/rhea_realtime.h
++++ a/rhea/rhea_realtime.h
+@@ -558,6 +558,9 @@ public:
+     // whoever may read them later, they were 33 MB of a step at 1920 x 1080, 3 ms.
+     bool depthsLater = false, depthsDue = false, coloursLater = false, coloursDue = false;
+     double convertSeconds = 0;  // the last picture laid out and copied from the drawing
++    // How deep what each pixel of the last picture drawn shows lies, along the view (0: nothing is there), for a perspective camera's: the kit's
++    // preview moves the picture on with the camera by it (native-port/picture_depths.h). Null for any other.
++    const std::vector<float>* drawnDepths() const { return warped.view.kind == View::Perspective && !warped.depth.empty() ? &warped.depth : nullptr; }
+     // The colours of the last picture drawn, three a pixel, while they are nowhere else (coloursLater); null: its picture has them.
+     const float* drawnColours() const { return coloursDue && !warped.color.empty() ? warped.color.data() : nullptr; }
+     void layDepths() {
+diff --git b/tests/test_animation_engine.py a/tests/test_animation_engine.py
+index 67785222..010b2426 100644
+--- b/tests/test_animation_engine.py
++++ a/tests/test_animation_engine.py
+@@ -69,7 +69,8 @@ class Wiring(unittest.TestCase):
+     def test_the_session_follows_the_name_and_starts_again_only_for_another_renderer(self):
+         session = self.read('persistent.py')
+         self.assertIn("if getattr(session,'output_xpu2',False):return native.xpu2_available()", session)
+-        self.assertEqual(session.count('native.source_switches()+(xpu2_chosen(self),)'), 2)
++        self.assertEqual(session.count('native.source_switches()+(started_as(self),)'), 2)
++        self.assertIn("return xpu2_chosen(session) and ('moved' if native.moved_pictures() else True)", session)
+         render = self.read('render.py')
+         self.assertIn("self.session.output_xpu2=named", render)
+         self.assertIn("if named and mode not in ('xpu','auto'):mode='auto'", render)
+diff --git b/tests/test_drag_latency.py a/tests/test_drag_latency.py
+index 251a4cc0..422ca333 100644
+--- b/tests/test_drag_latency.py
++++ a/tests/test_drag_latency.py
+@@ -193,11 +193,15 @@ class Looked(unittest.TestCase):
+     def test_a_followed_drag_is_looked_at_twice_as_often(self):
+         looks = function('panel.py', '_look_every', DRAG_LOOK_MS=30)
+         now = [0]
+-        for engine, realtime, dragged, wanted in (('moonray', True, False, 60), ('moonray', True, True, 30), ('moonlightipr', False, False, 60), ('moonray', False, False, 150)):
+-            panel = SimpleNamespace(_engine=lambda: engine, _rt_capable=lambda: realtime,
++        for engine, realtime, dragged, wanted, moved in (('moonray', True, False, 60, True), ('moonray', True, True, 30, True), ('moonlightipr', False, False, 60, True),
++                                                         ('moonray', False, False, 150, True), ('moonray', True, True, 30, False)):
++            ready = []
++            panel = SimpleNamespace(_engine=lambda: engine, _rt_capable=lambda: realtime, preferences={'drags/moved': moved},
++                                    preview=SimpleNamespace(readied=False, get_ready=lambda: ready.append(True)),
+                                     timer=SimpleNamespace(interval=lambda: now[0], setInterval=lambda ms: now.__setitem__(0, ms)))
+             looks(panel, dragged)
+-            self.assertEqual(now[0], wanted)
++            # (And where drags are followed and that is switched on, the card is made ready to move their pictures on: moved_picture.)
++            self.assertEqual((now[0], bool(ready)), (wanted, wanted < 150 and moved))
+         self.assertIn('self._look_every(held and (xdrag or ipr))', source('kit/MoonRayForModo/python/moonray_modo/panel.py'))
+ 
+     def test_the_last_of_a_movement_is_sent_too(self):
+diff --git b/tests/test_drag_pipeline.py a/tests/test_drag_pipeline.py
+index 10e9871a..9b345fc4 100644
+--- b/tests/test_drag_pipeline.py
++++ a/tests/test_drag_pipeline.py
+@@ -46,7 +46,7 @@ class DisplayTable(unittest.TestCase):
+         session = read(ROOT / 'moonlightipr/session/moonlightipr_session.cpp')
+         self.assertIn('drawsItself = [&] { return displayTable.ready() && aovShown < 0 && !passShown && !sharedImage.films(); };', session)
+         self.assertIn('if (settings.drag && drawsItself()) {', session)
+-        self.assertIn('displayImage.publishBytes(generation, "display8_beauty", settings.width, settings.height, 4,', session)
++        self.assertIn('displayImage.publishBytes(generation, deep ? "display8z_beauty" : "display8_beauty", settings.width, settings.height, 4,', session)
+         self.assertIn('if (verb == "display") {', session)
+         table = read(ROOT / 'moonlightipr/session/display_lut.h')
+         self.assertIn('std::memcmp(tag, "MLT1", 4) != 0', table)
+@@ -54,7 +54,7 @@ class DisplayTable(unittest.TestCase):
+         self.assertIn('settings.drag = drag;', read(ROOT / 'moonlightipr/session/scene_loader.cpp'))
+ 
+     def test_the_kit_shows_them_as_they_come(self):
+-        self.assertIn("size=width*height*(4 if key.startswith('display8_') else 12)", read(KIT / 'shared_image.py'))
++        self.assertIn("size=0 if alone else width*height*(4 if deep or key.startswith('display8_') else 12)", read(KIT / 'shared_image.py'))
+         render = read(KIT / 'render.py')
+         self.assertIn("if packet[1].startswith('display8_'):", render)
+         self.assertIn('self.buffers.show_ready(packet[2],packet[3],packet[4])', render)
+diff --git b/tests/test_heavy_drag_steps.py a/tests/test_heavy_drag_steps.py
+index d9347ae2..c8516ab3 100644
+--- b/tests/test_heavy_drag_steps.py
++++ a/tests/test_heavy_drag_steps.py
+@@ -68,7 +68,7 @@ class CameraItemAlone(unittest.TestCase):
+         source = live_tick_source()
+         self.assertIn("if fast is not None and not camera_alone and xdrag:camera_alone=_camera_alone(fast,self._kept_capture)", source)
+         # Before the step is marked and its delta made.
+-        self.assertLess(source.index('if fast is not None and not camera_alone and xdrag:'), source.index('delta=rdla.camera_delta(scene)'))
++        self.assertLess(source.index('if fast is not None and not camera_alone and xdrag:'), source.index('delta=rdla.camera_delta(made)'))
+ 
+     def test_camera_moved_alone(self):
+         kept = {'camera': {'matrix': [1]}, 'meshes': [1], 'lights': [2]}
+diff --git b/tests/test_open_mesh_refraction.py a/tests/test_open_mesh_refraction.py
+index cc97be55..12b606b0 100644
+--- b/tests/test_open_mesh_refraction.py
++++ a/tests/test_open_mesh_refraction.py
+@@ -33,7 +33,7 @@ class Switch(unittest.TestCase):
+         prefs = text('kit/MoonRayForModo/python/moonray_modo/preferences.py')
+         self.assertIn("'open_sheet_refraction': (False, bool)", prefs)
+         self.assertNotIn("'open_mesh_refraction': (", prefs)
+-        self.assertIn("'xpu2_motion', 'open_mesh_refraction', ", prefs)
++        self.assertIn("'xpu2_motion', 'open_mesh_refraction'):", prefs)
+         self.assertIn("return _switch('open_sheet_refraction', 'MOONRAY_MODO_OPEN_MESH_REFRACTION', default=False)",
+                       text('kit/MoonRayForModo/python/moonray_modo/native.py'))
+         self.assertIn("lx.bless(switch('open_sheet_refraction'),'moonray.pref.openMeshRefraction')",
+diff --git b/tests/test_release_after_drag.py a/tests/test_release_after_drag.py
+index f2b3f979..16fc2c27 100644
+--- b/tests/test_release_after_drag.py
++++ a/tests/test_release_after_drag.py
+@@ -26,8 +26,8 @@ class PolledCameraNotKeptForTheRelease(unittest.TestCase):
+     def test_only_what_modo_told_is_kept(self):
+         body, _ = source(PANEL, '_live_tick')
+         self.assertIn('told=set(items)\n            items|=polled', body)
+-        self.assertIn('if fast is not None:moved.update(told)', body)
+-        self.assertNotIn('if fast is not None:moved.update(items);self._moves_only', body)
++        self.assertIn('moved.update(told);self._moves_only=', body)
++        self.assertNotIn('moved.update(items);self._moves_only', body)
+ 
+ 
+ class KeptWithoutDragMarks(unittest.TestCase):
+diff --git b/tests/test_xpu2_rhea_realtime.py a/tests/test_xpu2_rhea_realtime.py
+index 992da6d9..1f270417 100644
+--- b/tests/test_xpu2_rhea_realtime.py
++++ a/tests/test_xpu2_rhea_realtime.py
+@@ -171,7 +171,9 @@ class Drags(unittest.TestCase):
+         # A light's or a MoonRay item's marked a drag's as well: sent as edits, each stopped the one before it, and a light pulled
+         # showed nothing until the release.
+         steps = text.split('elif fast is not None and xdrag:', 1)[1]
+-        self.assertIn('step=dict(scene,_xpu2_drag=True)', steps[:steps.index('self._submit(step')])
++        steps = steps[:steps.index('self._submit(step')]
++        self.assertIn('step=dict(made,_xpu2_drag=True)', steps)
++        self.assertIn('step=marked(scene if rests else self._led(scene,carried))', steps)
+ 
+ 
+ class Session(unittest.TestCase):
+diff --git b/tests/test_xpu2_vintage_film.py a/tests/test_xpu2_vintage_film.py
+index 3268a6f8..8859eb18 100644
+--- b/tests/test_xpu2_vintage_film.py
++++ a/tests/test_xpu2_vintage_film.py
+@@ -5,6 +5,7 @@ while the camera is dragged, its own frames and the one at rest, as the last thi
+ Which films the window offers there, what the session is told and when, what becomes of the pictures that come, and that none of
+ it reaches a program of the graphics card. Over stand-ins for Qt; the pictures themselves are for a build of XPU2 to show."""
+ import json
++import re
+ import sys
+ import tempfile
+ import types
+@@ -43,7 +44,8 @@ class Session(unittest.TestCase):
+         # Every picture for the kit goes through FadingShared's image, after the denoiser, the upscaling and the screen's fade.
+         fading = part(self.SOURCE, 'class FadingShared {', '\n};')
+         self.assertIn('ModoFilmImage image;', fading)
+-        self.assertNotIn('ModoSharedImage', self.SOURCE)
++        # (By itself, how deep the picture at rest lies: no picture.)
++        self.assertEqual(re.findall(r'.*ModoSharedImage.*', self.SOURCE), ['    ModoSharedImage restingDepths;      // how deep the picture at rest lies (native-port/picture_depths.h), by itself'])
+         # A fade begins from the session's own last picture, never from one that has the film's grain in it.
+         self.assertIn('image.last(f.from, n * 3)', fading)
+         self.assertNotIn('image.picture()', fading)
+diff --git b/xpu2/interactive/xpu2_session.cc a/xpu2/interactive/xpu2_session.cc
+index 677bfb6a..0088baf0 100644
+--- b/xpu2/interactive/xpu2_session.cc
++++ a/xpu2/interactive/xpu2_session.cc
+@@ -40,6 +40,7 @@
+ #include "../../moonlightipr/session/display_lut.h"
+ #include "../../native-port/modo_shared_image.h"
+ #include "../../native-port/modo_film_image.h"
++#include "../../native-port/picture_depths.h"
+ #include <OpenImageIO/imageio.h>
+ #include "aov_write.h"
+ #include "aov_deep_write.h"
+@@ -2777,15 +2778,30 @@ public:
+         waits(generation, key, width, height, lock);
+         return false;
+     }
++    // Whether the kit moves pictures on by their depths, and those of one written for it.
++    static bool depthsAsked() {
++        static const bool asked = [] {
++            const char* v = std::getenv("XPU2_SESSION_DRAG_DEPTHS");
++            return v && v[0] == '1';
++        }();
++        return asked;
++    }
++    static void layDepths(void* to, const std::vector<float>& depths, unsigned width, unsigned height) {
++        PictureDepths::write(to, width, height, [&](size_t i) { return depths[i]; },
++                             [](size_t n, const auto& f) { rhea::parallel(std::max(1u, std::thread::hardware_concurrency()), n, f); });
++    }
+     // A picture (rgba, the film's rows) handed over ready to draw (8-bit RGBA through the kit's display transform, rows top to bottom,
+     // its key display8_...: the kit shows it as it comes, nothing converted there), its rows by several threads at once; kept as
+-    // publishSoon keeps one where the kit has no room for it yet. Not while a fade is under way.
++    // publishSoon keeps one where the kit has no room for it yet. Not while a fade is under way. depths: how deep what each pixel shows lies, handed
++    // over with it where the kit asks (XPU2_SESSION_DRAG_DEPTHS=1; native-port/picture_depths.h).
+     // each: how many floats a pixel has (three where the drawing itself is given). painted: its pixels are through the transform already, each
+     // as soon as its colour stood (rows top to bottom), and only copied.
+     bool publishDrawn(const std::string& generation, const std::string& beauty, unsigned width, unsigned height, const float* rgba, const DisplayTable& table, std::mutex& lock,
+-                      unsigned each = 4, const std::uint8_t* painted = nullptr) {
++                      const std::vector<float>* depths = nullptr, unsigned each = 4, const std::uint8_t* painted = nullptr) {
+         late.have = false;
+-        const std::string key = "display8_" + beauty;
++        const size_t colours = size_t(width) * height * 4;
++        const size_t beside = depthsAsked() && depths && depths->size() == size_t(width) * height ? PictureDepths::bytes(width, height) : 0;
++        const std::string key = (beside ? "display8z_" : "display8_") + beauty;
+         const bool spread = !painted && spreads(beauty, width, height, rgba, each);
+         auto all = [&](void* to) {
+             rhea::parallel(std::max(1u, std::thread::hardware_concurrency()), height, [&](size_t top) {
+@@ -2802,12 +2818,13 @@ public:
+                 glow.row(unsigned(y), from, each, line.data());
+                 table.row(line.data(), 3, width, drawn);
+             });
++            if (beside) layDepths(static_cast<char*>(to) + colours, *depths, width, height);
+         };
+-        if (image.publishBytes(generation, key, width, height, 4, all)) {
++        if (image.publishBytes(generation, key, width, height, 4, all, beside)) {
+             lastKey = key, lastW = width, lastH = height, lastAt = std::chrono::steady_clock::now();
+             return true;
+         }
+-        late.drawn.resize(size_t(width) * height * 4);
++        late.drawn.resize(colours + beside);
+         all(late.drawn.data());
+         waits(generation, key, width, height, lock);
+         return false;
+@@ -2938,7 +2955,8 @@ private:
+             if (!stop && late.have && !image.ready()) continue;
+             if (!stop && late.have && !late.drawn.empty()) {
+                 late.have = false;
+-                if (image.publishBytes(late.generation, late.key, late.w, late.h, 4, [&](void* to) { std::memcpy(to, late.drawn.data(), late.drawn.size()); }))
++                if (image.publishBytes(late.generation, late.key, late.w, late.h, 4, [&](void* to) { std::memcpy(to, late.drawn.data(), late.drawn.size()); },
++                                       late.drawn.size() - size_t(late.w) * late.h * 4))
+                     lastKey = late.key, lastW = late.w, lastH = late.h, lastAt = std::chrono::steady_clock::now();
+             } else if (!stop && late.have) {
+                 const std::vector<float> rgb = std::move(late.rgb);
+@@ -3467,6 +3485,7 @@ int session(const Args& args, const fs::path& directory) {
+     // lock before the picture: its fade's ticker holds it till the picture is gone.)
+     std::mutex sharedMutex;
+     FadingShared shared;
++    ModoSharedImage restingDepths;      // how deep the picture at rest lies (native-port/picture_depths.h), by itself
+     // The film the kit looks at (film.txt in the session's folder: modo_film_image.h's line; none: the pictures as they are).
+     if (useShared) shared.image.watch(directory / "film.txt");
+     Outlines outlines(envOn("MOONRAY_MODO_BUCKETS", false));
+@@ -4381,7 +4400,7 @@ int session(const Args& args, const fs::path& directory) {
+             if (!straight && rheaView.drawnColours()) rheaView.layDepths();  // (its colours, where only the drawing has them yet)
+             const float* colours = rheaView.drawnColours();
+             if (straight)
+-                shared.publishDrawn(id, key, w, h, colours ? colours : r.rgba.data(), displayTable, sharedMutex, colours ? 3 : 4,
++                shared.publishDrawn(id, key, w, h, colours ? colours : r.rgba.data(), displayTable, sharedMutex, rheaView.drawnDepths(), colours ? 3 : 4,
+                                     colours && rheaView.objectWarp.painted ? rheaPainted.data() : nullptr);
+             else if (rheaShowLate) shared.publishSoon(id, key, w, h, rowsOf(r), sharedMutex);
+             else shared.publishRows(id, key, w, h, rowsOf(r));
+@@ -4447,6 +4466,9 @@ int session(const Args& args, const fs::path& directory) {
+             FadingShared::rows(w, h, lastDenoised.rgb.data(), rowsOf(*first));
+             lastDenoised.w = w, lastDenoised.h = h, lastDenoised.id = id, lastDenoised.ready = true;
+         }
++        // How deep a picture at rest lies, once: a drag that follows moves it on until its own first picture is there.
++        if (const auto* deep = rheaDragStep ? nullptr : rheaView.drawnDepths(); deep && FadingShared::depthsAsked() && deep->size() == n && restingDepths.ready())
++            restingDepths.publishBytes(id, "depths8z_beauty", w, h, 0, [&](void* to) { FadingShared::layDepths(to, *deep, w, h); }, PictureDepths::bytes(w, h));
+         rheaPhaseOneDone = rheaView.warpComplete();
+         rheaStagesShown = rheaPhaseOneDone ? stage + 1 : stage;
+         const rhea::ObjectWarp& ow = rheaView.objectWarp;

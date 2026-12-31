@@ -26,8 +26,8 @@ class PolledCameraNotKeptForTheRelease(unittest.TestCase):
     def test_only_what_modo_told_is_kept(self):
         body, _ = source(PANEL, '_live_tick')
         self.assertIn('told=set(items)\n            items|=polled', body)
-        self.assertIn('moved.update(told);self._moves_only=', body)
-        self.assertNotIn('moved.update(items);self._moves_only', body)
+        self.assertIn('if fast is not None:moved.update(told)', body)
+        self.assertNotIn('if fast is not None:moved.update(items);self._moves_only', body)
 
 
 class KeptWithoutDragMarks(unittest.TestCase):

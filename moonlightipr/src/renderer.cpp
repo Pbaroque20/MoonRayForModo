@@ -7,7 +7,6 @@
 #include "glitter_host.h"
 #include "card_picture.h"
 #include "ready_kernels.h"
-#include "../../native-port/picture_depths.h"
 #include "step_log.h"
 
 #include <cuda_runtime.h>
@@ -454,7 +453,6 @@ struct Renderer::Impl {
     Buffer beauty, albedo, normal, denoised, lighting, paramsBuffer;
     CardPicture pictures;       // what is done with a picture on its way to the screen, on the card
     Buffer leaving, squareNoise, drawnThrough;   // a picture as it leaves the card; each square's noise; the display's table
-    Buffer someDepths, deepness;                 // how deep the picture lies (Renderer::readDepths)
     Buffer cellLight, laidOver;                  // the light of a picture's cells, and what a hazy lens lays over it from that (SpreadLight)
     uint64_t drawnTable = 0;    // which table that is (Renderer::readDrawn)
     Buffer stirred;             // memory cleared to keep the card awake (Renderer::stir)
@@ -3431,24 +3429,6 @@ bool Renderer::readDrawn(const DisplayLattice& table, bool clean, uint8_t* rgba,
                                 spread->kept[2]));
     ML_CHECK(cudaMemcpy(rgba, reinterpret_cast<void*>(impl->leaving.ptr), count * 4, cudaMemcpyDeviceToHost));
     return true;
-}
-
-size_t Renderer::depthBytes() {
-    return impl->params.aovs && impl->geometryAovs && impl->pictures.ready() ? PictureDepths::bytes(impl->params.width, impl->params.height) : 0;
-}
-
-void Renderer::readDepths(void* to) {
-    const unsigned width = impl->params.width, height = impl->params.height, some = std::min(4096u, width * height);
-    impl->someDepths.reserve(some * sizeof(float));
-    ML_CHECK(impl->pictures.run(CardPicture::SomeDepths, some, impl->aov.ptr, unsigned(AOV_SLOTS), unsigned(AOV_DEPTH), width * height, some, impl->someDepths.ptr));
-    std::vector<float> looked(some);
-    ML_CHECK(cudaMemcpy(looked.data(), reinterpret_cast<void*>(impl->someDepths.ptr), some * sizeof(float), cudaMemcpyDeviceToHost));
-    const PictureDepths head{width, height, PictureDepths::closest(looked), 0};
-    impl->deepness.reserve(size_t(width) * height * 2);
-    ML_CHECK(impl->pictures.run(CardPicture::Depths, size_t(width) * height, impl->aov.ptr, unsigned(AOV_SLOTS), unsigned(AOV_DEPTH), width, height, head.nearest,
-                                impl->deepness.ptr));
-    std::memcpy(to, &head, sizeof head);
-    ML_CHECK(cudaMemcpy(static_cast<char*>(to) + sizeof head, reinterpret_cast<void*>(impl->deepness.ptr), size_t(width) * height * 2, cudaMemcpyDeviceToHost));
 }
 
 void Renderer::setGeometryAovs(bool on) { impl->geometryAovs = on; }

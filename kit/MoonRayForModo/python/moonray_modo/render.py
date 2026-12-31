@@ -482,7 +482,6 @@ class Renderer(QtCore.QObject):
         self.session_files[self.session_serial]=self.current_base
         steps=self.drag_steps;steps[self.session_serial]=scene
         for old in sorted(steps)[:-16]:del steps[old]
-        from .moved_picture import noted;noted(self,self.session_serial,scene)
         self._started()
         return True
 
@@ -501,7 +500,6 @@ class Renderer(QtCore.QObject):
         if not session.step(dict(scene,_flat_out=True),self.moonlightipr_serial+1):return False
         self.moonlightipr_serial+=1;self.generation+=1
         self.active=dict(active,snapshot=scene,generation=self.generation)
-        from .moved_picture import noted;noted(self,self.moonlightipr_serial,scene)
         return True
 
     def resume_denoise(self,output,runtime,settings,alpha=False):
@@ -932,7 +930,6 @@ class Renderer(QtCore.QObject):
         once=getattr(self,'moonlightipr_once',None)
         # A step of a drag: its first samples alone (DRAG_SAMPLES), flat out, the picture then held until the next step.
         drag=bool(request['snapshot'].get('_drag'))
-        from .moved_picture import noted;noted(self,self.moonlightipr_serial,request['snapshot'])
         self.moonlightipr_gathering=DRAG_SAMPLES if drag else (getattr(self,'moonlightipr_samples',None) or once
                                      or getattr(self,'moonlightipr_preview_samples',None) or MOONLIGHTIPR_SAMPLES)
         # A Render (realtime off) gathers all its samples, flat out: neither paced nor stopped once clean.
@@ -1146,7 +1143,6 @@ class Renderer(QtCore.QObject):
             if (packet[1]=='display8_film')!=bool(film):return
             self.moonlightipr_frame=None;self.moonlightipr_newest=packet[0]
             if film:self._film_shown(self.active['snapshot'])
-            from .moved_picture import told;told(self,packet[4],packet[0])
             self.buffers.show_ready(packet[2],packet[3],packet[4])
             self.frames_shown=getattr(self,'frames_shown',0)+1
             if film:self._moonlightipr_hold_first(packet[0])
@@ -1161,17 +1157,6 @@ class Renderer(QtCore.QObject):
             self.moonlightipr_frame=packet
             self._moonlightipr_flush()
         self._moonlightipr_hold_first(packet[0])
-
-    def picture_lies(self):
-        """How deep the picture at rest on screen lies and the camera it was made with, for the drag that begins to move it on (viewer.lies); None
-        where the renderer has not said so of this very picture."""
-        if self.closed or getattr(self,'film_key',''):return None
-        own=getattr(self,'using_moonlightipr',False)
-        if not own and not self.using_session:return None
-        held=getattr(self.moonlightipr if own else self.session,'resting',None)
-        camera=(self.__dict__.get('step_cameras') or {}).get(held[0]) if held else None
-        shown=getattr(self,'moonlightipr_newest' if own else 'shown_serial',None)
-        return (held[1],camera) if camera and held[1] is not None and held[0]==shown else None
 
     def _moonlightipr_hold_first(self,serial):
         """Preview Preferences > Hold at first samples (moonlightipr/hold_first; the user, 2026-12-15: "when let go the
@@ -1631,7 +1616,6 @@ class Renderer(QtCore.QObject):
             if label is not None:self.status.emit(label+' · '+self.backend_status)
             if self.using_session:
                 self.session_serial+=1
-                from .moved_picture import noted;noted(self,self.session_serial,snapshot)
                 # Only this render's own progress lines count towards its estimate.
                 if self.progress_state:self.progress_state.generation=self.session_serial
                 self.session_files[self.session_serial]=self.current_base
@@ -1877,7 +1861,6 @@ class Renderer(QtCore.QObject):
             # the other was chosen.
             if gather is None and (key=='display8_film')==bool(film):
                 if film:self._film_shown(snapshot)
-                from .moved_picture import told;told(self,pixels,serial)
                 self.buffers.show_ready(width,height,pixels)
                 self.frames_shown=getattr(self,'frames_shown',0)+1
             return

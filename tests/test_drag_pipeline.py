@@ -46,7 +46,7 @@ class DisplayTable(unittest.TestCase):
         session = read(ROOT / 'moonlightipr/session/moonlightipr_session.cpp')
         self.assertIn('drawsItself = [&] { return displayTable.ready() && aovShown < 0 && !passShown && !sharedImage.films(); };', session)
         self.assertIn('if (settings.drag && drawsItself()) {', session)
-        self.assertIn('displayImage.publishBytes(generation, deep ? "display8z_beauty" : "display8_beauty", settings.width, settings.height, 4,', session)
+        self.assertIn('displayImage.publishBytes(generation, "display8_beauty", settings.width, settings.height, 4,', session)
         self.assertIn('if (verb == "display") {', session)
         table = read(ROOT / 'moonlightipr/session/display_lut.h')
         self.assertIn('std::memcmp(tag, "MLT1", 4) != 0', table)
@@ -54,7 +54,7 @@ class DisplayTable(unittest.TestCase):
         self.assertIn('settings.drag = drag;', read(ROOT / 'moonlightipr/session/scene_loader.cpp'))
 
     def test_the_kit_shows_them_as_they_come(self):
-        self.assertIn("size=0 if alone else width*height*(4 if deep or key.startswith('display8_') else 12)", read(KIT / 'shared_image.py'))
+        self.assertIn("size=width*height*(4 if key.startswith('display8_') else 12)", read(KIT / 'shared_image.py'))
         render = read(KIT / 'render.py')
         self.assertIn("if packet[1].startswith('display8_'):", render)
         self.assertIn('self.buffers.show_ready(packet[2],packet[3],packet[4])', render)

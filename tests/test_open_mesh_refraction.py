@@ -33,7 +33,7 @@ class Switch(unittest.TestCase):
         prefs = text('kit/MoonRayForModo/python/moonray_modo/preferences.py')
         self.assertIn("'open_sheet_refraction': (False, bool)", prefs)
         self.assertNotIn("'open_mesh_refraction': (", prefs)
-        self.assertIn("'xpu2_motion', 'open_mesh_refraction'):", prefs)
+        self.assertIn("'xpu2_motion', 'open_mesh_refraction', ", prefs)
         self.assertIn("return _switch('open_sheet_refraction', 'MOONRAY_MODO_OPEN_MESH_REFRACTION', default=False)",
                       text('kit/MoonRayForModo/python/moonray_modo/native.py'))
         self.assertIn("lx.bless(switch('open_sheet_refraction'),'moonray.pref.openMeshRefraction')",

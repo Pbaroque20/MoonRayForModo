@@ -68,7 +68,7 @@ class CameraItemAlone(unittest.TestCase):
         source = live_tick_source()
         self.assertIn("if fast is not None and not camera_alone and xdrag:camera_alone=_camera_alone(fast,self._kept_capture)", source)
         # Before the step is marked and its delta made.
-        self.assertLess(source.index('if fast is not None and not camera_alone and xdrag:'), source.index('delta=rdla.camera_delta(made)'))
+        self.assertLess(source.index('if fast is not None and not camera_alone and xdrag:'), source.index('delta=rdla.camera_delta(scene)'))
 
     def test_camera_moved_alone(self):
         kept = {'camera': {'matrix': [1]}, 'meshes': [1], 'lights': [2]}

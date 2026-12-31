@@ -155,9 +155,6 @@ KEYS = {
     # MoonLightIPR follows a drag step by step, each step at its first sample, the picture still from the mouse pressed to
     # the release (opt-in); off, a drag is rendered once the mouse is let go.
     'moonlightipr/follow_drags': (False, bool),
-    # A drag's last picture moved on with the camera while the next is drawn (moved_picture). Off unless switched on: the user, 2026-12-31: "when you
-    # drag fast you lose some of the object for milliseconds, and it is not comfortable. but it is smooth".
-    'drags/moved': (False, bool),
     # How large a followed drag's pictures are drawn (native.ipr_drag_size): whole; at half their width and height, enlarged as they are
     # denoised; or so where a whole one takes long.
     'moonlightipr/drag_size': ('auto', str),
@@ -217,7 +214,8 @@ class Preferences:
         # it had of its own (MoonLightIPR's, XPU2 realtime's) are let go.
         # And 0.6.3's open_mesh_refraction: on where it had been touched, it kept car windows mirrors after 0.6.3.2 made
         # the switch off by default (the user's machine, 2026-12-12); its successor is open_sheet_refraction.
-        for gone in ('preview_motion', 'preview_motion_default', 'xpu2_motion', 'open_mesh_refraction'):
+        # And drags/moved, a drag's picture moved on with the camera, in no release (experiments/moved-picture).
+        for gone in ('preview_motion', 'preview_motion_default', 'xpu2_motion', 'open_mesh_refraction', 'drags/moved'):
             if native.settings_value(gone) is not None:
                 self.store.remove(gone)
                 wrote = True
@@ -494,10 +492,6 @@ class Dialog(QtWidgets.QDialog):
                                            'How large the pictures of a followed drag are drawn. Half size draws a quarter of the pixels and has the '
                                            "graphics card's denoiser enlarge them: two to three times as many pictures a second, a little softer until the mouse "
                                            'is let go. Automatic does so where a full picture would take longer than a thirtieth of a second'))
-        form.addRow('', check('drags/moved', 'Move the picture with the camera',
-                          'While you drag the camera in RT, the last picture moves along with it until the renderer has the next one: smoother, and at '
-                          'once with your hand. In a fast drag, parts that the last picture did not show are missing for a moment. Off, each picture is '
-                          'shown as it comes'))
         form.addRow('', check('moonlightipr/hold_first', 'Hold at first samples',
                           'Realtime (RT on) shows each change at its first samples and holds the picture there. Alt-click '
                           'the picture to refine it to its RT pixel samples. Off, the picture refines by itself'))

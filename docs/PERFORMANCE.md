@@ -6,28 +6,26 @@ A tally of what has been measured up to December 31, 2026, and of the places whe
 
 ## While you drag, in RT
 
-With *Move the picture with the camera* switched on (Preview Preferences; off by default) the preview moves the last picture along with the camera until the renderer has the next one, so in a camera drag you see more views than pictures: the last column.
-
-| What is pulled | Scene and picture | Pictures a second | Views a second |
-|---|---|---|---|
-| The camera, MoonLightIPR, through a \*dwVintageCamera | Coffee maker, 800 x 1000 | 29 to 30 (13 before December 31) | 50 |
-| A lamp, MoonLightIPR | Coffee maker, 800 x 1000 | 27 (13.6 before December 31) | |
-| An object, MoonLightIPR | Coffee maker, 800 x 1000 | 27 (11 before December 31) | |
-| The camera, MoonLightIPR | AC Cobra, 1920 x 1080 | 19 to 20 (2 before December 30) | 33 |
-| A lamp, Rhea | Coffee maker, 800 x 1000 | 16 to 17 | |
-| The camera, Rhea, through a \*dwVintageCamera | Coffee maker, 800 x 1000 | 14 | 41 |
-| A Render Boolean, MoonLightIPR | A model of 14 parts, 1920 x 1598 | 13 (1.6 before December 31) | |
-| The camera, Rhea | AC Cobra, 1920 x 1080 | 10 to 11, 8 to 9 in the first drag after opening (7 earlier on December 31) | 29 |
-| The HDRI turned, Rhea | AC Cobra, 1920 x 1080 | 7.4 | |
-| Anything XPU2 draws itself (where Rhea steps aside) | 1920 x 1080 | 5 to 8 | |
-| The camera, Rhea | Sponza, 827 x 827 | 5 to 6 | not measured |
-| A material's value, Rhea | AC Cobra | 4.3 | |
-| A Render Boolean, Rhea | A model of 30 parts, 1920 x 1598 | 4 | |
-| A large part pulled through Render Booleans, Rhea | The same | 2 | |
+| What is pulled | Scene and picture | Pictures a second |
+|---|---|---|
+| The camera, MoonLightIPR, through a \*dwVintageCamera | Coffee maker, 800 x 1000 | 29 to 30 (13 before December 31) |
+| A lamp, MoonLightIPR | Coffee maker, 800 x 1000 | 27 (13.6 before December 31) |
+| An object, MoonLightIPR | Coffee maker, 800 x 1000 | 27 (11 before December 31) |
+| The camera, MoonLightIPR | AC Cobra, 1920 x 1080 | 19 to 20 (2 before December 30) |
+| A lamp, Rhea | Coffee maker, 800 x 1000 | 16 to 17 |
+| The camera, Rhea, through a \*dwVintageCamera | Coffee maker, 800 x 1000 | 14 |
+| A Render Boolean, MoonLightIPR | A model of 14 parts, 1920 x 1598 | 13 (1.6 before December 31) |
+| The camera, Rhea | AC Cobra, 1920 x 1080 | 10 to 11, 8 to 9 in the first drag after opening (7 earlier on December 31) |
+| The HDRI turned, Rhea | AC Cobra, 1920 x 1080 | 7.4 |
+| Anything XPU2 draws itself (where Rhea steps aside) | 1920 x 1080 | 5 to 8 |
+| The camera, Rhea | Sponza, 827 x 827 | 5 to 6 |
+| A material's value, Rhea | AC Cobra | 4.3 |
+| A Render Boolean, Rhea | A model of 30 parts, 1920 x 1598 | 4 |
+| A large part pulled through Render Booleans, Rhea | The same | 2 |
 
 MoonRay itself (XPU, Vector, Scalar) follows no drag: it renders once you let go.
 
-**Between the renderer and your eyes** there is more: the kit looks at Modo's scene every 30 ms in a drag, and a finished picture waits for Modo's window to paint it. On the AC Cobra a MoonLightIPR picture is seen 51 ms after the look that began it, where it was 126. With *Move the picture with the camera* on, the view itself is only 13 to 15 ms behind the camera.
+**Between the renderer and your eyes** there is more: the kit looks at Modo's scene every 30 ms in a drag, and a finished picture waits for Modo's window to paint it. On the AC Cobra a MoonLightIPR picture is seen 51 ms after the look that began it, where it was 126.
 
 **The first picture of a drag** comes after 70 to 80 ms.
 

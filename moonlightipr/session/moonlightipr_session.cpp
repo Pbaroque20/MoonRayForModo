@@ -321,10 +321,6 @@ int main(int argc, char** argv) {
         std::vector<float> pixels;
         // A followed drag's pictures sent ready to draw (display_lut.h), in a mapping of their own (another size).
         ModoSharedImage displayImage;
-        // Whether a drag's pictures go out with their depths (MOONLIGHTIPR_DRAG_DEPTHS=1: the kit asks, native-port/picture_depths.h).
-        const char* const askedDepths = std::getenv("MOONLIGHTIPR_DRAG_DEPTHS");
-        const bool depthsToo = askedDepths && askedDepths[0] == '1';
-        std::string deepOf;     // the last picture at rest they went out of
         DisplayTable displayTable;
         // And whether they are drawn at a quarter (DragSize): settled as a drag begins, for all of it.
         DragSize dragSize;
@@ -581,10 +577,7 @@ int main(int argc, char** argv) {
                     if (!displayImage.ready()) return false;
                     if (!showDenoised) whole();     // (looked at as it is rendered since)
                     samplesSent(generation, renderer.sampleCount());
-                    // With how deep it lies, for the preview to move it on with the camera while the next is drawn.
-                    const size_t deep = depthsToo && settings.pinhole ? renderer.depthBytes() : 0;
-                    const bool sent = displayImage.publishBytes(generation, deep ? "display8z_beauty" : "display8_beauty", settings.width, settings.height, 4, [&](void* target) {
-                        if (deep) renderer.readDepths(static_cast<char*>(target) + size_t(settings.width) * settings.height * 4);
+                    const bool sent = displayImage.publishBytes(generation, "display8_beauty", settings.width, settings.height, 4, [&](void* target) {
                         uint8_t* rgba = static_cast<uint8_t*>(target);
                         // All of it on the card, and across once, what a hazy lens spreads laid over it there; but where the card will not.
                         const moonlightipr::DisplayLattice table{displayTable.colors(), displayTable.size(), displayTable.shaper(), displayTable.across(),
@@ -604,7 +597,7 @@ int main(int argc, char** argv) {
                         pixels.resize(size_t(settings.width) * settings.height * 3);
                         readPicture(settings, pixels.data());
                         displayTable.apply(pixels.data(), settings.width, settings.height, rgba);
-                    }, deep);
+                    });
                     if (sent) published = renderer.sampleCount();
                     if (sent) dragSize.took(std::chrono::duration<double>(std::chrono::steady_clock::now() - rendered).count(), settings.width, settings.height, renderer.quartered());
                     moonlightipr::stepLog()("made ready to draw");
@@ -613,19 +606,14 @@ int main(int argc, char** argv) {
                 }
                 const bool sent = send(settings, generation);
                 if (sent) published = renderer.sampleCount();
-                // How deep a picture at rest lies, once: a drag that follows moves it on until its own first picture is there.
-                if (sent && depthsToo && settings.pinhole && !settings.drag && deepOf != generation && displayImage.ready())
-                    if (const size_t deep = renderer.depthBytes(); deep && displayImage.publishBytes(generation, "depths8z_beauty", settings.width, settings.height, 0,
-                                                                                                     [&](void* to) { renderer.readDepths(to); }, deep))
-                        deepOf = generation;
                 moonlightipr::stepLog()("handed over");
                 moonlightipr::stepLog().say(generation + " sent, " + std::to_string(renderer.sampleCount()) + " samples");
                 return sent;
             };
             moonlightipr::stepLog().begin();
             while (renderer.sampleCount() < settings.targetSamples && !renderer.converged() && !interrupted()) {
-                // (A drag's picture is drawn alone, but for its depths: its geometry AOVs are gathered again once it is let go.)
-                renderer.setGeometryAovs(!settings.drag || aovShown >= 0 || (depthsToo && settings.pinhole && drawsItself()));
+                // (A drag's picture is drawn alone: its geometry AOVs are gathered again once it is let go.)
+                renderer.setGeometryAovs(!settings.drag || aovShown >= 0);
                 rendered = std::chrono::steady_clock::now();
                 renderer.render();
                 if (renderer.sampleCount() >= 16) sendDemand();
