@@ -550,7 +550,7 @@ def ipr_drag_size():
 def moved_pictures():
     """Whether a drag's last picture is moved on with the camera until the next one is there (moved_picture; Preview Preferences, Move the picture
     with the camera): the renderers hand over then how deep each lies, which takes them some milliseconds a picture."""
-    return bool(_setting('drags/moved', False))
+    return str(_setting('drags/moved', 'false')).lower() in ('true', '1')
 
 
 def rotation_keys():

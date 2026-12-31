@@ -249,6 +249,12 @@ def taken_away(session):
     return session.__dict__.setdefault('gone',{})
 
 
+def started_as(session):
+    """What a session is started as, for its signature: False MoonRay's, True XPU2's, 'moved' XPU2's that hands over how deep a drag's pictures lie
+    (native.moved_pictures, which it is told as it starts)."""
+    return xpu2_chosen(session) and ('moved' if native.moved_pictures() else True)
+
+
 def xpu2_chosen(session):
     """Whether XPU2 is a session's to try: chosen in the preferences, or, for the material widget (always_xpu2),
     whatever the preview's choice, where its shaders are compiled (else MoonRay renders the widget, as before). A
@@ -390,7 +396,7 @@ class Session(QtCore.QObject):
         # A change of the toon preference is read by MoonRay only as it starts: it starts again.
         # An animation asking for XPU2 by name (output_xpu2) where MoonRay XPU renders the preview, or the preview after
         # it, starts it again with the other; where XPU2 renders the preview, nothing changes.
-        signature=(str(runtime),threads,mode,bucket_size,moonray_mode)+native.source_switches()+(xpu2_chosen(self),native.moved_pictures())
+        signature=(str(runtime),threads,mode,bucket_size,moonray_mode)+native.source_switches()+(started_as(self),)
         self.latest=request
         retry=getattr(self,'_retry_xpu2',False);self._retry_xpu2=False
         # XPU2 has its own pair even if the selected MoonRay folder is AVX-only.
@@ -604,7 +610,7 @@ class Session(QtCore.QObject):
         self.select_view(self.view)
         self.partial='';self.applied=None;self.sent=request;self._takes=frozenset();self.undo='';self.finished=None;self.counted='';self.__dict__.pop('gone',None)
         self.steps=[request['id']] if request.get('drag') else []  # (none of the process before it: submit)
-        self.signature=(str(request['runtime']),request['threads'],request['mode'],request['bucket_size'],request.get('moonray_mode'))+native.source_switches()+(xpu2_chosen(self),native.moved_pictures())
+        self.signature=(str(request['runtime']),request['threads'],request['mode'],request['bucket_size'],request.get('moonray_mode'))+native.source_switches()+(started_as(self),)
         metadata=json.loads((request['runtime']/'modo-session.json').read_text(encoding='utf-8'))
         self.scene_memory=metadata.get('scene_memory',False)
         prepared=request.get('prepared') or {}

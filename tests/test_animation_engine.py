@@ -69,7 +69,8 @@ class Wiring(unittest.TestCase):
     def test_the_session_follows_the_name_and_starts_again_only_for_another_renderer(self):
         session = self.read('persistent.py')
         self.assertIn("if getattr(session,'output_xpu2',False):return native.xpu2_available()", session)
-        self.assertEqual(session.count('native.source_switches()+(xpu2_chosen(self),)'), 2)
+        self.assertEqual(session.count('native.source_switches()+(started_as(self),)'), 2)
+        self.assertIn("return xpu2_chosen(session) and ('moved' if native.moved_pictures() else True)", session)
         render = self.read('render.py')
         self.assertIn("self.session.output_xpu2=named", render)
         self.assertIn("if named and mode not in ('xpu','auto'):mode='auto'", render)

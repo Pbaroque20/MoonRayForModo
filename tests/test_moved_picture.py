@@ -176,10 +176,18 @@ class Asked(unittest.TestCase):
         self.assertIn("'XPU2_SESSION_DRAG_DEPTHS': '1' if moved_pictures() else '0',", said['native.py'])
         self.assertIn("'drags/moved': (False, bool),", said['preferences.py'])
         self.assertIn("if not self.preview.readied and self.preferences.get('drags/moved') and (", said['panel.py'])
+        # As the registry gives a switch back: a word, "false" no less than "true". (Taken for yes, once switched on it was never off again.)
+        from moonray_modo import native
+        for stored, on in (('false', False), ('true', True), (False, False), (True, True), (None, False)):
+            with mock.patch.object(native, '_setting', lambda key, default, stored=stored: default if stored is None else stored):
+                self.assertIs(native.moved_pictures(), on, stored)
         # A renderer started without it starts again where it is switched on, and the other way round.
         self.assertIn('or native.moved_pictures() != self.moved):', said['moonlightipr_session.py'])
         persistent = (PACKAGE / 'persistent.py').read_text(encoding='utf-8')
-        self.assertEqual(persistent.count('+native.source_switches()+(xpu2_chosen(self),native.moved_pictures())'), 2)
+        self.assertEqual(persistent.count('+native.source_switches()+(started_as(self),)'), 2)
+        started = _function('persistent.py', 'started_as', native=SimpleNamespace(moved_pictures=lambda: self.on), xpu2_chosen=lambda session: session)
+        for self.on, chosen, name in ((False, True, True), (True, True, 'moved'), (False, False, False), (True, False, False)):
+            self.assertEqual(started(chosen), name)     # (MoonRay's own knows nothing of it, and goes on.)
         self.assertIn("if carried and not (getattr(self,'_nav',None) or {}).get('moved'):", said['panel.py'])
         self.assertIn("if not matrix or not getattr(self,'_kept_capture',None) or not getattr(self,'_following',False) or not self.preferences.get('drags/moved'):return False",
                       said['panel.py'])

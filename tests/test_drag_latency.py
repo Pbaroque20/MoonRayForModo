@@ -193,13 +193,15 @@ class Looked(unittest.TestCase):
     def test_a_followed_drag_is_looked_at_twice_as_often(self):
         looks = function('panel.py', '_look_every', DRAG_LOOK_MS=30)
         now = [0]
-        for engine, realtime, dragged, wanted in (('moonray', True, False, 60), ('moonray', True, True, 30), ('moonlightipr', False, False, 60), ('moonray', False, False, 150)):
+        for engine, realtime, dragged, wanted, moved in (('moonray', True, False, 60, True), ('moonray', True, True, 30, True), ('moonlightipr', False, False, 60, True),
+                                                         ('moonray', False, False, 150, True), ('moonray', True, True, 30, False)):
             ready = []
-            panel = SimpleNamespace(_engine=lambda: engine, _rt_capable=lambda: realtime, preview=SimpleNamespace(get_ready=lambda: ready.append(True)),
+            panel = SimpleNamespace(_engine=lambda: engine, _rt_capable=lambda: realtime, preferences={'drags/moved': moved},
+                                    preview=SimpleNamespace(readied=False, get_ready=lambda: ready.append(True)),
                                     timer=SimpleNamespace(interval=lambda: now[0], setInterval=lambda ms: now.__setitem__(0, ms)))
             looks(panel, dragged)
-            # (And where drags are followed, the card is made ready to move their pictures on: moved_picture.)
-            self.assertEqual((now[0], bool(ready)), (wanted, wanted < 150))
+            # (And where drags are followed and that is switched on, the card is made ready to move their pictures on: moved_picture.)
+            self.assertEqual((now[0], bool(ready)), (wanted, wanted < 150 and moved))
         self.assertIn('self._look_every(held and (xdrag or ipr))', source('kit/MoonRayForModo/python/moonray_modo/panel.py'))
 
     def test_the_last_of_a_movement_is_sent_too(self):
