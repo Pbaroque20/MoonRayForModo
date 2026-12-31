@@ -243,6 +243,8 @@ PreparedTexture prepareTexture(const TextureDesc& desc, bool mips, bool compress
 // A prepared texture to a file and back ("MLT1"); false where it cannot be written, or read as one.
 bool writePreparedTexture(const std::string& path, const PreparedTexture& texture);
 bool readPreparedTexture(const std::string& path, PreparedTexture& texture);
+// Whether the one in a file is decoded from sRGB (srgb), by its first bytes; false where there is none.
+bool preparedSrgb(const std::string& path, bool& srgb);
 // The bytes a picture of this size takes on the card once prepared, without preparing it.
 size_t preparedBytes(uint32_t width, uint32_t height, bool floatData, bool mips, bool compress);
 
@@ -534,12 +536,12 @@ struct RenderSettings {
 // For whoever shows that the preview is waiting on it. Set before a Renderer is made, to be told of its first kernel.
 void setCompileNotice(std::function<void(bool compiling)> notice);
 
-// Every setter restarts accumulation. Errors are reported as std::runtime_error.
-// The display's transform as a table (session/display_lut.h): size x size x size RGBA colours, a value v looked up at log2(1 + shaper v) * scale
 // Called with the features of a kernel that a scene wants and that was never compiled here, another one that has been standing in for it: for
 // whoever compiles it meanwhile, in a process of its own (moonlightipr_session --warm). The next scene that wants it finds it ready.
 void setCompileBeside(std::function<void(uint32_t features)> compile);
 
+// Every setter restarts accumulation. Errors are reported as std::runtime_error.
+// The display's transform as a table (session/display_lut.h): size x size x size RGBA colours, a value v looked up at log2(1 + shaper v) * scale
 // of its side. number tells it from every other table: each is sent to the card once.
 struct DisplayLattice {
     const uint8_t* colours = nullptr;

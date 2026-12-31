@@ -167,6 +167,24 @@ def note_slot(index, path=None, run=None, count=None):
         SLOTS['count'] = max(SLOTS['count'], int(count))
 
 
+def wanted_now(side):
+    """What the size a texture is given at goes by besides the scene and its settings: how large the card asked for those set to On demand, and
+    which finer ones are made meanwhile (conversions.BESIDE). Kept materials that did not go by it (moonlightipr_scene._materials_compiled) had a
+    texture get sharper only once a material was edited, from 0.6.4 to 0.6.6."""
+    from .conversions import BESIDE
+    sides = [(key, demand_side(key, side)) for key in sorted(DEMANDED)]
+    return [[key, wanted] for key, wanted in sides if wanted > side] + [BESIDE.total]
+
+
+def slots_held():
+    """Which texture each demand slot is (SLOTS), for materials that are kept: noted as they are compiled, and to be put back with them."""
+    return dict(SLOTS, images=dict(SLOTS['images']), runs=dict(SLOTS['runs']))
+
+
+def slots_back(held):
+    SLOTS.update(dict(held, images=dict(held['images']), runs=dict(held['runs'])))
+
+
 def take_demand(values):
     """The session's DEMAND (texels across, a slot each): kept (the most of each texture) as DEMANDED. Returns whether a
     texture set to On demand would now be given larger than it was, so that the scene is to be packed again."""

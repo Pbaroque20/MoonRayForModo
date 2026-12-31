@@ -58,6 +58,39 @@ class MaterialsHeld(unittest.TestCase):
         self.assertEqual(moonlightipr_scene.pack(changed, 320, 180, .2)[0], expected)
         self.assertNotEqual(expected, fresh(first))
 
+    def test_a_texture_wanted_finer_is_compiled_again(self):
+        """On demand: by the camera alone, no material touched. Kept as they were, the materials went on with the size they had, and the list of
+        which texture is in which slot was empty, so that nothing more was heard of what the card asked for (0.6.4 to 0.6.6)."""
+        from unittest import mock
+        from moonray_modo import conversions, moonlightipr_materials, moonlightipr_textures as textures
+        first, compiled = layered(), []
+        material = moonlightipr_materials.Compiler.material
+
+        def counted(compiler, *given):
+            compiled.append(1)
+            textures.note_slot(3, path='C:/maps/tyre.png')
+            return material(compiler, *given)
+        demanded = {}
+        with mock.patch.object(moonlightipr_materials.Compiler, 'material', counted), mock.patch.object(textures, 'DEMANDED', demanded), \
+                mock.patch.object(conversions, 'BESIDE', conversions.Beside()):
+            moonlightipr_scene.pack(first, 320, 180, .2)
+            once = len(compiled)
+            self.assertTrue(once)
+            moonlightipr_scene.pack(moved(first, .7), 320, 180, .2)
+            self.assertEqual(len(compiled), once)
+            self.assertEqual(textures.SLOTS['images'], {3: 'C:/maps/tyre.png'})      # (known still, with the materials as they were kept)
+            demanded['C:/maps/tyre.png'] = 700       # no more than it has
+            moonlightipr_scene.pack(first, 320, 180, .2)
+            self.assertEqual(len(compiled), once)
+            demanded['C:/maps/tyre.png'] = 2985
+            moonlightipr_scene.pack(first, 320, 180, .2)
+            self.assertEqual(len(compiled), 2 * once)
+            moonlightipr_scene.pack(first, 320, 180, .2)
+            self.assertEqual(len(compiled), 2 * once)
+            conversions.BESIDE.total += 1           # (one that was waited for is there)
+            moonlightipr_scene.pack(first, 320, 180, .2)
+            self.assertEqual(len(compiled), 3 * once)
+
     def test_another_size_is_compiled_again(self):
         first = layered()
         expected = moonlightipr_scene.pack(first, 640, 360, .2)[0] if not moonlightipr_scene._MATERIALS_HELD.clear() else None

@@ -156,7 +156,7 @@ def _needed(textures, own):
     for file in textures:
         if file.endswith(('.tga', '.pfm')) and os.path.isfile(file + '.mlt'):
             # Its session keeps an image made ready for the card beside it, and reads that, and the size out of the image itself.
-            parts += [(file, HEAD), (file + '.mlt', WHOLE)]
+            parts += [(file, HEAD), (file + '.mlt', WHOLE)] + ([(file + '.2.mlt', WHOLE)] if os.path.isfile(file + '.2.mlt') else [])
         elif not _cache(file):
             parts.append((file, ENDS))
     return list(dict.fromkeys(parts + [(file, WHOLE) for file in sorted(own, key=lambda file: not _cache(file))]))

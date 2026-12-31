@@ -259,6 +259,22 @@ int warm(int argc, char** argv) {
     return 0;
 }
 
+// moonlightipr_session --prepare <srgb, 0 or 1> <file> [<srgb> <file> ...]: images of the packer's made ready for the card (compressed, with their
+// smaller copies) and kept beside their files, without a card. A finer version of an image the preview goes on without is made so: made as a scene
+// brought it, it held the picture still for half a second and more, three of them at 4096 pixels for 1.6 s (2026-12-31).
+int prepare(int argc, char** argv) {
+    bool all = true;
+    for (int i = 2; i + 1 < argc; i += 2) {
+        try {
+            all = moonlightipr::prepareImage(argv[i + 1], argv[i][0] == '1') && all;
+        } catch (const std::exception& error) {
+            std::cerr << "MoonLightIPR image not made ready: " << error.what() << std::endl;
+            all = false;
+        }
+    }
+    return all ? 0 : 1;
+}
+
 // A kernel compiled in a process of its own (warm), below the rest of the machine's work, while another draws the scene. Not where the kit
 // has warm-ups switched off (MOONRAY_MODO_MOONLIGHTIPR_WARM=0: test runs), and each once.
 void compileBeside(const std::string& kernel, uint32_t features) {
@@ -280,8 +296,10 @@ void compileBeside(const std::string& kernel, uint32_t features) {
 
 int main(int argc, char** argv) {
     if (argc >= 3 && std::string(argv[1]) == "--warm") return warm(argc, argv);
+    if (argc >= 4 && std::string(argv[1]) == "--prepare") return prepare(argc, argv);
     if (argc < 2) {
-        std::cerr << "Usage: moonlightipr_session <kernel.ptx>  |  moonlightipr_session --warm <kernel.ptx> [features ...]" << std::endl;
+        std::cerr << "Usage: moonlightipr_session <kernel.ptx>  |  moonlightipr_session --warm <kernel.ptx> [features ...]"
+                     "  |  moonlightipr_session --prepare <srgb> <file> [...]" << std::endl;
         return 2;
     }
     try {

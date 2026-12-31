@@ -192,7 +192,24 @@ size_t cardBytes(const ImageSize& size, uint32_t limit) {
 // A texture made ready for the card is kept beside the packer's file, as that file's name and ".mlt", and read from there
 // the next time, so that a picture is filtered down and compressed once. The packer's file is named by what it was made
 // from, so the two go together; one made smaller to fit (a limit) is not kept.
-std::string preparedPath(const std::string& file) { return file + ".mlt"; }
+// Two of them where one picture is a colour here, decoded from sRGB, and a height or a mask there, taken as it is: the one made second goes by the
+// second name. With one name for both, each start made one of the two again, half a second and more for a large one, and wrote it over the other.
+std::string preparedPath(const std::string& file, bool second = false) { return file + (second ? ".2.mlt" : ".mlt"); }
+
+// Whether one that is kept is as it is wanted: bytes decoded from sRGB where they are to be. (Floats never are.)
+bool asWanted(const PreparedTexture& kept, bool srgb) {
+    return kept.srgb == (srgb && kept.format != PreparedTexture::Halves && kept.format != PreparedTexture::BC6H);
+}
+
+bool readKept(const std::string& file, bool srgb, PreparedTexture& kept) {
+    return (readPreparedTexture(preparedPath(file), kept) && asWanted(kept, srgb)) || (readPreparedTexture(preparedPath(file, true), kept) && asWanted(kept, srgb));
+}
+
+bool keepPrepared(const std::string& file, const PreparedTexture& made) {
+    bool srgb = made.srgb;
+    const bool taken = preparedSrgb(preparedPath(file), srgb) && srgb != made.srgb;
+    return writePreparedTexture(preparedPath(file, taken), made);
+}
 
 Image readImage(const std::string& path) {
     std::ifstream file(path, std::ios::binary);
@@ -762,6 +779,20 @@ struct SceneLoader::Whole {
     bool moved = false, lit = false, cut = false;
 };
 
+bool prepareImage(const std::string& file, bool srgb) {
+    if (imageSize(file).gradient) return false;
+    PreparedTexture prepared;
+    if (readKept(file, srgb, prepared)) return true;
+    const Image image = readImage(file);
+    TextureDesc desc;
+    desc.srgb = srgb;
+    desc.pixels = image.floatData ? static_cast<const void*>(image.floats.data()) : image.bytes.data();
+    desc.width = image.width;
+    desc.height = image.height;
+    desc.floatData = image.floatData;
+    return keepPrepared(file, prepareTexture(desc, true, true));
+}
+
 SceneLoader::SceneLoader(Renderer& renderer) : renderer(renderer) {}
 SceneLoader::~SceneLoader() = default;
 
@@ -974,8 +1005,7 @@ SceneSettings SceneLoader::apply(const std::string& path) {
             // MOONLIGHTIPR_TEXTURE_PREP, for tests: "plain" for the picture alone, "mips" for its smaller copies uncompressed.
             const char* preparing = std::getenv("MOONLIGHTIPR_TEXTURE_PREP");
             const std::string prep = preparing ? preparing : "";
-            const bool reused = prep.empty() && !outOfCore && !maxSize && readPreparedTexture(preparedPath(file), prepared)
-                                && prepared.srgb == (srgb && prepared.format != PreparedTexture::Halves && prepared.format != PreparedTexture::BC6H);
+            const bool reused = prep.empty() && !outOfCore && !maxSize && readKept(file, srgb, prepared);
             Image image;
             if (!reused) {
                 image = readImage(file);
@@ -986,7 +1016,7 @@ SceneSettings SceneLoader::apply(const std::string& path) {
                 const bool gradient = imageSize(file).gradient;
                 if (!outOfCore) {
                     prepared = prepareTexture(desc, !gradient && prep != "plain", !gradient && prep.empty());
-                    if (!maxSize && !gradient && prep.empty()) writePreparedTexture(preparedPath(file), prepared);
+                    if (!maxSize && !gradient && prep.empty()) keepPrepared(file, prepared);
                 }
             }
             if (!outOfCore) desc.prepared = &prepared;

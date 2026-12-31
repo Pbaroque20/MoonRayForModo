@@ -1466,16 +1466,18 @@ def _materials_compiled(compiler, materials, runtime, side, textures, width, mat
     """The materials' records by their places (material_index; by the order of their tags without), compiled into compiler; taken from the last pack
     where nothing they come from changed. A place that no material has holds the first's."""
     import json
+    from .moonlightipr_textures import slots_back, slots_held, wanted_now
     order = sorted(materials) if material_index is None else sorted(materials, key=material_index.get)
     try:
-        key = json.dumps([materials, str(runtime), side, textures, width, order if material_index is None else [[tag, material_index[tag]] for tag in order]],
-                         sort_keys=True, default=str)
+        key = json.dumps([materials, str(runtime), side, textures, width, order if material_index is None else [[tag, material_index[tag]] for tag in order],
+                          wanted_now(side) if side else None], sort_keys=True, default=str)
     except (TypeError, ValueError):
         key = None
     held = _MATERIALS_HELD.get('state') if key is not None and _MATERIALS_HELD.get('key') == key else None
     if held is not None:
         for name, value in held.items():
             setattr(compiler, name, _copied(value))
+        slots_back(_MATERIALS_HELD['demand'])
         return list(_MATERIALS_HELD['records'])
     made = [compiler.material(materials[tag], tag or 'base material') for tag in order]
     records = made if material_index is None else [made[0]] * (material_index[order[-1]] + 1)
@@ -1484,7 +1486,7 @@ def _materials_compiled(compiler, materials, runtime, side, textures, width, mat
             records[material_index[tag]] = record
     _MATERIALS_HELD.clear()
     if key is not None:
-        _MATERIALS_HELD.update(key=key, records=list(records),
+        _MATERIALS_HELD.update(key=key, records=list(records), demand=slots_held(),
                                state={name: _copied(getattr(compiler, name)) for name in _COMPILER_STATE})
     return records
 

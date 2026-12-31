@@ -31,6 +31,10 @@ struct SceneSettings {
     std::shared_ptr<const rhea::LensFrame> glow;
 };
 
+// An image of the packer's made ready for the card and kept beside its file, as the first scene that shows it would have it made: for a
+// process of its own (moonlightipr_session --prepare). False where it is one that is taken as it is, or cannot be read or kept.
+bool prepareImage(const std::string& file, bool srgb);
+
 class SceneLoader {
 public:
     explicit SceneLoader(Renderer& renderer);

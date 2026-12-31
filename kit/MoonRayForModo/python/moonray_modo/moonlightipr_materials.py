@@ -2020,21 +2020,32 @@ class Compiler:
             alpha = alpha if alpha and not hdr and not ocio and has_alpha(source) else ''
         # A Render's full-size images are named anew ('full-rows'): those made before pfm_files had their bands out of
         # order wherever they were larger than one block of oiiotool's rows. Realtime's, made smaller, were right.
-        held = (str(source.resolve()), stat.st_size, stat.st_mtime_ns, side or 'full-rows', 'moonlightipr-v4', ocio and (space, ocio))
-        def named(alpha=''):
+        resolved = str(source.resolve())
+        def named(alpha='', at=side):
+            held = (resolved, stat.st_size, stat.st_mtime_ns, at or 'full-rows', 'moonlightipr-v4', ocio and (space, ocio))
             digest = hashlib.sha256(repr(held + ((tuple(ops),) if ops else ()) + ((alpha,) if alpha else ())).encode()).hexdigest()
             return cache_folder() / (digest + ('.pfm' if hdr else '.tga'))
         target = named(alpha)
+        # An OCIO conversion leaves ordinary images sRGB encoded, so eight bits hold them well.
+        decoded = bool((space == 'sRGB' or ocio) and not hdr)
         if not ocio and not ops and self.plain_pfm(source, side):
             # Already what the session reads (an Ocean tile, a new one each frame): no conversion, which ran oiiotool
             # twice for each image of each frame of a playblast.
             target = source
-        elif not target.is_file() or not target.stat().st_size:
-            # Alongside the scene's other textures, while the scene is packed (moonlightipr_scene.pack).
+        elif not self.there(target):
             from . import conversions
-            conversions.run(str(target), (lambda: self.convert_space(source, target, hdr, space, ocio, side)) if ocio
-                            else (lambda: self.convert_clear(source, named(), target, side, alpha)) if alpha
-                            else (lambda: self.convert(source, target, hdr, side=side, ops=ops)))
+            made, wanted = target, side
+            make = ((lambda: self.convert_space(source, made, hdr, space, ocio, wanted)) if ocio
+                    else (lambda: self.convert_clear(source, named(), made, wanted, alpha)) if alpha
+                    else (lambda: self.convert(source, made, hdr, side=wanted, ops=ops)))
+            smaller, at = self.smaller(lambda at: named(alpha, at), side)
+            # (Decoded from sRGB and as it is, where the picture is a colour here and a height there: the card needs it made ready in both ways.)
+            if smaller is not None and conversions.BESIDE.take((str(target), decoded), lambda: (self.once(made, make), self.ready_for_the_card(made, decoded))):
+                # The preview goes on with the version there is; once the finer one is made the scene is packed again (moonlightipr_session._finer).
+                target, side = smaller, at
+            elif not target.is_file() or not target.stat().st_size:
+                # Alongside the scene's other textures, while the scene is packed (moonlightipr_scene.pack).
+                conversions.run(str(target), make)
         if self.side:
             from .moonlightipr_textures import note_used
             note_used(source, side, relief)
@@ -2044,14 +2055,45 @@ class Compiler:
             tile_u = tile_v = wrap
         if tile_u not in WRAP or tile_v not in WRAP:
             raise ValueError('Unsupported texture repeat mode')
-        # An OCIO conversion leaves ordinary images sRGB encoded, so eight bits hold them well.
-        decoded = (space == 'sRGB' or ocio) and not hdr
         index = self.record(target, (TEXTURE_FLOAT if hdr else 0) | (TEXTURE_SRGB if decoded else 0)
                             | WRAP[tile_u] << TEXTURE_WRAP_U_SHIFT | WRAP[tile_v] << TEXTURE_WRAP_V_SHIFT)
         if self.side:
             from .moonlightipr_textures import note_slot
             note_slot(index, source)
         return index
+
+    def there(self, target):
+        """Whether an image is made, and not still being made ready beside the preview (conversions.BESIDE)."""
+        from .conversions import BESIDE
+        return target.is_file() and bool(target.stat().st_size) and not (self.side and BESIDE.doing(str(target)))
+
+    @staticmethod
+    def once(target, make):
+        """An image made for whichever asks for it first, its other use waiting."""
+        from .conversions import BESIDE
+        with BESIDE.alone(str(target)):
+            if not target.is_file() or not target.stat().st_size:
+                make()
+
+    def smaller(self, named, side):
+        """(the largest version made already of an image that is wanted at this side, its side), smaller ones no smaller than realtime gives an
+        image anyway; (None, None) where there is none, and in a Render. named: a side -> its file."""
+        for at in sorted((self.side << step for step in range(5)), reverse=True) if self.side else ():
+            if side and at >= side:
+                continue
+            found = named(at)
+            if found.is_file() and found.stat().st_size:
+                return found, at
+        return None, None
+
+    def ready_for_the_card(self, target, srgb):
+        """An image that is made, compressed for the card as well, by MoonLightIPR's own program in a process of its own; left to the preview
+        where that program cannot."""
+        try:
+            from .moonlightipr_session import prepare_image
+            prepare_image(self.runtime, target, srgb)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
 
     def side_for(self, source, relief=False):
         """The longer side this image is given at (0: its full size): the Texture Manager's choice for it (by its
@@ -2084,8 +2126,9 @@ class Compiler:
         from . import native
         tool = native.tool('oiiotool.exe', self.runtime)
         runtime = tool.parent
+        from .conversions import priority
         result = subprocess.run([str(tool)] + args, env=native.environment(runtime), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, timeout=120, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                                text=True, timeout=120, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0) | priority())
         if result.returncode:
             # An oiiotool Windows could not start prints nothing: which DLL it lacked, in its place (dll_check).
             from .dll_check import explain
@@ -2110,7 +2153,7 @@ class Compiler:
         if least(usual, 3) < 255:
             self.convert(source, target, False, side=side, alpha=alpha)
             return
-        for end in ('.mlt', ''):
+        for end in ('.2.mlt', '.mlt', ''):
             held = usual.with_name(usual.name + end)
             if held.is_file():
                 _same(held, target.with_name(target.name + end))

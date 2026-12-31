@@ -68,12 +68,14 @@ STEPS_AHEAD = 24
 # What a session is told a dwVintageFilter's film with ("film modo-film-v1 ..."): it stands in a program that knows it, as the word a
 # drag's step is told with does (moonlightipr_steps.WORD).
 FILMS = b'modo-film-v1'
+# And one that makes an image ready for the card by itself (prepare_image) says so in how it is used.
+PREPARES = b'--prepare <srgb>'
 
 
 @lru_cache(maxsize=4)
 def _words(path, changed, size):
     program = Path(path).read_bytes()
-    return frozenset(word for word in (FILMS, moonlightipr_steps.WORD, moonlightipr_steps.CUTS) if word in program)
+    return frozenset(word for word in (FILMS, PREPARES, moonlightipr_steps.WORD, moonlightipr_steps.CUTS) if word in program)
 
 
 def _knows(directory, word):
@@ -118,6 +120,29 @@ def program_cache():
     return str(used_kernels_list().with_name('optix7cache.db'))
 
 
+def _own_environment(folder):
+    """What the program of this folder is started with: Modo's Python and Qt libraries are not its own."""
+    env = dict(os.environ)
+    for key in ('PYTHONHOME', 'PYTHONPATH', 'QT_PLUGIN_PATH', 'QT_QPA_PLATFORM_PLUGIN_PATH'): env.pop(key, None)
+    env['PATH'] = str(folder) + os.pathsep + env.get('PATH', '')
+    return env
+
+
+def prepare_image(runtime, path, srgb):
+    """An image that is made for the session (moonlightipr_materials.Compiler.texture) compressed for the graphics card, its smaller copies with
+    it, and kept beside its file (.mlt), by MoonLightIPR's program in a process of its own that needs no card: else the session does it when a
+    scene brings the image, the picture standing still meanwhile. False where that program is an older one, or could not."""
+    import subprocess
+    from .conversions import priority
+    folder = directory(runtime if runtime is not None else native.default_runtime())
+    if not _knows(folder, PREPARES):
+        return False
+    done = subprocess.run([str(folder / EXECUTABLE), '--prepare', '1' if srgb else '0', str(path)], cwd=str(folder), env=_own_environment(folder),
+                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120,
+                          creationflags=0x08000000 | priority())
+    return done.returncode == 0
+
+
 def warm_up(runtime=None):
     """Compile, in the background, the MoonLightIPR kernels this machine's scenes have used into OptiX's cache, ahead
     of the preview: after a kit install that changed them, or a driver update, the first preview of each kind of scene
@@ -135,11 +160,8 @@ def warm_up(runtime=None):
         return None
     if not supported(folder):
         return None
-    env = dict(os.environ)
-    for key in ('PYTHONHOME', 'PYTHONPATH', 'QT_PLUGIN_PATH', 'QT_QPA_PLATFORM_PLUGIN_PATH'): env.pop(key, None)
-    env['PATH'] = str(folder) + os.pathsep + env.get('PATH', '')
     try:
-        return subprocess.Popen([str(folder / EXECUTABLE), '--warm', str(folder / PROGRAM)], cwd=str(folder), env=env,
+        return subprocess.Popen([str(folder / EXECUTABLE), '--warm', str(folder / PROGRAM)], cwd=str(folder), env=_own_environment(folder),
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                 creationflags=0x00000008 | 0x08000000)  # detached, no window
     except OSError:
@@ -254,6 +276,10 @@ class Session(QtCore.QObject):
         self.packer = None
         self.packer_poll = QtCore.QTimer(self); self.packer_poll.setSingleShot(True); self.packer_poll.setInterval(5)
         self.packer_poll.timeout.connect(self._packed)
+        # Finer versions of images being made beside the preview, which goes on without them (conversions.BESIDE): looked at now and then.
+        self.finer_poll = QtCore.QTimer(self); self.finer_poll.setSingleShot(True); self.finer_poll.setInterval(250)
+        self.finer_poll.timeout.connect(self._finer)
+        self.finer_looks = 0
         # Modo ending while a scene is being made ready: the thread is let finish, not cut off under it.
         application = QtCore.QCoreApplication.instance()
         if application is not None: application.aboutToQuit.connect(self._quitting)
@@ -268,6 +294,9 @@ class Session(QtCore.QObject):
     def submit(self, snapshot, directory, width, height, environment, generation, samples=256, denoise=True, runtime=None):
         """runtime is the MoonRay folder whose oiiotool converts textures."""
         self.idle.cancel()
+        # Its materials keep their places while the scene is open (text_numbers.places), in the steps of a drag as well (step).
+        from . import scene_watch
+        snapshot = dict(snapshot, _numbers='scene %s' % scene_watch.identity())
         request = dict(snapshot=snapshot, directory=Path(directory), width=width, height=height, environment=environment,
                        id=generation, samples=samples, denoise=denoise, runtime=runtime)
         self.latest = self.asked = request
@@ -295,9 +324,6 @@ class Session(QtCore.QObject):
 
     def _launch(self):
         request = self.latest
-        # Its materials keep their places while the scene is open (text_numbers.places), in the steps of a drag as well (step).
-        from . import scene_watch
-        snapshot = dict(snapshot, _numbers='scene %s' % scene_watch.identity())
         if not request or self.closed or self.running(): return
         # The MoonRay or XPU2 of the same renderer still ending (killed as this was chosen) is waited for, this one tried
         # again a moment later: never two on the graphics card at once.
@@ -433,6 +459,8 @@ class Session(QtCore.QObject):
             return
         if error:
             self.failed.emit('MoonLightIPR cannot preview this scene: ' + error); return
+        from .conversions import BESIDE
+        if BESIDE.busy() and not self.finer_poll.isActive(): self.finer_looks = 0; self.finer_poll.start()
         if not self.__dict__.get('_begun'):
             # The first scene of a process: its files noted for the next time Modo opens it, and read beside the process.
             self._begun = True
@@ -443,6 +471,16 @@ class Session(QtCore.QObject):
             self.held_pack = (request, path, keys, warnings, worker.placed)
             return
         self._send(request, path, keys, warnings, worker.placed)
+
+    def _finer(self):
+        """The scene packed again (texture_demand) once the finer images it goes on without are made: all of them, or, where there are many, those
+        made so far every four seconds."""
+        from .conversions import BESIDE
+        if self.closed: return
+        self.finer_looks += 1
+        busy = BESIDE.busy()
+        if (not busy or self.finer_looks % 16 == 0) and BESIDE.made(): self.texture_demand.emit()
+        if busy: self.finer_poll.start()
 
     def _drop_held(self, again):
         """A scene packed while the one before was applied, let go: packed against meshes a new process does not hold.

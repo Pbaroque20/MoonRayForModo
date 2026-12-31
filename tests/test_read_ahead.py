@@ -302,7 +302,7 @@ class MoonLightIPR(Kept):
             ('c.pfm.mlt', read_ahead.WHOLE), ('d.tx', read_ahead.ENDS)])
         # As the session names it; and it takes the image's size out of the image itself.
         session = (ROOT / 'moonlightipr/session/scene_loader.cpp').read_text(encoding='utf-8')
-        self.assertIn('return file + ".mlt";', session)
+        self.assertIn('return file + (second ? ".2.mlt" : ".mlt");', session)
         self.assertIn('ImageSize imageSize(const std::string& path)', session)
 
     def test_its_packer_tells_the_images_a_scene_names(self):

@@ -160,10 +160,11 @@ PreparedTexture prepareTexture(const TextureDesc& desc, bool mips, bool compress
     made.gridHeight = std::min<uint32_t>(desc.height, 64);
     made.brightness.assign(size_t(made.gridWidth) * made.gridHeight, 0.0f);
     {
-        // A band of grid rows to each core, so that no two add to the same cell.
+        // A band of grid rows to each core, so that no two add to the same cell. (From the first row of the picture that falls in it, rounded
+        // up: rounded down, a picture whose height is no multiple of the grid's gave the band before one row of this one's.)
         inBands(made.gridHeight, 1, [&](uint32_t first, uint32_t last) {
-            const uint32_t from = uint32_t(uint64_t(first) * desc.height / made.gridHeight);
-            const uint32_t to = uint32_t(uint64_t(last) * desc.height / made.gridHeight);
+            const uint32_t from = uint32_t((uint64_t(first) * desc.height + made.gridHeight - 1) / made.gridHeight);
+            const uint32_t to = uint32_t((uint64_t(last) * desc.height + made.gridHeight - 1) / made.gridHeight);
             for (uint32_t y = from; y < to; ++y)
                 for (uint32_t x = 0; x < desc.width; ++x) {
                     const size_t i = (size_t(y) * desc.width + x) * 4;
@@ -264,6 +265,15 @@ bool writePreparedTexture(const std::string& path, const PreparedTexture& textur
     }
     std::remove(path.c_str());
     return std::rename(staged.c_str(), path.c_str()) == 0;
+}
+
+bool preparedSrgb(const std::string& path, bool& srgb) {
+    std::ifstream in(path, std::ios::binary);
+    char magic[4] = {};
+    uint32_t head[5] = {};
+    if (!in.read(magic, 4) || std::memcmp(magic, MAGIC, 4) != 0 || !in.read(reinterpret_cast<char*>(head), sizeof(head)) || head[0] != VERSION) return false;
+    srgb = head[4] != 0;
+    return true;
 }
 
 bool readPreparedTexture(const std::string& path, PreparedTexture& texture) {
