@@ -792,6 +792,7 @@ void SceneLoader::finish(SceneHead& head) {
     // full render is a scene of its own, without the flag, so the settings come back with it.
     const bool drag = (head.flags & SCENE_DRAG) != 0;
     settings.drag = drag;
+    settings.pinhole = head.camera.projection == 0 && !head.camera.draft;
     settings.colours = lens && !drag && lens->lens().bands > 1 ? 3u : 1u;
     renderer.setDragShading(drag);
     if (drag)

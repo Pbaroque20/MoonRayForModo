@@ -82,6 +82,8 @@ DRAFT_MOST=4500000
 LIVE_REST=2.0
 # How often a drag that XPU2 RT follows is looked at, in milliseconds (Panel._look_every).
 DRAG_LOOK_MS=30
+# How often the picture there is follows the viewport's camera in a drag (_peek): each picture of a screen of 60 a second.
+DRAG_PEEK_MS=16
 # The longest reading (seconds) a value pulled in MoonLightIPR is followed with, where its material cannot be read alone.
 PULL_READ=0.4
 # What marks a scene sent as a step of a drag (MoonLightIPR's _drag, XPU2 RT's _xpu2_drag and _camera_delta): left out of
@@ -234,6 +236,8 @@ class Panel(Tools, QtWidgets.QWidget):
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self._out_of_commands(self._live_tick))
         self._look_now=self._out_of_commands(self._look_at_once)
+        self.peek_timer=QtCore.QTimer(self);self.peek_timer.setTimerType(QtCore.Qt.PreciseTimer);self.peek_timer.setInterval(DRAG_PEEK_MS)
+        self.peek_timer.timeout.connect(self._out_of_commands(self._peek))
         self.refine_timer=QtCore.QTimer(self);self.refine_timer.setSingleShot(True);self.refine_timer.setInterval(750)
         self.refine_timer.timeout.connect(self._out_of_commands(self._refine_ipr))
         # MoonLightIPR's meshes cut finer once the scene has been left alone this long (moonlightipr_detail).
@@ -890,6 +894,8 @@ class Panel(Tools, QtWidgets.QWidget):
             if dx or dy:
                 nav['moved']=True
                 nav['matrix']=camera_navigation.step(nav['matrix'],nav['kind'],dx,dy,max(1,self.preview.height()),nav['distance'],nav['fov'],nav.get('pivot'))
+                # The picture follows the hand at once; the scene does at the drag's pace (paced).
+                self._seen_at(nav['matrix'])
                 if nav['kind']=='dolly' and nav.get('pivot') is None:nav['distance']=max(camera_navigation.NEAREST_PIVOT,nav['distance']-(dx-dy)*2.0*nav['distance']*math.tan(nav['fov']/2.0)*camera_navigation.DOLLY_SHARE/max(1,self.preview.height()))
                 nav['pending']=True
                 nav['paced'](nav)
@@ -4181,6 +4187,28 @@ class Panel(Tools, QtWidgets.QWidget):
         read in 0.50 s in place of 0.28, and written as much slower (2026-12-23)."""
         if self._following and not self.disposed:self.renderer.hold_work(True);self._look_soon()
 
+    def _seen_at(self,matrix):
+        """The picture there is, shown as it is seen from where the camera that a drag moves is now (its world matrix) until the renderer has the
+        next one (moved_picture). Whether it is another view of it."""
+        if not matrix or not getattr(self,'_kept_capture',None) or not getattr(self,'_following',False) or not self.preferences.get('drags/moved'):return False
+        from .moved_picture import lens
+        camera=lens(self._kept_capture,matrix)
+        if self.preview.moving is None:self.preview.lies(self.renderer.picture_lies())
+        return bool(camera) and self.preview.seen_from(camera)
+
+    def _peek(self):
+        """Between two looks at a drag of the viewport's camera: where that is, for the picture alone, which follows it at once. What the looks go
+        by stays as they left it."""
+        from .interaction import dragging
+        if self.disposed or not getattr(self,'_following',False) or not dragging() or not getattr(self,'_drag_camera',None) or getattr(self,'_nav',None):
+            self.peek_timer.stop();return
+        held={name:getattr(self,name,None) for name in ('_camera_seen','_camera_place','_camera_item','_camera_views')}
+        try:
+            self._camera_moved()
+            place=self._camera_place
+        finally:self.__dict__.update(held)
+        self._seen_at(place)
+
     def _look_soon(self):
         """A drag that XPU2 RT or MoonLightIPR follows, looked at as soon as Modo has told of a move and is done with it, not at the timer's
         next turn (up to 30 ms on, and 60 at a drag's first move); the looks stay as far apart (DRAG_LOOK_MS)."""
@@ -4201,6 +4229,7 @@ class Panel(Tools, QtWidgets.QWidget):
     def _look_every(self,dragged=False):
         """How often Modo's scene is looked at (_live_tick). While realtime follows a drag (XPU2's, MoonLightIPR's), twice as often: a step of it
         is made at a look, so that the renderer set out from where the mouse had been up to 60 ms before, and waited where it was done sooner."""
+        if self._engine()=='moonlightipr' or self._rt_capable():self.preview.get_ready()
         wanted=DRAG_LOOK_MS if dragged else 60 if self._engine()=='moonlightipr' or self._rt_capable() else 150
         if self.timer.interval()!=wanted:self.timer.setInterval(wanted)
 
@@ -4483,7 +4512,13 @@ class Panel(Tools, QtWidgets.QWidget):
                 # polygons) took longer than the next came, each abandoned the one before, and none reached XPU2 during
                 # the drag (2026-12-14).
                 if fast is not None and not camera_alone and xdrag:camera_alone=_camera_alone(fast,self._kept_capture)
-                if fast is not None:moved.update(told);self._moves_only=getattr(self,'_moves_only',0)+1;self._drag_count('moves only')
+                if fast is not None:
+                    moved.update(told);self._moves_only=getattr(self,'_moves_only',0)+1;self._drag_count('moves only')
+                    # The picture there is, as it is seen from where the camera is now, until the renderer has the next (moved_picture).
+                    # (Pulled in the preview itself, it is there already: _navigation_event.)
+                    if carried and not (getattr(self,'_nav',None) or {}).get('moved'):
+                        if self._seen_at((fast.get('camera') or {}).get('matrix')):self._drag_count('moved on')
+                        if self.preview.moving is not None and not self.peek_timer.isActive():self.peek_timer.start()
                 else:
                     from .incremental import REFUSED
                     if cutting:

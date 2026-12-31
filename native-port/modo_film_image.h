@@ -223,7 +223,7 @@ public:
         });
     }
     template <class Fill>
-    bool publishBytes(const std::string& generation, const std::string& key, unsigned width, unsigned height, size_t bytesPerPixel, Fill fill) {
+    bool publishBytes(const std::string& generation, const std::string& key, unsigned width, unsigned height, size_t bytesPerPixel, Fill fill, size_t beside = 0) {
         const bool beauty = bytesPerPixel == 3 * sizeof(float) && developed(key);
         std::lock_guard<std::mutex> lock(mutex);
         if (film && beauty) {
@@ -234,7 +234,7 @@ public:
             return true;
         }
         std::lock_guard<std::mutex> hold(door);
-        if (!image.publishBytes(generation, key, width, height, bytesPerPixel, fill)) return false;
+        if (!image.publishBytes(generation, key, width, height, bytesPerPixel, fill, beside)) return false;
         held = {generation, key, width, height, beauty};
         if (beauty) returning = false;
         return true;

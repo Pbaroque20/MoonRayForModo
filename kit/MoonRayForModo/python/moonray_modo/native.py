@@ -1373,6 +1373,8 @@ def xpu2_environment(runtime):
     return {'PATH': str(root) + os.pathsep + environment(runtime)['PATH'], 'RDL2_DSO_PATH': str(root),
             'REZ_MOONRAY_ROOT': str(root), 'MOONRAY_XPU2_MOONRAY': str(Path(runtime) / 'moonray.exe'),
             'XPU2_SESSION_CHAIN': '1' if xpu2_chain() else '0',
+            # A drag's pictures with how deep they lie, for the preview to move them on with the camera (moved_picture).
+            'XPU2_SESSION_DRAG_DEPTHS': '1',
             # XPU2 RT's engine: Rhea's frames where the scene lets them (rhea/rhea_realtime.h), else XPU2's.
             'XPU2_SESSION_RT_ENGINE': xpu2_rt_engine(),
             # Rhea's outlines and style (Preferences: Rhea style) are told as each frame begins (persistent.write_outlines,

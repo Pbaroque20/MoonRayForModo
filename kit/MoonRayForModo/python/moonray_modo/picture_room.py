@@ -17,7 +17,7 @@ MOST = 4
 
 class Room:
     def __init__(self):
-        # [the image whose memory it is, the image last handed out on it (weakly: whether anybody holds it still)]
+        # [the image whose memory it is, the image last handed out on it (weakly: whether anybody holds it still), room for its depths]
         self.held = []
 
     def __call__(self, width, height):
@@ -34,14 +34,22 @@ class Room:
             image = QtGui.QImage(width, height, QtGui.QImage.Format_RGBX8888)
             if image.isNull() or image.bytesPerLine() != width * 4:
                 raise OSError('no memory for a picture of %d x %d' % (width, height))
-            entry = [image, None]
+            entry = [image, None, None]
         else:
             mine.remove(entry)
         place = ctypes.addressof(ctypes.c_char.from_buffer(entry[0].bits()))
         shown = QtGui.QImage(entry[0])
+        shown.place = place         # (for OpenGL: asked of the image itself, Qt would copy it first)
         entry[1] = weakref.ref(shown)
         self.held = mine + [entry]      # (the longest unused first)
         return place, shown
+
+    def depths(self, image, count):
+        """Room for how deep a picture just handed out lies (moved_picture.Depths): so many numbers of two bytes, that image's own for as long as it is held."""
+        entry = next(entry for entry in self.held if entry[1] is not None and entry[1]() is image)
+        if entry[2] is None or len(entry[2]) < count:
+            entry[2] = (ctypes.c_uint16 * count)()
+        return entry[2]
 
     def let_go(self):
         """No more such pictures for now: their memory is given back (an image still held keeps its own)."""

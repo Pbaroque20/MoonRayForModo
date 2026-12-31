@@ -2777,3 +2777,30 @@ surface than a step before. A cutter whose surface is a mesh still waits for the
 
 The release is sent once. The reading that checks it had each cut face with two settings that a step's had not (every mesh is given them as it is
 read), took the scene for another and had it drawn a second time, 0.4 s after the first.
+
+## 67. The picture that moves with the camera (2026-12-31)
+
+A step of the camera round the AC Cobra at 1920 x 1080 takes some 120 ms in Modo's window. One saw 8 views a second, each as old as its step. The
+light of a point that is still seen is the same a step later, and so is its colour but for what it mirrors: what changes is where it is seen. So
+between two pictures of Rhea's the preview moves the last one on itself (the kit's `moved_picture.py`), as headsets do.
+
+**What Rhea hands over.** How deep each pixel of the warp lies (`Realtime::drawnDepths`), for a perspective camera, with the picture: two bytes a
+pixel (`native-port/picture_depths.h`). A picture at rest says it by itself, once (`depths8z_beauty`), so that a drag moves it before its own
+first picture is there. The kit asks for them (`XPU2_SESSION_DRAG_DEPTHS=1`); a session that is not asked hands over what it did.
+
+**What is drawn.** The preview's OpenGL follows each pixel's ray through those depths, from the nearest on, to the first surface it meets. Behind the
+edge of something nearer it goes on, and where it finds nothing there that the picture shows, the mean of what is seen along that edge stands for
+it, of the more the further behind it the ray is. So it is where a quick turn looks past the picture's own edge. 0.2 to 0.4 ms on the card.
+
+**After**, the camera moved every 30 ms, the light warm:
+
+| In Modo's window | Pictures a second | Different views a second | A view is late by | The first after |
+|---|---|---|---|---|
+| The AC Cobra, 1920 x 1080 | 8 | 29 | 14 ms | 58 ms |
+| The coffee maker through its lens, 800 x 1000 | 20 | 41 | 15 ms | 63 ms |
+
+Held against Rhea's next picture, on the coffee maker: off by 5 to 9 of 255 (root mean square), where the last one, not moved, was off by 11 to 21.
+
+**What it does not do.** A lamp or an object that is dragged changes the light or the shape, and is shown as Rhea has it. A reflection goes with its
+surface until the next picture. A band that comes out from behind an edge is filled from beside it, and the wider the longer Rhea takes: a faster
+step still makes a better picture.

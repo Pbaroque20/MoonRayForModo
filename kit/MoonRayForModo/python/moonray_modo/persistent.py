@@ -752,13 +752,16 @@ class Session(QtCore.QObject):
                         except (ValueError,OSError):pass
                         continue
                     room=self.__dict__.get('room')
-                    if ' display8_' in line:
+                    if ' display8_' in line or ' display8z_' in line:
                         # (Copied once, to where the window draws it from; let go of as a picture comes that is not ready to draw.)
                         if room is None:
                             from .picture_room import Room
                             room=self.room=Room()
-                    elif room is not None:room.let_go();room=None
+                    elif room is not None and ' depths8z_' not in line:room.let_go();room=None
                     packet=receive(line,self.process.processId(),room)
+                    if packet[1]=='depths':
+                        # How deep the picture at rest lies (render.picture_lies): (which it is of, that).
+                        self.resting=(packet[0],packet[4]);continue
                     drag_timing.add('read',drag_timing.now()-reading)
                     if not self.stopping and not self.closed and self.latest and (packet[0]==self.latest['id'] or packet[0] in self.__dict__.get('steps',())):self.memory_image.emit(packet)
                 except (ValueError,OSError) as exc:

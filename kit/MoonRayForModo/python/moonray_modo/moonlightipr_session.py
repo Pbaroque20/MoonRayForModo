@@ -326,6 +326,8 @@ class Session(QtCore.QObject):
         env.insert('MOONRAY_MODO_OPEN_MESH_REFRACTION', '1' if self.open_refraction else '0')
         # How large a drag's pictures are drawn (native.ipr_drag_size, moonlightipr_session.cpp's DragSize).
         env.insert('MOONLIGHTIPR_QUARTER', self.drag_size)
+        # A drag's pictures with how deep they lie, for the preview to move them on with the camera (moved_picture).
+        env.insert('MOONLIGHTIPR_DRAG_DEPTHS', '1')
         self.process.setProcessEnvironment(env); self.process.setWorkingDirectory(str(self.root))
         self.process.setProgram(str(self.directory / EXECUTABLE))
         self.process.setArguments([str(self.directory / PROGRAM)])
@@ -485,8 +487,8 @@ class Session(QtCore.QObject):
     def _room(self, line):
         """Where a picture ready to draw is copied to (picture_room), let go of as one comes that is not."""
         room = self.__dict__.get('room')
-        if ' display8_' not in line:
-            if room is not None: room.let_go()
+        if ' display8_' not in line and ' display8z_' not in line:
+            if room is not None and ' depths8z_' not in line: room.let_go()
             return None
         if room is None:
             from .picture_room import Room
@@ -506,6 +508,9 @@ class Session(QtCore.QObject):
                     from . import drag_timing
                     reading = drag_timing.now()
                     packet = receive(line, self.process.processId(), self._room(line))
+                    if packet[1] == 'depths':
+                        # How deep the picture at rest lies (render.picture_lies): (which it is of, that).
+                        self.resting = (packet[0], packet[4]); continue
                     drag_timing.add('read', drag_timing.now() - reading)
                     # A frame of a scene that has since been replaced is acknowledged but not shown, but for a step of a
                     # drag's, its only frame, sent once the next step is on its way (drag_steps): shown unless a newer

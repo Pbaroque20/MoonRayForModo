@@ -194,10 +194,12 @@ class Looked(unittest.TestCase):
         looks = function('panel.py', '_look_every', DRAG_LOOK_MS=30)
         now = [0]
         for engine, realtime, dragged, wanted in (('moonray', True, False, 60), ('moonray', True, True, 30), ('moonlightipr', False, False, 60), ('moonray', False, False, 150)):
-            panel = SimpleNamespace(_engine=lambda: engine, _rt_capable=lambda: realtime,
+            ready = []
+            panel = SimpleNamespace(_engine=lambda: engine, _rt_capable=lambda: realtime, preview=SimpleNamespace(get_ready=lambda: ready.append(True)),
                                     timer=SimpleNamespace(interval=lambda: now[0], setInterval=lambda ms: now.__setitem__(0, ms)))
             looks(panel, dragged)
-            self.assertEqual(now[0], wanted)
+            # (And where drags are followed, the card is made ready to move their pictures on: moved_picture.)
+            self.assertEqual((now[0], bool(ready)), (wanted, wanted < 150))
         self.assertIn('self._look_every(held and (xdrag or ipr))', source('kit/MoonRayForModo/python/moonray_modo/panel.py'))
 
     def test_the_last_of_a_movement_is_sent_too(self):

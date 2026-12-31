@@ -155,6 +155,8 @@ KEYS = {
     # MoonLightIPR follows a drag step by step, each step at its first sample, the picture still from the mouse pressed to
     # the release (opt-in); off, a drag is rendered once the mouse is let go.
     'moonlightipr/follow_drags': (False, bool),
+    # A drag's last picture moved on with the camera while the next is drawn (moved_picture).
+    'drags/moved': (True, bool),
     # How large a followed drag's pictures are drawn (native.ipr_drag_size): whole; at half their width and height, enlarged as they are
     # denoised; or so where a whole one takes long.
     'moonlightipr/drag_size': ('auto', str),
@@ -491,6 +493,10 @@ class Dialog(QtWidgets.QDialog):
                                            'How large the pictures of a followed drag are drawn. Half size draws a quarter of the pixels and has the '
                                            "graphics card's denoiser enlarge them: two to three times as many pictures a second, a little softer until the mouse "
                                            'is let go. Automatic does so where a full picture would take longer than a thirtieth of a second'))
+        form.addRow('', check('drags/moved', 'Move the picture with the camera',
+                          'While you drag the camera in RT, the last picture moves along with it until the renderer has the next one, so that the '
+                          'view follows your hand at once. What comes into view at an edge is filled in softly from beside it for that moment. Off, each '
+                          'picture is shown as it comes'))
         form.addRow('', check('moonlightipr/hold_first', 'Hold at first samples',
                           'Realtime (RT on) shows each change at its first samples and holds the picture there. Alt-click '
                           'the picture to refine it to its RT pixel samples. Off, the picture refines by itself'))

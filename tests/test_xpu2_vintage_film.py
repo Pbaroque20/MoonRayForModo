@@ -5,6 +5,7 @@ while the camera is dragged, its own frames and the one at rest, as the last thi
 Which films the window offers there, what the session is told and when, what becomes of the pictures that come, and that none of
 it reaches a program of the graphics card. Over stand-ins for Qt; the pictures themselves are for a build of XPU2 to show."""
 import json
+import re
 import sys
 import tempfile
 import types
@@ -43,7 +44,8 @@ class Session(unittest.TestCase):
         # Every picture for the kit goes through FadingShared's image, after the denoiser, the upscaling and the screen's fade.
         fading = part(self.SOURCE, 'class FadingShared {', '\n};')
         self.assertIn('ModoFilmImage image;', fading)
-        self.assertNotIn('ModoSharedImage', self.SOURCE)
+        # (By itself, how deep the picture at rest lies: no picture.)
+        self.assertEqual(re.findall(r'.*ModoSharedImage.*', self.SOURCE), ['    ModoSharedImage restingDepths;      // how deep the picture at rest lies (native-port/picture_depths.h), by itself'])
         # A fade begins from the session's own last picture, never from one that has the film's grain in it.
         self.assertIn('image.last(f.from, n * 3)', fading)
         self.assertNotIn('image.picture()', fading)

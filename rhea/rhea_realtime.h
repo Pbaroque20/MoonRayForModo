@@ -512,6 +512,9 @@ public:
     // its own piece of memory: 5 ms at 1080 x 608), are written once something reads them (depthsLater: put off, layDepths).
     bool depthsLater = false, depthsDue = false;
     double convertSeconds = 0;  // the last picture laid out and copied from the drawing
+    // How deep what each pixel of the last picture drawn shows lies, along the view (0: nothing is there), for a perspective camera's: the kit's
+    // preview moves the picture on with the camera by it (native-port/picture_depths.h). Null for any other.
+    const std::vector<float>* drawnDepths() const { return warped.view.kind == View::Perspective && !warped.depth.empty() ? &warped.depth : nullptr; }
     void layDepths() {
         if (!std::exchange(depthsDue, false)) return;
         const RealtimeOutputs& o = warped.outputs;

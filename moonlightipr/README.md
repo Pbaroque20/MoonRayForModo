@@ -711,9 +711,9 @@ picture. The CAD assembly is of 14 parts, a sphere cutting them.
 
 | | Before | Now |
 |---|---|---|
-| The assembly's cutter, 1920 x 1598 | 1.6 pictures a second, 1607 ms | 13.7, 116 ms |
-| The AC Cobra's camera, 1920 x 1080 | 10.7, 126 ms | 16.9, 73 ms |
-| The coffee maker's camera through a hazy vintage lens, 800 x 1000 | 13.0, 77 ms | 27.9, 48 ms |
+| The assembly's cutter, 1920 x 1598 | 1.6 pictures a second, 1607 ms | 13.3, 100 ms |
+| The AC Cobra's camera, 1920 x 1080 | 10.7, 126 ms | 20.3, 51 ms |
+| The coffee maker's camera through a hazy vintage lens, 800 x 1000 | 13.0, 77 ms | 29.2, 43 ms |
 
 - *A step says what a cut changed.* After the lights a step may name the cut faces made for it: their
   meshes, which placement each belongs to, and the cuts themselves (`moonlightipr_steps.Placed.cut`,
@@ -740,8 +740,45 @@ picture. The CAD assembly is of 14 parts, a sphere cutting them.
   does under XPU2 RT: what has not changed is not worked out again. 15 ms of Modo's thread a step
   became 5, and the kit leaves Modo twice as long as it took, so a step goes at every look at Modo
   and no longer at every second one. Modo is looked at as soon as it tells of a move.
+- *A picture is copied once*, from the session's memory into an image the preview draws as it is (the
+  kit's `picture_room`), and is on screen 3 ms after.
 - `tools/check_moonlightipr_session_steps.py` holds each kind of step against the scene packed whole
   with things there: nine of nine the same to the last bit.
+
+### The picture that moves with the camera, 2026-12-31
+
+A picture of a drag shows where the camera was when it was begun, and between two of them the view stood
+still. Now the preview moves the last one on itself (the kit's `moved_picture.py`, as headsets do it),
+for this engine and for XPU2's RT alike:
+
+- *With a drag's picture come its depths* (`native-port/picture_depths.h`; the key `display8z_beauty`,
+  asked for with `MOONLIGHTIPR_DRAG_DEPTHS=1`): two bytes a pixel, one over the depth along the view as a
+  share of the nearest's, each the nearest of the three by three pixels round it, so that an edge goes
+  with what stands in front. They are worked out on the card beside the picture. A picture at rest says
+  them once by itself (`depths8z_beauty`), so that a drag moves it before its own first picture is there.
+- *The preview's own OpenGL draws it as seen from the camera's newest place*: each pixel's ray is
+  followed through the depths, from the nearest on, to the first surface it meets, and passes behind
+  the edges of what is nearer. That takes the card 0.2 to 0.4 ms. The camera is asked of Modo every
+  16 ms, and at each move of the mouse where the view is pulled in the preview itself.
+- *What it cannot know* is filled in or stays until the next picture, 30 to 120 ms later: what comes out
+  from behind something, or into the view in a quick turn, is the mean of what lies along that edge, of
+  more of it the further it is, so that it runs out softly; and a reflection goes with its surface.
+- Only a perspective camera's pictures are moved, a \*dwVintageCamera's among them (as its glass sees
+  it); one through a film's grain, an AOV, or a graphics driver without what it takes are shown as they
+  come. *Move the picture with the camera* in the Preview Preferences turns it off.
+
+In Modo's window, the camera moved every 30 ms on an RTX 3090; a view is late by the time since the
+camera stood there:
+
+| | Pictures a second | Different views a second | A view is late by | The first after |
+|---|---|---|---|---|
+| The AC Cobra, 1920 x 1080 | 19 | 33 | 15 ms | 76 ms |
+| The coffee maker through its lens, 800 x 1000 | 30 | 50 | 13 ms | 52 ms |
+
+Held against the picture that came next, in the window: off by 5 to 7 of 255 (root mean square) where
+the last one, not moved, was off by 10 to 15. `tools/check_moved_picture.py` tries it by itself.
+
+(\* A class of this kit's own, proposed for MoonRay: it is not one of MoonRay's.)
 
 ## Known gaps in the hookup
 
