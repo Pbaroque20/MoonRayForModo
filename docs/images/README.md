@@ -200,6 +200,11 @@ then the machine, a third of a second after each click. Cut to the picture and m
 
 Drawn with the stand-in scene of `tools/check_takes.py`.
 
+## Glass in a drag (`glass-in-drags.jpg`)
+
+The coffee maker (cekuhnen, CC BY) in MoonLightIPR's realtime, in the preview window in Modo at 800 x 1000: the same moment of its camera's
+drag, on the left with two smooth surfaces to a path, as up to 0.6.6, on the right with eight. Cut to the machine and made smaller.
+
 ## Reference space (`reference-space.png`)
 
 A cylinder of Modo's (2 m high, 48 sides) bent by a morph map, its material's *ProjectTriplanarMap* showing a checker on X and Z

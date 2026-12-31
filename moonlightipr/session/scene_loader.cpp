@@ -819,16 +819,20 @@ void SceneLoader::finish(SceneHead& head) {
     SceneSettings& settings = head.settings;
     const bool presenceShadows = (head.flags & SCENE_PRESENCE_SHADOWS) != 0;
     // A step of a followed drag (the kit's render.DRAG_SAMPLES, one sample shown at once): the minimum of a material
-    // preview, its direct light and one bounce, one light a sample, two glass crossings, no fog scattering. The release's
-    // full render is a scene of its own, without the flag, so the settings come back with it.
+    // preview, its direct light and one bounce, one light a sample, eight glass crossings, no fog scattering. The release's
+    // full render is a scene of its own, without the flag, so the settings come back with it. (A jar's two walls are four
+    // crossings, and what stands behind another glass more: with two it was black in every drag. Six more take 1.6 ms of the
+    // coffee maker's 32 and 1.5 of the AC Cobra's 30, on an RTX 3090.)
     const bool drag = (head.flags & SCENE_DRAG) != 0;
     settings.drag = drag;
     settings.pinhole = head.camera.projection == 0 && !head.camera.draft;
     settings.colours = lens && !drag && lens->lens().bands > 1 ? 3u : 1u;
     renderer.setDragShading(drag);
+    // MOONLIGHTIPR_DRAG_GLASS=n: how many (to compare).
+    static const uint32_t dragGlass = [] { const char* v = std::getenv("MOONLIGHTIPR_DRAG_GLASS"); return v ? uint32_t(std::strtoul(v, nullptr, 10)) : 8u; }();
     if (drag)
         renderer.setMaxDepth(std::min(head.maxDepth, 1u), std::min(head.maxDiffuseDepth, 1u), std::min(head.maxGlossyDepth, 1u), 0u, presenceShadows,
-                             std::min(head.maxMirrorDepth, 2u));
+                             std::min(head.maxMirrorDepth, dragGlass));
     else
         renderer.setMaxDepth(head.maxDepth, head.maxDiffuseDepth, head.maxGlossyDepth, head.maxVolumeDepth, presenceShadows, head.maxMirrorDepth);
     renderer.setSampleClamp(head.sampleClamp, head.sampleClampDepth);

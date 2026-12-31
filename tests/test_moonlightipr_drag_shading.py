@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
 """A step of a drag MoonLightIPR follows is shaded as a material preview: the kit marks its scene (SCENE_DRAG), and the
-session renders it with its direct light and one bounce, one light a sample, two glass crossings and no fog scattering.
+session renders it with its direct light and one bounce, one light a sample, eight glass crossings and no fog scattering.
 The release's full render is a scene without the mark, so every setting comes back with it."""
 import unittest
 from pathlib import Path
@@ -27,7 +27,9 @@ class DragShading(unittest.TestCase):
         self.assertIn('SCENE_DRAG = 64,', loader)
         self.assertIn('renderer.setDragShading(drag);', loader)
         self.assertIn('renderer.setMaxDepth(std::min(head.maxDepth, 1u), std::min(head.maxDiffuseDepth, 1u), std::min(head.maxGlossyDepth, 1u), 0u, presenceShadows,', loader)
-        self.assertIn('std::min(head.maxMirrorDepth, 2u)', loader)
+        # Glass as at rest: two crossings, one wall of a jar, left all glass that has a second one black in a drag.
+        self.assertIn('std::min(head.maxMirrorDepth, dragGlass)', loader)
+        self.assertIn('getenv("MOONLIGHTIPR_DRAG_GLASS"); return v ? uint32_t(std::strtoul(v, nullptr, 10)) : 8u; }();', loader)
         # Of a scene loaded whole and of a step laid over one alike.
         self.assertEqual(loader.count('    finish(head);\n'), 2)
 
