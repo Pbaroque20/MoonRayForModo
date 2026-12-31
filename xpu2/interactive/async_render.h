@@ -622,6 +622,8 @@ public:
         if (useGpu && halves)
             gpu_->uploadPass(0, std::vector<std::uint64_t>(size_t((plan_->width + 7) / 8) * ((plan_->height + 7) / 8), ~std::uint64_t(0)), 0);
         Adaptive state(*plan_, gridOptions.samplesPerChunk, o.cellular, o.coarseFirst && !share && !chainFrame && o.regionalBatch.empty() ? 3 : 0);
+        // Realtime puts its passes out one behind the other; a render puts them out together, and the grid keeps their order.
+        if (!plan_->realtime && state.levels > 1) grid.passesInOrder(state.levels);
         state.cpuSamples = adaptive && useGpu && useCpu;
         if (useGpu) gpu_->filmWithErrors(state.readsFilms());
         retired_.store(0, std::memory_order_release);
@@ -822,8 +824,10 @@ public:
             const bool checkpointDue = nextCheckpoint >= 0 && at() >= nextCheckpoint && !draining;
             // Pictures of whole passes alone: one as soon as every pass out has completed, none between.
             const bool passDue = state.passPictures && !draining && state.pictureDue();
-            // A coarse start's first picture is its first pass, whole (RenderOptions::coarseFirst), but for a pass that takes long.
-            if (previewState == PreviewIdle && o.coarseFirst && state.levels > 1 && !state.retired && !checkpointDue && !draining && at() < 0.5) return;
+            // A coarse start's first picture is its first pass, whole (RenderOptions::coarseFirst), but for a pass that takes long (a large
+            // render's is two launches of a third of a second or more).
+            if (previewState == PreviewIdle && o.coarseFirst && state.levels > 1 && !state.retired && !checkpointDue && !draining &&
+                at() < (plan_->realtime ? 0.5 : 2.0)) return;
             if (previewState == PreviewIdle && !checkpointDue && !passDue && (state.passPictures || nextPreview < 0 || at() < nextPreview)) return;
             // The passes a copy of the film asked for now holds: those complete; under full launches, with every sample put out
             // handed to the card, all of them, for it goes behind the running launch (a sample whose fine texture has yet to
@@ -2042,6 +2046,7 @@ private:
             if (gpu) gpu->uploadPass(slot, masks, uniform ? passes[j].start : NoSlot);
             for (U32 c = 0; c < perCell.size(); ++c)
                 if (!perCell[c].empty()) grid.append(c, perCell[c].data(), U32(perCell[c].size()));
+            grid.passOut(j);
         }
 
         // The GPU's pass chain (GpuLane::launchChain): the frame's steps, the uniform

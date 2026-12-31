@@ -78,7 +78,7 @@ class Session(unittest.TestCase):
         self.assertLess(self.session.index('options.coarseFirst = coarseStart'), self.session.index('stepOfOwn = ownStep;'))
         self.assertIn('o.coarseFirst && !share && !chainFrame && o.regionalBatch.empty() ? 3 : 0', self.render)
         # Its first picture is the first pass, whole.
-        self.assertIn('o.coarseFirst && state.levels > 1 && !state.retired && !checkpointDue && !draining && at() < 0.5) return;', self.render)
+        self.assertIn('o.coarseFirst && state.levels > 1 && !state.retired && !checkpointDue && !draining && at() < (plan_->realtime ? 0.5 : 2.0)) return;', self.render)
 
     def test_a_picture_with_no_sample_is_not_shown(self):
         self.assertIn('const bool empty = !seen && !passPicture;', self.render)

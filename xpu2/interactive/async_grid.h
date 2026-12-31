@@ -212,6 +212,22 @@ public:
         cells_[index].queue.append(chunks, n);
         total_ += n;
     }
+    // An adaptive frame's first sample in passes over the whole view (async_render.h's firstLevel), in their order: a device takes nothing of a
+    // later pass while there is any of an earlier one that it may take, in whatever cell. Each worker finishes its cell before it goes on (choose),
+    // so that without this it made all of a cell's passes at once, and a picture that was to be whole from the start stood in flat blocks for as
+    // long as its first sample took, 40 s of a car's at 3840 x 2160 (2026-12-31). How many there are, before the first is put out; and that one of
+    // them is out in every cell. Coordinator only.
+    void passesInOrder(U32 passes) {
+        passEnd_.reset(new std::atomic<U32>[cells_.size() * passes]);
+        for (size_t i = 0; i < cells_.size() * passes; ++i) passEnd_[i].store(~0u, std::memory_order_relaxed);
+        ordered_.store(passes, std::memory_order_release);
+    }
+    void passOut(U32 pass) {
+        const U32 passes = ordered_.load(std::memory_order_relaxed);
+        if (pass >= passes) return;
+        for (size_t i = 0; i < cells_.size(); ++i) passEnd_[i * passes + pass].store(cells_[i].queue.published(), std::memory_order_release);
+        passesOut_.store(pass + 1, std::memory_order_release);
+    }
     // A sample the GPU took and the CPU lane rendered (a deferral): the CPU's in its cell, for the ownership flips.
     void deferredToCpu(U32 tile) {
         Cell& c = cells_[cellOf(tile)];
@@ -334,8 +350,27 @@ public:
     // The decision loop of a worker of either device (CA rules, spec §8): the cell to work in next, or ~0u when it
     // may take nothing now. Finish the cell it is in; then its device's reserved cells (by pressure, its unclaimed
     // work), then the open ones (the most important first), then the other device's reserved ones by a right of
-    // passage; in each, a neighbour before the best anywhere.
+    // passage; in each, a neighbour before the best anywhere. Of passes in order (passesInOrder), all of one before the next.
     U32 choose(Device device, U32 current, U32 salt) const {
+        std::atomic<U32>& at = passAt_[U32(device)];
+        for (;;) {
+            U32 pass = at.load(std::memory_order_acquire);
+            const U32 cell = chooseNow(device, current, salt);
+            if (cell != ~0u || covering() || closed() || pass >= passesOut_.load(std::memory_order_acquire)) return cell;
+            at.compare_exchange_strong(pass, pass + 1, std::memory_order_acq_rel);  // nothing left of it for this device: the next
+        }
+    }
+    // Starting cell for the w-th of n workers on a device: spread over its cells.
+    U32 seed(Device device, U32 worker, U32 workers) const {
+        std::vector<U32> own;
+        for (U32 i = 0; i < cells_.size(); ++i)
+            if (owner(i) == device) own.push_back(i);
+        if (own.empty()) return choose(device, ~0u, worker);
+        return own[(size_t(worker) * own.size()) / std::max(1u, workers)];
+    }
+
+private:
+    U32 chooseNow(Device device, U32 current, U32 salt) const {
         // Covering the picture (cover): any cell with its first pass still out, whoever owns it, the most left first.
         const bool anyone = covering();
         auto tier = [&](U32 i) { return anyone ? 0 : !reserved(i) ? 1 : owner(i) == device ? 0 : 2; };
@@ -371,21 +406,13 @@ public:
         }
         return ~0u;
     }
-
-    // Starting cell for the w-th of n workers on a device: spread over its cells.
-    U32 seed(Device device, U32 worker, U32 workers) const {
-        std::vector<U32> own;
-        for (U32 i = 0; i < cells_.size(); ++i)
-            if (owner(i) == device) own.push_back(i);
-        if (own.empty()) return choose(device, ~0u, worker);
-        return own[(size_t(worker) * own.size()) / std::max(1u, workers)];
-    }
-
-private:
     // The queue positions of a cell a device's claim may reach: the ranges up to its frontier, one more for an
-    // important cell.
+    // important cell; or the end of the pass it is at (passesInOrder).
     U32 limit(U32 index, Device device) const {
-        if (ranges_.empty()) return ~0u;
+        if (ranges_.empty()) {
+            const U32 passes = ordered_.load(std::memory_order_acquire), at = passes ? passAt_[U32(device)].load(std::memory_order_acquire) : 0u;
+            return at < passes ? passEnd_[size_t(index) * passes + at].load(std::memory_order_acquire) : ~0u;
+        }
         const U64 lead = scored() && important(index) ? 1 : 0;
         const U64 upTo = std::min<U64>(U64(frontier(device)) + lead + 1, ranges_.size());
         return cells_[index].rangeStart[size_t(upTo)];
@@ -466,6 +493,10 @@ private:
     std::unique_ptr<std::atomic<U32>[]> firstPass_;  // each cell's first pass: its queue's first chunks (cover)
     std::vector<Range> ranges_;  // a uniform frame's sample ranges (none: adaptive)
     std::atomic<U32> frontier_[2] = {};
+    // An adaptive frame's first passes in order (none: 0): where each ends in each cell's queue, how many are out, and which each device is at.
+    std::unique_ptr<std::atomic<U32>[]> passEnd_;
+    std::atomic<U32> ordered_{0}, passesOut_{0};
+    mutable std::atomic<U32> passAt_[2] = {};
     std::atomic<bool> scored_{false};
     std::atomic<U64> gpuItems_{0}, cpuWorker_{0}, window_{bits(0.01)};
     std::atomic<unsigned> cpuWorkers_{1};
