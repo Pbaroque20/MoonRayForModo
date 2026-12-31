@@ -3332,6 +3332,23 @@ class Panel(Tools, QtWidgets.QWidget):
         if resume:self.status.setText('Continuing the stopped render.')
         self.last_digest = original_digest
         self._rendered_scene=self._scene_key()
+        if self._following and not output and scene.get('render_booleans'):self._cuts_ready_later()
+
+    def _cuts_ready_later(self):
+        """What a drag of a Render Boolean needs is made ready once the view rests (render_booleans.make_ready)."""
+        timer=getattr(self,'_cuts_timer',None)
+        if timer is None:
+            timer=self._cuts_timer=QtCore.QTimer(self);timer.setSingleShot(True);timer.setInterval(1500)
+            timer.timeout.connect(self._out_of_commands(self._cuts_ready))
+        timer.start()
+
+    def _cuts_ready(self):
+        from .interaction import dragging
+        scene=getattr(self,'_kept_capture',None)
+        if self.disposed or not self._following or not scene or not scene.get('render_booleans'):return
+        if dragging():self._cuts_timer.start();return
+        from . import render_booleans
+        render_booleans.make_ready(scene)
 
     def _texture_demand(self):
         """A texture set to On demand (MoonLightIPR's Texture Manager; normal and bump maps start so) is read finer than it

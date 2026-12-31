@@ -56,7 +56,10 @@ KEPT_LIMIT = 2048
 def _kept(key, held, extra, make, keep=lambda value: True, valid=lambda value: True):
     entry = _KEPT.get(key)
     if _holds(entry, held, extra) and valid(entry[2]):
-        _KEPT.move_to_end(key)
+        try:
+            _KEPT.move_to_end(key)
+        except KeyError:
+            pass                    # (the oldest, let go of beside this one: make_ready)
         return entry[2]
     value = make()
     if keep(value):
@@ -71,8 +74,8 @@ def _holds(entry, held, extra):
 
 
 def _keep(key, held, extra, value):
+    _KEPT.pop(key, None)
     _KEPT[key] = (tuple(held), extra, value)
-    _KEPT.move_to_end(key)
     while len(_KEPT) > KEPT_LIMIT:
         _KEPT.popitem(last=False)
 
@@ -493,9 +496,46 @@ def clipped(mesh, materials):
     return any(allowed), (any(allowed) and not all(allowed))
 
 
-def place(result, warnings):
+def unready(scene):
+    """Whether the running sdf_bake.exe lacks a part that a Render Boolean of this scene cuts, or a cut of one is not kept: a scene taken back from
+    the Scene cache comes so, its cut faces with it."""
+    held = {mesh.get('identity'): mesh for mesh in scene.get('meshes') or ()}
+    for cutter in scene.get('render_booleans') or ():
+        if cutter['shape'] == MESH_GRID or cutter.get('hollow'):
+            continue
+        for name in cutter.get('cuts') or ():
+            mesh = held.get(name)
+            if mesh is None:
+                continue
+            entry = _SERVED.get(name)
+            if entry is None or entry[0] is not mesh['vertices'] or entry[1] is not mesh['faces'] or ('cap', name, cutter['identity']) not in _KEPT:
+                return True
+    return False
+
+
+def make_ready(scene):
+    """What the first step of a drag of a Render Boolean needs, or of what it cuts, worked out on a thread of its own while the preview is at rest:
+    that step held Modo for 1.1 s on an engine of 14 cut parts, where the ones after it take 20 ms (2026-12-31). The thread; None where nothing is
+    to be done."""
+    if not unready(scene):
+        return None
+    made = dict(scene, meshes=[mesh for mesh in scene['meshes'] if not mesh.get('boolean_face')],
+                render_booleans=[dict(cutter) for cutter in scene['render_booleans'] if cutter['shape'] != MESH_GRID])
+
+    def work():
+        try:
+            place(made, [], slots=False)
+        except Exception:
+            pass                    # (the drag's own step works it out, and says what is wrong)
+    thread = threading.Thread(target=work, name='Render Booleans made ready', daemon=True)
+    thread.start()
+    return thread
+
+
+def place(result, warnings, slots=True):
     """Each cutter's reach, the meshes it overlaps, and a cut face for each (the cutter's surface turned inward, with
-    the mesh's material). Remove Surface takes a cutter's own mesh out."""
+    the mesh's material). Remove Surface takes a cutter's own mesh out. slots: the cut faces' places in the scene are taken note of (_SLOTS); not
+    where nothing is placed (make_ready)."""
     meshes = [m for m in result.get('meshes', []) if not m.get('volumetric') and not str(m.get('identity', '')).startswith(PREFIX)]
     by_id = {m.get('identity'): m for m in meshes}
     in_world = {}
@@ -602,6 +642,8 @@ def place(result, warnings):
         overlapping(result, cutter, by_id)
     if removed:
         result['meshes'] = [m for m in result['meshes'] if m.get('identity') not in removed]
+    if not slots:
+        return
     _slots(result)
     if len(_BOUNDS) > 2 * len(meshes) + 64:
         # (Those of meshes gone since let go, and with them their points.)

@@ -336,6 +336,28 @@ class ExactCap(unittest.TestCase):
             # Both at once (test_cut_steps); by a sdf_bake.exe that cuts one at a time, one after another.
             self.assertIn((cuts, sent), ((['b'], [b'CAP ', b'CAPS']), (['b', 'a', 'b'], [b'CAP ', b'CAPS', b'CAP ', b'CAP '])))
 
+    def test_what_a_drag_needs_is_made_ready_ahead(self):
+        # A scene taken back from the Scene cache has lists of its own and its cut faces with it, and the running sdf_bake.exe none of its
+        # parts: a drag's first step held Modo for 1.1 s (2026-12-31). Made ready on a thread, and nothing of the scene's places touched.
+        a, b = box_mesh('a', (-1, -1, -1), (0.1, 1, 1)), box_mesh('b', (0.3, -1, -1), (1.3, 1, 1))
+        knife = dict(cutter((0.5, 1, 0), shape=1), radius=0.5)
+        result, _ = self.face([dict(a), dict(b)], dict(knife))
+        scene = dict(result, meshes=[dict(mesh, vertices=list(mesh['vertices']), faces=list(mesh['faces'])) for mesh in result['meshes']])
+        self.assertTrue(render_booleans.unready(scene))
+        held, places = [dict(mesh) for mesh in scene['meshes']], list(render_booleans._SLOTS.items())
+        render_booleans.make_ready(scene).join(60)
+        self.assertEqual((scene['meshes'], list(render_booleans._SLOTS.items())), (held, places))
+        self.assertFalse(render_booleans.unready(scene))
+        self.assertIsNone(render_booleans.make_ready(scene))
+        sent, real = [], render_booleans._ask
+        with mock.patch.object(render_booleans, '_ask', side_effect=lambda code, p: sent.append(code) or real(code, p)):
+            step = dict(scene)
+            self.assertTrue(render_booleans.followed(step, {knife['identity']: I_AT(0.45, 1, 0)}))
+        self.assertTrue(sent and set(sent) <= {b'CAPS', b'CAP '}, sent)      # (no part sent: LOAD)
+        # One without a Render Boolean, or with a surface for one, asks for nothing.
+        self.assertIsNone(render_booleans.make_ready(dict(scene, render_booleans=[])))
+        self.assertIsNone(render_booleans.make_ready(dict(scene, render_booleans=[dict(scene['render_booleans'][0], shape=render_booleans.MESH_GRID)])))
+
     def test_the_running_cutters_normals_are_the_kits(self):
         # Worked out in sdf_bake.exe (the kit took 16 of a cutter move's 18 s doing it a corner at a time): the same as
         # the kit's own (exact_cap's, from a run of its own), a cone's tip included.
