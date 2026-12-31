@@ -8,7 +8,7 @@ import hashlib
 import marshal
 from collections import OrderedDict
 
-from . import coordinates, graph, graph_bake, moonshine, native, procedurals, serialization, textures, working_space
+from . import constant_maps, coordinates, graph, graph_bake, moonshine, native, procedurals, serialization, textures, working_space
 
 # What was written, by what it was made from: (its lines, the displacements it noted, the textures it asked for with what it was
 # given, the settings it asked for with how they stood). The newest MOST, the oldest let go first.
@@ -24,7 +24,7 @@ def circumstances():
     if not serialization.keeping():
         return None
     try:
-        return marshal.dumps((graph.BUMP_STEP, sorted(coordinates.aliased()), textures.policy(), working_space.enabled(),
+        return marshal.dumps((graph.BUMP_STEP, constant_maps.on(), sorted(coordinates.aliased()), textures.policy(), working_space.enabled(),
                               bool(graph_bake._FINAL.get()), procedurals.map_available(), native.surface_projections()), 2)
     except (ValueError, TypeError):
         return None
@@ -39,6 +39,13 @@ def _made_from(stack, tag, index, around):
         return hashlib.blake2b(marshal.dumps((stack, tag, index, graph.DISPLACEMENT is None), 2) + around, digest_size=16).digest()
     except (ValueError, TypeError):
         return None
+
+
+def _written(stack, tag, index, lines, library, native_index):
+    """moonshine.emit_stack, its maps that come to one colour everywhere given way to it (constant_maps)."""
+    began, noted = len(lines), len(graph.DISPLACEMENT or ())
+    moonshine.emit_stack(stack, tag, index, lines, library, native_index)
+    lines[began:] = constant_maps.folded(lines[began:], [height for height, _ in (graph.DISPLACEMENT or ())[noted:]])
 
 
 def _stands(textures_asked, settings_asked):
@@ -62,12 +69,12 @@ def emit_stack(stack, tag, index, lines, library, native_index, around):
             graph.DISPLACEMENT.extend(held[1])
         return
     if key is None:
-        moonshine.emit_stack(stack, tag, index, lines, library, native_index)
+        _written(stack, tag, index, lines, library, native_index)
         return
     began, noted, numbered = len(lines), len(graph.DISPLACEMENT or ()), list(native_index)
     with native.settings_asked() as settings, textures.asked() as asked:
         lost = textures.lost()
-        moonshine.emit_stack(stack, tag, index, lines, library, native_index)
+        _written(stack, tag, index, lines, library, native_index)
         lost = textures.lost() != lost
     if lost or numbered != native_index:
         return  # An image that is not there is looked for each time; and none numbers MoonRay materials here.
@@ -80,7 +87,7 @@ def _compare(held, stack, tag, index, library, native_index):
     noted = graph.DISPLACEMENT
     lines, graph.DISPLACEMENT = [], None if noted is None else []
     try:
-        moonshine.emit_stack(stack, tag, index, lines, library, list(native_index))
+        _written(stack, tag, index, lines, library, list(native_index))
         if lines != held[0] or (graph.DISPLACEMENT or []) != held[1]:
             raise AssertionError('The lines kept of the material %r are not what it is written as' % tag)
     finally:

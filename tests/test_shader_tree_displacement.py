@@ -6,6 +6,7 @@ where it is white, through the material's presence."""
 import pathlib
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
@@ -76,8 +77,11 @@ class ShaderTreeDisplacement(unittest.TestCase):
 
     def test_stencil_reaches_presence(self):
         text = rdla.scene_text(scene('stencil'))
-        self.assertIn('["presence"] = bind(', text)
+        # White all over: nothing of the surface is left, written as the value it is (constant_maps).
+        self.assertIn('["presence"] = 0,', text)
         self.assertNotIn('["_stencil"]', text)
+        with patch.dict('os.environ', MOONRAY_MODO_CONSTANT_MAPS='0'):
+            self.assertIn('["presence"] = bind(', rdla.scene_text(scene('stencil')))
 
 
 if __name__ == '__main__':

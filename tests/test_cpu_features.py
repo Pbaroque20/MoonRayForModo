@@ -194,9 +194,13 @@ class Materials(unittest.TestCase):
         text=rdla.scene_text(value)
         self.assertIn('DwaBaseMaterial',text)
         self.assertIn('/sss_mix',text)
+        # (One colour and one amount all over: written as they are, constant_maps.)
+        self.assertIn('["scattering_color"] = Rgb(1, 0.2, 0.1)',text)
+        self.assertIn('["mask"] = 0.35',text)
+        self.assertNotIn('["subsurfaceAmount"]',text)
+        with unittest.mock.patch.dict('os.environ',MOONRAY_MODO_CONSTANT_MAPS='0'):text=rdla.scene_text(value)
         self.assertIn('["scattering_color"] = bind(',text)
         self.assertIn('["mask"] = bind(',text)
-        self.assertNotIn('["subsurfaceAmount"]',text)
 
     def test_moonshine_model_and_direction_controls(self):
         value=scene()

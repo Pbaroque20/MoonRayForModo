@@ -2,10 +2,13 @@
 # Copyright 2026 Raphael Tobar
 """Deferred offline regression checks. This module is never run by the installer."""
 import copy
+import math
+import re
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'kit/MoonRayForModo/python'))
 from moonray_modo import working_space,environment_layers,materialx,materialx_document
 from moonray_modo import material_groups,cryptomatte,motion,rdla
@@ -48,8 +51,11 @@ class Compatibility035(unittest.TestCase):
         value['materials']['']['material_stack']=[glass]
         text=rdla.scene_text(value)
         self.assertIn('BaseVolume(',text)
-        self.assertIn('["mode"] = 11',text)
+        # One colour all through, 0.9, 0.6 and 0.55 let by at a density of 2: written as what it stops (constant_maps).
+        stops=re.search(r'\["attenuation_color"\] = Rgb\(([^()]*)\)',text).group(1)
+        for found,through in zip(stops.split(','),(.9,.6,.55)):self.assertAlmostEqual(float(found),-math.log(through)*2,6)
         self.assertIn('volumes[tag]',text)
+        with patch.dict('os.environ',MOONRAY_MODO_CONSTANT_MAPS='0'):self.assertIn('["mode"] = 11',rdla.scene_text(value))
 
     def test_materialx_include_cycle_and_definition_conflict(self):
         with tempfile.TemporaryDirectory() as directory:

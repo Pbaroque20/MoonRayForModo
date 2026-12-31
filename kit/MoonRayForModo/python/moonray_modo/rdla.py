@@ -761,10 +761,19 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
     native_index = [1000000000]
     # Each material's Shader Tree displacement, (height, distance), for its NormalDisplacement below.
     shader_displacement = {}
-    from . import graph as graph_module, material_text
+    from . import constant_maps, graph as graph_module, material_text
     around = material_text.circumstances()
     noted = None
+    written = len(lines)
+
+    def fold():
+        """The last material's maps that come to one colour everywhere given way to it (constant_maps): one that is no stack, whose lines
+        material_text has not had so already."""
+        nonlocal written
+        lines[written:] = constant_maps.folded(lines[written:], [height for height, _ in noted[1]] if noted else ())
+        written = len(lines)
     for index, (tag, material) in enumerate(sorted(materials.items())):
+        fold()
         # What the Shader Tree's displacement layers make, noted by graph.bindings as each material is written (the
         # loop goes on early in places, so the last material's is taken at the start of the next, and after it).
         if noted and noted[1]:shader_displacement[noted[0]] = noted[1][-1]
@@ -773,6 +782,7 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         if clay:material=dict(clay)
         if material.get('material_stack'):
             material_text.emit_stack([absorption.surface(child) for child in material['material_stack']],tag,index,lines,native_library,native_index,around)
+            written = len(lines)
             continue
         if material.get('node_graph'):
             from .nodes import emit as emit_graph
@@ -835,6 +845,7 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         for attribute, binding in bindings.items():
             lines.append('  [%s] = %s,' % (string(attribute), binding))
         lines.append('}')
+    fold()
     if noted and noted[1]:shader_displacement[noted[0]] = noted[1][-1]
     graph_module.DISPLACEMENT = None
     displacement_tags=set()
@@ -854,6 +865,7 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
                       '  ["height"] = %s,' % raised, '  ["height_multiplier"] = %s,' % number(distance), '}']
             displacement_tags.add(tag)
     lines.append('local volumes = {}')
+    written = len(lines)
     for index,(tag,material) in enumerate(sorted(media.items())):
         if material is not None:
             if material.get('stack_medium'):
@@ -881,6 +893,8 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
                       '  ["attenuation_color"] = %s,' % attenuation,
                       '  ["attenuation_intensity"] = 1,', '  ["attenuation_factor"] = 1,',
                       '  ["match_diffuse"] = false,', '  ["invert_attenuation_color"] = false,', '}']
+    # (A solid that stops light alike all through is then written so, and MoonRay need not march through it.)
+    lines[written:] = constant_maps.folded(lines[written:])
     # A material filled with a MoonRay volume item: that item's shader, over any absorption of Modo's; a material that is
     # the volume alone has no surface, as MoonRay renders a mesh given a volume and no material.
     entity_list = entities.checked(scene)
