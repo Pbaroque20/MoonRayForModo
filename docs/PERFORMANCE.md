@@ -17,7 +17,7 @@ The preview moves the last picture along with the camera until the renderer has 
 | A lamp, Rhea | Coffee maker, 800 x 1000 | 16 to 17 | |
 | The camera, Rhea, through a \*dwVintageCamera | Coffee maker, 800 x 1000 | 14 | 41 |
 | A Render Boolean, MoonLightIPR | A model of 14 parts, 1920 x 1598 | 13 (1.6 before December 31) | |
-| The camera, Rhea | AC Cobra, 1920 x 1080 | 8.2 | 29 |
+| The camera, Rhea | AC Cobra, 1920 x 1080 | 10 to 11, 8 to 9 in the first drag after opening (7 earlier on December 31) | 29 |
 | The HDRI turned, Rhea | AC Cobra, 1920 x 1080 | 7.4 | |
 | Anything XPU2 draws itself (where Rhea steps aside) | 1920 x 1080 | 5 to 8 | |
 | The camera, Rhea | Sponza, 827 x 827 | 5 to 6 | not measured |
@@ -31,7 +31,7 @@ MoonRay itself (XPU, Vector, Scalar) follows no drag: it renders once you let go
 
 **The first picture of a drag** comes after 70 to 80 ms.
 
-**The shorter the picture's sides, the more pictures:** the AC Cobra's camera takes Rhea 49 ms a step at 1080 x 608, outside Modo, and 105 at 1920 x 1080 in its window.
+**The shorter the picture's sides, the more pictures:** the AC Cobra's camera takes Rhea 49 ms a step at 1080 x 608, outside Modo, and 91 at 1920 x 1080 in its window.
 
 ## After you let go, and after an edit
 
@@ -51,6 +51,7 @@ MoonRay itself (XPU, Vector, Scalar) follows no drag: it renders once you let go
 | A material of its own given to that cube | the same | 2.7 s in XPU2 (8.1), 2.2 in MoonLightIPR (7.9), 0.8 of it Modo's own command |
 | A light deleted | the same | 0.7 s in XPU2 (5.7), 0.4 in MoonLightIPR (1.8) |
 | RT switched on after a Render | Lamborghini, 3840 x 2160 | 2.1 s (9.2 before December 31) |
+| Render pressed after edits in RT: how long Modo is held | Lamborghini, AC Cobra | 0.5 and 0.3 s (2.5 and 1.2 before December 31) |
 
 ## Opening a scene, to the first picture in RT
 
@@ -78,7 +79,7 @@ The middle column is what that part takes today, so that it is the most that cou
 
 | Where | What it takes today | What it would need |
 |---|---|---|
-| **Rhea: the light of each detail point** | 43 of the 105 ms of a step on the AC Cobra at 1920 x 1080: 440,000 points shaded anew though most show what they showed a step before | Points of the last picture used again where the same surface is still seen, moved to its new place. Render Booleans' drags have this since December 30, for a camera that stands still |
+| **Rhea: the light of each detail point** | 48 of the 91 ms of a step on the AC Cobra at 1920 x 1080: 440,000 points shaded anew though most show what they showed a step before. The processor does its share meanwhile | Points of the last picture used again where the same surface is still seen, moved to its new place. Render Booleans' drags have this since December 30, for a camera that stands still |
 | **From the finished picture to your screen** | up to 35 ms: Modo's window paints when Modo gets to it | A picture window of the renderer's own, drawn from the graphics card without passing through Modo. The largest step for every engine, and the most work |
 | **How often the kit looks at Modo** | every 30 ms in a drag, so that a step sets out 15 ms late on average | The same window reading the mouse itself |
 | **Rhea: outlines, the light grid, handing the picture over** | about 50 ms at 1920 x 1598 for a model of 30 parts, on the processor | These steps on the graphics card |
@@ -91,7 +92,6 @@ The middle column is what that part takes today, so that it is the most that cou
 
 | Where | What it takes today | What it would need |
 |---|---|---|
-| A Render after something was changed | 1 s on the AC Cobra, 10 on the Lamborghini: the kit reads the whole scene from Modo, to be safe | What RT has read taken for it: a decision (backlog, 17) |
 | A Mesh Light added, a \*dwOcean edited, anything added in a scene with curves, fur or particles | the scene is read whole, 1 s on the AC Cobra, 10 on the Lamborghini | Each kind read by itself as well |
 | A heavy mesh copied | 1.5 s on the AC Cobra: Modo draws its own views of it first, and the preview's window waits with them | A picture window of the renderer's own |
 | The halation of a \*dwVintageFilter | 310 of the film's 378 ms at 1840 x 1035 | One blur over the whole picture in place of one for each block |

@@ -6,7 +6,7 @@ decision; work that needed none is in `docs/PARAMETER_SOAK_RESULTS.md`.
 
 ## Open
 
-### 17. A Render right after RT: from what RT has read, or from the scene read anew? (2026-12-31)
+### 17. A Render right after RT: from what RT has read, or from the scene read anew? (2026-12-31): decided, Option A ("yes build it that way")
 When you press *Render*, the kit reads the whole scene from Modo again. That is on purpose: a render is right even where RT should have
 missed a change. With the Lamborghini it holds Modo for about 10 seconds, with the AC Cobra for one. Since today a scene that has not been
 changed since it was saved is spared that, because what RT has read is then proven to be the same. But mostly you press Render after
