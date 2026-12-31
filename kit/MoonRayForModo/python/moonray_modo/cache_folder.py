@@ -12,7 +12,6 @@ it is asked for, the same mesh in the same cut, however the scene was opened."""
 import contextlib
 import os
 import pickle
-import struct
 import tempfile
 import threading
 import uuid
@@ -249,7 +248,8 @@ def kept(kind, signature):
     try:
         from . import runs
         held = runs.load(str(path))
-    except (OSError, EOFError, pickle.UnpicklingError, AttributeError, ValueError, struct.error):
+    except Exception:
+        # (Not there; or spoiled, which a pickle may say in any way: as good as not there, and made anew.)
         with _LOCK:
             _MISSED[0] += 1
         return None
@@ -274,8 +274,7 @@ def keep(kind, signature, value):
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         from . import runs
-        with staged.open('wb') as stream:
-            runs.dump((repr(signature), value), stream)
+        runs.write((repr(signature), value), str(staged))
         os.replace(staged, path)
     except (OSError, pickle.PicklingError, TypeError, AttributeError):
         try:
@@ -292,7 +291,15 @@ def keep(kind, signature, value):
 
 
 def _trim(folder):
-    """The folder brought back under KEPT_BYTES, the least lately used let go first."""
+    """The folder brought back under KEPT_BYTES, the least lately used let go first; and what was being written into it as a Modo ended
+    a day ago or more."""
+    import time
+    for entry in folder.glob('*.bin.????????.tmp'):
+        try:
+            if time.time() - entry.stat().st_mtime > 86400:
+                entry.unlink()
+        except OSError:
+            pass
     try:
         files = sorted((entry.stat().st_mtime, entry.stat().st_size, entry) for entry in folder.glob('*.bin'))
     except OSError:

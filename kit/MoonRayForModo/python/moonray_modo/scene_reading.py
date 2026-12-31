@@ -162,18 +162,100 @@ def _noted(path):
         return {}
 
 
+# What of a reading's key is another once its scene was saved anew, or once Modo, the kit or its adapter that read it are others: by its place
+# in the key (key, geometry_cache.key). A reading of an earlier one is never taken again.
+VERSION = {'Scenes': (1, 3, 6, 7, 8), 'Geometry': (1, 4, 5, 6)}
+# How many readings of one version of a scene stay: seen through another camera, at another frame or for another engine, each is one.
+AT_MOST = 2
+
+
+def _version(kind, held_key):
+    return hashlib.blake2b(repr([held_key[place] for place in VERSION[kind]]).encode('utf-8'), digest_size=16).hexdigest()
+
+
+def _key_in(path):
+    """The key a file of the Scene cache was kept under, off its beginning; None where it cannot be told (a packed one, noted as it was
+    kept)."""
+    import ast
+    import struct
+    with open(path, 'rb') as stream:
+        start = stream.read(24)
+        if start[:8] == b'MRRUNS1\n':
+            stream.seek(24 + 9 * struct.unpack_from('<Q', start, 8)[0])
+            start = b''
+        elif start[:1] != b'\x80':
+            return None
+        start += stream.read(65536)
+    # A pickle of (the key's words, what is kept): its words are the first text in it.
+    at = 2 + (9 if start[2:3] == b'\x95' else 0)
+    if start[at:at + 1] == b'\x8c':
+        size, at = start[at + 1], at + 2
+    elif start[at:at + 1] == b'X':
+        size, at = struct.unpack_from('<I', start, at + 1)[0], at + 5
+    else:
+        return None
+    found = ast.literal_eval(start[at:at + size].decode('utf-8'))
+    return found if isinstance(found, tuple) and len(found) > 2 else None
+
+
+_LOOKED_OVER = set()
+
+
+def _superseded(kind, held_key, held):
+    """The scene's note with the reading under held_key among those kept of it, and the files of kind it takes the place of: those of
+    earlier versions of the scene's file, or read by what reads it no longer, and past AT_MOST the least lately used of this one. A car left
+    1.8 GB with each save, until 10 GB of either kind were full (the user, 2026-12-31: "keeps only the newest version of each scene")."""
+    from . import cache_folder
+    if kind not in VERSION or len(held_key) <= max(VERSION[kind]):
+        return []       # (not a key that says what it is a version of: it takes nobody's place)
+    name, version = cache_folder._file(kind, held_key).name, _version(kind, held_key)
+    mine = held.setdefault('kept', {}).setdefault(kind, {})
+    mine[name] = version
+    folder = cache_folder.root() / kind
+    if kind not in _LOOKED_OVER:
+        # Those kept before notes were made of them, once: this scene's are told from the others' by their own words.
+        _LOOKED_OVER.add(kind)
+        for path in folder.glob('*.bin'):
+            if path.name not in mine:
+                try:
+                    found = _key_in(path)
+                    if found is not None and found[2] == held_key[2]:
+                        mine[path.name] = _version(kind, found)
+                except (OSError, ValueError, SyntaxError, IndexError, UnicodeDecodeError, RecursionError):
+                    pass
+
+    def used(other):
+        try:
+            return (folder / other).stat().st_mtime
+        except OSError:
+            return 0.0
+    same = sorted((other for other in mine if mine[other] == version and other != name), key=used, reverse=True)
+    return [other for other in mine if mine[other] != version] + same[AT_MOST - 1:]
+
+
 def noted(kind, held_key):
     """The reading kept or taken under held_key, in the folder kind (Scenes, whole, or geometry_cache's Geometry), noted by its
-    scene's file, for the next time that file is opened (opening.py)."""
+    scene's file, for the next time that file is opened (opening.py); and those it takes the place of let go, once it is there."""
     try:
         from . import cache_folder
         path, name = held_key[2], cache_folder._file(kind, held_key).name
         entry = [held_key[3], name] if kind == 'Scenes' else name
         with _NOTING:
             held = _noted(path)
-            if held.get(kind) == entry:
-                return
+            stood = json.dumps(held, sort_keys=True)
             held[kind] = entry
+            # (Only once the new one is there: written whole, read back and compared, runs.write.)
+            if (cache_folder.root() / kind / name).is_file():
+                for other in _superseded(kind, held_key, held):
+                    try:
+                        (cache_folder.root() / kind / other).unlink()
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        continue        # (another Modo reads it: the next time)
+                    del held['kept'][kind][other]
+            if json.dumps(held, sort_keys=True) == stood:
+                return
             note = _note(path)
             staged = note.with_name(note.name + '.tmp')
             note.parent.mkdir(parents=True, exist_ok=True)

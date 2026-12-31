@@ -8,8 +8,13 @@ read back as bytes, taken out of one pickle into another and made into arrays: 1
 hands them over instead (protocol 5's buffers): a file holds the pickle, then each run as it is, and each is read back straight
 into the array that keeps it, by a few threads.
 
-A run is never changed once its rows are made, so a reading frozen before anything is changed in it may share them."""
+A run is never changed once its rows are made, so a reading frozen before anything is changed in it may share them.
+
+Where the geometry adapter can (native-modo/kept_runs.cpp), a file of any size is packed: a car's 1.8 GB for each time its scene was
+saved were a third of it (the user, 2026-12-31). It is written, read back and compared before it counts, and checked again each time it is
+read: one that is spoiled is as good as none."""
 from array import array, typecodes
+import ctypes
 import os
 import pickle
 import struct
@@ -17,6 +22,8 @@ import threading
 import time
 
 MAGIC = b'MRRUNS1\n'
+# A packed file's (kept_runs.cpp), and from how many bytes on one is packed.
+PACKED, WORTH = b'MRRUNS2\n', 1024 * 1024
 # How runs start in the file, how much of one a thread reads at a time, and how many threads read. How much is read by one
 # alone before the others join it, where that went at a gigabyte a second or more: the file is in memory then.
 ALIGN, PIECE, HANDS, FIRST = 64, 8 * 1024 * 1024, 6, 16 * 1024 * 1024
@@ -72,6 +79,10 @@ def dump(value, stream):
     """A value to a file open for writing, its runs beside its pickle; a plain pickle where it has none."""
     beside = []
     head = pickle.dumps(value, protocol=5, buffer_callback=lambda buffer: beside.append(_plain(buffer)))
+    _dumped(head, beside, stream)
+
+
+def _dumped(head, beside, stream):
     if not beside:
         stream.write(head)
         return
@@ -85,10 +96,87 @@ def dump(value, stream):
         at += gap + run.nbytes
 
 
+def _packer():
+    """The adapter, where it packs such files; None for one from before it could, and where there is none."""
+    from .rows import _native
+    library = _native()
+    try:
+        if library is None or getattr(library, '_moonray_runs', False):
+            return library
+        text = [ctypes.c_char_p, ctypes.c_int]
+        library.MR_runs_keep.argtypes = [ctypes.c_wchar_p, ctypes.c_int, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(ctypes.c_uint64), ctypes.c_char_p] + text
+        library.MR_runs_keep.restype = ctypes.c_int
+        library.MR_runs_open.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(ctypes.c_int)] + text
+        library.MR_runs_open.restype = ctypes.c_void_p
+        library.MR_runs_table.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint64), ctypes.c_char_p]
+        library.MR_runs_table.restype = None
+        library.MR_runs_take.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p)] + text
+        library.MR_runs_take.restype = ctypes.c_int
+        library._moonray_runs = True
+        return library
+    except AttributeError:
+        return None
+
+
+def write(value, path):
+    """A value to a new file of its own, packed where the adapter can and there is enough of it; else as dump has it. OSError where it
+    cannot be written, or does not read back as it was."""
+    beside = []
+    head = pickle.dumps(value, protocol=5, buffer_callback=lambda buffer: beside.append(_plain(buffer)))
+    library = _packer() if len(head) + sum(run.nbytes for run in beside) >= WORTH else None
+    if library is None:
+        with open(path, 'wb') as stream:
+            _dumped(head, beside, stream)
+        return
+    # (held: the memory they stand in, for as long as it is read.)
+    held = [ctypes.c_char_p(head)] + [ctypes.c_char_p(bytes(run)) if run.readonly else (ctypes.c_char * run.nbytes).from_buffer(run) if run.nbytes
+                                      else ctypes.c_char_p(b'') for run in beside]
+    count, why = len(held), ctypes.create_string_buffer(200)
+    places = (ctypes.c_void_p * count)(*(ctypes.cast(one, ctypes.c_void_p) for one in held))
+    sizes = (ctypes.c_uint64 * count)(len(head), *(run.nbytes for run in beside))
+    kinds = b'B' + b''.join(run.format.encode('ascii') for run in beside)
+    if not library.MR_runs_keep(str(path), count, places, sizes, kinds, why, len(why)):
+        raise OSError('not kept: ' + why.value.decode('utf-8', 'replace'))
+
+
+def _unpacked(path):
+    """What write packed into a file. EOFError for one that is not what it was, or where the adapter here cannot read it."""
+    library, count, why = _packer(), ctypes.c_int(), ctypes.create_string_buffer(200)
+    if library is None:
+        raise EOFError('packed')
+    held = library.MR_runs_open(str(path), ctypes.byref(count), why, len(why))
+    if not held:
+        raise EOFError(why.value.decode('utf-8', 'replace'))
+    try:
+        sizes, kinds = (ctypes.c_uint64 * count.value)(), ctypes.create_string_buffer(count.value + 1)
+        library.MR_runs_table(held, sizes, kinds)
+        made = []
+        for kind, size in zip(kinds.raw[:count.value].decode('ascii', 'replace'), sizes):
+            if kind not in typecodes or size % array(kind).itemsize:
+                raise EOFError('a run of another kind')
+            made.append(array(kind, [0]) * (size // array(kind).itemsize))
+        if not made or made[0].typecode != 'B':
+            raise EOFError('no pickle in it')
+        places = (ctypes.c_void_p * count.value)(*(run.buffer_info()[0] for run in made))
+    except Exception:
+        library.MR_runs_take(held, None, why, len(why))
+        raise
+    if not library.MR_runs_take(held, places, why, len(why)):
+        raise EOFError(why.value.decode('utf-8', 'replace'))
+    return pickle.loads(made[0], buffers=made[1:])
+
+
 def load(path):
-    """What dump wrote to a file. EOFError for one cut short, or longer than it says."""
+    """What dump or write wrote to a file. EOFError for one cut short, or longer than it says, or spoiled."""
     with open(path, 'rb') as stream:
-        if stream.read(len(MAGIC)) != MAGIC:
+        start = stream.read(len(MAGIC))
+        if start == PACKED:
+            stream.close()
+            return _unpacked(path)
+        if start != MAGIC:
+            # (A pickle begins so. What does not is no file of the kit's, or one whose beginning is spoiled.)
+            if start[:1] != b'\x80':
+                raise EOFError('not one of these')
             stream.seek(0)
             return pickle.load(stream)
         count, size = struct.unpack('<QQ', stream.read(16))

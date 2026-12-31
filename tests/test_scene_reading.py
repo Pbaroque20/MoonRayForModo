@@ -150,6 +150,99 @@ print(content(held['meshes'][0]['vertices']))
         self.assertFalse((pathlib.Path(self.folder.name) / 'Scenes').exists())
 
 
+def scene_key(path='c:/scenes/car.lxo', digest='d1', moment=0.0, version=(1690, 1), code='code', adapter='1:2', rule='', camera='camera1'):
+    return ('scene', scene_reading.FORM, path, digest, moment, True, version, code, adapter, rule, 'shown', camera)
+
+
+def meshes_key(path='c:/scenes/car.lxo', settings='s1', code='code'):
+    from moonray_modo import geometry_cache
+    return ('geometry', geometry_cache.FORM, path, False, (1690, 1), '1:2', code, settings, ('moment', 0.0))
+
+
+class Newest(unittest.TestCase):
+    """Only the newest version of each scene stays (the user, 2026-12-31): a car left 1.8 GB for each save of its scene, until 10 GB were full."""
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        self.root = pathlib.Path(folder.name)
+        cache_folder.forget()
+        cache_folder._HELD.update(root=self.root, scene=True)
+        self.addCleanup(cache_folder.forget)
+        scene_reading._LOOKED_OVER.clear()
+        self.addCleanup(scene_reading._LOOKED_OVER.clear)
+        self.clock = time.time() - 1000
+
+    def keep(self, held_key, kind='Scenes', note=True):
+        cache_folder.keep(kind, held_key, ('a reading of', held_key))
+        self.clock += 1
+        import os
+        os.utime(cache_folder._file(kind, held_key), (self.clock, self.clock))      # (each a second after the one before)
+        if note:
+            scene_reading.noted(kind, held_key)
+
+    def there(self, kind, *keys):
+        return [cache_folder._file(kind, held_key).is_file() for held_key in keys]
+
+    def test_a_scene_saved_anew_takes_the_place_of_what_it_was(self):
+        other = scene_key(path='c:/scenes/boat.lxo')
+        self.keep(other)
+        for kind, make in (('Scenes', lambda n: scene_key(digest='d%d' % n)), ('Geometry', lambda n: meshes_key(code='c%d' % n))):
+            with self.subTest(kind):
+                for number in (1, 2, 3):
+                    self.keep(make(number), kind)
+                self.assertEqual(self.there(kind, make(1), make(2), make(3)), [False, False, True])
+                self.assertEqual(cache_folder.kept(kind, make(3)), ('a reading of', make(3)))
+        self.assertEqual(self.there('Scenes', other), [True])
+        # So does one that another kit, adapter or Modo reads.
+        for changed in ({'code': 'newer'}, {'code': 'newer', 'adapter': '3:4'}, {'code': 'newer', 'adapter': '3:4', 'version': (1710, 9)}):
+            before = [path.name for path in (self.root / 'Scenes').glob('*.bin')]
+            self.keep(scene_key(digest='d3', **changed))
+            self.assertEqual(len(before), len(list((self.root / 'Scenes').glob('*.bin'))))
+        self.assertEqual(self.there('Scenes', scene_key(digest='d3', **changed), other), [True, True])
+
+    def test_two_readings_of_one_version_stay_by_when_they_were_used(self):
+        # For another engine, or through another camera: switched between, neither is read anew each time.
+        one, two, three = scene_key(), scene_key(rule='ipr'), scene_key(camera='camera2')
+        self.keep(one)
+        self.keep(two)
+        self.assertEqual(self.there('Scenes', one, two), [True, True])
+        self.assertIsNotNone(cache_folder.kept('Scenes', one))          # (used again: now the latest)
+        self.keep(three)
+        self.assertEqual(self.there('Scenes', one, two, three), [True, False, True])
+
+    def test_nothing_goes_for_one_that_is_not_there(self):
+        self.keep(scene_key())
+        with patch.object(cache_folder, 'keep'):
+            scene_reading.noted('Scenes', scene_key(digest='d2'))       # (it could not be written: the disk is full)
+        self.assertEqual(self.there('Scenes', scene_key()), [True])
+
+    def test_those_kept_before_notes_of_them_were_made_are_known_by_their_own_words(self):
+        old, other = scene_key(digest='d0'), scene_key(path='c:/scenes/boat.lxo')
+        self.keep(old, note=False)
+        self.keep(other, note=False)
+        (self.root / 'Scenes' / 'something else.bin').write_bytes(b'not one of these')
+        self.keep(scene_key())
+        self.assertEqual(self.there('Scenes', old, other, scene_key()), [False, True, True])
+        self.assertTrue((self.root / 'Scenes' / 'something else.bin').is_file())
+
+    def test_one_that_is_being_read_goes_the_next_time(self):
+        self.keep(scene_key())
+        with cache_folder._file('Scenes', scene_key()).open('rb'):
+            self.keep(scene_key(digest='d2'))
+            held = self.there('Scenes', scene_key(), scene_key(digest='d2'))
+        self.assertTrue(held[1])
+        self.keep(scene_key(digest='d3'))
+        self.assertEqual(self.there('Scenes', scene_key(), scene_key(digest='d2'), scene_key(digest='d3')), [False, False, True])
+
+    def test_the_note_still_says_what_opening_asks_of_it(self):
+        self.keep(scene_key())
+        self.keep(meshes_key(), 'Geometry')
+        with patch.object(scene_reading, '_named', lambda path: path):
+            pass
+        self.assertEqual(scene_reading.last('c:/scenes/car.lxo', 'd1'), str(cache_folder._file('Scenes', scene_key())))
+        self.assertEqual(scene_reading.last('c:/scenes/car.lxo', 'd2'), str(cache_folder._file('Geometry', meshes_key())))
+
+
 class ReadingCode(unittest.TestCase):
     """A reading is kept by the code that makes it (host.py and what it imports), not the kit's installation: a kit
     installed again, or changed elsewhere, finds what it kept; one whose reading changed reads anew."""

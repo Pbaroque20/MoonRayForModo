@@ -4,8 +4,12 @@
 and nothing taken from a file cut short."""
 from array import array
 import copy
+import ctypes
+import os
 import pathlib
 import pickle
+import random
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -24,6 +28,90 @@ def reading():
         {'vertices': Rows(points, 3, 'p'), 'faces': Faces(array('i', range(999)), array('i', [3]) * 333, 'three'), 'none': Rows(array('f'), 3, 'e')},
         {'vertices': Rows(points, 3, 'p'), 'faces': Faces(array('I', range(7)), array('i', [4, 3]), 'mixed'),
          'weights': Singles(array('f', [0.25, 0.5]), 'w'), 'large': Rows(array('d', [1e300, -0.0]), 2, 'd')}]}
+
+
+COMPILER = ROOT / 'toolchain/msys64/ucrt64/bin/g++.exe'
+
+
+@unittest.skipUnless(COMPILER.is_file(), 'the toolchain is not here')
+class Packed(unittest.TestCase):
+    """The same packed by the geometry adapter (native-modo/kept_runs.cpp, compiled by itself): the same values back, and nothing taken of a file
+    that is not to the last byte what was kept (the user, 2026-12-31: "yes, as long as it's safe")."""
+    @classmethod
+    def setUpClass(cls):
+        cls.built = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        made = pathlib.Path(cls.built.name) / 'kept_runs.dll'
+        done = subprocess.run([str(COMPILER), '-std=c++17', '-shared', '-O2', '-static', str(ROOT / 'native-modo/kept_runs.cpp'), '-o', str(made), '-lzstd', '-ldeflate'],
+                              capture_output=True, text=True, env=dict(os.environ, PATH=str(COMPILER.parent) + os.pathsep + os.environ.get('PATH', '')))
+        if done.returncode:
+            raise RuntimeError(done.stderr)
+        cls.library = ctypes.CDLL(str(made))
+
+    def setUp(self):
+        held = patch('moonray_modo.rows._native', lambda: self.library)
+        held.start()
+        self.addCleanup(held.stop)
+        folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(folder.cleanup)
+        self.path = pathlib.Path(folder.name) / 'held.bin'
+
+    def large(self):
+        draw = random.Random(5)
+        points = array('f', [draw.gauss(0, 1) for _ in range(90000)])
+        # A run longer than a block, one whose length is no whole number of four bytes, and empty ones.
+        corners = array('I', [k // 6 * 4 + (0, 1, 2, 0, 2, 3)[k % 6] for k in range(1200000)])
+        return dict(reading(), points=Rows(points, 3, 'l'), corners=Faces(corners, array('I', (3,)) * 400000, 'c'), noise=Rows(array('B', draw.randbytes(1500001)), 1, 'n'),
+                    none=Rows(array('f'), 3, 'z'), one=Rows(array('d', [float('inf')]), 1, 'o'))
+
+    def test_the_same_values_back_in_less_room(self):
+        value = self.large()
+        runs.write(value, str(self.path))
+        self.assertEqual(self.path.read_bytes()[:8], runs.PACKED)
+        plain = self.path.with_name('plain.bin')
+        with plain.open('wb') as stream:
+            runs.dump(value, stream)
+        self.assertLess(self.path.stat().st_size, 0.6 * plain.stat().st_size)
+        back = runs.load(str(self.path))
+        self.assertEqual(back, value)
+        for key in ('points', 'corners', 'noise', 'none', 'one'):
+            self.assertEqual((back[key].data, back[key].data.typecode, back[key].digest), (value[key].data, value[key].data.typecode, value[key].digest))
+        # Frozen as a scene's reading is, and thawed.
+        runs.write((runs.freeze(value), 3), str(self.path))
+        self.assertEqual(runs.thaw(runs.load(str(self.path))[0]), value)
+
+    def test_a_file_that_is_not_what_was_kept_is_not_taken(self):
+        runs.write(self.large(), str(self.path))
+        whole = self.path.read_bytes()
+        draw = random.Random(6)
+        spoiled = [bytes(whole[:cut]) for cut in (0, 7, 8, 23, 24, 200, len(whole) // 2, len(whole) - 1)] + [whole + b'x']
+        for k in range(60):
+            at = draw.randrange(400) if k % 3 == 0 else draw.randrange(len(whole))
+            spoiled.append(whole[:at] + bytes([whole[at] ^ (1 << draw.randrange(8))]) + whole[at + 1:])
+        for number, held in enumerate(spoiled):
+            self.path.write_bytes(held)
+            with self.subTest(number), self.assertRaises(Exception):
+                runs.load(str(self.path))
+        self.path.write_bytes(whole)
+        self.assertEqual(runs.load(str(self.path)), self.large())
+
+    def test_small_ones_and_those_of_an_adapter_from_before_it_are_as_they_were(self):
+        runs.write(reading(), str(self.path))
+        self.assertEqual(self.path.read_bytes()[:8], runs.MAGIC)
+        self.assertEqual(runs.load(str(self.path)), reading())
+        packed = self.path.with_name('packed.bin')
+        runs.write(self.large(), str(packed))
+        with patch('moonray_modo.rows._native', lambda: None):
+            runs.write(self.large(), str(self.path))
+            self.assertEqual(self.path.read_bytes()[:8], runs.MAGIC)
+            self.assertEqual(runs.load(str(self.path)), self.large())
+            # And that adapter cannot read what a newer one packed: it is as good as not kept.
+            self.assertRaises(EOFError, runs.load, str(packed))
+
+    def test_one_that_cannot_be_written_leaves_nothing(self):
+        there = self.path.with_name('no such folder') / 'held.bin'
+        with self.assertRaises(OSError):
+            runs.write(self.large(), str(there))
+        self.assertFalse(there.exists())
 
 
 class Runs(unittest.TestCase):

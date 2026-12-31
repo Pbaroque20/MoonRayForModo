@@ -4,6 +4,7 @@
 cache folder and taken from it the next time, the same mesh in the same cut; nothing kept with it off; the folder kept
 within its size; what it did counted apart, so that the status says Caching scene... only while it keeps, and Loading
 scene from cache... while it reads back."""
+import os
 import pathlib
 import sys
 import tempfile
@@ -88,6 +89,18 @@ class SceneCache(unittest.TestCase):
     def test_the_folder_is_kept_within_its_size(self):
         # (Looked over at the first file written and at each 32nd after it: from wherever other tests had left the count, the files since
         # came to more than the limit below.)
+        # Half-written files, a Modo having ended meanwhile: those of days ago go too, one just begun stays, and so does what is not the cache's.
+        folder = cache_folder.root() / 'Meshes'
+        folder.mkdir(parents=True, exist_ok=True)
+        began, stayed = folder / 'aa.bin.0123abcd.tmp', [folder / 'bb.bin.89ef0123.tmp', folder / 'notes.tmp', folder / 'my.bin.tmp']
+        for path in [began] + stayed:
+            path.write_bytes(b'half')
+        for path in (began, stayed[1], stayed[2]):
+            os.utime(str(path), (1.0, 1.0))
+        cache_folder._trim(folder)
+        self.assertEqual((began.exists(), [path.exists() for path in stayed]), (False, [True] * 3))
+        for path in stayed:
+            path.unlink()
         with patch.object(cache_folder, 'KEPT_BYTES', 300), patch.object(cache_folder, '_WRITTEN', [0]):
             for n in range(40):
                 cache_folder.keep('Things', ('n', n), b'x' * 100)

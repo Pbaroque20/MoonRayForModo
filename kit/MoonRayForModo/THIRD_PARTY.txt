@@ -220,6 +220,14 @@ linked unchanged, as MSYS2 builds it, into the geometry adapter, `bin/MoonRayGeo
 (`MR_render_dots`) calls; the runtime holds it as a library of its own (above). Its copyright and license notice ship with the kit in
 `licenses/libdeflate-LICENSE.txt`: Copyright 2016 Eric Biggers, Copyright 2024 Google LLC.
 
+## Zstandard
+
+What the kit keeps of a scene Modo has open (its reading, for the next time it is opened) is packed with Zstandard by Meta Platforms, Inc.,
+version 1.5.7, under the BSD 3-Clause License, one of the two it is offered under: https://github.com/facebook/zstd. It is linked
+unchanged, as MSYS2 builds it, into the geometry adapter, `bin/MoonRayGeometry.lx`, which `native-modo/kept_runs.cpp` (`MR_runs_keep`,
+`MR_runs_take`) calls; the runtime holds it as a library of its own (above). Its copyright and license notice ship with the kit in
+`licenses/zstd-LICENSE.txt`: Copyright (c) Meta Platforms, Inc. and affiliates.
+
 ## Ocean: Jerry Tessendorf's "Simulating Ocean Water"
 
 The MoonShine graph's Ocean and Ocean Foam nodes are based on Jerry Tessendorf's research paper "Simulating Ocean
