@@ -305,7 +305,7 @@ class Session(QtCore.QObject):
                                or native.glass_alpha() != self.glass or native.thin_glass_shadows() != self.thin_glass
                                or native.mirror_outside_total() != self.mirror_past
                                or native.open_mesh_refraction() != self.open_refraction
-                               or native.ipr_drag_size() != self.drag_size):
+                               or native.ipr_drag_size() != self.drag_size or native.moved_pictures() != self.moved):
             self.stopping = True; self.process.kill(); return
         if self.stopping: return
         if not self.running(): self._launch()
@@ -337,6 +337,7 @@ class Session(QtCore.QObject):
         self.mirror_past = native.mirror_outside_total()
         self.open_refraction = native.open_mesh_refraction()
         self.drag_size = native.ipr_drag_size()
+        self.moved = native.moved_pictures()
         # A scene made ready for the process before this one left out what that one held.
         self._abandon()
         self._begun = False
@@ -357,7 +358,7 @@ class Session(QtCore.QObject):
         # How large a drag's pictures are drawn (native.ipr_drag_size, moonlightipr_session.cpp's DragSize).
         env.insert('MOONLIGHTIPR_QUARTER', self.drag_size)
         # A drag's pictures with how deep they lie, for the preview to move them on with the camera (moved_picture).
-        env.insert('MOONLIGHTIPR_DRAG_DEPTHS', '1')
+        env.insert('MOONLIGHTIPR_DRAG_DEPTHS', '1' if self.moved else '0')
         self.process.setProcessEnvironment(env); self.process.setWorkingDirectory(str(self.root))
         self.process.setProgram(str(self.directory / EXECUTABLE))
         self.process.setArguments([str(self.directory / PROGRAM)])

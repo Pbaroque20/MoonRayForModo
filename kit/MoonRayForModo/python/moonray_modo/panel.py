@@ -4332,7 +4332,7 @@ class Panel(Tools, QtWidgets.QWidget):
     def _look_every(self,dragged=False):
         """How often Modo's scene is looked at (_live_tick). While realtime follows a drag (XPU2's, MoonLightIPR's), twice as often: a step of it
         is made at a look, so that the renderer set out from where the mouse had been up to 60 ms before, and waited where it was done sooner."""
-        if self._engine()=='moonlightipr' or self._rt_capable():self.preview.get_ready()
+        if not self.preview.readied and self.preferences.get('drags/moved') and (self._engine()=='moonlightipr' or self._rt_capable()):self.preview.get_ready()
         wanted=DRAG_LOOK_MS if dragged else 60 if self._engine()=='moonlightipr' or self._rt_capable() else 150
         if self.timer.interval()!=wanted:self.timer.setInterval(wanted)
 

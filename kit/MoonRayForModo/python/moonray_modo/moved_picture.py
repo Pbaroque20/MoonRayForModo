@@ -9,6 +9,9 @@ graphics card works out what each pixel of the window sees: it follows the pixel
 surface it meets, and takes that one's colour. 0.2 to 0.4 ms for a picture. What comes into view at an edge, or from behind something, runs
 out softly from what is seen beside it until the next picture has it; what a surface mirrors goes with the surface until then.
 
+Only where it is switched on (Preview Preferences, Move the picture with the camera; native.moved_pictures): in a fast drag what the last picture did
+not show is missing for a moment, which the user found uncomfortable, smooth as it is (2026-12-31).
+
 Drawn in the preview's own OpenGL (viewer.Preview.paintGL), by Windows' OpenGL library alone. Where that has not what it takes, the pictures
 are shown as they come."""
 import ctypes

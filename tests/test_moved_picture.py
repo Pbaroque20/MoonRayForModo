@@ -171,9 +171,15 @@ class Cameras(unittest.TestCase):
 class Asked(unittest.TestCase):
     def test_the_renderers_are_asked_and_the_window_moves(self):
         said = {name: (PACKAGE / name).read_text(encoding='utf-8') for name in ('moonlightipr_session.py', 'native.py', 'panel.py', 'preferences.py', 'viewer.py')}
-        self.assertIn("env.insert('MOONLIGHTIPR_DRAG_DEPTHS', '1')", said['moonlightipr_session.py'])
-        self.assertIn("'XPU2_SESSION_DRAG_DEPTHS': '1',", said['native.py'])
-        self.assertIn("'drags/moved': (True, bool),", said['preferences.py'])
+        # Asked for where it is switched on alone, and off unless it is (the user, 2026-12-31: "you lose some of the object for milliseconds").
+        self.assertIn("env.insert('MOONLIGHTIPR_DRAG_DEPTHS', '1' if self.moved else '0')", said['moonlightipr_session.py'])
+        self.assertIn("'XPU2_SESSION_DRAG_DEPTHS': '1' if moved_pictures() else '0',", said['native.py'])
+        self.assertIn("'drags/moved': (False, bool),", said['preferences.py'])
+        self.assertIn("if not self.preview.readied and self.preferences.get('drags/moved') and (", said['panel.py'])
+        # A renderer started without it starts again where it is switched on, and the other way round.
+        self.assertIn('or native.moved_pictures() != self.moved):', said['moonlightipr_session.py'])
+        persistent = (PACKAGE / 'persistent.py').read_text(encoding='utf-8')
+        self.assertEqual(persistent.count('+native.source_switches()+(xpu2_chosen(self),native.moved_pictures())'), 2)
         self.assertIn("if carried and not (getattr(self,'_nav',None) or {}).get('moved'):", said['panel.py'])
         self.assertIn("if not matrix or not getattr(self,'_kept_capture',None) or not getattr(self,'_following',False) or not self.preferences.get('drags/moved'):return False",
                       said['panel.py'])
