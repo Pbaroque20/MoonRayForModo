@@ -54,6 +54,26 @@ class Changes(unittest.TestCase):
         self.assertEqual(env_light_bake.changes({'texture_border_color': [1, 0, 0]}), {})
 
 
+class Sizes(unittest.TestCase):
+    """The picture's own size, not a pair of numbers in its path: a temporary folder named tmp_280x82 had this very file's bake made 280 x 82, and a
+    picture in a folder named 512x512 would have been."""
+
+    def test_the_path_is_not_asked(self):
+        import re
+        said = 'C:/pictures/512x512/tmp_280x82b/sky_4096x2048.exr :   64 x   32, 3 channel, float openexr\n'
+        done = types.SimpleNamespace(stdout=said, returncode=0)
+        from unittest import mock
+        with mock.patch.object(env_light_bake.subprocess, 'run', lambda *a, **k: done):
+            self.assertEqual(env_light_bake._size('sky_4096x2048.exr', RUNTIME), (64, 32))
+        kit = ROOT / 'kit/MoonRayForModo/python/moonray_modo'
+        for path in sorted(kit.glob('*.py')):
+            text = path.read_text(encoding='utf-8')
+            if "'--info'" not in text:
+                continue
+            for pattern in re.findall(r"re\.search\(r'([^']*\\s\*x\\s\*[^']*)'", text):
+                self.assertEqual(re.search(pattern, said).group(1, 2), ('64', '32'), path.name)
+
+
 @unittest.skipUnless((RUNTIME / 'moonray.exe').is_file(), 'needs the kit runtime')
 class Baked(unittest.TestCase):
     def setUp(self):

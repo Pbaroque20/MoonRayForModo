@@ -83,7 +83,8 @@ def image_side(path, runtime=None):
         tool = native.tool('oiiotool.exe', runtime)
         done = subprocess.run([str(tool), '--info', str(source)], env=native.environment(tool.parent), stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, text=True, timeout=60, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        found = re.search(r'(\d+)\s*x\s*(\d+)', done.stdout)
+        # (Past its path, which stands first and may hold such a pair as well: a folder named 512x512.)
+        found = re.search(r'(\d+)\s*x\s*(\d+)(?:\s*x\s*\d+)?,\s*\d+\s+channel', done.stdout)
         return max(int(found.group(1)), int(found.group(2))) if found else None
     except Exception:
         return None

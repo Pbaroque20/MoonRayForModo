@@ -73,7 +73,8 @@ def _size(texture, runtime):
     tool = native.tool('oiiotool.exe', runtime)
     out = subprocess.run([str(tool), '--info', str(texture)], env=native.environment(tool.parent), stdout=subprocess.PIPE,
                          stderr=subprocess.STDOUT, text=True, timeout=60, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)).stdout
-    found = re.search(r'(\d+)\s*x\s*(\d+)', out)
+    # (Its path stands first in what is said, and may hold such a pair as well: a folder named 512x512.)
+    found = re.search(r'(\d+)\s*x\s*(\d+)(?:\s*x\s*\d+)?,\s*\d+\s+channel', out)
     if not found:
         raise ValueError('cannot read the environment picture %s' % Path(texture).name)
     return int(found.group(1)), int(found.group(2))
