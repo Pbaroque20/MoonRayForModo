@@ -283,18 +283,18 @@ void logPreparation(const char* how, double canonicalSeconds, double cpuSceneSec
     std::string laps;
     for (const auto& [what, s] : cpu::prepLaps().laps) {
         char text[160];
-        std::snprintf(text, sizeof text, "%s%s %.2f s", laps.empty() ? "" : ", ", what.c_str(), s);
+        std::snprintf(text, sizeof text, "%s%s %.3f s", laps.empty() ? "" : ", ", what.c_str(), s);
         laps += text;
     }
     if (cpuSceneSeconds >= 0)
-        std::printf("MoonRay XPU2: %s: canonical %.2f s; plan: %s; CPU scene %.2f s\n", how, canonicalSeconds, laps.c_str(), cpuSceneSeconds);
+        std::printf("MoonRay XPU2: %s: canonical %.3f s; plan: %s; CPU scene %.3f s\n", how, canonicalSeconds, laps.c_str(), cpuSceneSeconds);
     else
-        std::printf("MoonRay XPU2: %s: canonical %.2f s; plan: %s\n", how, canonicalSeconds, laps.c_str());
+        std::printf("MoonRay XPU2: %s: canonical %.3f s; plan: %s\n", how, canonicalSeconds, laps.c_str());
     if (!cpu::prepLaps().parts.empty()) {
         std::string parts;
         for (const auto& [what, s] : cpu::prepLaps().parts) {
             char text[160];
-            std::snprintf(text, sizeof text, "%s%s %.2f s", parts.empty() ? "" : ", ", what.c_str(), s);
+            std::snprintf(text, sizeof text, "%s%s %.3f s", parts.empty() ? "" : ", ", what.c_str(), s);
             parts += text;
         }
         std::printf("MoonRay XPU2: within the plan: %s\n", parts.c_str());
@@ -930,6 +930,11 @@ struct Scene {
     // other edit.
     std::vector<std::uint8_t> materialsGone;
     bool materialsOnly = false;  // the edit applied is of materials and maps alone (apply)
+    // An edit of Render Booleans alone: where a cutter is and what it cuts, the cut faces the kit made anew for it, and the places of
+    // meshes, which take their cuts with them (cutsOnly: apply; cutEdit: the last preparation was of one, and its meshes are those before
+    // it but for the cut faces' triangles). All else stands where it stood: Rhea keeps the light it has learned, and the card takes the
+    // cuts alone (GpuLane::updateCuts). A cutter let go of was seen 4.3 to 4.9 s later, 3 s of it the light learned from nothing.
+    bool cutsOnly = false, cutEdit = false;
     // A placement-only edit's moved volumes whose baked grids are to be made again (cpu::placeVolume, deferred): made on
     // a worker while the frame renders with the old grids moved along, then swapped in (the render loop).
     std::vector<unsigned> pendingBakes;
@@ -1207,6 +1212,44 @@ struct Scene {
         }
         return any;
     }
+    static constexpr const char* cutsTold = "/modo/render_booleans";
+    // Whether the edit is of Render Booleans alone (cutsOnly; the camera, the picture's size and the outputs' files besides).
+    bool onlyCutsDirty() const {
+        if (!source->sceneObjectExists(cutsTold)) return false;
+        const std::set<std::string> faces = cpu::cutFaceNames(source->getSceneObject(cutsTold));
+        const rdl::SceneObject* dicing = idleDicingCamera();
+        bool any = false;
+        for (auto it = source->beginSceneObject(); it != source->endSceneObject(); ++it) {
+            const rdl::SceneObject& o = *it->second;
+            if (!o.isDirty() || &o == dicing || o.isA<rdl::RenderOutput>() || o.isA<rdl::Camera>() || sizeAlone(o)) continue;
+            if (o.getName() == cutsTold || faces.count(o.getName())) {
+                any = true;
+                continue;
+            }
+            const auto& cls = o.getSceneClass();
+            bool placed = o.isA<rdl::Geometry>();
+            for (auto a = cls.beginAttributes(); placed && a != cls.endAttributes(); ++a) placed = (*a)->getName() == "node_xform" || !o.isAttributeSet(*a);
+            if (placed) continue;
+            std::printf("MoonRay XPU2: not Render Booleans alone: %s changed\n", o.getName().c_str());
+            return false;
+        }
+        return any;
+    }
+    // Whether the plan's meshes are those before it, each in its number and with its material, whatever their triangles and places.
+    bool sameMeshes(const cpu::PlanView& before) const {
+        const size_t was = before ? before->meshes.size() : 0, now = plan ? plan->meshes.size() : 0;
+        if (!was || was != now) {
+            std::printf("MoonRay XPU2: not Render Booleans alone: %zu meshes, %zu before\n", now, was);
+            return false;
+        }
+        for (size_t i = 0; i < now; ++i) {
+            const auto &x = before->meshes[i], &y = plan->meshes[i];
+            if (x.geometry == y.geometry && x.owner == y.owner && x.ownerIndex == y.ownerIndex && x.material == y.material && x.volume == y.volume) continue;
+            std::printf("MoonRay XPU2: not Render Booleans alone: mesh %zu is %s, %s before\n", i, y.geometry.c_str(), x.geometry.c_str());
+            return false;
+        }
+        return true;
+    }
     // The meshes that wear a material the edit changed, itself or through its maps (materialsGone); none where it changed a
     // light too, or the meshes are not the ones before.
     void findMaterialsGone(const cpu::PlanView& before) {
@@ -1334,15 +1377,16 @@ struct Scene {
         cameraOnly = plan && onlyCameraDirty();
         placementOnly = !cameraOnly && basePlan && !coarse && onlyPlacementsDirty();
         materialsOnly = !cameraOnly && !placementOnly && plan && !coarse && onlyMaterialsDirty();
+        cutsOnly = !cameraOnly && !placementOnly && !materialsOnly && plan && !coarse && onlyCutsDirty();
     }
     // The plan for the scene as it stands; refusals throw cpu::Unsupported.
     void prepare() {
-        placementEdit = false;
+        placementEdit = cutEdit = false;
         materialsGone.clear();
         if (!changed) return;
         const cpu::PlanView before = plan;
-        const bool materialsAlone = materialsOnly;
-        materialsOnly = false;
+        const bool materialsAlone = materialsOnly, cutsAlone = cutsOnly;
+        materialsOnly = cutsOnly = false;
         cameraEdit = cameraOnly;
         cameraFrom.reset();
         placedFrom.reset();
@@ -1456,6 +1500,7 @@ struct Scene {
         };
         auto frame = canonical->prepare(*source, folder, {3301, epoch, epoch, epoch});
         const double canonicalSeconds = seconds(began);
+        rhea::stepLaps()("its copy");
         logClasses(*frame->routing);
         // The outputs in the order the scene declared them (the canonical copy holds them by name).
         aov::outputOrder().clear();
@@ -1527,6 +1572,7 @@ struct Scene {
         // edited after it (and a camera-only edit is told from the rest).
         source->commitAllChanges();
         const auto planned = std::chrono::steady_clock::now();
+        rhea::stepLaps()("its plan");
         // The CPU's Embree scenes kept where no mesh changed (a camera, a light, a material edited), or taken over with
         // the changed meshes alone made again (a mesh edited: in two levels, its own tree alone is built).
         {
@@ -1549,6 +1595,7 @@ struct Scene {
                             std::chrono::duration<double>(std::chrono::steady_clock::now() - cpuBegan).count());
             }
         }
+        rhea::stepLaps()("the processor's scene");
         // Where the preparation's time went: the canonical copy, the plan by its stages (cpu::prepLaps), the CPU's scene.
         logPreparation("prepared", canonicalSeconds, seconds(planned));
         {const auto& c = cpu::geometryCacheCounts();
@@ -1570,6 +1617,7 @@ struct Scene {
         lastFolder = folder;
         changed = outputsTold = false;
         if (materialsAlone) findMaterialsGone(before);
+        cutEdit = cutsAlone && sameMeshes(before);
         cameraGeometryStale = false;  // tessellated for the camera as it now is
         if (!coarse) keepBase(plan);
         else basePlan.reset();
@@ -3285,7 +3333,8 @@ int session(const Args& args, const fs::path& directory) {
     std::cout << "MoonRay XPU2 preview session: " << (mode == 0 ? "CPU only" : mode == 1 ? "GPU only" : "CPU and GPU")
               << ", adaptive passes " << (deviceChain ? "on the GPU" : "on the host") << std::endl;
     // What a kit may send that an earlier XPU2 could not read: an edit's long lists beside its text (Scene::apply).
-    if (!standalone().on) std::cout << "@@MODO_XPU2 TAKES lists" << std::endl;
+    // (cuts: a drag's steps may move Render Booleans' cuts, Scene::cutEdit.)
+    if (!standalone().on) std::cout << "@@MODO_XPU2 TAKES lists cuts" << std::endl;
 
     Scene scene;
     // A render on its own (moonray_xpu2 render) has no one to show a coarse first pass to.
@@ -3437,6 +3486,7 @@ int session(const Args& args, const fs::path& directory) {
     double rheaFadeSeconds = rheaCacheFade;  // the fade rheaFadeIn begins: the cache's, or a drag's first step's
     bool rheaWasDragging = false;            // the last command was a drag's step
     std::vector<std::uint8_t> rheaPulled;    // the objects whose materials' values are pulled (materialsGone, step upon step)
+    bool rheaCutsPulled = false;             // the last step of a drag moved Render Booleans' cuts (Scene::cutEdit)
     bool rheaPassing = false;                // the store is a pulled light's or object's step's: no key is made for it
     // The GPU's launches out (a stopped frame's, abandoned: RenderOptions::abandonOnCancel) finished, every card's.
     auto drainGpu = [&] {
@@ -4194,6 +4244,7 @@ int session(const Args& args, const fs::path& directory) {
                         ow.op.lightCore ? "processor, by the card's source" : "graphics card", ow.lightPoints, ow.lightCalls, ow.lightSeconds * 1e3,
                         gpu && !ow.op.lightCore ? gpu->rheaLightTimes().c_str() : "", double(ow.lightRays) / double(ow.lightPoints),
                         double(ow.lightMatters) / double(ow.lightPoints), unsigned(ow.lightLongest / ow.lightCalls), gpu ? gpu->rheaLightTiles() : size_t(0));
+        if (ow.answersTaken) std::printf("MoonRay XPU2: Rhea: phase one's light: %zu points more stand from the step before\n", ow.answersTaken);
         if (ow.op.light)
             std::printf("MoonRay XPU2: Rhea: phase one's threads: materials %.0f ms, reflections %.0f ms (%lld rays), lights %.0f ms (%lld rays); "
                         "environment blurred %zu times, last %.0f ms; %u of %u materials without maps looked up by their angle (worked out in %.0f ms)\n",
@@ -4532,10 +4583,15 @@ int session(const Args& args, const fs::path& directory) {
                 if (rheaWanted) rheaReadDraft(), rheaSetLook();
                 const bool rheaKeeps = rheaWanted && fresh && !scene.cameraFrom && !scene.cameraEdit && !scene.materialsGone.empty() &&
                                        !rheaView.store.empty() && scene.plan && scene.plan->realtime && envOn("XPU2_SESSION_RHEA_KEEP_LIGHT", true);
+                // Render Booleans alone edited, or what they cut moved with them: the light of every other place stands (Realtime::cutsEdited),
+                // and phase one draws the new cut from it once the card has it; and so through all of a drag that has begun so, a step
+                // that cuts nothing anew among them. XPU2_SESSION_RHEA_KEEP_CUTS=0: as any other edit, the light learned anew.
+                const bool rheaCuts = rheaWanted && fresh && (scene.cutEdit || (rheaCutsPulled && rheaDragStep && scene.placementEdit && scene.editedLights.empty())) &&
+                                      (!rheaView.store.empty() || rheaDragStep) && scene.plan && scene.plan->realtime && envOn("XPU2_SESSION_RHEA_KEEP_CUTS", true);
                 // Drawn in one go, as a drag's step is: a material's edit, whose three rings had it whole in half a second, not a quarter;
                 // and a drag's release. The picture on screen is all but the same then, and its rings, from the middle out over the
                 // coarse picture, had all beside the middle blurred for a moment and took 0.2 s where the step before took 0.05.
-                const bool rheaAtOnce = rheaKeeps || (rheaWasDragging && !rheaDragStep);
+                const bool rheaAtOnce = rheaKeeps || rheaCuts || (rheaWasDragging && !rheaDragStep);
                 bool rheaKeyLater = rheaKeeps;
                 // Realtime turned on again where it stood (the kit lets go of the dicing camera, nothing the picture shows): drawn
                 // from the store at once, as a store taken back is; XPU2's first samples took half a second to come.
@@ -4548,6 +4604,7 @@ int session(const Args& args, const fs::path& directory) {
                 // (Realtime::materialsEdited) and is let go of once, at the release, for every material pulled.
                 const bool rheaPull = rheaKeeps && rheaDragStep && rheaView.op.light;
                 std::vector<std::uint8_t> rheaLetsGo;  // the objects whose light the store lets go of, after this command's first picture
+                bool rheaLighter = false;              // or none's, and all of it counts for less beside what XPU2 finds from here on
                 if (rheaKeeps && !rheaPulled.empty() && rheaPulled.size() == scene.materialsGone.size())
                     for (size_t g = 0; g < rheaPulled.size(); ++g) rheaPulled[g] |= scene.materialsGone[g];
                 else if (rheaKeeps) rheaPulled = scene.materialsGone;
@@ -4577,7 +4634,19 @@ int session(const Args& args, const fs::path& directory) {
                     rheaKeyLater = true;
                 }
                 if (!rheaDragStep || (fresh && !rheaPull && !scene.cameraFrom)) rheaPulled.clear();
-                if (rheaWanted && fresh && !scene.cameraFrom && !rheaKeeps) {
+                if (rheaCuts) {
+                    // A step of a drag: the light stands till the release, where what a cut lets in or keeps out is XPU2's to find.
+                    // (XPU2_SESSION_RHEA_KEEP_ANSWERS=0: every place shaded anew at each step.)
+                    rheaView.cutsEdited(*scene.plan, rheaDragStep);
+                    if (!envOn("XPU2_SESSION_RHEA_KEEP_ANSWERS", true)) rheaView.objectWarp.keepsAnswers = 0;
+                    rheaCache.liveKey.clear();
+                    rheaCutsPulled = rheaDragStep;
+                    if (!rheaDragStep) rheaKeyLater = true, rheaLighter = !rheaView.store.empty();
+                } else if (rheaCutsPulled && !rheaDragStep) {
+                    rheaCutsPulled = false;
+                    rheaKeyLater = true, rheaLighter = !rheaView.store.empty();
+                }
+                if (rheaWanted && fresh && !scene.cameraFrom && !rheaKeeps && !rheaCuts) {
                     if (!scene.cameraEdit) {
                         const bool lampsAlone = rheaLightStands && scene.placementEdit && scene.moved.empty() && !scene.editedLights.empty() && rheaView.op.light &&
                                                 planBefore && scene.plan && scene.plan->realtime;
@@ -4656,7 +4725,7 @@ int session(const Args& args, const fs::path& directory) {
                 } else if (fresh && (scene.cameraFrom || scene.cameraEdit) && !rheaAgain) {
                     std::lock_guard<std::mutex> lock(sharedMutex);
                     shared.end();
-                } else if (const double seconds = rheaKeeps ? rheaEditFade : rheaCacheFade; fresh && rheaWanted && seconds > 0) {
+                } else if (const double seconds = rheaKeeps || rheaCuts ? rheaEditFade : rheaCacheFade; fresh && rheaWanted && seconds > 0) {
                     rheaFadeIn = true, rheaFadeSeconds = seconds;
                 }
                 // A step of the view on screen (the mouse held still, or just let go, Modo telling of the camera again): it stands.
@@ -4684,6 +4753,33 @@ int session(const Args& args, const fs::path& directory) {
                 // XPU2_SESSION_RHEA_PLACE_FIRST=0: after phase one, as before.
                 // Lamps likewise: the first step of one pulled was lit as if it had not moved, and what a lamp changed is told
                 // between where it was and where it is.
+                // Render Booleans' cuts on the card, its scene otherwise as it was.
+                const auto cutsOnCard = [&] {
+                    if (!scene.cutEdit || !gpu || !gpuUsable || !gpuPlan || gpuPlan == scene.plan || gpuPlan != planBefore ||
+                        !envOn("XPU2_SESSION_CUTS_ALONE", true))
+                        return false;
+                    const auto cutBegan = Clock::now();
+                    const char* why = !async::GpuLane::cpuOnly(scene.plan).empty() ? "something of it is the processor's alone"
+                                      : !(gpuPlan->aovs && scene.plan->aovs ? Scene::sameButFiles(*gpuPlan->aovs, *scene.plan->aovs, true)
+                                                                            : gpuPlan->aovs == scene.plan->aovs)
+                                          ? "other outputs"
+                                          : gpu->updateCuts(scene.plan);
+                    if (why) {
+                        std::printf("MoonRay XPU2: GPU scene: made again for Render Booleans' edit (%s)\n", why);
+                        return false;
+                    }
+                    std::printf("MoonRay XPU2: GPU scene: its cuts alone sent again in %.1f ms (%zu cut faces)\n",
+                                std::chrono::duration<double>(Clock::now() - cutBegan).count() * 1000.0, gpu->cutsMade_);
+                    gpuPlan = scene.plan;
+                    return true;
+                };
+                // (Before phase one, as an object moved is: the processor would draw it else, the card still with the cut before.)
+                if (!rheaStands && rheaCuts && rheaCardHits && gpu && gpuUsable && gpuPlan && gpuPlan == planBefore) {
+                    rhea::stepLaps()("looked at");
+                    drainGpu();
+                    cutsOnCard();
+                    rhea::stepLaps()("cut on the card");
+                }
                 if (!rheaStands && rheaWanted && rheaItemMoves() && scene.plan && scene.plan->realtime && rheaView.op.light && rheaCardStore && rheaCardHits &&
                     gpu && gpuUsable && gpuPlan && gpuPlan == scene.placedFrom && gpu->rheaLightReady() &&
                     (!scene.editedLights.empty() || !async::CpuScene::sameGeometry(*gpuPlan, *scene.plan)) && envOn("XPU2_SESSION_RHEA_PLACE_FIRST", true)) {
@@ -4714,7 +4810,7 @@ int session(const Args& args, const fs::path& directory) {
                 // (Not where a light or an object moved with this command: what the frame saw is lit as it was before. Each step of
                 // Sponza's sun pulled learned 42,000 to 114,000 pixels of the step before it, in 0.2 to 0.3 s.
                 // XPU2_SESSION_RHEA_HARVEST_MOVED=1: so, as before.)
-                if (scene.placementEdit && !envOn("XPU2_SESSION_RHEA_HARVEST_MOVED", false)) rheaHarvestPlan.reset();
+                if ((scene.placementEdit || rheaCuts) && !envOn("XPU2_SESSION_RHEA_HARVEST_MOVED", false)) rheaHarvestPlan.reset();
                 if (rheaHarvestPlan) {
                     const auto harvestBegan = Clock::now();
                     const size_t harvested = rheaHarvest();
@@ -4726,6 +4822,8 @@ int session(const Args& args, const fs::path& directory) {
                 // The light of the materials edited: 35 ms on a car, that its first picture used to wait for. What the stopped
                 // frame had seen of them (just learned) goes with it.
                 if (!rheaLetsGo.empty()) rheaLetGo(rheaLetsGo);
+                if (rheaLighter) rheaView.store.forget({}, rheaKeptWeight);
+                if (!rheaDragStep && rheaView.objectWarp.answersKept()) rheaView.objectWarp.letGoAnswers();  // (a cutter's drag is over)
                 // A stopped ahead frame (rheaLearnAhead): its renderer let go, the card's camera put back.
                 rheaAheadRenderer.reset();
                 if (rheaAheadCard) {
@@ -4749,7 +4847,7 @@ int session(const Args& args, const fs::path& directory) {
                 // A view the store hardly knows: XPU2's frame at once, the store learning from it (rheaFillUnknown).
                 if (rheaEarlyDone && rheaDragStep && rheaView.objectDrawn && rheaView.objectWarp.unknown > rheaFillUnknown) rheaFilling = true;
                 if (rheaEarlyDone) rheaStatus(rheaKnown, rheaFilling);
-                const bool rheaMoveHeld = (rheaFilling || rheaView.stood) && scene.placementEdit && rheaMoveWait > 0;
+                const bool rheaMoveHeld = (rheaFilling || rheaView.stood) && (scene.placementEdit || rheaCuts) && rheaMoveWait > 0;
                 const double rheaHeldFor = !rheaMoveHeld ? rheaDragWait : rheaView.stood ? rheaStandWait : rheaMoveWait;
                 if (rheaEarlyDone && rheaDragStep && rheaDragAlone && (!rheaFilling || rheaMoveHeld)) {
                     // The full geometry goes on being made behind the drag (visibility first: what the step sees first).
@@ -4843,7 +4941,7 @@ int session(const Args& args, const fs::path& directory) {
                         // A camera-only edit: the GPU's scene stays, its configuration (the camera) goes again.
                         if (gpuUsable) gpu->updateCamera(scene.plan);
                         gpuPlan = scene.plan;
-                    } else if (placedOnCard()) {
+                    } else if (placedOnCard() || cutsOnCard()) {
                         // (Where phase one has not had it so already.)
                     } else if (gpu && gpuUsable && gpuPlan && gpuPlan != scene.plan && materialsSent()) {
                         // Materials edited, and the camera's moves among them: the card's meshes, lights, textures and films stay.

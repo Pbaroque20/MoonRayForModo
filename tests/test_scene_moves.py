@@ -249,7 +249,7 @@ class Remembered(unittest.TestCase):
         source = (PACKAGE / 'render.py').read_text(encoding='utf-8')
         begin = source[source.index('                # The first step of a drag of lights or objects, nothing but places') - 400:source.index('            if self.using_session:\n                # A render by the MoonRay kept loaded')]
         self.assertIn("getattr(self.session,'sent',None) is None", begin)       # (an edit still on its way is not in the text)
-        self.assertIn('written=stood,places=places)', begin)
+        self.assertIn('written=stood,places=places,lists=lists)', begin)
         self.assertIn('self.moves=(self.session_serial,places)', begin)
         submit = (PACKAGE / 'persistent.py').read_text(encoding='utf-8')
         self.assertIn("if (prepared or {}).get('places') is not None:request['places']=prepared['places']", submit)

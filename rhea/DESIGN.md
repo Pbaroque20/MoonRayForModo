@@ -2581,6 +2581,7 @@ morning's comparisons said nothing but that. What a hundred thousand plain hits 
 
 **Why not** keep the card's answers from step to step, with the camera still: what a point meets and what the store has there do not change while
 a lamp is pulled, and are most of what a launch works out. It would take a table as large as the picture and rules for what lets go of it.
+(A Render Boolean's drags have such a table since: 66. A lamp's do not.)
 
 ## 62. Rhea through a vintage lens (2026-12-30)
 
@@ -2732,3 +2733,47 @@ each turn and wait for the release, as before.
 
 **The light learned is let go of at each step**, as it was at the release. Of a lamp, the light that stands is kept but for what the lamp
 gave (60); an environment gives nearly all there is, and from everywhere.
+
+## 66. A Render Boolean pulled (2026-12-30)
+
+The user: "next we need to improve latency for render booleans, we can either ignore compute during a drag of a render boolean object and update
+on release, or have the geometry update in realtime if possible". A drag of one waited for the mouse to be let go, and then the new cut was seen
+4.3 to 4.9 s later (a tester's connector: 30 parts, 683,000 triangles, 14 of the parts cut; 1920 x 1598, in Modo's window). Of these the kit had
+0.4 to 1.2, the card's scene made anew 0.4, and the rest, some 3 s, was Rhea learning all its light again.
+
+**What a cutter changes.** The holes are cut ray by ray, so that a cutter that moves costs nothing there. What is made again is what shows inside
+it, the cut faces, a few hundred triangles for each part. Everything else stands where it stood. So the edit is told for what it is
+(`Scene::onlyCutsDirty`, xpu2/interactive/INDEXER.md 25), and
+
+- *the light the store has learned stays* (`Realtime::cutsEdited`). It is the light of places, and nearly all of them are as they were. What a
+  cut uncovers has none yet and is lit by rays (59). Through the drag what was told of the surfaces stays too; with the release all of it counts
+  for less beside what XPU2 finds from then on (`ObjectStore::forget`), for a cut lets light in where there was none;
+- *the card takes the cut alone* (`GpuLane::updateCuts`): the new triangles, the trees over all the meshes, the cutters. 3 to 12 ms where the
+  scene made anew took 410.
+
+**What a step then waited for.** 384 ms outside Modo, and 227 of them were some 800,000 points lit on the card, though the light of nearly all of
+them was known. They read their materials: each surface of that model has 55 to 100 procedural maps, and a launch lasts as long as its slowest
+threads. (Without the cutters' own test at each hit those points took a third less, without the edges' rounding the same.) Few of them show
+anything else than a step before. So the card's answers are kept from step to step while the camera stands still (`ObjectWarp::Answers`): the
+card is asked first what each place shows and no more (`rheaMet`, no material read, 7 ms for all of them with their way there and back), and a
+place that shows the same surface, as deep and facing the same way, keeps its answer. Two kinds are asked for again all the same: those seen
+chiefly in a mirror or through a pane, at every step; and one in four of those whose light is an estimate, by turns, the new one going half into
+the old.
+
+The picture's memory was given back and asked for anew at every step as well, 90 MB, 24 ms with its going; it stays now, as a lamp's does (61).
+
+**After:** in Modo's window, the same model and picture, the light warm: a cutter pulled shows 4 pictures a second, a step 177 ms; a large part
+pulled through the cutters 2, a step 261 ms (the first step of such a drag has the scene read once and takes 1.5 s). The last step's picture is
+there when the mouse is let go of, and XPU2's own comes 2.3 s after.
+
+**Tried:** one in eight of all places again at each step, those in mirrors as well. Two estimates side by side were seen as dots along the edges
+of what had changed, and so was a chrome rod's reflection where it moved, a row of teeth.
+
+**In the kit** (`cut_steps`, `render_booleans.followed`): a step is the cutters' places and the cut faces alone, as a light's is its place. The
+cut faces are worked out together by the running `sdf_bake.exe`, side by side on all threads, in 14 to 24 ms where one after another took 114 to
+220. One mesh more would have the scene loaded anew, so that places are kept ready, empty and seen by nothing, for the 64 parts nearest to each
+cutter. A part pulled through a cutter goes the same way, and costs more a step the larger it is in the picture: all that it shows is another
+surface than a step before. A cutter whose surface is a mesh still waits for the release: its cut faces are kept by a field baked for each place.
+
+The release is sent once. The reading that checks it had each cut face with two settings that a step's had not (every mesh is given them as it is
+read), took the scene for another and had it drawn a second time, 0.4 s after the first.

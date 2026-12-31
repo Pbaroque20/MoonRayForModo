@@ -493,48 +493,11 @@ public:
             if (meshCache_.find(y.data.get()) == meshCache_.end()) return false;
             moved.push_back(i);
         }
-        std::vector<lights::Light> deviceLights = plan->lights;
-        for (auto& l : deviceLights) {
-            if (l.mesh) {
-                const auto found = lightTables_.find(l.mesh);
-                if (found == lightTables_.end()) return false;
-                l.mesh = static_cast<const lights::MeshLightData*>(found->second);
-            }
-            if (l.image) {
-                const auto found = lightTables_.find(l.image);
-                if (found == lightTables_.end()) return false;
-                l.image = static_cast<const lights::Image*>(found->second);
-            }
-        }
+        std::vector<lights::Light> deviceLights;
+        if (!lightsHere(*plan, deviceLights)) return false;
         const bool resized = otherSize(*plan);
         plan_ = plan;
-        for (unsigned i : moved) {
-            const auto& e = plan->meshes[i];
-            OptixInstance& inst = instances_[i];
-            std::memset(inst.transform, 0, sizeof inst.transform);
-            inst.transform[0] = inst.transform[5] = inst.transform[10] = 1;
-            shade::MeshAttributes& a = meshAttributesHost_[i];
-            a = meshCache_.at(e.data.get()).attributes;
-            if (!e.instance) continue;
-            for (int r = 0; r < 3; ++r) {
-                inst.transform[4 * r + 0] = e.objectToWorld[0 + r];
-                inst.transform[4 * r + 1] = e.objectToWorld[3 + r];
-                inst.transform[4 * r + 2] = e.objectToWorld[6 + r];
-                inst.transform[4 * r + 3] = e.objectToWorld[9 + r];
-            }
-            a.instance = e.instance;
-            for (int k = 0; k < 12; ++k) a.objectToWorld[k] = e.objectToWorld[k];
-            for (int k = 0; k < 9; ++k) a.normalToWorld[k] = e.normalToWorld[k];
-            for (int k = 0; k < 12; ++k) a.worldToObject[k] = e.worldToObject[k];
-            if (!e.instancePrims.empty()) {
-                auto prims = upload(e.instancePrims.data(), e.instancePrims.size() * sizeof(shade::PrimAttr));
-                auto data = upload(e.instancePrimData.data(), std::max<size_t>(e.instancePrimData.size(), 1) * sizeof(float));
-                a.instancePrims = reinterpret_cast<const shade::PrimAttr*>(prims->pointer);
-                a.instancePrimData = reinterpret_cast<const float*>(data->pointer);
-                a.instancePrimCount = U32(e.instancePrims.size());
-                placedKeep_[i] = {prims, data};
-            }
-        }
+        for (unsigned i : moved) placeOnCard(i, plan->meshes[i]);
         if (!moved.empty()) {
             buildTops(*plan);
             scene_.meshAttributes = upload(meshAttributesHost_.data(), meshAttributesHost_.size() * sizeof(shade::MeshAttributes));
@@ -555,6 +518,50 @@ public:
         return true;
     }
     size_t placementsMoved_ = 0;
+    // A plan's lights with their tables' places on the card; false where one of them is not there.
+    bool lightsHere(const cpu::Plan& plan, std::vector<lights::Light>& deviceLights) const {
+        deviceLights = plan.lights;
+        for (auto& l : deviceLights) {
+            if (l.mesh) {
+                const auto found = lightTables_.find(l.mesh);
+                if (found == lightTables_.end()) return false;
+                l.mesh = static_cast<const lights::MeshLightData*>(found->second);
+            }
+            if (l.image) {
+                const auto found = lightTables_.find(l.image);
+                if (found == lightTables_.end()) return false;
+                l.image = static_cast<const lights::Image*>(found->second);
+            }
+        }
+        return true;
+    }
+    // A mesh the card holds (meshCache_) where the plan has it: its instance and its attributes' record.
+    void placeOnCard(unsigned i, const cpu::Mesh& e) {
+        OptixInstance& inst = instances_[i];
+        std::memset(inst.transform, 0, sizeof inst.transform);
+        inst.transform[0] = inst.transform[5] = inst.transform[10] = 1;
+        shade::MeshAttributes& a = meshAttributesHost_[i];
+        a = meshCache_.at(e.data.get()).attributes;
+        if (!e.instance) return;
+        for (int r = 0; r < 3; ++r) {
+            inst.transform[4 * r + 0] = e.objectToWorld[0 + r];
+            inst.transform[4 * r + 1] = e.objectToWorld[3 + r];
+            inst.transform[4 * r + 2] = e.objectToWorld[6 + r];
+            inst.transform[4 * r + 3] = e.objectToWorld[9 + r];
+        }
+        a.instance = e.instance;
+        for (int k = 0; k < 12; ++k) a.objectToWorld[k] = e.objectToWorld[k];
+        for (int k = 0; k < 9; ++k) a.normalToWorld[k] = e.normalToWorld[k];
+        for (int k = 0; k < 12; ++k) a.worldToObject[k] = e.worldToObject[k];
+        if (!e.instancePrims.empty()) {
+            auto prims = upload(e.instancePrims.data(), e.instancePrims.size() * sizeof(shade::PrimAttr));
+            auto data = upload(e.instancePrimData.data(), std::max<size_t>(e.instancePrimData.size(), 1) * sizeof(float));
+            a.instancePrims = reinterpret_cast<const shade::PrimAttr*>(prims->pointer);
+            a.instancePrimData = reinterpret_cast<const float*>(data->pointer);
+            a.instancePrimCount = U32(e.instancePrims.size());
+            placedKeep_[i] = {prims, data};
+        }
+    }
     // The volumes of another plan of the scene prepared, the same ones: a moved one's record (its grids' transforms, its
     // settings at the render origin, where the camera now is), and its baked grid where it was made again.
     void updateVolumes(const cpu::Plan& plan) {
@@ -612,12 +619,8 @@ public:
         }
         if (!plan_ || !scene_.traversable || !scene_.meshMaterials) return "no scene on the card";
         if (const char* why = materialsMisfit(*plan)) return why;
+        if (const char* why = otherFrame(*plan)) return why;
         const cpu::Plan& was = *plan_;
-        if (plan->volumes.size() != was.volumes.size() || mapsVolumes(*plan) != volumeMaps_) return "other volumes";
-        if (plan->adaptive != was.adaptive || plan->realtime != was.realtime) return "another frame";
-        if (plan->maxPresenceDepth != was.maxPresenceDepth || plan->aovPrimKeys != was.aovPrimKeys) return "other attributes or presence";
-        if (plan->lights.size() != was.lights.size() || plan->lightMotion.size() != was.lightMotion.size() || plan->filterLists.size() != was.filterLists.size())
-            return "other lights";
         if (plan->booleans.get() != booleansSent_ || !sameRoles(plan->booleanRoles, booleanRolesSent_) || plan->rounds.get() != roundsSent_)
             return "Render Booleans or rounded edges";
         for (size_t i = 0; i < plan->meshes.size(); ++i) {
@@ -632,12 +635,7 @@ public:
         wornMaterials(*plan, records, plain);
         const bool resized = otherSize(*plan);
         plan_ = plan;
-        rheaMatter_.on = false;
-        scene_.materials = upload(plain.data(), plain.size() * sizeof(surface::Lambert));
-        scene_.meshMaterials = upload(records.data(), records.size() * sizeof(shade::MaterialRecord));
-        scene_.materialPool = upload(plan->materialPool.data(), plan->materialPool.size() * sizeof(float));
-        if (plan->walkSequences && !scene_.walkSequences)  // (the first material that scatters by a random walk)
-            scene_.walkSequences = upload(plan->walkSequences->data(), plan->walkSequences->size() * sizeof(float));
+        sendMaterials(*plan, records, plain);
         updateVolumes(*plan);
         uploadConfig(plan);
         if (resized) resizeFilms(*plan);
@@ -645,6 +643,97 @@ public:
         uploads_.clear();
         return nullptr;
     }
+    void sendMaterials(const cpu::Plan& plan, const std::vector<shade::MaterialRecord>& records, const std::vector<surface::Lambert>& plain) {
+        rheaMatter_.on = false;
+        scene_.materials = upload(plain.data(), plain.size() * sizeof(surface::Lambert));
+        scene_.meshMaterials = upload(records.data(), records.size() * sizeof(shade::MaterialRecord));
+        scene_.materialPool = upload(plan.materialPool.data(), plan.materialPool.size() * sizeof(float));
+        if (plan.walkSequences && !scene_.walkSequences)  // (the first material that scatters by a random walk)
+            scene_.walkSequences = upload(plan.walkSequences->data(), plan.walkSequences->size() * sizeof(float));
+    }
+    // What of another plan of the scene prepared the card's records were made for, and an edit of a part of it leaves: null where all of
+    // it is as it was.
+    const char* otherFrame(const cpu::Plan& plan) const {
+        const cpu::Plan& was = *plan_;
+        if (plan.volumes.size() != was.volumes.size() || mapsVolumes(plan) != volumeMaps_) return "other volumes";
+        if (plan.adaptive != was.adaptive || plan.realtime != was.realtime) return "another frame";
+        if (plan.maxPresenceDepth != was.maxPresenceDepth || plan.aovPrimKeys != was.aovPrimKeys) return "other attributes or presence";
+        if (plan.lights.size() != was.lights.size() || plan.lightMotion.size() != was.lightMotion.size() || plan.filterLists.size() != was.filterLists.size())
+            return "other lights";
+        return nullptr;
+    }
+    // An edit of Render Booleans alone (the session tells: nothing else of the scene was edited since the plan prepared): the cut faces'
+    // new triangles, the places of what was moved with them, the trees over all the meshes, the lights' records and the cutters go. The
+    // rest stays, its textures with every tile read so far, its films. The whole scene made again took 0.41 s for a few small meshes.
+    // Null once done; else what the card has not or cannot take so, the lane as it was: prepare the plan then. Called with nothing of a
+    // frame's out.
+    const char* updateCuts(const cpu::PlanView& plan) {
+        if (!followers_.empty()) {  // a follower that cannot is prepared again with the rest (the caller's prepare)
+            const char* any = nullptr;
+            forwardOrDrop([&](GpuLane& f) {
+                if (const char* why = f.updateCuts(plan)) any = why;
+            });
+            if (any) return any;
+        }
+        const size_t meshes = plan->meshes.size();
+        if (!plan_ || !scene_.traversable || !scene_.meshMaterials || !scene_.geometry) return "no scene on the card";
+        if (const char* why = materialsMisfit(*plan)) return why;
+        if (const char* why = otherFrame(*plan)) return why;
+        if (instances_.size() != meshes || meshAttributesHost_.size() != meshes || geometryHost_.size() != meshes) return "other meshes";
+        const auto plain = [](const cpu::Mesh& e) {  // triangles that stand still, the card's own
+            return !standIn(e) && e.volume < 0 && e.material != ~0u && !e.data->points && !e.data->curveBasis && !e.data->gate && e.data->steps.empty();
+        };
+        std::vector<unsigned> made, placed;
+        for (unsigned i = 0; i < meshes; ++i) {
+            const auto &x = plan_->meshes[i], &y = plan->meshes[i];
+            if (x.material != y.material || x.volume != y.volume || x.cpuOnly != y.cpuOnly || x.singleSided != y.singleSided) return "a mesh of another kind";
+            const bool same = x.data == y.data;
+            if (same && x.visibility == y.visibility && x.instance == y.instance && std::memcmp(x.objectToWorld, y.objectToWorld, sizeof x.objectToWorld) == 0)
+                continue;
+            if (!plain(x) || !plain(y) || (same && meshCache_.find(y.data.get()) == meshCache_.end())) return "a mesh the card holds otherwise";
+            (same ? placed : made).push_back(i);
+        }
+        std::vector<lights::Light> deviceLights;
+        if (!lightsHere(*plan, deviceLights)) return "a light's tables";
+        std::vector<shade::MaterialRecord> records;
+        std::vector<surface::Lambert> lambert;
+        wornMaterials(*plan, records, lambert);
+        const bool resized = otherSize(*plan);
+        const cpu::PlanView was = plan_;
+        plan_ = plan;
+        for (unsigned i : made) {
+            const auto& e = plan->meshes[i];
+            auto here = meshCache_.find(e.data.get());
+            if (here == meshCache_.end()) here = meshCache_.emplace(e.data.get(), meshOnCard(e.data)).first;
+            instances_[i].traversableHandle = here->second.handle;
+            geometryHost_[i] = here->second.geometry;
+            placed.push_back(i);
+        }
+        for (unsigned i : placed) {
+            placeOnCard(i, plan->meshes[i]);
+            instances_[i].visibilityMask = plan->meshes[i].visibility & 0xffu;
+        }
+        // The meshes that went leave the cache, and what an edit like this one had made of them the card.
+        for (unsigned i : made) {
+            const cpu::MeshData* gone = was->meshes[i].data.get();
+            if (std::none_of(plan->meshes.begin(), plan->meshes.end(), [&](const cpu::Mesh& e) { return e.data.get() == gone; })) meshCache_.erase(gone);
+        }
+        scene_.geometry = upload(geometryHost_.data(), geometryHost_.size() * sizeof(mixed::Geometry));
+        scene_.meshAttributes = upload(meshAttributesHost_.data(), meshAttributesHost_.size() * sizeof(shade::MeshAttributes));
+        sendMaterials(*plan, records, lambert);
+        buildTops(*plan);
+        uploadLights(*plan, deviceLights);
+        if (plan->booleans.get() != booleansSent_ || !sameRoles(plan->booleanRoles, booleanRolesSent_)) uploadBooleans(*plan);
+        if (plan->rounds.get() != roundsSent_) uploadRounds(*plan);
+        updateVolumes(*plan);
+        uploadConfig(plan);
+        if (resized) resizeFilms(*plan);
+        driver.drain();
+        uploads_.clear();
+        cutsMade_ = made.size();
+        return nullptr;
+    }
+    size_t cutsMade_ = 0;  // the meshes the last such edit made on the card
     // The GPU's rate in samples a second, as its launches have found it across frames (realtime's launch sizes).
     double rateHint() const { return rateHint_; }
     // The lane's pinned host and device memory now and at its peak, in MB (gpu::Driver's counts).
@@ -1222,85 +1311,11 @@ public:
                 ++meshesReused_;
                 continue;
             }
-            MeshEntry entry;
-            entry.data = plan->meshes[i].data;
-            auto vertices = upload(m.positions.data(), m.positions.size() * sizeof(surface::V3));
-            auto indices = upload(m.triangles.data(), m.triangles.size() * sizeof(cpu::Tri));
-            // In motion, its vertices at each time step (OptiX's keys, evenly over the shutter as Embree's).
-            std::vector<U64L> vertexKeys{vertices->pointer};
-            for (const auto& s : m.steps) {
-                auto step = upload(s.data(), s.size() * sizeof(surface::V3));
-                vertexKeys.push_back(step->pointer);
-                entry.keep.push_back(step);
-            }
-            OptixBuildInput input{};
-            unsigned flag = OPTIX_GEOMETRY_FLAG_DISABLE_ANYHIT;
-            input.type = OPTIX_BUILD_INPUT_TYPE_TRIANGLES;
-            auto& tri = input.triangleArray;
-            tri.vertexBuffers = vertexKeys.data();
-            tri.numVertices = unsigned(m.positions.size());
-            tri.vertexFormat = OPTIX_VERTEX_FORMAT_FLOAT3;
-            tri.vertexStrideInBytes = sizeof(surface::V3);
-            tri.indexBuffer = indices->pointer;
-            tri.numIndexTriplets = unsigned(m.triangles.size());
-            tri.indexFormat = OPTIX_INDICES_FORMAT_UNSIGNED_INT3;
-            tri.indexStrideInBytes = sizeof(cpu::Tri);
-            tri.flags = &flag;
-            tri.numSbtRecords = 1;
-            auto gas = build(input, unsigned(vertexKeys.size()));
-            inst.traversableHandle = gas.second;
-            entry.handle = gas.second;
-            entry.geometry = {reinterpret_cast<const surface::V3*>(vertices->pointer), reinterpret_cast<const surface::Triangle*>(indices->pointer),
-                              unsigned(m.positions.size()), unsigned(m.triangles.size())};
+            MeshEntry entry = meshOnCard(plan->meshes[i].data);
+            inst.traversableHandle = entry.handle;
             geometry.push_back(entry.geometry);
-            shade::MeshAttributes attributes;
-            for (int k = 0; k < 12; ++k) attributes.worldToObject[k] = m.worldToObject[k];
-            attributes.openSurface = cpu::openSurface(m);
-            if (!m.prims.empty()) {
-                auto prims = upload(m.prims.data(), m.prims.size() * sizeof(shade::PrimAttr));
-                auto data = upload(m.primData.data(), std::max<size_t>(m.primData.size(), 1) * sizeof(float));
-                attributes.prims = reinterpret_cast<const shade::PrimAttr*>(prims->pointer);
-                attributes.primData = reinterpret_cast<const float*>(data->pointer);
-                attributes.primCount = U32(m.prims.size());
-                entry.keep.push_back(prims);
-                entry.keep.push_back(data);
-            }
-            if (!m.normals.empty()) {
-                auto normals = upload(m.normals.data(), m.normals.size() * sizeof(surface::V3));
-                attributes.normals = reinterpret_cast<const surface::V3*>(normals->pointer);
-                attributes.normalRate = m.normalRate;
-                entry.keep.push_back(normals);
-            }
-            if (!m.uvs.empty()) {
-                auto uvs = upload(m.uvs.data(), m.uvs.size() * sizeof(float));
-                attributes.uvs = reinterpret_cast<const float*>(uvs->pointer);
-                attributes.uvRate = m.uvRate;
-                entry.keep.push_back(uvs);
-            }
-            if (!m.dpds.empty() && !m.dpdt.empty()) {  // a subdivision surface's limit derivatives
-                auto dpds = upload(m.dpds.data(), m.dpds.size() * sizeof(surface::V3));
-                auto dpdt = upload(m.dpdt.data(), m.dpdt.size() * sizeof(surface::V3));
-                attributes.dpds = reinterpret_cast<const surface::V3*>(dpds->pointer);
-                attributes.dpdt = reinterpret_cast<const surface::V3*>(dpdt->pointer);
-                entry.keep.push_back(dpds);
-                entry.keep.push_back(dpdt);
-            }
-            // Its triangles' polygon corners, where the wireframe or a polygon map (WireframeMap) reads them, and the
-            // first time step's vertices they index: the GPU drew every quad's diagonal without them, where the CPU's
-            // tiles (async_cpu.h) had them (the processing soak, 2026-12-02).
-            if (!m.polyVertices.empty()) {
-                auto poly = upload(m.polyVertices.data(), m.polyVertices.size() * sizeof(U32));
-                attributes.polyVertices = reinterpret_cast<const U32*>(poly->pointer);
-                attributes.positions = reinterpret_cast<const surface::V3*>(vertices->pointer);
-                entry.keep.push_back(poly);
-            }
-            meshAttributes.push_back(attributes);
-            entry.attributes = attributes;
-            if (!m.steps.empty()) {
-                entry.motion = uploadMotion(m, attributes, vertexKeys, entry.keep);
-                meshMotion[i] = entry.motion;
-            }
-            entry.keep.insert(entry.keep.end(), {vertices, indices, gas.first});
+            meshAttributes.push_back(entry.attributes);
+            if (!m.steps.empty()) meshMotion[i] = entry.motion;
             scene_.keep.insert(scene_.keep.end(), entry.keep.begin(), entry.keep.end());
             nextCache.emplace(&m, std::move(entry));
         }
@@ -1333,6 +1348,7 @@ public:
         meshCache_ = std::move(nextCache);
         instances_ = instances;
         meshAttributesHost_ = meshAttributes;
+        geometryHost_ = geometry;
         lap("meshes");
         buildTops(*plan);
         lap("top trees");
@@ -4115,11 +4131,89 @@ private:
         return motion;
     }
     size_t meshesReused_ = 0;
+    // A triangle mesh's buffers, structure and records made on the card.
+    MeshEntry meshOnCard(const std::shared_ptr<const cpu::MeshData>& data) {
+        const cpu::MeshData& m = *data;
+        MeshEntry entry;
+        entry.data = data;
+        auto vertices = upload(m.positions.data(), m.positions.size() * sizeof(surface::V3));
+        auto indices = upload(m.triangles.data(), m.triangles.size() * sizeof(cpu::Tri));
+        // In motion, its vertices at each time step (OptiX's keys, evenly over the shutter as Embree's).
+        std::vector<U64L> vertexKeys{vertices->pointer};
+        for (const auto& s : m.steps) {
+            auto step = upload(s.data(), s.size() * sizeof(surface::V3));
+            vertexKeys.push_back(step->pointer);
+            entry.keep.push_back(step);
+        }
+        OptixBuildInput input{};
+        unsigned flag = OPTIX_GEOMETRY_FLAG_DISABLE_ANYHIT;
+        input.type = OPTIX_BUILD_INPUT_TYPE_TRIANGLES;
+        auto& tri = input.triangleArray;
+        tri.vertexBuffers = vertexKeys.data();
+        tri.numVertices = unsigned(m.positions.size());
+        tri.vertexFormat = OPTIX_VERTEX_FORMAT_FLOAT3;
+        tri.vertexStrideInBytes = sizeof(surface::V3);
+        tri.indexBuffer = indices->pointer;
+        tri.numIndexTriplets = unsigned(m.triangles.size());
+        tri.indexFormat = OPTIX_INDICES_FORMAT_UNSIGNED_INT3;
+        tri.indexStrideInBytes = sizeof(cpu::Tri);
+        tri.flags = &flag;
+        tri.numSbtRecords = 1;
+        auto gas = build(input, unsigned(vertexKeys.size()));
+        entry.handle = gas.second;
+        entry.geometry = {reinterpret_cast<const surface::V3*>(vertices->pointer), reinterpret_cast<const surface::Triangle*>(indices->pointer),
+                          unsigned(m.positions.size()), unsigned(m.triangles.size())};
+        shade::MeshAttributes& attributes = entry.attributes;
+        for (int k = 0; k < 12; ++k) attributes.worldToObject[k] = m.worldToObject[k];
+        attributes.openSurface = cpu::openSurface(m);
+        if (!m.prims.empty()) {
+            auto prims = upload(m.prims.data(), m.prims.size() * sizeof(shade::PrimAttr));
+            auto values = upload(m.primData.data(), std::max<size_t>(m.primData.size(), 1) * sizeof(float));
+            attributes.prims = reinterpret_cast<const shade::PrimAttr*>(prims->pointer);
+            attributes.primData = reinterpret_cast<const float*>(values->pointer);
+            attributes.primCount = U32(m.prims.size());
+            entry.keep.push_back(prims);
+            entry.keep.push_back(values);
+        }
+        if (!m.normals.empty()) {
+            auto normals = upload(m.normals.data(), m.normals.size() * sizeof(surface::V3));
+            attributes.normals = reinterpret_cast<const surface::V3*>(normals->pointer);
+            attributes.normalRate = m.normalRate;
+            entry.keep.push_back(normals);
+        }
+        if (!m.uvs.empty()) {
+            auto uvs = upload(m.uvs.data(), m.uvs.size() * sizeof(float));
+            attributes.uvs = reinterpret_cast<const float*>(uvs->pointer);
+            attributes.uvRate = m.uvRate;
+            entry.keep.push_back(uvs);
+        }
+        if (!m.dpds.empty() && !m.dpdt.empty()) {  // a subdivision surface's limit derivatives
+            auto dpds = upload(m.dpds.data(), m.dpds.size() * sizeof(surface::V3));
+            auto dpdt = upload(m.dpdt.data(), m.dpdt.size() * sizeof(surface::V3));
+            attributes.dpds = reinterpret_cast<const surface::V3*>(dpds->pointer);
+            attributes.dpdt = reinterpret_cast<const surface::V3*>(dpdt->pointer);
+            entry.keep.push_back(dpds);
+            entry.keep.push_back(dpdt);
+        }
+        // Its triangles' polygon corners, where the wireframe or a polygon map (WireframeMap) reads them, and the
+        // first time step's vertices they index: the GPU drew every quad's diagonal without them, where the CPU's
+        // tiles (async_cpu.h) had them (the processing soak, 2026-12-02).
+        if (!m.polyVertices.empty()) {
+            auto poly = upload(m.polyVertices.data(), m.polyVertices.size() * sizeof(U32));
+            attributes.polyVertices = reinterpret_cast<const U32*>(poly->pointer);
+            attributes.positions = reinterpret_cast<const surface::V3*>(vertices->pointer);
+            entry.keep.push_back(poly);
+        }
+        if (!m.steps.empty()) entry.motion = uploadMotion(m, attributes, vertexKeys, entry.keep);
+        entry.keep.insert(entry.keep.end(), {vertices, indices, gas.first});
+        return entry;
+    }
     // What a placement-only edit changes (updatePlacements): every mesh's instance and attribute record as the card has
     // them, the top trees' buffers (replaced, not kept), each light's tables on the card by their host view, and a moved
     // instance's primitive attributes.
     std::vector<OptixInstance> instances_;
     std::vector<shade::MeshAttributes> meshAttributesHost_;
+    std::vector<mixed::Geometry> geometryHost_;
     std::vector<B> tops_;
     std::map<const void*, const void*> lightTables_;
     std::map<unsigned, std::vector<B>> placedKeep_;

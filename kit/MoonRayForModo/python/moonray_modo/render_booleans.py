@@ -14,6 +14,8 @@ capture() reads the scene's Render Booleans as Modo has them (host.snapshot); em
 each one cuts and the fields the renderer asks: a mesh cutter's own, and each cut mesh's over the cutter's reach (both
 baked by sdf_bake.exe, kept in the cache folder by what they are made of)."""
 import atexit
+import contextlib
+import contextvars
 import hashlib
 import math
 import struct
@@ -22,6 +24,7 @@ import threading
 from array import array
 from collections import OrderedDict
 from pathlib import Path
+from .rows import Faces, Rows, corners, numbers
 
 PREFIX = 'modo_boolean:'
 SHAPES = {'sphere': 0, 'cube': 1, 'cylinder': 2, 'cone': 3, 'cumulus': 0}
@@ -47,41 +50,62 @@ def on():
 # each mesh and what it is for, the newest replacing the one before (no stale mesh's lists held), the oldest let go past
 # KEPT_LIMIT.
 _KEPT = OrderedDict()
-KEPT_LIMIT = 512
+KEPT_LIMIT = 2048
 
 
 def _kept(key, held, extra, make, keep=lambda value: True, valid=lambda value: True):
     entry = _KEPT.get(key)
-    if entry is not None and len(entry[0]) == len(held) and all(a is b for a, b in zip(entry[0], held)) and entry[1] == extra \
-            and valid(entry[2]):
+    if _holds(entry, held, extra) and valid(entry[2]):
         _KEPT.move_to_end(key)
         return entry[2]
     value = make()
     if keep(value):
-        _KEPT[key] = (tuple(held), extra, value)
-        _KEPT.move_to_end(key)
-        while len(_KEPT) > KEPT_LIMIT:
-            _KEPT.popitem(last=False)
+        _keep(key, held, extra, value)
     else:
         _KEPT.pop(key, None)
     return value
+
+
+def _holds(entry, held, extra):
+    return entry is not None and len(entry[0]) == len(held) and all(a is b for a, b in zip(entry[0], held)) and entry[1] == extra
+
+
+def _keep(key, held, extra, value):
+    _KEPT[key] = (tuple(held), extra, value)
+    _KEPT.move_to_end(key)
+    while len(_KEPT) > KEPT_LIMIT:
+        _KEPT.popitem(last=False)
 
 
 def _matrix_of(mesh):
     return tuple(mesh.get('matrix') or (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1))
 
 
+# Each mesh's bounds, its own and where it stands, by its identity: (its vertices, those bounds, its place, the bounds there). Apart from
+# _KEPT, whose oldest go past its limit: a scene of more meshes than that had all of them walked again, point by point, at every step.
+_BOUNDS = {}
+
+
 def mesh_bounds(mesh, points=None):
     """A captured mesh's bounds in world space: its own bounds (kept while its points are) through its matrix, around
     their eight corners. Moved, a mesh's points are not taken into world space again (3.2 M of them took seconds at
     each step of a drag). points: unused (kept for callers)."""
-    local = _kept(('local bounds', mesh.get('identity')), (mesh['vertices'],), None,
-                  lambda: bounds(mesh['vertices']) if mesh['vertices'] else None)
+    vertices, matrix = mesh['vertices'], _matrix_of(mesh)
+    held = _BOUNDS.get(mesh.get('identity'))
+    if held is not None and held[0] is vertices and held[2] == matrix:
+        return held[3]
+    if held is not None and held[0] is vertices:
+        local = held[1]
+    else:
+        from .rows import bounds as run_bounds
+        local = (run_bounds(vertices) or bounds(vertices)) if vertices else None
     if local is None:
-        return None
-    matrix = _matrix_of(mesh)
-    lo, hi = local
-    return bounds([transform((x, y, z), matrix) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+        world = None
+    else:
+        lo, hi = local
+        world = bounds([transform((x, y, z), matrix) for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+    _BOUNDS[mesh.get('identity')] = (vertices, local, matrix, world)
+    return world
 
 
 def _cutter_key(cutter):
@@ -399,8 +423,39 @@ def again(result, warnings):
     kept for the meshes is taken again (_kept)."""
     if not result.get('render_booleans'):
         return
+    _follow_slots([m for m in result.get('meshes', []) if m.get('boolean_face')])
     result['meshes'] = [m for m in result.get('meshes', []) if not str(m.get('identity', '')).startswith(PREFIX)]
     place(result, warnings)
+
+
+# What of a cut face is another once its cutter or its mesh has moved (place).
+CUT_ANEW = ('vertices', 'faces', 'normals', 'smooth', 'face_materials', 'visibility', 'boolean_exact', 'boolean_empty', 'boolean_measured')
+
+
+def followed(result, places):
+    """A scene sent (a copy of its record, incremental.move_only) with some of its Render Booleans where a drag now has them (places:
+    their matrices by identity), their cut faces made again there. False where a step cannot be told as their places and cut faces
+    alone (cut_steps): a cutter that uses a surface, a cut face that is not exact, or one that has no place in the scene yet (_slots),
+    after which every mesh would be numbered anew."""
+    meshes, cutters = result.get('meshes') or [], result.get('render_booleans') or []
+    if any(cutter['shape'] == MESH_GRID for cutter in cutters):
+        return False
+    before = [mesh for mesh in meshes if mesh.get('boolean_face')]
+    _follow_slots(before)
+    made = dict(result, meshes=[mesh for mesh in meshes if not mesh.get('boolean_face')],
+                render_booleans=[dict(cutter, matrix=list(places.get(cutter['identity'], cutter['matrix']))) for cutter in cutters])
+    with places_ahead():
+        place(made, [])
+    now = [mesh for mesh in made['meshes'] if mesh.get('boolean_face')]
+    if [_slot(mesh) for mesh in now] != [_slot(mesh) for mesh in before] or [m['identity'] for m in now] != [m['identity'] for m in before] or any(
+            not mesh.get('boolean_exact') and not mesh.get('boolean_empty') for mesh in now):
+        return False
+    # What a reading gives every mesh besides (its object's settings) stays as the scene has it: so the reading that checks the drag's
+    # release finds this very scene (panel), and it is not sent a second time.
+    for mesh, was in zip(now, before):
+        mesh.update((key, value) for key, value in was.items() if key not in CUT_ANEW)
+    result['meshes'], result['render_booleans'] = made['meshes'], made['render_booleans']
+    return True
 
 
 def clipped(mesh, materials):
@@ -459,6 +514,7 @@ def place(result, warnings):
         reach = bounds(points)
         cutter['reach'] = reach
         cutter['cuts'], cutter['faces'] = [], []
+        cut_open = []
         for mesh in meshes:
             if item_of(mesh) == cutter.get('surface'):
                 continue
@@ -485,14 +541,18 @@ def place(result, warnings):
                 warnings.append('The Render Boolean %s cuts all of %s: some of its materials have Enable Surface Clipping off, '
                                 'which MoonRay keeps per mesh, not per polygon.' % (cutter['name'], mesh.get('name')))
             cutter['cuts'].append(mesh['identity'])
-            if cutter.get('hollow'):
-                continue
+            if not cutter.get('hollow'):
+                cut_open.append((mesh, points_of))
+        def caps(mesh):
+            # Worked out again only where the mesh (its lists, its place) or the cutter changed: a part dragged is cut
+            # again alone, with the meshes it overlaps (overlapping).
+            return ('cap', mesh.get('identity'), cutter['identity']), (mesh['vertices'], mesh['faces']), (_matrix_of(mesh), _cutter_key(cutter))
+        if cutter['shape'] != MESH_GRID:
+            _cut_together([(*caps(mesh), mesh, cutter, ()) for mesh, _ in cut_open])
+        for mesh, points_of in cut_open:
             face = PREFIX + cutter['identity'] + ':' + str(mesh['identity'])
-            # Its material: the Render Boolean's own (Local Shader), else the mesh's own, or, one given a material by
-            # polygon, its first.
-            from .face_tags import first
-            material = cutter.get('face_material') or surface_material(result, cutter) or mesh.get('material') or first(mesh) or ''
-            held = {'name': cutter['name'] + ' cut of ' + str(mesh.get('name')), 'identity': face,
+            material = face_material(result, cutter, mesh)
+            held = {'name': face_name(cutter, mesh), 'identity': face,
                     'matrix': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], 'material': material, 'uvs': [], 'uv_sets': {},
                     'subdivision': False, 'subdivision_level': 1, 'object_override': False, 'geometry_settings': {},
                     # The mesh it is the cut face of, and the cutter: a pick of it selects that mesh (focus.hit, panel).
@@ -502,11 +562,7 @@ def place(result, warnings):
                     'visibility': list(mesh.get('visibility') or [True] * 6)}
             exact = None
             if cutter['shape'] != MESH_GRID:
-                # Worked out again only where the mesh (its lists, its place) or the cutter changed: a part dragged is cut
-                # again alone, with the meshes it overlaps (overlapping).
-                exact = _kept(('cap', mesh.get('identity'), cutter['identity']), (mesh['vertices'], mesh['faces']),
-                              (_matrix_of(mesh), _cutter_key(cutter)),
-                              lambda: cut_face(mesh, cutter, points_of), keep=lambda value: value is not None)
+                exact = _kept(*caps(mesh), lambda: cut_face(mesh, cutter, points_of), keep=lambda value: value is not None)
             if exact is not None:
                 cap_points, cap_faces, cap_normals = exact[:3]
                 if not cap_faces:
@@ -524,6 +580,10 @@ def place(result, warnings):
     if removed:
         result['meshes'] = [m for m in result['meshes'] if m.get('identity') not in removed]
     _slots(result)
+    if len(_BOUNDS) > 2 * len(meshes) + 64:
+        # (Those of meshes gone since let go, and with them their points.)
+        for identity in _BOUNDS.keys() - by_id.keys():
+            del _BOUNDS[identity]
 
 
 # The cut faces' places in the scene, kept from update to update (the user, 2026-12-13: "do the incremental update for
@@ -532,31 +592,108 @@ def place(result, warnings):
 # session takes it as a change (scene_delta's booleans), not as a new scene: each cut face that came or went renumbered
 # the meshes after it, and the whole scene was loaded again. Let go with its cutter or its mesh, or a cutter made Hollow.
 _SLOTS = OrderedDict()  # cut face identity -> its cutter's and its mesh's identities, its material, smooth, with normals
+# How many places each cutter has ready where realtime follows its drags (places_ahead): its cut faces and, empty, those of the meshes
+# nearest to it, so that it is dragged into a part it had not reached without the scene being loaded anew for one mesh more.
+AHEAD = 64
+_NOT_CUT = set()  # those of them never cut yet, in no scene but the ones read with places ahead
+_AHEAD = contextvars.ContextVar('moonray_boolean_places_ahead', default=False)
+
+
+@contextlib.contextmanager
+def places_ahead(wanted=True):
+    """Readings made inside keep places ready for the parts each cutter is near (AHEAD): for XPU2 RT, whose drags of a cutter are sent as
+    changes (cut_steps). Not for what is rendered to a file, which would list them among its Cryptomatte's names."""
+    token = _AHEAD.set(bool(wanted))
+    try:
+        yield
+    finally:
+        _AHEAD.reset(token)
+
+
+def _slot(face):
+    return face['boolean_cutter'], face['boolean_owner'], face.get('material', ''), bool(face.get('smooth')), bool(face.get('normals'))
+
+
+def _follow_slots(faces):
+    """The places as the scene in hand has its cut faces, in its order: one taken back from the Scene cache was not placed by this
+    session of Modo's last reading."""
+    if faces and [face['identity'] for face in faces] != list(_SLOTS):
+        held = OrderedDict((face['identity'], _slot(face)) for face in faces)
+        for identity, slot in _SLOTS.items():
+            held.setdefault(identity, slot)
+        _SLOTS.clear()
+        _SLOTS.update(held)
+
+
+def face_name(cutter, mesh):
+    """What a cut face is called, empty too: its Cryptomatte ID goes by it, in a list named by what it holds. Called otherwise while it was
+    empty, a cut that came or went had the whole scene loaded anew wherever the scene has a Cryptomatte."""
+    return cutter['name'] + ' cut of ' + str(mesh.get('name'))
+
+
+def face_material(result, cutter, mesh):
+    """What a cut face wears: the Render Boolean's own material (Local Shader), else the mesh's own, or, one given a material by polygon,
+    its first."""
+    from .face_tags import first
+    return cutter.get('face_material') or surface_material(result, cutter) or mesh.get('material') or first(mesh) or ''
+
+
+def _near(result, cutters, others):
+    """Places for the cut faces of the meshes nearest to each cutter that has none for them yet."""
+    for cutter in cutters.values():
+        if cutter.get('hollow') or cutter['shape'] == MESH_GRID:
+            continue
+        lo, hi = cutter['reach']
+        found = []
+        for mesh in others:
+            identity = PREFIX + cutter['identity'] + ':' + str(mesh['identity'])
+            own = None if mesh.get('volumetric') or mesh.get('instances') or mesh.get('instance_ids') else mesh_bounds(mesh)
+            if own is not None:
+                found.append((sum(max(l - b, a - h, 0.0) ** 2 for l, h, a, b in zip(lo, hi, own[0], own[1])), identity, mesh))
+        found.sort(key=lambda entry: entry[:2])
+        for _, identity, mesh in found[:AHEAD]:
+            if identity not in _SLOTS and clipped(mesh, result.get('materials') or {})[0]:
+                curved = cutter['shape'] != 1
+                _SLOTS[identity] = (cutter['identity'], mesh['identity'], face_material(result, cutter, mesh), curved, curved)
+                _NOT_CUT.add(identity)
 
 
 def _slots(result):
     cutters = {c['identity']: c for c in result.get('render_booleans') or []}
     others = [m for m in result['meshes'] if not m.get('boolean_face')]
-    present = {m.get('identity') for m in others}
+    present = {m.get('identity'): m for m in others}
     made = OrderedDict((m['identity'], m) for m in result['meshes'] if m.get('boolean_face'))
+    # The cutters with a cut face the scene has no place for yet, or with no place at all: the scene is loaded anew for it, and the
+    # places around where the cutter now is come with it. For no other: one place more would have it loaded anew by itself.
+    fresh = cutters.keys() - {slot[0] for slot in _SLOTS.values()} | {face['boolean_cutter'] for identity, face in made.items() if identity not in _SLOTS}
     for identity, face in made.items():
-        _SLOTS[identity] = (face['boolean_cutter'], face['boolean_owner'], face.get('material', ''), bool(face.get('smooth')),
-                            bool(face.get('normals')))
+        _SLOTS[identity] = _slot(face)
+        _NOT_CUT.discard(identity)
     for identity, (cutter, owner, _, _, _) in list(_SLOTS.items()):
         if cutter not in cutters or owner not in present or cutters[cutter].get('hollow'):
             del _SLOTS[identity]
-    result['meshes'] = others + [made.get(identity) or _placeholder(identity, cutters[slot[0]], *slot[1:])
-                                 for identity, slot in _SLOTS.items()]
+            _NOT_CUT.discard(identity)
+    if _AHEAD.get() and fresh:
+        _near(result, {identity: cutters[identity] for identity in cutters if identity in fresh}, others)
+    result['meshes'] = others + [made.get(identity) or _placeholder(identity, cutters[slot[0]], present[slot[1]], *slot[1:])
+                                 for identity, slot in _SLOTS.items() if _AHEAD.get() or identity not in _NOT_CUT]
 
 
-def _placeholder(identity, cutter, owner, material, smooth, normals):
-    """An empty cut face's place: a tiny triangle at its cutter's centre, seen by nothing, written as the face was
-    (its material, smoothness and normals), so that the scene's text keeps its lines."""
-    x, y, z = transform((0.0, 0.0, 0.0), cutter['matrix'])
+def _placeholder(identity, cutter, mesh, owner, material, smooth, normals):
+    """An empty cut face's place: a tiny triangle in the middle of the mesh it would be cut from, seen by nothing, written as the face
+    was (its name, material, smoothness and normals), so that the scene's text keeps its lines; the same lists while that mesh stands
+    where it does, so that a step of a drag has nothing to say of it."""
     size = 1e-4 * max(abs(float(cutter.get('radius') or 1.0)), 1e-6)
-    return {'name': cutter['name'] + ' cut (none)', 'identity': identity, 'matrix': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
-            'material': material, 'vertices': [(x, y, z), (x + size, y, z), (x, y + size, z)], 'faces': [[0, 1, 2]],
-            'normals': [(0.0, 0.0, 1.0)] * 3 if normals else [], 'smooth': smooth, 'face_materials': [material], 'uvs': [],
+    own = mesh_bounds(mesh)
+    middle = tuple(0.5 * (l + h) for l, h in zip(*own)) if own else transform((0.0, 0.0, 0.0), cutter['matrix'])
+
+    def lists():
+        x, y, z = middle
+        return [(x, y, z), (x + size, y, z), (x, y + size, z)], [[0, 1, 2]], [(0.0, 0.0, 1.0)] * 3 if normals else []
+    points, faces, upright = _kept(('empty', identity), (), (middle, size, normals), lists)
+    return {'name': face_name(cutter, mesh), 'identity': identity, 'matrix': [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1],
+            'material': material, 'vertices': points, 'faces': faces,
+            'normals': upright, 'smooth': smooth, 'face_materials': [material], 'uvs': [],
             'uv_sets': {}, 'subdivision': False, 'subdivision_level': 1, 'object_override': False, 'geometry_settings': {},
             'boolean_face': True, 'boolean_empty': True, 'boolean_owner': owner, 'boolean_cutter': cutter['identity'],
             'visibility': [False] * 6}
@@ -601,15 +738,16 @@ def overlapping(result, cutter, by_id):
             own = bounds(held['vertices'])
         ranked.append(((-area if cutter.get('larger_wins') else area, str(face)), held, mesh, own))
     ranked.sort(key=lambda entry: entry[0])
-    gone = set()
+    gone, again_cut = set(), []
     for at, (_, held, mesh, own) in enumerate(ranked):
-        winners = [(m, h) for _, h, m, b in ranked[:at] if overlap(own, b)]
-        if not winners:
-            continue
-        made = _kept(('cap won', mesh.get('identity'), cutter['identity']),
-                     (mesh['vertices'], mesh['faces']) + tuple(m['vertices'] for m, _ in winners),
-                     (_matrix_of(mesh), _cutter_key(cutter), tuple((m.get('identity'), _matrix_of(m)) for m, _ in winners)),
-                     lambda: cut_face(mesh, cutter, winners=[m for m, _ in winners]), keep=lambda value: value is not None)
+        winners = [m for _, _, m, b in ranked[:at] if overlap(own, b)]
+        if winners:
+            again_cut.append((held, (('cap won', mesh.get('identity'), cutter['identity']),
+                                     (mesh['vertices'], mesh['faces']) + tuple(m['vertices'] for m in winners),
+                                     (_matrix_of(mesh), _cutter_key(cutter), tuple((m.get('identity'), _matrix_of(m)) for m in winners)), mesh, cutter, winners)))
+    _cut_together([wanted for _, wanted in again_cut])
+    for held, (key, made_of, by, mesh, _, winners) in again_cut:
+        made = _kept(key, made_of, by, lambda: cut_face(mesh, cutter, winners=winners), keep=lambda value: value is not None)
         if made is None:
             continue
         cap_points, cap_faces, cap_normals = made[:3]
@@ -645,12 +783,29 @@ def baker():
 
 def _mesh_body(points, faces):
     """A mesh as sdf_bake.exe reads it ("MMSH1"): its points and its polygons as triangles (fans)."""
+    tris = _fans(faces)
+    flat = numbers(points, 3)
+    if flat is None:
+        flat = array('f', [c for p in points for c in p[:3]])
+    return b'MMSH1' + struct.pack('<II', len(points), len(tris) // 3) + flat.tobytes() + tris.tobytes()
+
+
+def _fans(faces):
+    """The polygons' triangles, each polygon fanned from its first corner, as one run. Faces as Modo handed them over (rows.Faces), all
+    triangles or all quads, without a step of Python for each: a part of 120,000 took a tenth of a second at a drag's first step."""
+    run, size = corners(faces), getattr(faces, 'uniform', 0)
+    if run is not None and run.itemsize == 4 and size == 3:
+        return run
+    if run is not None and run.itemsize == 4 and size == 4:
+        tris = array(run.typecode, bytes(4 * 6 * (len(run) // 4)))
+        for place, corner in enumerate((0, 1, 2, 0, 2, 3)):
+            tris[place::6] = run[corner::4]
+        return tris
     tris = array('I')
     for f in faces:
         for i in range(1, len(f) - 1):
             tris.extend((f[0], f[i], f[i + 1]))
-    flat = array('f', [c for p in points for c in p[:3]])
-    return b'MMSH1' + struct.pack('<II', len(points), len(tris) // 3) + flat.tobytes() + tris.tobytes()
+    return tris
 
 
 def cap_polygons(cutter, segments=96):
@@ -844,25 +999,62 @@ def _shading(cutter):
     return _kept(('cutter shading', cutter.get('identity')), (), _cutter_key(cutter), make)
 
 
+def _cap_request(mesh, cutter, winners=()):
+    """What the running sdf_bake.exe is asked for a cut face, the meshes sent to it where it does not hold them: the mesh and
+    those that win over it each in its own space with its matrix, the cutter in world space. None where one cannot be sent."""
+    meshes = [mesh] + list(winners)
+    handles = [_load(m) for m in meshes]
+    if None in handles:
+        return None
+    return _shape(cutter) + struct.pack('<I', len(meshes)) + b''.join(
+        struct.pack('<I12d', handle, *_rows(_matrix_of(m))) for handle, m in zip(handles, meshes)) + (_shading(cutter) or b'')
+
+
 def _served_cap(mesh, cutter, winners=()):
-    """A cut face from the running sdf_bake.exe ("MCAP1", and its normals for a curved cutter: "MCPN"): the mesh and
-    those that win over it each in its own space with its matrix, the cutter in world space. Its answer's code and
+    """A cut face from the running sdf_bake.exe ("MCAP1", and its normals for a curved cutter: "MCPN"). Its answer's code and
     bytes, or None where it cannot."""
-    shape = _shape(cutter)
-    shading = _shading(cutter) or b''
     with _LOCK:
-        meshes = [mesh] + list(winners)
-        handles = []
-        for m in meshes:
-            handle = _load(m)
-            if handle is None:
-                return None
-            handles.append(handle)
-        _let_go({m.get('identity') or id(m['vertices']) for m in meshes})
-        payload = shape + struct.pack('<I', len(meshes)) + b''.join(
-            struct.pack('<I12d', handle, *_rows(_matrix_of(m))) for handle, m in zip(handles, meshes)) + shading
+        payload = _cap_request(mesh, cutter, winners)
+        if payload is None:
+            return None
+        _let_go({m.get('identity') or id(m['vertices']) for m in [mesh] + list(winners)})
         answer = _ask(b'CAP ', payload)
     return answer if answer is not None and answer[0] in (b'MCAP', b'MCPN') else None
+
+
+def _cut_together(wanted):
+    """Several cut faces worked out side by side by the running sdf_bake.exe, and kept as each by itself is (_kept), which finds
+    them there. wanted: for each the key it is kept under, what it is made of and what else it goes by, then the mesh, the cutter and
+    the meshes that win over it. One after another, the 24 of a step of a cutter dragged over a tester's engine left most of the
+    processor idle: 175 ms, 21 together (2026-12-30). What this runtime's cannot do so (one from before it could) is asked for
+    singly, as before (cut_face)."""
+    wanted = [entry for entry in wanted if not _holds(_KEPT.get(entry[0]), entry[1], entry[2])]
+    if len(wanted) < 2:
+        return
+    try:
+        with _LOCK:
+            path = str(baker())
+            if _SERVER['refused'] == path or _SERVER.get('singly') == path:
+                return
+            asked = [_cap_request(mesh, cutter, winners) for _, _, _, mesh, cutter, winners in wanted]
+            if None in asked:
+                return
+            _let_go({m.get('identity') or id(m['vertices']) for _, _, _, mesh, _, winners in wanted for m in [mesh] + list(winners)})
+            answer = _ask(b'CAPS', struct.pack('<I', len(asked)) + b''.join(struct.pack('<Q', len(one)) + one for one in asked))
+            if answer is None or answer[0] != b'MCPS':
+                _SERVER['singly'] = path
+                return
+        data, at = answer[1], 4
+        if struct.unpack_from('<I', data)[0] != len(wanted):
+            return
+        for key, held, extra, _, cutter, _ in wanted:
+            code, size = struct.unpack_from('<4sQ', data, at)
+            at += 12 + size
+            made = _cap_result(data[at - size:at], cutter, shaded=code == b'MCPN', stats=True) if code in (b'MCAP', b'MCPN') else None
+            if made is not None:
+                _keep(key, held, extra, made)
+    except (ValueError, OSError, ImportError, struct.error):
+        return
 
 
 def cut_face(mesh, cutter, points_of=None, winners=()):
@@ -944,18 +1136,24 @@ def _cap_result(data, cutter, shaded=False, stats=False):
             data = data[:-56]
         if len(data) != end + (36 * nt if shaded else 0):
             return None
-        vertices = list(struct.iter_unpack('<3f', data[at:at + 12 * nv]))
+        # Kept as the runs of numbers they come as (rows): nothing walks them one by one on their way to the renderer.
+        points, corners, of = array('f'), array('I'), array('I')
+        points.frombytes(data[at:at + 12 * nv])
         at += 12 * nv
-        triangles = [list(t) for t in struct.iter_unpack('<3I', data[at:at + 12 * nt])]
+        corners.frombytes(data[at:at + 12 * nt])
         at += 12 * nt
-        of = array('I')
         of.frombytes(data[at:at + 4 * nt])
     except (ValueError, struct.error):
         return None
+    mark = hashlib.blake2b(data, digest_size=16).hexdigest()
+    vertices = Rows(points, 3, 'cut-v:' + mark)
+    triangles = Faces(corners, array('I', (3,)) * nt, 'cut-f:' + mark)
     if all(kind == 'flat' for _, kind in polygons):
         return vertices, triangles, [], measured
     if shaded:
-        return vertices, triangles, list(struct.iter_unpack('<3f', data[end:])), measured
+        normals = array('f')
+        normals.frombytes(data[end:])
+        return vertices, triangles, Rows(normals, 3, 'cut-n:' + mark), measured
     # A curved cutter's normals: its surface's own at each corner (its polygons are flat), so that it shades round;
     # its flat ends their own.
     to_local = inverse(cutter['matrix'])
@@ -1047,8 +1245,28 @@ def description(scene, names):
                 for other, o in enumerate(scene.get('render_booleans', [])):
                     if other != k and target in o.get('cuts', []):
                         rest.append('\t'.join(['cut', 'c%d' % other, name]))
+    # The cut faces by name, empty ones too: what an edit of Render Booleans alone may change, by which XPU2 knows one
+    # (xpu2_session.cc, onlyCutsDirty). A reader passes over a line it does not know (sdf_booleans.h).
+    made = ['made\t' + name for mesh in scene.get('meshes', []) if mesh.get('boolean_face') for name in names.get(mesh.get('identity'), [])]
     # Every cutter before what names one (sdf_booleans.h reads the lines in order).
-    return '\n'.join(lines + rest) if lines else None
+    return '\n'.join(lines + rest + made) if lines or made else None
+
+
+# What each scene text calls its meshes, by their identities, for the last few written: a drag's step (cut_steps) names them as the text
+# the renderer holds does.
+_NAMES = OrderedDict()
+
+
+def noted(text, names):
+    key = (len(text), hash(text))
+    _NAMES[key] = names
+    _NAMES.move_to_end(key)
+    while len(_NAMES) > 4:
+        _NAMES.popitem(last=False)
+
+
+def names_in(text):
+    return _NAMES.get((len(text), hash(text)))
 
 
 def emit(scene, names, lines):

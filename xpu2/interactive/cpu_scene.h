@@ -3549,6 +3549,13 @@ inline GeometryCacheCounts& geometryCacheCounts(){static GeometryCacheCounts c;r
 #include "mesh_shapes.h"
 inline MeshShapes& meshShapes(){static MeshShapes s;return s;}
 #include "kept_meshes.h"  // its files: written by a thread of the session's, read as a plan is made
+// The names of Render Booleans' cut faces, empty ones too, as the kit tells them in their description (render_booleans.py, a line
+// "made <name>" each; the UserData "/modo/render_booleans"). Made again wherever a cutter goes, they are not kept on the disk.
+inline std::set<std::string> cutFaceNames(const rdl::SceneObject* told){std::set<std::string> names;
+ if(!told||told->getSceneClass().getName()!="UserData")return names;
+ const auto& text=get<rdl::StringVector>(*told,"string_values");std::istringstream lines(text.empty()?std::string():text[0]);
+ for(std::string line;std::getline(lines,line);)if(line.rfind("made\t",0)==0)names.insert(line.substr(5));
+ return names;}
 // A mesh's key: what shaped its tessellation.
 inline std::string geometryKey(const rdl::SceneObject& o,const std::vector<std::shared_ptr<const ix::Buffer>>& sig,const std::string& displacementKey,
                                const Plan& plan,bool shared,const rdl::SceneVariables& sv){
@@ -4174,6 +4181,7 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
  static const double lightMost=[]{const char* v=std::getenv("XPU2_SESSION_COARSE_LIGHT");const double n=v?std::atof(v):2e6;return n>0?n:0.0;}();
  double lightMade=0;unsigned lightWhole=0;
  std::map<const rdl::SceneObject*,bool> seeThroughCache;  // seeThroughMaterial by material
+ const std::set<std::string> cutFaces=context.sceneObjectExists("/modo/render_booleans")?cutFaceNames(context.getSceneObject("/modo/render_booleans")):std::set<std::string>{};
  KeptReads keptReads;  // the arrays of the meshes the cache holds, read beside this loop
  std::map<const rdl::SceneObject*,std::vector<float>> arcTurns;  // shadeAlongArc's, of the tessellated meshes that turn
  for(const RenderItem& item:items){auto& o=*item.geom;
@@ -4426,7 +4434,7 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
   // making it places it (MeshData::placeable), for a later move to place it anew.
   else if(!data&&paths&&spatial&&geometryCacheOn()&&(!coarseTessellation()||coarseCacheGate())&&!objectDisplaced&&!subdGeometry&&!polyGeometry&&
           o.getSceneClass().getName()=="RdlMeshGeometry"&&!get<rdl::Bool>(o,"is_subd")&&(!item.instancer||shareInstance)&&!item.moves&&
-          !meshMoves&&&o!=bakeGeometry&&volumeIndex<0&&!volumeShader){
+          !meshMoves&&&o!=bakeGeometry&&volumeIndex<0&&!volumeShader&&!cutFaces.count(o.getName())){
    cacheKey=geometryKey(o,sig,"plain|"+piece.suffix+(polysWanted?"|polyvertices":""),*plan,shareInstance,sv);
    if(auto m=loadGeometry(cacheKey,meshName,keptReads)){m->name=meshName;m->signature=sig;m->displacementKey.clear();
     if(shareInstance)m->instanced=true;

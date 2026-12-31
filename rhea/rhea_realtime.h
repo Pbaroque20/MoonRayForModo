@@ -251,6 +251,21 @@ public:
         objectWarp.plainStale = true, objectWarp.standing.seen = false;
         forgetSeen();
     }
+    // Render Booleans alone edited (DESIGN.md 66): the pictures go, as at any edit, and what was worked out from the surfaces, but not
+    // the light. The store holds the light of places, and all the surfaces stand where they stood but for what a cutter takes away
+    // and the cut faces: those have none where they come to be, and are lit by rays, as all is that the store does not know
+    // (DESIGN.md 59). b: the plan with the cuts. step: of a drag, through which what else was told of the surfaces stands too.
+    void cutsEdited(const cpu::Plan& b, bool step = false) {
+        // (The picture's memory kept for the next one's: given back and asked for anew it took 15 ms of each step.)
+        Warped next;
+        next.w.swap(warped.w), next.depth.swap(warped.depth), next.state.swap(warped.state), next.from.swap(warped.from);
+        next.color.swap(warped.color), next.doubt.swap(warped.doubt);
+        objectWarp.keepsAnswers = !op.light ? 0 : objectWarp.answersKept() && !movedSince(b) ? 2 : step ? 1 : 0;
+        last = Shown{}, warped = std::move(next), lastKind = 0, lastLaid = Laid{};
+        mesh.clear();
+        forgetSeen();
+        if (!step) objectWarp.guessStale = objectWarp.plainStale = objectWarp.lampsStale = true, objectWarp.standing.seen = false;
+    }
     // XPU2 at rest (DESIGN.md 24): Rhea draws the camera's moves, XPU2 the camera at rest. Whether the plan's camera, or
     // the picture's size, is another than the one last seen (see): a camera move.
     bool movedSince(const cpu::Plan& b) const {

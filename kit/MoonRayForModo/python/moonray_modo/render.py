@@ -12,7 +12,7 @@ from .threads import forgotten
 from . import native, rdla, options, denoising, outputs
 from .progress import Progress, duration
 from .buffer_cache import BufferCache
-from .persistent import Session, supported as persistent_supported, saves as persistent_saves, refusal as xpu2_refusal, takes_lists, tell_not_kept
+from .persistent import Session, supported as persistent_supported, saves as persistent_saves, refusal as xpu2_refusal, takes, takes_lists, tell_not_kept
 from .moonlightipr_session import Session as MoonLightIPRSession, supported as moonlightipr_supported, directory as moonlightipr_directory, shows_film as moonlightipr_shows_film
 
 MOONLIGHTIPR_STATUS = 'MoonLightIPR (GPU preview, approximate)'
@@ -447,8 +447,9 @@ class Renderer(QtCore.QObject):
         again=(getattr(session,'latest',None) or {}).get('again')      # (what it was prepared as is let go once it is applied)
         if not again:return False
         serial,places=self.__dict__.get('moves') or (None,None)
+        lists=None
         if last.get('_camera_delta') and snapshot.get('_camera_delta'):delta=snapshot['_camera_delta'];places=None
-        elif places is not None and serial==self.session_serial and places.alone(before,snapshot):delta=places.text(snapshot)
+        elif places is not None and serial==self.session_serial and places.alone(before,snapshot):delta,lists=places.edit(snapshot) or (None,None)
         else:delta=None
         if not delta:return False
         # What the two scenes differ in (each made from the one before it, all else the same objects): what moved.
@@ -456,7 +457,7 @@ class Renderer(QtCore.QObject):
         scene=dict(last,**moved)
         # (The size too, the step before's: a step that takes the place of one still waiting must hold all that one did.)
         prepared=dict(base=applied,delta=delta+rdla.size_delta(*again[1:3]),delta_bytes=None,full_bytes=None,heavy=None,binary=None,
-                      again=(scene,)+tuple(again[1:]),absolute=True,written=applied.get('written') or applied.get('again'),places=places)
+                      again=(scene,)+tuple(again[1:]),absolute=True,written=applied.get('written') or applied.get('again'),places=places,lists=lists)
         if not session.step(self.session_serial+1,prepared):return False
         self.session_serial+=1;self.generation+=1
         if places is not None:self.moves=(self.session_serial,places)
@@ -1366,10 +1367,15 @@ class Renderer(QtCore.QObject):
                 stood=applied.get('written') or applied.get('again')
                 try:places=self.__dict__.setdefault('known_moves',Known()).find(stood,arguments,applied.get('places'),applied.get('text'))
                 except (LookupError,TypeError,ValueError):places=None      # (written whole, which says what is wrong with it)
-                moved=places.text(snapshot) if places is not None else None
+                if places is None and snapshot.get('render_booleans') and takes(self.session,'cuts'):
+                    # Of Render Booleans: where they stand and their cut faces alone (cut_steps).
+                    from .cut_steps import begun
+                    try:places=begun(stood,arguments,applied.get('text'),applied.get('places'))
+                    except (LookupError,TypeError,ValueError,OSError):places=None
+                moved,lists=(places.edit(snapshot) if places is not None else None) or (None,None)
                 if moved:
                     prepared=dict(base=applied,delta=moved+rdla.size_delta(request['width'],request['height']),delta_bytes=None,full_bytes=None,
-                                  heavy=None,binary=None,again=arguments,absolute=True,written=stood,places=places)
+                                  heavy=None,binary=None,again=arguments,absolute=True,written=stood,places=places,lists=lists)
                     self._pass_ready(request,snapshot,scene,mode,applied['text'],prepared=prepared)
                     self.moves=(self.session_serial,places)
                     return

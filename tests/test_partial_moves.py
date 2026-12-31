@@ -156,8 +156,9 @@ class Refresh(unittest.TestCase):
         self.assertEqual([m['matrix'] for m in snapshot['meshes']], [THERE, HERE, HERE])
 
     def test_a_move_alone_leaves_render_booleans_to_a_reading(self):
+        # But for a renderer that takes their cuts step by step (test_move_only, test_cut_steps).
         source = (Path(__file__).resolve().parents[1] / 'kit/MoonRayForModo/python/moonray_modo/incremental.py').read_text(encoding='utf-8')
-        self.assertIn("if targets&cutting:return _refused('a Render Boolean or what it cuts')", source)
+        self.assertIn("if targets&cutting and not cuts:return _refused('a Render Boolean or what it cuts')", source)
 
 
 if __name__ == '__main__':

@@ -3,7 +3,8 @@
 """A drag of a Render Boolean, or of what it cuts, waits for the release, Follow drags or not (panel._touches_booleans;
 the user, 2026-12-13: "we need to disable RT updates for render booleans, even if realtime drag is on for moonlightIPR and
 for XPU2 Rhea"), but in MoonLightIPR, which follows it again once its cuts were made fast (2026-12-14: "moonlight IPR
-should follow drags live again")."""
+should follow drags live again"), and under XPU2 RT, which takes their places and the cut faces as a change (cut_steps; 2026-12-30:
+"have the geometry update in realtime if possible")."""
 import sys
 import types
 import unittest
@@ -82,14 +83,32 @@ class DragRenderBooleans(unittest.TestCase):
 
     def test_the_live_tick_asks_it_before_any_step_is_followed(self):
         tick = source[source.index('    def _live_tick(self):'):]
-        asked = tick.index("if held and self._touches_booleans(items) and self._engine()!='moonlightipr':")
+        asked = tick.index("cutting=held and self._engine()!='moonlightipr' and self._touches_booleans(items)")
         self.assertLess(tick.index('self._drag_told(items)'), asked)
-        self.assertLess(asked, tick.index('reuse=not full and not changed'))
+        self.assertLess(asked, tick.index('reuse=not full and (not changed or render_alone)'))
         self.assertLess(asked, tick.index('self._submit('))
-        block = tick[asked:tick.index('reuse=not full and not changed')]
+        block = tick[asked:tick.index('reuse=not full and (not changed or render_alone)')]
+        self.assertIn('if cutting and not self._cuts_followed():', block)
         self.assertIn('self.release_timer.start();return', block)
         # Put back for the release with what was told of (changes.put_back keeps the channel marks too).
         self.assertIn('self.changes.put_back(full,items)', block)
+
+    def test_a_cut_followed_is_a_move_alone_or_waits(self):
+        # Read the usual way in the middle of a drag, a cut that reaches a new part would have the whole scene loaded anew.
+        tick = source[source.index('    def _live_tick(self):'):]
+        self.assertIn("if cutting and reuse not in (True,'transforms') and getattr(self,'_live_drag_read',False):", tick)
+        refused = tick[tick.index('                    if cutting:\n'):]
+        self.assertLess(refused.index('self.changes.put_back(full,items);self.release_timer.start();return'), refused.index("'read the usual way: '"))
+
+    def test_the_kit_moves_a_cutter_only_where_that_is_asked_for(self):
+        import ast
+        text = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/incremental.py').read_text(encoding='utf-8')
+        moves = next(node for node in ast.parse(text).body if isinstance(node, ast.FunctionDef) and node.name == 'move_only')
+        self.assertEqual((moves.args.args[-1].arg, moves.args.defaults[-1].value), ('cuts', False))
+        body = ast.get_source_segment(text, moves)
+        self.assertLess(body.index('targets-=cutters'), body.index('named=named_among'))      # (the scene names it in its own record)
+        self.assertLess(body.index('refresh_transforms('), body.index('followed(result'))     # (the cuts of the meshes where they now are)
+        self.assertIn('if targets&cutting and not cuts:', body)
 
 
 if __name__ == '__main__':

@@ -101,6 +101,11 @@ class Places:
             return None
         return ''.join(out)
 
+    def edit(self, scene):
+        """That edit and the long lists that go beside it, of which places have none (cut_steps.Cuts); None where one is not there."""
+        text = self.text(scene)
+        return text and (text, None)
+
     def alone(self, before, now):
         """Whether a scene differs from the one before it in where these stand, and in nothing else of its text."""
         if before.keys() - now.keys() - set(ASIDE):

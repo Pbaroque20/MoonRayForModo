@@ -182,7 +182,7 @@ class Session(unittest.TestCase):
         # An edit forgets Rhea's picture; the camera alone whose plan was made again (geometry tessellated for the camera)
         # keeps it all, the last picture kept to move. So does an edit of materials alone, but for the cells of the objects
         # that wear them (rheaKeeps).
-        self.assertIn('if (rheaWanted && fresh && !scene.cameraFrom && !rheaKeeps) {', text)
+        self.assertIn('if (rheaWanted && fresh && !scene.cameraFrom && !rheaKeeps && !rheaCuts) {', text)
         self.assertIn('rheaView.store.forget(of, rheaKeptWeight);', text)
         self.assertIn('if (!scene.cameraEdit) {', text)
         # (Its store set aside under the scene's key first: Rhea's radiance cache, rhea/rhea_cache.h, test_rhea_cache.)
@@ -199,13 +199,13 @@ class Session(unittest.TestCase):
         text = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
         placed = text.index('const auto placedOnCard = [&] {')
         self.assertLess(text.index('drainGpu();\n                    placedOnCard();', placed), text.index('rheaEarlyDone = rheaEarlyPhaseOne(rheaAtOnce);', placed))
-        dropped = text.index('if (scene.placementEdit && !envOn("XPU2_SESSION_RHEA_HARVEST_MOVED", false)) rheaHarvestPlan.reset();')
+        dropped = text.index('if ((scene.placementEdit || rheaCuts) && !envOn("XPU2_SESSION_RHEA_HARVEST_MOVED", false)) rheaHarvestPlan.reset();')
         self.assertLess(dropped, text.index('const size_t harvested = rheaHarvest();'))
         self.assertIn('rheaPassing = rheaDragStep && scene.placementEdit;', text)
         self.assertIn('if (!rheaPassing && rheaCache.on() &&', text)
         self.assertIn('if (rheaPassing || rheaKeyLater) rheaView.storeOptions();', text)
         self.assertIn('rheaPassing = false, rheaKeyLater = true;', text)
-        self.assertIn('const bool rheaMoveHeld = (rheaFilling || rheaView.stood) && scene.placementEdit && rheaMoveWait > 0;', text)
+        self.assertIn('const bool rheaMoveHeld = (rheaFilling || rheaView.stood) && (scene.placementEdit || rheaCuts) && rheaMoveWait > 0;', text)
         self.assertIn('if (rheaEarlyDone && rheaDragStep && rheaDragAlone && (!rheaFilling || rheaMoveHeld)) {', text)
 
     def test_a_materials_value_pulled_lets_the_light_cache_go_once(self):
@@ -228,10 +228,10 @@ class Session(unittest.TestCase):
         text = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
         fade = text[text.index('const double rheaEditFade = [] {'):][:260]
         self.assertIn('return v ? std::clamp(std::atof(v), 0.0, 10.0) : 0.0;', fade)
-        self.assertIn('const double seconds = rheaKeeps ? rheaEditFade : rheaCacheFade; fresh && rheaWanted && seconds > 0', text)
+        self.assertIn('const double seconds = rheaKeeps || rheaCuts ? rheaEditFade : rheaCacheFade; fresh && rheaWanted && seconds > 0', text)
         self.assertIn('const bool ringsShown = !(rheaDragStep || atOnce) || ', text)
         # And a drag's release (its rings, over the coarse picture, blurred what lies beside the middle for a moment).
-        self.assertIn('const bool rheaAtOnce = rheaKeeps || (rheaWasDragging && !rheaDragStep);', text)
+        self.assertIn('const bool rheaAtOnce = rheaKeeps || rheaCuts || (rheaWasDragging && !rheaDragStep);', text)
         self.assertLess(text.index('const bool rheaAtOnce = '), text.index('rheaWasDragging = rheaDragStep;'))
         self.assertIn('const bool ringsShown = !(rheaDragStep || rheaAtOnce) || ', text)
         self.assertIn('rheaEarlyDone = rheaEarlyPhaseOne(rheaAtOnce);', text)
@@ -254,8 +254,10 @@ class Session(unittest.TestCase):
         for given in ('p.materialPool = ', 'p.meshMaterials = ', 'p.materials = '):
             self.assertIn(given, launch)
         # Off again wherever the card's scene is made or takes the materials itself.
-        for made in ('        scene_ = {};\n        rheaMatter_.on = false;', '        plan_ = plan;\n        rheaMatter_.on = false;\n        scene_.materials = '):
+        for made in ('        scene_ = {};\n        rheaMatter_.on = false;', '        rheaMatter_.on = false;\n        scene_.materials = '):
             self.assertIn(made, lane)
+        # (sendMaterials: an edit of materials alone, and one of Render Booleans' cuts.)
+        self.assertEqual(lane.count('        sendMaterials(*plan, '), 2)
 
     def test_an_edit_of_materials_alone_keeps_the_cards_scene(self):
         # Made whole again it began without one texture tile read, and each edit read them all anew.

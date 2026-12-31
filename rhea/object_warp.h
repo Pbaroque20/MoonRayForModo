@@ -1950,6 +1950,16 @@ public:
         std::uint64_t made = 0, told = 0;
         bool seen = true;  // no material was edited since: the colours some objects were seen in are still theirs
     } standing;
+    // Render Booleans pulled with the camera still (rhea/DESIGN.md 66): what the card said of each place is kept from one step's picture to
+    // the next (Answers), and a place that shows what it showed is not shaded again. Set before a picture for it alone; 0: nothing is
+    // kept, and what was goes; 1: kept from this picture on; 2: and what the last one kept stands.
+    int keepsAnswers = 0;
+    bool answersKept() const { return answered_; }
+    void letGoAnswers() {
+        for (Answers& a : answers_) a.letGo();
+        answered_ = false;
+    }
+    size_t answersTaken = 0;  // the last view's points that were not shaded again
     size_t lightPoints = 0, lightCalls = 0;
     std::uint64_t lightRays = 0, lightMatters = 0;  // what the points took in all, and the most rays of one in each call added up
     unsigned lightLongest = 0;
@@ -1983,6 +1993,8 @@ public:
         auto since = [](Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); };
         StepLaps& lap = stepLaps();
         const size_t n = size_t(w) * h;
+        answering_ = std::exchange(keepsAnswers, 0), answersTaken = 0;
+        if (!answering_ && answered_) letGoAnswers();
         rays = edgeRays = 0, stages = 0, unknown = 0, firstSeconds = 0, firstLooks = 0;
         coarseRaySeconds = coarsePictureSeconds = ringRaySeconds = ringPictureSeconds = fxaaSeconds = stageSeconds = coverSeconds = 0;
         covered = coverShaded = stepShaded = stepTaken = 0, lightGridSeconds = edgeShadeSeconds = 0;
@@ -2344,8 +2356,8 @@ public:
         // The light alone's points traced and shaded in one call (shadeTogether).
         auto shadeLight = [&](std::vector<Batch>& rowsOf) -> bool {
             if (!lightTogether_) return false;
-            const xpu2::interactive::rhealight::Lit* lits = nullptr;
-            if (!shadeTogether(scene, rowsOf, threads, lits)) {
+            Lits lits;
+            if (!shadeTogether(nv, scene, rowsOf, w, h, threads, lits)) {
                 lightTogether_ = false;  // (this view's others neither)
                 return false;
             }
@@ -2998,7 +3010,7 @@ public:
                     besideSeconds += since(began);
                 };
                 const auto shading = Clock::now();
-                const rl::Lit* lits = count ? lightNow(scene, asks_.data(), count, threads, 1, picture) : nullptr;
+                const Lits lits = count ? lightKept(1, nv, scene, count, w, h, threads, 1, picture) : Lits{};
                 if (count && !lits) return lightTogether_ = false;
                 if (!pictured) picture();
                 lap("light 2");
@@ -3009,10 +3021,10 @@ public:
                     size_t made = 0, unknownHere = 0;
                     Tally::Row row;
                     partOf(part, [&](const Detail& d) {
-                        const rl::Lit* from = lits + d.at;
+                        size_t from = d.at;
                         cellPixels(d, [&](unsigned x, unsigned y, std::uint8_t) {
                             const size_t i = size_t(y) * w + x;
-                            const rl::Lit& l = *from++;
+                            const rl::Lit& l = lits[from++];
                             row.add(l);
                             Node o;
                             o.at[0] = x + 0.5f, o.at[1] = float(y) + 0.5f, o.phase = std::uint8_t(phaseOf(x + 0.5, double(y) + 0.5));
@@ -4952,6 +4964,139 @@ private:
         lightPoints += count, ++lightCalls;
         return back;
     }
+    // Points shaded: one after another, as they were asked for, or each where it is kept.
+    struct Lits {
+        const xpu2::interactive::rhealight::Lit* run = nullptr;
+        const xpu2::interactive::rhealight::Lit* const* each = nullptr;
+        explicit operator bool() const { return run || each; }
+        const xpu2::interactive::rhealight::Lit& operator[](size_t k) const { return each ? *each[k] : run[k]; }
+    };
+    // What the card said of each place, by its key (the grid's: the node's number; the details': the pixel), in blocks that stay where
+    // they are as more come. how: as it was asked for.
+    struct Answers {
+        using Lit = xpu2::interactive::rhealight::Lit;
+        static constexpr unsigned Fold = 16;
+        static constexpr size_t Block = size_t(1) << Fold, Most = size_t(3) << 20;
+        std::vector<std::unique_ptr<Lit, void (*)(Lit*)>> blocks;
+        std::vector<unsigned> how;
+        std::vector<std::uint32_t> at;  // a key's place among them, counted from one (0: none)
+        size_t held = 0, w = 0, h = 0;
+        unsigned turn = 0;
+        Lit* place(std::uint32_t k) const { return blocks[k >> Fold].get() + (k & (Block - 1)); }
+        void lay(size_t keys, size_t wide, size_t high) { at.assign(keys, 0), held = 0, w = wide, h = high, turn = 0; }
+        void room(size_t count) {
+            while (blocks.size() * Block < count) {
+                Lit* made = static_cast<Lit*>(std::malloc(Block * sizeof(Lit)));
+                if (!made) throw std::bad_alloc();
+                blocks.emplace_back(made, [](Lit* p) { std::free(p); });
+            }
+            if (how.size() < count) how.resize(count + count / 2);
+        }
+        void letGo() { *this = Answers{}; }
+    } answers_[2];
+    bool answered_ = false;  // they hold a picture's
+    int answering_ = 0;      // this picture's keepsAnswers
+    std::vector<const xpu2::interactive::rhealight::Lit*> each_[2];
+    std::vector<xpu2::interactive::rhealight::Ask> askNew_;
+    std::vector<std::uint8_t> asked_;
+    std::vector<size_t> askIn_, slotIn_;
+    // Whether a place shows what it showed when it was shaded: the same object, as deep, facing the same way.
+    static bool showsSame(const View& nv, const xpu2::interactive::rhealight::Met& m, const xpu2::interactive::rhealight::Lit& l) {
+        namespace rl = xpu2::interactive::rhealight;
+        if (l.geom == rl::NoRay || m.obj == rl::NoRay) return l.geom == rl::NoRay && m.obj == rl::NoRay;
+        if (l.geom == ~0u || !m.obj) return l.geom == ~0u && !m.obj;
+        if (m.obj != l.geom + 1) return false;
+        const surface::V3 p{l.point[0], l.point[1], l.point[2]};
+        const float w = float(nv.wOf(nv.depthOf(nv.camera(p))));
+        if (!(std::fabs(w - m.w) <= 4e-5f * std::fabs(w))) return false;
+        const D3 n = nv.toward(D3{l.normal[0], l.normal[1], l.normal[2]}, p);
+        return n.x * m.n[0] + n.y * m.n[1] + n.z * m.n[2] > 0.9995;
+    }
+    // One in how many of the places that stand is shaded all the same at each step, by turns; 0: none. What is seen of them chiefly in a
+    // mirror or through a pane may be another now: every one (by turns, the edge of what moves in a chrome rod was a row of dots). The
+    // light of what the store does not know is an estimate that settles from step to step: one in four. What it knows stands till the
+    // drag is over.
+    static unsigned shadedAgain(const xpu2::interactive::rhealight::Lit& l) {
+        namespace rl = xpu2::interactive::rhealight;
+        if (l.geom == rl::NoRay || l.geom == ~0u) return 0;
+        const auto lum = [](const float* v, const float* by) { return 0.2126f * v[0] * by[0] + 0.7152f * v[1] * by[1] + 0.0722f * v[2] * by[2]; };
+        constexpr float One[3] = {1, 1, 1};
+        const float shown = lum(l.add, One);
+        if (shown > 0.25f * (shown + lum(l.mul, l.lit) + lum(l.wide, l.tint))) return 1;
+        return l.flags & rl::Seen ? 0 : 4;
+    }
+    // The points in asks_, those of a picture whose answers are kept (keepsAnswers) shaded only where they show something else than they
+    // did: what each shows now is asked first, by rays alone (cardMet). To read a surface's material can be most of a step: a tester's
+    // connector has a hundred procedural maps on each, 0.25 s of the 0.32 of a cutter's step for 770,000 places, few of them another
+    // than the step before.
+    Lits lightKept(int kind, const View& nv, const async::CpuScene& scene, size_t count, unsigned w, unsigned h, unsigned threads, unsigned grain,
+                   const std::function<void()>& meanwhile) {
+        namespace rl = xpu2::interactive::rhealight;
+        if (!answering_ || op.lightCore || !cardMet) return Lits{lightNow(scene, asks_.data(), count, threads, grain, meanwhile)};
+        Answers& a = answers_[kind];
+        const size_t keys = kind ? size_t(w) * h : count;
+        bool stand = answering_ == 2 && answered_ && a.w == w && a.h == h && a.at.size() == keys && a.held + count <= Answers::Most;
+        const rl::Met* met = stand ? cardMet(job_, asks_.data(), count) : nullptr;
+        if (!met) a.lay(keys, w, h), stand = false;
+        ++a.turn;
+        const auto keyOf = [&](size_t k) { return kind ? size_t(asks_[k].y) * w + size_t(asks_[k].x) : k; };
+        constexpr size_t Part = 4096;
+        const size_t parts = (count + Part - 1) / Part;
+        // Which are to be shaded, and which have no place yet.
+        asked_.resize(count), askIn_.assign(parts + 1, 0), slotIn_.assign(parts + 1, 0), each_[kind].resize(count);
+        parallel(threads, parts, [&](size_t part) {
+            size_t fresh = 0, placed = 0;
+            for (size_t k = part * Part; k < std::min(count, (part + 1) * Part); ++k) {
+                const size_t key = keyOf(k);
+                const std::uint32_t slot = a.at[key];
+                std::uint8_t ask = 1;  // 0: it stands; 1: another place; 2: the same, shaded again
+                if (stand && slot && a.how[slot - 1] == asks_[k].how && showsSame(nv, met[k], *a.place(slot - 1))) {
+                    const unsigned one = shadedAgain(*a.place(slot - 1)), step = kind ? 1u : std::max(1u, stride);
+                    ask = one && (unsigned(asks_[k].x) / step + 2u * (unsigned(asks_[k].y) / step) + a.turn) % one == 0 ? 2 : 0;
+                }
+                asked_[k] = ask, fresh += ask != 0, placed += !slot;
+            }
+            askIn_[part + 1] = fresh, slotIn_[part + 1] = placed;
+        });
+        for (size_t part = 0; part < parts; ++part) askIn_[part + 1] += askIn_[part], slotIn_[part + 1] += slotIn_[part];
+        const size_t fresh = askIn_[parts], before = a.held;
+        try {
+            a.room(before + slotIn_[parts]);
+        } catch (const std::bad_alloc&) {  // no memory for it: as if nothing were kept
+            letGoAnswers(), answering_ = 0;
+            return Lits{lightNow(scene, asks_.data(), count, threads, grain, meanwhile)};
+        }
+        askNew_.resize(fresh);
+        parallel(threads, parts, [&](size_t part) {
+            size_t to = askIn_[part];
+            for (size_t k = part * Part; k < std::min(count, (part + 1) * Part); ++k)
+                if (asked_[k]) askNew_[to++] = asks_[k];
+        });
+        const rl::Lit* back = fresh ? lightNow(scene, askNew_.data(), fresh, threads, grain, meanwhile) : nullptr;
+        if (fresh && !back) return Lits{};
+        if (!fresh && meanwhile) meanwhile();
+        a.held = before + slotIn_[parts], answered_ = true;
+        parallel(threads, parts, [&](size_t part) {
+            size_t from = askIn_[part];
+            std::uint32_t next = std::uint32_t(before + slotIn_[part]);
+            for (size_t k = part * Part; k < std::min(count, (part + 1) * Part); ++k) {
+                std::uint32_t& slot = a.at[keyOf(k)];
+                if (!slot) slot = ++next;
+                rl::Lit* own = a.place(slot - 1);
+                each_[kind][k] = own;
+                if (!asked_[k]) continue;
+                const rl::Lit& now = back[from++];
+                // (An estimate goes half the way to the new one: side by side as they came, the two were seen as a pattern of dots.)
+                const bool settles = asked_[k] == 2 && !((own->flags | now.flags) & rl::Seen);
+                float lit[3], fit[3];
+                for (int ch = 0; settles && ch < 3; ++ch) lit[ch] = 0.5f * (own->lit[ch] + now.lit[ch]), fit[ch] = 0.5f * (own->fit[ch] + now.fit[ch]);
+                std::memcpy(static_cast<void*>(own), &now, sizeof now), a.how[slot - 1] = asks_[k].how;
+                for (int ch = 0; settles && ch < 3; ++ch) own->lit[ch] = lit[ch], own->fit[ch] = fit[ch];
+            }
+        });
+        answersTaken += count - fresh;
+        return Lits{nullptr, each_[kind].data()};
+    }
     // Rows of raster places in one call: their points in lits, a row's k-th at askPlace. Rows of one length (a grid whole)
     // go in blocks of 8 by 4, so that the card's threads side by side are at one surface.
     size_t askBlocks_ = 0, askRows_ = 0;  // those rows' length (0: a row after another) and count
@@ -4960,7 +5105,7 @@ private:
         const size_t top = r & ~size_t(3), left = k & ~size_t(7);
         return top * askBlocks_ + std::min<size_t>(4, askRows_ - top) * left + (r - top) * std::min<size_t>(8, askBlocks_ - left) + (k - left);
     }
-    bool shadeTogether(const async::CpuScene& scene, const std::vector<Batch>& rowsOf, unsigned threads, const xpu2::interactive::rhealight::Lit*& lits) {
+    bool shadeTogether(const View& nv, const async::CpuScene& scene, const std::vector<Batch>& rowsOf, unsigned w, unsigned h, unsigned threads, Lits& lits) {
         namespace rl = xpu2::interactive::rhealight;
         askAt_.assign(rowsOf.size() + 1, 0);
         for (size_t r = 0; r < rowsOf.size(); ++r) askAt_[r + 1] = askAt_[r] + rowsOf[r].to.size();
@@ -4987,8 +5132,10 @@ private:
                     if (c->kind == 1 && c->share >= 0 && c->share < 0.999f) a.how |= rl::WantGuess;
             }
         });
-        lits = lightNow(scene, asks_.data(), count, threads, softFrom_ ? 1 : stride, std::exchange(gridMeanwhile_, nullptr));
-        return lits != nullptr;
+        const unsigned grain = softFrom_ ? 1 : stride;
+        const std::function<void()> meanwhile = std::exchange(gridMeanwhile_, nullptr);
+        lits = wholeFine_ ? lightKept(0, nv, scene, count, w, h, threads, grain, meanwhile) : Lits{lightNow(scene, asks_.data(), count, threads, grain, meanwhile)};
+        return bool(lits);
     }
     // A node from its point's parts, as lightNode leaves it.
     void takeLit(const View& nv, const xpu2::interactive::rhealight::Lit& l, Node& o) const {

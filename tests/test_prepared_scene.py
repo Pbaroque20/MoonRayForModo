@@ -67,7 +67,7 @@ class PreparedSceneTests(unittest.TestCase):
         self.assertFalse(takes(SimpleNamespace(xpu2_active=True, scene_memory=True)))      # one that has not said it
         from pathlib import Path
         source = (Path(__file__).resolve().parents[1] / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
-        self.assertIn('std::cout << "@@MODO_XPU2 TAKES lists" << std::endl;', source)
+        self.assertIn('std::cout << "@@MODO_XPU2 TAKES lists cuts" << std::endl;', source)
         self.assertIn("const size_t bar = change.find('|');", source)
 
     def test_stale_base_with_a_large_scene_makes_the_delta_on_a_thread(self):

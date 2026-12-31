@@ -597,10 +597,11 @@ def named_among(snapshot,identities,aside=()):
 NAMES_ONLY=('lights','entities','asset_owners','production','native_light_links','cryptomatte_objects','motion_policies','warnings','_notices_again','_left_out')
 
 
-def named_by_place(snapshot,identities):
-    """Those of some items that a snapshot names outside its meshes, extra geometry and camera and outside NAMES_ONLY: named there (a
-    texture locator, an environment's sun, a scene reference, a dicing camera), an item renders by more than its matrix."""
-    return named_among(snapshot,identities,NAMES_ONLY)
+def named_by_place(snapshot,identities,aside=()):
+    """Those of some items that a snapshot names outside its meshes, extra geometry and camera and outside NAMES_ONLY (and what else is
+    left aside): named there (a texture locator, an environment's sun, a scene reference, a dicing camera), an item renders by more
+    than its matrix."""
+    return named_among(snapshot,identities,NAMES_ONLY+tuple(aside))
 
 
 def placed_records(scene,snapshot,result,identities,camera):
@@ -667,7 +668,7 @@ def camera_moves_only(scene,snapshot,identities):
     except (RuntimeError,LookupError,AttributeError):return None
 
 
-def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matrix=None,watched=None,skies=False):
+def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matrix=None,watched=None,skies=False,cuts=False):
     """The scene sent last (snapshot) with only where things stand made new, for a drag that moves the camera rendered
     through or items that hang meshes: the transforms moved (identities) and every mesh and camera they carry asked
     where they now stand, nothing else read; a light or MoonRay item it moves is given its new place too (placed_records).
@@ -676,7 +677,8 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
     its Sun Position), is a volume or a dicing camera, or Modo moves more than can be told (instances, replicators,
     channel modifiers; transform_targets). watched: the camera navigated (the panel's _camera_moved), when it is a MoonRay
     camera item chosen to render through rather than the scene's camera (Modo's render camera). skies: an environment's picture
-    turned is a move as well (environments_turned), for a renderer that takes it as one. Reading a heavy car again for
+    turned is a move as well (environments_turned), for a renderer that takes it as one. cuts: a Render Boolean moved is one too, or
+    a part it cuts, the cut faces made again where they now stand (render_booleans.followed), for a renderer that takes those. Reading a heavy car again for
     each step of a camera drag held Modo ~150 ms a step; this asks it only for matrices."""
     from .host import world_matrix
     camera=snapshot.get('camera') or {}
@@ -706,21 +708,24 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
         # A dicing camera may be the camera moved, which tessellates the meshes from where it stands.
         if camera_moved and snapshot.get('dicing_camera'):return _refused('dicing camera')
         targets=set(targets)-{identity}-located
+        cutters={str(cutter.get('identity')) for cutter in snapshot.get('render_booleans') or ()}&targets if cuts else set()
+        targets-=cutters
         # An item named elsewhere in the scene: refused where that names it by where it stands (named_by_place: a texture
         # locator, an environment's sun); else its own record (a light, a MoonRay item) is given its new place below.
         # Up to 0.5.7.1 any light or MoonRay item dragged was refused, each step read the usual way: lights and MoonRay
         # items dragged slowly, and under XPU2 RT not at all until the release (the user, 2026-11-29).
-        named=named_among(snapshot,targets);by_place=named_by_place(snapshot,named)
+        # (What the Render Booleans cut is named with them, and is followed with cuts.)
+        named=named_among(snapshot,targets);by_place=named_by_place(snapshot,named,('render_booleans',) if cuts else ())
         if by_place:return _refused('named elsewhere: '+','.join(sorted(by_place)[:4]))
         meshes=snapshot.get('meshes') or []
         if any(mesh.get('volumetric') and (mesh.get('source_item') or mesh['identity'].split('|')[0]) in targets for mesh in meshes):return _refused('a volume')
         if targets&set(snapshot.get('particle_items') or ()):return _refused('particles')
         # A Render Boolean, or what it cuts, moved: its cut faces are worked out anew (render_booleans.again), which a
-        # move alone does not do.
+        # move alone does not do; with cuts, below.
         cutting=set()
         for cutter in snapshot.get('render_booleans') or ():
             cutting.update([str(cutter.get('identity')),str(cutter.get('surface'))]+[str(cut).split('|')[0] for cut in cutter.get('cuts') or ()])
-        if targets&cutting:return _refused('a Render Boolean or what it cuts')
+        if targets&cutting and not cuts:return _refused('a Render Boolean or what it cuts')
         result=dict(snapshot)
         if environments is not None:result['environments']=environments
         # A MoonRay camera item chosen to render through (camera_choice) is not the scene's camera, which stays Modo's
@@ -757,8 +762,14 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
                 result['entities']=[dict(entity,matrix=list(place),**({'matrix_close':list(place)} if 'matrix_close' in entity else {}))
                                     if entity.get('identity')==identity else entity for entity in result.get('entities') or snapshot['entities']]
         if named and placed_records(scene,snapshot,result,named,identity) is None:return _refused('a light placed by more than its matrix')
-        if targets:
+        # (With a Render Boolean alone, every mesh all the same where Modo may move more than can be told: known.)
+        if targets or (cutters and known is None):
             result['meshes']=[dict(mesh) for mesh in meshes]
             refresh_transforms(scene,result,identities,loose=loose)
+        if cuts and snapshot.get('render_booleans') and (cutters or any((mesh.get('source_item') or mesh['identity'].split('|')[0]) in targets for mesh in meshes)):
+            from .render_booleans import followed
+            # (A part that is not cut and cannot be told so either goes as anything else does: cut once it is let go of.)
+            if not followed(result,{cutter:world_matrix(scene.item(cutter)) for cutter in cutters}) and (cutters or targets&cutting):
+                return _refused('a cut the scene has no place for')
         return result
     except (RuntimeError,LookupError,AttributeError,KeyError,TypeError) as exc:return _refused(type(exc).__name__+': '+str(exc))

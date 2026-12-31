@@ -155,4 +155,10 @@ def moved(applied, arguments):
     if end < 0 or at < 0:
         return None
     stop = text.index('\n', at)
-    return (text[:at] + line + text[stop:]).replace(old, new)
+    made = (text[:at] + line + text[stop:]).replace(old, new)
+    if arguments[0].get('render_booleans'):
+        from . import render_booleans
+        names = render_booleans.names_in(text)
+        if names is not None:
+            render_booleans.noted(made, names)      # (each mesh is called in it as it was)
+    return made

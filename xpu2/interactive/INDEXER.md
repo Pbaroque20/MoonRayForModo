@@ -833,6 +833,22 @@ Among a few like lamps the choice costs more noise than it saves time, so it sta
 *Adaptive* for finished renders too (`advice.MANY_LIGHTS`). A scene with no lamps, or one, stays as it says. The mean of the picture is
 the same within .3 %. `XPU2_SESSION_RT_LIGHTS=<n>,<m>` sets the two limits; `0` leaves the lamps as the scene says.
 
+## 25. Render Booleans' cuts sent alone (2026-12-30)
+
+A Render Boolean moved, or a part it cuts, made the card's whole scene again, 0.41 s for a connector of 30 parts, and Rhea learn all its light
+anew. What such an edit changes is little: the description of the cutters (the UserData `/modo/render_booleans`), the cut faces, a few hundred
+triangles each, and where a part stands. The kit names the cut faces in that description, a line `made <name>` each, which every other
+reader passes over; by them an edit is known for one of cuts alone (`Scene::onlyCutsDirty`), and where the plan then has the same meshes as
+before, each with its material (`sameMeshes`), it is a `cutEdit`:
+
+- *the card* takes the new cut faces, the trees over all meshes, the lights' records and the cutters, and keeps the rest, its textures with
+  every tile among them (`GpuLane::updateCuts`: 3 to 12 ms). It says why where it cannot, as `updateMaterials` does, and the scene is made again.
+- *Rhea* keeps its light (rhea/DESIGN.md 66).
+- *the disk* keeps no cut face: each step of a drag left 14 files in the cache of kept meshes (`cutFaces`, `cpu_scene.h`).
+
+That it can be sent such steps in a drag XPU2 says as it starts: `@@MODO_XPU2 TAKES lists cuts` (22). `XPU2_SESSION_CUTS_ALONE=0` makes the card's
+scene again for each; `XPU2_SESSION_RHEA_KEEP_CUTS=0` has the light learned anew.
+
 ## Order
 
 As of 2026-10-30, where it could be checked against the code:

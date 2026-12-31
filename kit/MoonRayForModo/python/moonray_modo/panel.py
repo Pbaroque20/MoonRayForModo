@@ -2690,7 +2690,8 @@ class Panel(Tools, QtWidgets.QWidget):
     def _capture(self,reuse=False,transform_items=None):
         # Read as the engine takes the scene: undisplaced for MoonLightIPR, which displaces the meshes itself. Through the
         # preview's own camera (host.through).
-        with host.by_engine(self._engine()),host.through(self._preview_camera()):
+        from .render_booleans import places_ahead
+        with host.by_engine(self._engine()),host.through(self._preview_camera()),places_ahead(self._xpu2_drags()):
             return self._capture_read(reuse,transform_items)
 
     def _reading_in_place(self):
@@ -4139,7 +4140,7 @@ class Panel(Tools, QtWidgets.QWidget):
         disable RT updates for render booleans, even if realtime drag is on for moonlightIPR and for XPU2 Rhea"): each
         step worked the cuts out anew, and MoonRay and XPU2 loaded the scene again for it. MoonLightIPR follows it again
         since its cuts are made in a fraction of a second (the user, 2026-12-14: "moonlight IPR should follow drags live
-        again"); MoonRay and XPU2 RT still wait for the release."""
+        again"), and XPU2 RT too (_cuts_followed); MoonRay still waits for the release."""
         cutters=(self._geometry_cache or {}).get('render_booleans') or []
         if not cutters or not items:return False
         involved=set()
@@ -4162,6 +4163,12 @@ class Panel(Tools, QtWidgets.QWidget):
                     if any(child.id in involved or child.type=='renderBool' for child in owner.children(recursive=True)):return True
                 except Exception:pass
         return False
+
+    def _cuts_followed(self):
+        """Whether a Render Boolean dragged, or a part it cuts, is followed step by step: under XPU2 RT, by an XPU2 that takes their places
+        and the cut faces as a change (cut_steps; the user, 2026-12-30: "have the geometry update in realtime if possible")."""
+        from .persistent import takes
+        return self._xpu2_drags() and takes(getattr(self.renderer,'session',None),'cuts')
 
     def _edit_heard(self):
         """Modo tells of an edit (changes.Changes.heard) while the preview follows the scene: XPU2's picture is out of date with
@@ -4307,11 +4314,13 @@ class Panel(Tools, QtWidgets.QWidget):
             self._drag_told(items)
             from .incremental import moved_or_camera
             self._fit_moved(held,moved_or_camera(modo.Scene(),items))
-            if held and self._touches_booleans(items) and self._engine()!='moonlightipr':
+            cutting=held and self._engine()!='moonlightipr' and self._touches_booleans(items)
+            if cutting and not self._cuts_followed():
                 # A Render Boolean, or what it cuts, dragged: rendered once the mouse is let go (_touches_booleans), but in
                 # MoonLightIPR, which follows it again (the user, 2026-12-14: "moonlight IPR should follow drags live
                 # again"): each step's cuts are worked out in a fraction of a second (render_booleans' running sdf_bake),
-                # and MoonLightIPR is sent the changed cut faces alone, not the meshes it holds.
+                # and MoonLightIPR is sent the changed cut faces alone, not the meshes it holds. And XPU2 RT (_cuts_followed):
+                # only as a move alone, below.
                 self._drag_count('waited: a Render Boolean')
                 self.changes.put_back(full,items)
                 self.release_timer.start();return
@@ -4319,6 +4328,10 @@ class Panel(Tools, QtWidgets.QWidget):
             if reuse:
                 from .incremental import classify
                 reuse=classify(modo.Scene(),items,self._geometry_cache,self._drag_reshaped if held else None) if items else True
+            # (Read whole once in a drag, as anything else is, below: its first move may give a new Render Boolean a place of its own.)
+            if cutting and reuse not in (True,'transforms') and getattr(self,'_live_drag_read',False):
+                self._drag_count('waited: a Render Boolean')
+                self.changes.put_back(full,items);self.release_timer.start();return
             if reuse is True and items and not settling and not released and self._films_alone(items):
                 self._drag_count('a film alone');return
             sky=False
@@ -4452,7 +4465,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 others=[identity for identity in items if identity not in carried]
                 fast=move_only(modo.Scene(),self._kept_capture,others,
                                camera_moved=bool(carried),camera_matrix=getattr(self,'_camera_place',None) if carried else None,loose=(self._geometry_cache or {}).get('_loose_items') or (),
-                               watched=next(iter(carried),None),skies=xdrag)
+                               watched=next(iter(carried),None),skies=xdrag,cuts=xdrag and self._cuts_followed())
                 # The viewport's camera alone moved, nothing else Modo told of: XPU2 RT's step is the camera's place alone
                 # (rdla.camera_delta), the scene not written again.
                 camera_alone=fast is not None and not others and bool(carried)
@@ -4464,6 +4477,10 @@ class Panel(Tools, QtWidgets.QWidget):
                 if fast is not None:moved.update(told);self._moves_only=getattr(self,'_moves_only',0)+1;self._drag_count('moves only')
                 else:
                     from .incremental import REFUSED
+                    if cutting:
+                        # Read the usual way, a cut that reaches a part it had not would have the scene loaded anew at this step.
+                        self._drag_count('waited: '+(REFUSED[0] if REFUSED else 'a Render Boolean'))
+                        self.changes.put_back(full,items);self.release_timer.start();return
                     self._drag_count('read the usual way: '+(REFUSED[0] if REFUSED else '?'))
             # The release of an XPU2 RT drag whose steps went as moves alone (_drag_scene): itself a move alone, the scene
             # not read again (the user, 2026-11-22: "scene complexity should not be recomputed after first load, since
@@ -4479,7 +4496,8 @@ class Panel(Tools, QtWidgets.QWidget):
             if (fast is None and not held and xdrag and not blurred and not full and not changed and reuse in (True,'transforms') and items
                     and not ocean_plane and getattr(self,'_drag_scene',None) is not None and getattr(self,'_kept_capture',None) is not None):
                 from .incremental import move_only
-                fast=move_only(modo.Scene(),self._kept_capture,list(items),loose=(self._geometry_cache or {}).get('_loose_items') or (),skies=True)
+                fast=move_only(modo.Scene(),self._kept_capture,list(items),loose=(self._geometry_cache or {}).get('_loose_items') or (),skies=True,
+                               cuts=self._cuts_followed())
                 # Checked by a reading the usual way at the next tick (moved), but where only cameras and lights moved
                 # (reuse True): what move_only cannot tell of it refuses, and that reading found nothing new, holding Modo
                 # about a second after every camera drag of the Christmas Tree (2026-12-14).
@@ -4561,6 +4579,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 self._drag_scene=None
                 self._submit(scene,digest=('live-drag',object()))
                 self._digest_later()
+                self._released=getattr(self,'_kept_capture',None)      # (what the check of it, below, is to find)
             elif fast is not None and xdrag:
                 # XPU2 RT: a step of the drag rendered as it comes (Rhea's frames), not held at a first sample; the drag's
                 # end is read the usual way once the mouse is let go (its moved items, below).
@@ -4602,6 +4621,11 @@ class Panel(Tools, QtWidgets.QWidget):
                 self._drag_scene=None
                 digest=self._digest(scene,timeless=self._engine()=='moonlightipr')
                 self._live_digest_pending=False
+                # The check of a release sent as a move alone, read the usual way, that finds the scene sent: it is not sent again.
+                # It was, and XPU2 began the picture at rest anew a third of a second after the mouse was let go (2026-12-30).
+                sent=self.__dict__.pop('_released',None)
+                if (not held and not released and digest!=self.last_digest and sent is not None and sent is getattr(self,'_kept_capture',None)
+                        and digest==self._digest(sent)):self.last_digest=digest
                 if held and ipr:
                     # A step of a drag read the usual way (its first, which reads the scene whole): held at its first
                     # sample as the others are.

@@ -323,19 +323,43 @@ static void cutPolygon(const Polygon& poly, V centre, const std::vector<Placed>&
     const uint32_t above = uint32_t(segs.size());
     segs.push_back({X0, top, X1, top, -1});
 
-    std::map<std::pair<double, double>, uint32_t> shared;  // a corner's point -> its vertex
+    // A corner's point -> its vertex: a table of places, half of it empty at the least (~0u: one with none).
+    struct Corner {
+        P2 q;
+        uint32_t index = ~0u;
+    };
+    std::vector<Corner> shared(1024);
+    size_t held = 0;
+    const auto placeOf = [&](P2 q) {
+        uint64_t a = 0, b = 0;
+        const double x = q.x + 0.0, y = q.y + 0.0;  // (nought and minus nought are one point)
+        std::memcpy(&a, &x, 8), std::memcpy(&b, &y, 8);
+        uint64_t h = (a ^ (a >> 29)) * 0xbf58476d1ce4e5b9ull + b;
+        h = (h ^ (h >> 31)) * 0x94d049bb133111ebull;
+        size_t at = size_t(h ^ (h >> 30)) & (shared.size() - 1);
+        while (shared[at].index != ~0u && (shared[at].q.x != q.x || shared[at].q.y != q.y)) at = (at + 1) & (shared.size() - 1);
+        return at;
+    };
     auto vertex = [&](P2 q) {
-        auto found = shared.find({q.x, q.y});
-        if (found != shared.end()) return found->second;
+        size_t at = placeOf(q);
+        if (shared[at].index != ~0u) return shared[at].index;
+        if (2 * ++held > shared.size()) {
+            std::vector<Corner> before(2 * shared.size());
+            before.swap(shared);
+            for (const Corner& c : before)
+                if (c.index != ~0u) shared[placeOf(c.q)] = c;
+            at = placeOf(q);
+        }
         const V r = add(o, add(mul(u, q.x), mul(w, q.y)));
         const uint32_t index = uint32_t(out.vertices.size() / 3);
         out.vertices.insert(out.vertices.end(), {float(r.x), float(r.y), float(r.z)});
-        shared.emplace(std::make_pair(q.x, q.y), index);
+        shared[at] = {q, index};
         return index;
     };
+    std::vector<P2> band, r;
     auto emit = [&](const Seg& lower, const Seg& upper, double x0, double x1) {
         // The band's corners anticlockwise, with the points other bands have on its two sides.
-        std::vector<P2> band{{x0, yAt(lower, x0)}, {x1, yAt(lower, x1)}};
+        band.assign({{x0, yAt(lower, x0)}, {x1, yAt(lower, x1)}});
         const double r0 = yAt(lower, x1), r1 = yAt(upper, x1);
         for (auto it = std::upper_bound(points.begin(), points.end(), std::make_pair(x1, r0));
              it != points.end() && it->first == x1 && it->second < r1; ++it)
@@ -343,13 +367,17 @@ static void cutPolygon(const Polygon& poly, V centre, const std::vector<Placed>&
         band.push_back({x1, r1});
         band.push_back({x0, yAt(upper, x0)});
         const double l0 = yAt(lower, x0), l1 = yAt(upper, x0);
-        std::vector<P2> left;
+        const size_t left = band.size();
         for (auto it = std::upper_bound(points.begin(), points.end(), std::make_pair(x0, l0));
              it != points.end() && it->first == x0 && it->second < l1; ++it)
-            left.push_back({x0, it->second});
-        band.insert(band.end(), left.rbegin(), left.rend());
-        for (size_t i = 0; i < shape.size() && band.size() >= 3; ++i) band = clip(band, shape[i], shape[(i + 1) % shape.size()]);
-        std::vector<P2> r;
+            band.push_back({x0, it->second});
+        std::reverse(band.begin() + std::ptrdiff_t(left), band.end());
+        for (size_t i = 0; i < shape.size() && band.size() >= 3; ++i) {
+            // (One wholly on its side of the line is left as it is by it, as most are.)
+            const P2 from = shape[i], to = shape[(i + 1) % shape.size()];
+            if (std::any_of(band.begin(), band.end(), [&](P2 q) { return !(cross2(from, to, q) >= 0); })) band = clip(band, from, to);
+        }
+        r.clear();
         for (const P2& q : band)
             if (r.empty() || q.x != r.back().x || q.y != r.back().y) r.push_back(q);
         while (r.size() > 1 && r.front().x == r.back().x && r.front().y == r.back().y) r.pop_back();
@@ -379,15 +407,30 @@ static void cutPolygon(const Polygon& poly, V centre, const std::vector<Placed>&
         }
     };
 
-    std::map<std::pair<uint32_t, uint32_t>, double> open;  // bands held: (lower, upper) -> where each began
+    // The bands held, in the order of the two segments that bound each, and where each began; those of a slab as they are found, and
+    // what the slab leaves held. (Kept from slab to slab with all else that grows: a plane through a dense part has thousands of
+    // slabs, and their maps were most of its time.)
+    struct Band {
+        uint32_t lower, upper;
+        double x;
+        bool operator<(const Band& b) const { return lower != b.lower ? lower < b.lower : upper < b.upper; }
+    };
+    std::vector<Band> open, now, after;
     std::vector<uint32_t> active;
+    std::vector<char> inside;
     size_t next = 0;
-    std::function<void(double, double, int)> slab = [&](double xa, double xb, int depth) {
+    std::vector<std::vector<std::pair<double, uint32_t>>> ats(8);  // a slab's segments from below, for each depth it is split to
+    const auto slab = [&](const auto& self, double xa, double xb, int depth) -> void {
         const double xm = 0.5 * (xa + xb);
-        std::vector<std::pair<double, uint32_t>> at;
+        std::vector<std::pair<double, uint32_t>>& at = ats[size_t(depth)];
+        at.clear();
         for (uint32_t s : active)
             if (segs[s].x0 <= xa && segs[s].x1 >= xb) at.push_back({yAt(segs[s], xm), s});
-        std::sort(at.begin(), at.end());
+        // Nearly in order, as the slab before left them (active, below).
+        for (size_t i = 1; i < at.size(); ++i)
+            for (size_t k = i; k && at[k] < at[k - 1]; --k) std::swap(at[k], at[k - 1]);
+        if (!depth && at.size() == active.size())
+            for (size_t i = 0; i < at.size(); ++i) active[i] = at[i].second;
         at.push_back({top, above});
         // Two that cross inside the slab (a mesh's outline and one that overlaps it): the slab is split where they cross.
         if (depth < 6) {
@@ -404,39 +447,41 @@ static void cutPolygon(const Polygon& poly, V centre, const std::vector<Placed>&
                 std::sort(splits.begin(), splits.end());
                 splits.erase(std::unique(splits.begin(), splits.end()), splits.end());
                 double from = xa;
-                for (double x : splits) slab(from, x, depth + 1), from = x;
-                slab(from, xb, depth + 1);
+                for (double x : splits) self(self, from, x, depth + 1), from = x;
+                self(self, from, xb, depth + 1);
                 return;
             }
         }
         // Up the slab from below: each segment crossed turns its mesh's inside over; a band is kept where it is inside the
         // mesh cut (meshes[0]) and outside every mesh that wins over it.
-        std::map<std::pair<uint32_t, uint32_t>, double> now;
-        std::vector<char> inside(meshes.size(), 0);
+        now.clear();
+        inside.assign(meshes.size(), 0);
         for (size_t i = 0; i + 1 < at.size(); ++i) {
             const int owner = segs[at[i].second].owner;
             if (owner >= 0) inside[owner] ^= 1;
             bool kept = inside[0] != 0;
             for (size_t k = 1; kept && k < inside.size(); ++k) kept = !inside[k];
-            if (kept) now[{at[i].second, at[i + 1].second}] = xa;
+            if (kept) now.push_back({at[i].second, at[i + 1].second, xa});
         }
-        for (auto it = open.begin(); it != open.end();) {
-            if (!now.count(it->first)) {
-                emit(segs[it->first.first], segs[it->first.second], it->second, xa);
-                it = open.erase(it);
-            } else {
-                ++it;
-            }
+        std::sort(now.begin(), now.end());
+        // Both in order: what is held and not found any more is made, what is found goes on, or begins here.
+        after.clear();
+        size_t n0 = 0;
+        for (const Band& band0 : open) {
+            while (n0 < now.size() && now[n0] < band0) after.push_back(now[n0++]);
+            if (n0 < now.size() && !(band0 < now[n0])) after.push_back(band0), ++n0;
+            else emit(segs[band0.lower], segs[band0.upper], band0.x, xa);
         }
-        for (const auto& [key, x] : now) open.emplace(key, x);
+        after.insert(after.end(), now.begin() + std::ptrdiff_t(n0), now.end());
+        open.swap(after);
     };
     for (size_t k = 0; k + 1 < xs.size(); ++k) {
         const double xa = xs[k], xb = xs[k + 1];
         while (next < order.size() && segs[order[next]].x0 <= xa) active.push_back(order[next++]);
         active.erase(std::remove_if(active.begin(), active.end(), [&](uint32_t s) { return segs[s].x1 <= xa; }), active.end());
-        slab(xa, xb, 0);
+        slab(slab, xa, xb, 0);
     }
-    for (const auto& [key, x] : open) emit(segs[key.first], segs[key.second], x, xs.back());
+    for (const Band& b : open) emit(segs[b.lower], segs[b.upper], b.x, xs.back());
 }
 
 // A mesh made ready for the sweep: its welded points and its triangles in bricks.
@@ -564,13 +609,9 @@ static std::vector<float> normalsOf(const std::vector<float>& vertices, const st
     return normals;
 }
 
-// The cut face of meshes[0] by the polygons, outside the others ("MCAP1", above); with how != nullptr its normals after
+// The cut face the polygons' parts (outs, cutPolygon's) come to ("MCAP1", above); with how != nullptr its normals after
 // it (normalsOf); with stats, then its area and bounds (7 doubles: the kit ranks overlapping faces by them).
-static std::string cut(const std::vector<Polygon>& polys, V centre, const std::vector<Placed>& meshes, const Shading* how = nullptr,
-                       bool stats = false) {
-    std::vector<Out> outs(polys.size());
-#pragma omp parallel for schedule(dynamic)
-    for (int i = 0; i < int(polys.size()); ++i) cutPolygon(polys[i], centre, meshes, outs[i]);
+static std::string faceOf(const std::vector<Out>& outs, const Shading* how, bool stats) {
     std::vector<float> vertices;
     std::vector<uint32_t> triangles, of;
     for (uint32_t i = 0; i < outs.size(); ++i) {
@@ -624,6 +665,34 @@ static std::string cut(const std::vector<Polygon>& polys, V centre, const std::v
     return bytes;
 }
 
+// One cut face to be worked out: the part of the polygons inside meshes[0] and outside the others.
+struct Job {
+    std::vector<Polygon> polys;
+    V centre{0, 0, 0};
+    std::vector<Placed> meshes;
+    Shading how;
+    bool shaded = false, stats = false;
+};
+// Several at once, their polygons side by side: a cube has six, of which one or two cut a part, so that a part at a time left most of
+// the processor idle (24 parts of a tester's engine one after another, 0.2 s a step of a cutter dragged).
+static std::vector<std::string> cut(const std::vector<Job>& jobs) {
+    std::vector<std::vector<Out>> outs(jobs.size());
+    std::vector<std::pair<int, int>> each;
+    for (size_t j = 0; j < jobs.size(); ++j) {
+        outs[j].resize(jobs[j].polys.size());
+        for (size_t i = 0; i < jobs[j].polys.size(); ++i) each.push_back({int(j), int(i)});
+    }
+#pragma omp parallel for schedule(dynamic)
+    for (int k = 0; k < int(each.size()); ++k) {
+        const Job& job = jobs[each[k].first];
+        cutPolygon(job.polys[each[k].second], job.centre, job.meshes, outs[each[k].first][each[k].second]);
+    }
+    std::vector<std::string> faces(jobs.size());
+#pragma omp parallel for schedule(dynamic)
+    for (int j = 0; j < int(jobs.size()); ++j) faces[j] = faceOf(outs[j], jobs[j].shaded ? &jobs[j].how : nullptr, jobs[j].stats);
+    return faces;
+}
+
 static int run(int argc, char** argv) {
     if (argc < 5) {
         std::fprintf(stderr, "usage: sdf_bake cap mesh.mmsh cutter.mpol out.mcap [winner.mmsh ...]\n");
@@ -638,12 +707,11 @@ static int run(int argc, char** argv) {
     std::vector<char> shape;
     if (!readFile(argv[3], shape)) return 1;
     const char* p = shape.data();
-    V centre;
-    std::vector<Polygon> polys;
-    if (!parsePolygons(p, shape.data() + shape.size(), centre, polys)) return 1;
-    std::vector<Placed> placed(meshes.size());
-    for (size_t i = 0; i < meshes.size(); ++i) prepare(meshes[i]), placed[i].mesh = &meshes[i];
-    const std::string bytes = cut(polys, centre, placed);
+    std::vector<Job> job(1);
+    if (!parsePolygons(p, shape.data() + shape.size(), job[0].centre, job[0].polys)) return 1;
+    job[0].meshes.resize(meshes.size());
+    for (size_t i = 0; i < meshes.size(); ++i) prepare(meshes[i]), job[0].meshes[i].mesh = &meshes[i];
+    const std::string bytes = cut(job)[0];
     FILE* o = std::fopen(argv[4], "wb");
     if (!o) return 1;
     std::fwrite(bytes.data(), 1, bytes.size(), o);
@@ -672,6 +740,8 @@ static int run(int argc, char** argv) {
 //         Then, for a curved cutter, "NRM1", uint32 count and each polygon's kind (a byte), radius and height (doubles),
 //         segments (uint32) and the world-to-own matrix (16 doubles, the kit's) -> "MCPN": MCAP1 and its normals
 //         (Shading, normalsOf). Either answer ends with the face's area and bounds (7 doubles).
+//   CAPS  uint32 count, then for each a length (uint64) and a CAP request of that many bytes, all worked out side by side -> "MCPS":
+//         uint32 count, then for each the code, the length (uint64) and the bytes CAP would answer it with.
 // Anything amiss -> "ERR " and a message.
 static bool readAll(void* to, size_t n) { return std::fread(to, 1, n, stdin) == n; }
 
@@ -681,6 +751,38 @@ static void answer(const char* code, const std::string& bytes) {
     std::fwrite(&n, 8, 1, stdout);
     if (n) std::fwrite(bytes.data(), 1, n, stdout);
     std::fflush(stdout);
+}
+
+// A CAP request read; what is amiss with it, or null.
+static const char* read(const char* p, const char* end, const std::map<uint32_t, MeshSet>& kept, Job& job) {
+    uint32_t count = 0, handle = 0, kinds = 0;
+    if (!parsePolygons(p, end, job.centre, job.polys) || end - p < 4) return "not a cutter";
+    std::memcpy(&count, p, 4);
+    p += 4;
+    if (!count || size_t(end - p) < size_t(count) * (4 + 96)) return "a mesh not sent";
+    job.meshes.resize(count);
+    job.stats = true;
+    for (Placed& placed : job.meshes) {
+        std::memcpy(&handle, p, 4);
+        std::memcpy(placed.m, p + 4, 96);
+        p += 100;
+        const auto found = kept.find(handle);
+        if (found == kept.end()) return "a mesh not sent";
+        placed.mesh = &found->second;
+    }
+    if (p == end) return nullptr;
+    if (end - p < 8 || std::memcmp(p, "NRM1", 4)) return "not a shading";
+    std::memcpy(&kinds, p + 4, 4);
+    p += 8;
+    if (kinds != job.polys.size() || size_t(end - p) != size_t(kinds) + 16 + 4 + 128) return "not a shading";
+    job.shaded = true;
+    job.how.kind.assign(reinterpret_cast<const uint8_t*>(p), reinterpret_cast<const uint8_t*>(p) + kinds);
+    p += kinds;
+    std::memcpy(&job.how.radius, p, 8);
+    std::memcpy(&job.how.height, p + 8, 8);
+    std::memcpy(&job.how.segments, p + 16, 4);
+    std::memcpy(job.how.toLocal, p + 20, 128);
+    return nullptr;
 }
 
 static int serve() {
@@ -717,52 +819,42 @@ static int serve() {
             kept[handle] = std::move(mesh);
             answer("OK  ", "");
         } else if (!std::memcmp(code, "CAP ", 4)) {
-            V centre;
-            std::vector<Polygon> polys;
+            std::vector<Job> job(1);
+            if (const char* amiss = read(p, end, kept, job[0])) answer("ERR ", amiss);
+            else answer(job[0].shaded ? "MCPN" : "MCAP", cut(job)[0]);
+        } else if (!std::memcmp(code, "CAPS", 4)) {
             uint32_t count = 0;
-            if (!parsePolygons(p, end, centre, polys) || end - p < 4) {
-                answer("ERR ", "not a cutter");
+            if (payload.size() >= 4) std::memcpy(&count, p, 4), p += 4;
+            std::vector<Job> jobs;
+            std::vector<const char*> amiss;  // each request's, null where it was read: then its job is the next of jobs
+            bool whole = payload.size() >= 4;
+            for (uint32_t i = 0; whole && i < count; ++i) {
+                uint64_t length = 0;
+                whole = end - p >= 8;
+                if (whole) std::memcpy(&length, p, 8), p += 8, whole = length <= uint64_t(end - p);
+                if (!whole) break;
+                jobs.emplace_back();
+                amiss.push_back(read(p, p + length, kept, jobs.back()));
+                if (amiss.back()) jobs.pop_back();
+                p += length;
+            }
+            if (!whole) {
+                answer("ERR ", "short request");
                 continue;
             }
-            std::memcpy(&count, p, 4);
-            p += 4;
-            std::vector<Placed> placed(count);
-            bool known = count > 0 && size_t(end - p) >= size_t(count) * (4 + 96);
-            for (uint32_t i = 0; known && i < count; ++i) {
-                std::memcpy(&handle, p, 4);
-                std::memcpy(placed[i].m, p + 4, 96);
-                p += 100;
-                const auto found = kept.find(handle);
-                known = found != kept.end();
-                if (known) placed[i].mesh = &found->second;
+            const std::vector<std::string> faces = cut(jobs);
+            std::string bytes(reinterpret_cast<const char*>(&count), 4);
+            size_t next = 0;
+            for (const char* wrong : amiss) {
+                const std::string words = wrong ? wrong : "";
+                const std::string& one = wrong ? words : faces[next];
+                const uint64_t length = one.size();
+                bytes.append(wrong ? "ERR " : jobs[next].shaded ? "MCPN" : "MCAP", 4);
+                bytes.append(reinterpret_cast<const char*>(&length), 8);
+                bytes += one;
+                if (!wrong) ++next;
             }
-            if (!known) {
-                answer("ERR ", "a mesh not sent");
-                continue;
-            }
-            if (p == end) {
-                answer("MCAP", cut(polys, centre, placed, nullptr, true));
-                continue;
-            }
-            Shading how;
-            uint32_t kinds = 0;
-            if (end - p < 8 || std::memcmp(p, "NRM1", 4)) {
-                answer("ERR ", "not a shading");
-                continue;
-            }
-            std::memcpy(&kinds, p + 4, 4);
-            p += 8;
-            if (kinds != polys.size() || size_t(end - p) != size_t(kinds) + 16 + 4 + 128) {
-                answer("ERR ", "not a shading");
-                continue;
-            }
-            how.kind.assign(reinterpret_cast<const uint8_t*>(p), reinterpret_cast<const uint8_t*>(p) + kinds);
-            p += kinds;
-            std::memcpy(&how.radius, p, 8);
-            std::memcpy(&how.height, p + 8, 8);
-            std::memcpy(&how.segments, p + 16, 4);
-            std::memcpy(how.toLocal, p + 20, 128);
-            answer("MCPN", cut(polys, centre, placed, &how, true));
+            answer("MCPS", bytes);
         } else {
             answer("ERR ", "unknown request");
         }

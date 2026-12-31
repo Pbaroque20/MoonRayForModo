@@ -328,12 +328,13 @@ class ExactCap(unittest.TestCase):
         cuts, sent = [], []
         real_cut, real_ask = render_booleans.cut_face, render_booleans._ask
         with mock.patch.object(render_booleans, 'cut_face', side_effect=lambda m, *x, **k: cuts.append(m['identity']) or real_cut(m, *x, **k)), \
-                mock.patch.object(render_booleans, '_ask', side_effect=lambda code, p: (sent.append(code) if code == b'LOAD' else None) or real_ask(code, p)):
+                mock.patch.object(render_booleans, '_ask', side_effect=lambda code, p: sent.append(code) or real_ask(code, p)):
             _, faces = self.face([dict(a), dict(b, matrix=I_AT(0.1, 0, 0))], dict(knife))
-            self.assertEqual((cuts, sent), (['b'], []))
+            self.assertEqual((cuts, sent), (['b'], [b'CAP ']))
             self.assertAlmostEqual(max(p[0] for f in faces if f['boolean_owner'] == 'b' for p in f['vertices']), 1.0, places=6)
             self.face([dict(a), dict(b, matrix=I_AT(0.1, 0, 0))], dict(knife, matrix=I_AT(0.4, 1, 0)))
-            self.assertEqual((cuts, sent), (['b', 'a', 'b'], []))
+            # Both at once (test_cut_steps); by a sdf_bake.exe that cuts one at a time, one after another.
+            self.assertIn((cuts, sent), ((['b'], [b'CAP ', b'CAPS']), (['b', 'a', 'b'], [b'CAP ', b'CAPS', b'CAP ', b'CAP '])))
 
     def test_the_running_cutters_normals_are_the_kits(self):
         # Worked out in sdf_bake.exe (the kit took 16 of a cutter move's 18 s doing it a corner at a time): the same as
@@ -375,11 +376,14 @@ class ExactCap(unittest.TestCase):
     def test_the_scene_stays_what_the_preview_can_write_as_text(self):
         # The user, 2026-12-14: "Render unavailable: Object of type bytes is not JSON serializable", in MoonLightIPR and
         # XPU2: the cutter's shape for sdf_bake.exe was kept in its record, which the preview writes as text.
-        import json
+        # (Runs of numbers, as the meshes read from Modo have them, are told by their mark: scene_digest.)
+        from moonray_modo import scene_digest
         for shape in (0, 1, 2):
             scene, faces = self.face([cube_mesh()], dict(cutter((1, 1, 1), shape=shape), radius=1.0))
             self.assertTrue(faces)
-            json.dumps(scene)
+            scene_digest.digest(scene)
+        with self.assertRaises(TypeError):
+            scene_digest.digest(dict(scene, render_booleans=[{'shape': b'MPOL1'}]))
 
     def test_a_cutter_that_only_grazes_a_part_leaves_no_face(self):
         # A part whose side lies on the cutter's: slivers of no area alone, which sent XPU2's scene to MoonRay ("no

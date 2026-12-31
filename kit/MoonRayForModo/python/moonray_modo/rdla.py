@@ -298,9 +298,8 @@ def _parts_of(face_materials, materials):
     return parts
 
 
-def _heavy_line(name, attribute, kind, source, written, klass='RdlMeshGeometry', indent='    '):
-    """One heavy list of a mesh (or of its UserData): as text in the scene, or (while rdlb.collecting) in its binary
-    file instead."""
+def encoder(kind, source):
+    """How one heavy list goes into the binary file: (what makes its bytes, the type they are read as)."""
     # Lists as Modo handed them over (rows.Rows, rows.Faces) go as the numbers they came in: the same bytes.
     if kind == 'vec3' or kind == 'vec2':
         size = 3 if kind == 'vec3' else 2
@@ -334,6 +333,13 @@ def _heavy_line(name, attribute, kind, source, written, klass='RdlMeshGeometry',
                                                     else numbers('l', chain.from_iterable(source.values())))), rdlb.INT_VECTOR
     else:
         raise ValueError('Unknown heavy list ' + kind)
+    return encode, value_type
+
+
+def _heavy_line(name, attribute, kind, source, written, klass='RdlMeshGeometry', indent='    '):
+    """One heavy list of a mesh (or of its UserData): as text in the scene, or (while rdlb.collecting) in its binary
+    file instead."""
+    encode, value_type = encoder(kind, source)
     # The list's text for a later change (scene_delta), from this list itself: the caller's `written` reads its loop's
     # variables when it is called, by when they name the scene's last mesh.
     fingerprint = rdlb.heavy(klass, name, attribute, value_type, source, kind, encode, '%s(%s)' % (klass, string(name)),
@@ -341,6 +347,16 @@ def _heavy_line(name, attribute, kind, source, written, klass='RdlMeshGeometry',
     if fingerprint is not None:
         return ['%s-- rdlb ["%s"] %s' % (indent, attribute, fingerprint) if fingerprint else '%s-- rdlb ["%s"]' % (indent, attribute)]
     return ['%s["%s"] = %s,' % (indent, attribute, written())]
+
+
+def visibility_lines(visibility, indent='    '):
+    """What sees a mesh, as MoonRay's flags (Modo's six: the camera, indirect light, reflections, refractions, subsurface, shadows)."""
+    camera, indirect, reflection, refraction, _, shadow = visibility
+    return ['%s["%s"] = %s,' % (indent, attribute, 'true' if value else 'false') for attribute, value in (
+        ('visible_in_camera', camera), ('visible_shadow', shadow),
+        ('visible_diffuse_reflection', indirect), ('visible_diffuse_transmission', indirect),
+        ('visible_glossy_reflection', reflection), ('visible_mirror_reflection', reflection),
+        ('visible_glossy_transmission', refraction), ('visible_mirror_transmission', refraction))]
 
 
 def _list_text(kind, source):
@@ -1203,12 +1219,7 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
             # nothing, and still casts its shadow in other lights; the camera sees the light or, hidden, nothing.
             mesh = dict(mesh, visibility=[False, False, False, False, False, (mesh.get('visibility') or [True] * 6)[5]])
         if 'visibility' in mesh:
-            camera_v, indirect, reflection, refraction, subscatter, shadow = mesh['visibility']
-            for attribute, value in [('visible_in_camera', camera_v), ('visible_shadow', shadow),
-                    ('visible_diffuse_reflection', indirect), ('visible_diffuse_transmission', indirect),
-                    ('visible_glossy_reflection', reflection), ('visible_mirror_reflection', reflection),
-                    ('visible_glossy_transmission', refraction), ('visible_mirror_transmission', refraction)]:
-                lines.append('    [%s] = %s,' % (string(attribute), 'true' if value else 'false'))
+            lines += visibility_lines(mesh['visibility'])
         # How far from this object's surface its shadow and other rays start (Light Links, Emitters and Volumes);
         # 0 leaves MoonRay's own.
         for key in ('shadow_ray_epsilon', 'ray_epsilon'):
@@ -1301,6 +1312,7 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
     from .extra_geometry import emit as emit_extra
     emit_extra(scene,materials,lines,crypto)
     entities.emit_geometry(scene,materials,lines,crypto)
+    boolean_names = None
     if scene.get('render_booleans'):
         # Render Boolean items (render_booleans.py): which meshes each cuts and their cut faces, by their names here (a
         # mesh may be split into several, each its own name).
@@ -1595,7 +1607,10 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
                                                                      scene.get('_texture_frames')))
         except Exception:
             pass
-    return '\n'.join(shared_locals(lines)) + '\n'
+    text = '\n'.join(shared_locals(lines)) + '\n'
+    if boolean_names is not None:
+        render_booleans.noted(text, boolean_names)  # for the steps of a drag of one (cut_steps)
+    return text
 
 
 BLOCK_LOCAL = re.compile(r'^(\s+)local ([A-Za-z_]\w*)( = .*)$')

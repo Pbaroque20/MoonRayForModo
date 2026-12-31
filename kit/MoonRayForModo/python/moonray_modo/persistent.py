@@ -231,10 +231,15 @@ def refusal(session,vintage):
     return None if refused==VINTAGE_OPTICS else refused
 
 
+def takes(session,what):
+    """Whether the renderer a session runs takes something of the newer kinds: XPU2 says what as it starts, one built before it could
+    does not. 'lists': takes_lists; 'cuts': Render Booleans' cuts moved in a drag's steps (cut_steps)."""
+    return what in getattr(session,'_takes',()) and bool(getattr(session,'xpu2_active',False) and session.scene_memory)
+
+
 def takes_lists(session):
-    """Whether the renderer a session runs takes a change's long lists as a binary scene beside its text (scene_delta.change):
-    XPU2 says so as it starts, one built before it could does not."""
-    return 'lists' in getattr(session,'_takes',()) and bool(getattr(session,'xpu2_active',False) and session.scene_memory)
+    """Whether the renderer a session runs takes a change's long lists as a binary scene beside its text (scene_delta.change)."""
+    return takes(session,'lists')
 
 
 def xpu2_chosen(session):
@@ -439,6 +444,7 @@ class Session(QtCore.QObject):
             undo=self.__dict__.get('undo','')
             if undo:request['undone']=True
             path=self._write_scene(request,'delta',undo+prepared['delta'])
+            if prepared.get('lists'):path='%s|%s'%(path,self._write_binary(request,prepared['lists'],True))
             if self.command_channel.replace('%d\ndelta\n%s\nnone\ndrag\n'%(generation,path)):self.sent=request
         drag_timing.add('dispatch',drag_timing.now()-sending)
         return True
@@ -665,7 +671,7 @@ class Session(QtCore.QObject):
         # was applied since it was made, and no whole scene written beside it (the session reads that only to load a scene).
         absolute=bool(prepared and prepared.get('absolute') and self.applied)
         lists=None
-        if absolute:delta=prepared['delta']
+        if absolute:delta,lists=prepared['delta'],prepared.get('lists')
         elif prepared is not None and prepared['base'] is self.applied:delta,lists=prepared['delta'],prepared.get('lists')
         else:
             # APPLIED may advance while the writer runs, as it does through a drag of the camera: a delta made against

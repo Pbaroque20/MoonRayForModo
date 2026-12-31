@@ -124,6 +124,39 @@ class MoveOnly(unittest.TestCase):
         # Still read the usual way where what it carries is named by where it stands.
         self.assertIsNone(move_only(self.scene(others={'meshInst': [object()]}), self.snapshot(materials={'tag': {'locator': 'mesh'}}), ['move']))
 
+    def test_a_render_boolean_and_what_it_cuts(self):
+        # Their cut faces are made again (render_booleans.followed), where the renderer takes them: XPU2 RT (cut_steps).
+        knife = {'identity': 'other', 'surface': None, 'cuts': ['mesh|0|uv'], 'matrix': ['other', 'then']}
+        scene = self.snapshot(render_booleans=[knife], meshes=self.snapshot()['meshes'][:1])
+        asked = []
+
+        def followed(result, places, works=True):
+            asked.append(({mesh['identity']: mesh['matrix'] for mesh in result['meshes']}, places))
+            return works
+        with patch('moonray_modo.render_booleans.followed', followed):
+            for owner in ('mesh', 'other'):
+                self.assertIsNone(move_only(self.scene(owner=owner), scene, ['move']))      # no renderer that takes them
+            self.assertEqual(asked, [])
+            # The part, named by the scene among what is cut, and the cutter: each where it now is before the cuts are made.
+            self.assertIsNotNone(move_only(self.scene(owner='mesh'), scene, ['move'], cuts=True))
+            self.assertIsNotNone(move_only(self.scene(owner='other'), scene, ['move'], cuts=True))
+            self.assertEqual(asked, [({'mesh|0|uv': ['mesh', 'now']}, {}), ({'mesh|0|uv': ['mesh', 'then']}, {'other': ['other', 'now']})])
+            # Both at once, as a group carries them.
+            asked.clear()
+            self.assertIsNotNone(move_only(self.scene(owner='root', children=('mesh', 'other')), scene, ['move'], cuts=True))
+            self.assertEqual(asked, [({'mesh|0|uv': ['mesh', 'now']}, {'other': ['other', 'now']})])
+            # Named by its place elsewhere, a part is read the usual way with cuts too; and a light moved alone cuts nothing.
+            self.assertIsNone(move_only(self.scene(), dict(scene, materials={'tag': {'locator': 'mesh'}}), ['move'], cuts=True))
+            asked.clear()
+            self.assertIsNotNone(move_only(self.scene(owner='light'), scene, ['move'], cuts=True))
+            self.assertEqual(asked, [])
+        # A cut that cannot be told so: refused for the cutter and what it cuts; a part that is not cut moves as any other does.
+        with patch('moonray_modo.render_booleans.followed', lambda result, places: False):
+            self.assertIsNone(move_only(self.scene(owner='other'), scene, ['move'], cuts=True))
+            self.assertIsNone(move_only(self.scene(owner='mesh'), scene, ['move'], cuts=True))
+            whole = dict(scene, render_booleans=[dict(knife, cuts=[])])
+            self.assertEqual(move_only(self.scene(owner='mesh'), whole, ['move'], cuts=True)['meshes'][0]['matrix'], ['mesh', 'now'])
+
     def test_volumes_and_dicing_cameras_are_read_the_usual_way(self):
         volume = self.snapshot(meshes=[{'identity': 'mesh|0|uv', 'matrix': [], 'volumetric': True}])
         self.assertIsNone(move_only(self.scene(), volume, ['move']))
