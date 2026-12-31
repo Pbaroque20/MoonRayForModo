@@ -323,7 +323,7 @@ class LensView(unittest.TestCase):
         self.assertIn("(SCENE_GLOW if scene.get('_following') else 0)", scene)
         loader = (ROOT / 'moonlightipr/session/scene_loader.cpp').read_text(encoding='utf-8')
         self.assertEqual((re.search(r'SCENE_GLOW = (\d+)', scene).group(1), re.search(r'SCENE_GLOW = (\d+)', loader).group(1)), ('128', '128'))
-        self.assertIn('settings.glow = lens && (sceneFlags & SCENE_GLOW) && !lens->clear.empty() ? lensOver(', loader)
+        self.assertIn('settings.glow = lens && (head.flags & SCENE_GLOW) && !lens->clear.empty() ? lensOver(', loader)
         kernel = (ROOT / 'moonlightipr/src/device/kernel.cu').read_text(encoding='utf-8')
         self.assertIn('-lens.focal * across * (sx + params.cameraShift[0]), -lens.focal * up * (sy + params.cameraShift[1])', kernel)
         renderer = (ROOT / 'moonlightipr/src/renderer.cpp').read_text(encoding='utf-8')

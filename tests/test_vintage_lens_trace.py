@@ -787,7 +787,7 @@ class MoonLightIPR(unittest.TestCase):
     def test_a_drags_steps_have_all_colours_in_a_ray(self):
         # One sample a pixel: as in XPU2's steps.
         loader, session = read('moonlightipr/session/scene_loader.cpp'), read('moonlightipr/session/moonlightipr_session.cpp')
-        self.assertIn('&lens->rays((sceneFlags & SCENE_DRAG) != 0, settings.glow != nullptr)', loader)
+        self.assertIn('&lens->rays((head.flags & SCENE_DRAG) != 0, settings.glow != nullptr)', loader)
         # The release's first picture waits for the three samples in which a pixel has all its colours, a quarter of a second at
         # most: the drag's last one stands until then. They come unpaced, after any edit.
         self.assertIn('settings.colours = lens && !drag && lens->lens().bands > 1 ? 3u : 1u;', loader)

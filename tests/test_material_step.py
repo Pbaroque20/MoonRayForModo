@@ -176,7 +176,7 @@ class Tick(unittest.TestCase):
         # Follow drags off: nothing is looked at before the release.
         self.assertLess(self.tick.index('if held and ipr and not self._ipr_drags():'), held)
         # Marked as MoonLightIPR's own steps are: one sample, shown though a newer one was sent.
-        self.assertIn("if (request.get('snapshot') or {}).get('_drag'):", source('_send', 'moonlightipr_session.py'))
+        self.assertIn("if (request.get('snapshot') or {}).get('_drag'):", source('_tell', 'moonlightipr_session.py'))
 
     def test_a_steps_picture_is_shown_though_a_newer_was_sent(self):
         """render: a marked step's scene is kept by its number; persistent: the numbers whose pictures are handed on."""
