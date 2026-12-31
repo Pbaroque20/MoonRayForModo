@@ -17,7 +17,7 @@ import uuid
 from collections import OrderedDict
 from pathlib import Path
 from PySide2 import QtCore, QtGui, QtWidgets
-from . import advice, advice_view, diagnostic_images, editor_style as style, facts, facts_view, takes
+from . import advice, advice_view, diagnostic_images, editor_style as style, facts, facts_view, prediction_view, takes
 from .compare_view import GAINS
 from .memory_display import Worker
 from .threads import forgotten, outlive
@@ -59,7 +59,7 @@ def dress(widget):
     """The editors' look on a part of the preview window, and what its cards and buttons have of their own."""
     named = {name: value for name, value in vars(style).items() if isinstance(value, str) and value.startswith('#')}
     widget.setAttribute(QtCore.Qt.WA_StyledBackground)
-    widget.setStyleSheet(style.sheet() + (_SHEET + advice_view.SHEET + facts_view.SHEET) % dict(named, IMAGES=style.IMAGES.as_posix()))
+    widget.setStyleSheet(style.sheet() + (_SHEET + advice_view.SHEET + facts_view.SHEET + prediction_view.SHEET) % dict(named, IMAGES=style.IMAGES.as_posix()))
 
 
 class _Kept(Worker):
@@ -507,7 +507,9 @@ class Differences(QtWidgets.QWidget):
         if subject is not None and subject.spots is not None and all(take is not subject for _, take in spotted):
             spotted = [('', subject)]
         noise = advice.aim(subject, denoised) if spotted and subject is not None and subject.engine in ('xpu2', 'moonray') else advice.DENOISED if denoised else advice.CLEAN
-        listed = (two, settings, results, changed, trouble, names, advised, spotted, noise, scene, sorted(self.board.folded), pane)
+        others = takes.STORE.of(self.board.scene) if pane == 'samples' else []
+        listed = (two, settings, results, changed, trouble, names, advised, spotted, noise, scene, sorted(self.board.folded),
+                  prediction_view.told_by(subject, others) if pane == 'samples' else None, pane)
         if listed == self.listed:
             return
         bar = self.area.verticalScrollBar()
@@ -518,7 +520,8 @@ class Differences(QtWidgets.QWidget):
         self.scene = facts_view.sections(self.board, scene, pane) if scene is not None else None
         self.maps = diagnostic_images.of_samples(self.board, spotted, noise) if spotted and pane == 'samples' else []
         if pane == 'samples':
-            shown = [self.advised, self._compared(two, names, settings, results, changed, trouble)] + self.maps + [self.scene]
+            self.another = prediction_view.Another(self.board, subject, others)
+            shown = [self.advised, self.another, self._compared(two, names, settings, results, changed, trouble)] + self.maps + [self.scene]
         else:
             shown = [self.advised, self.scene or self._label(
                 'What is in the scene is said here once a render is finished.' if subject is None else
@@ -660,6 +663,8 @@ class Board(QtCore.QObject):
         self.measured = []              # (take, thread, processes) of the noise being worked out
         self.reading = None             # the light of a render being measured (facts_view.Reading)
         self.folded = {name for name in str(panel.preferences.get('takes/folded') or '').split(',') if name}
+        # The size the time is asked for in the Diagnostics (prediction_view), per cent of the render's.
+        self.percent = 200
         self.pane = panel.preferences.get('takes/pane')
         if self.pane not in advice.PANES:
             self.pane = 'samples'

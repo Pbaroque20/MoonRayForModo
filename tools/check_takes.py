@@ -490,6 +490,14 @@ said = words_in(board.differences.advised)
 check('said so', (said[0], 'Uniform' in said or 'Adaptive' in said, any(words.startswith('Expected: ') for words in said), len(sets())),
       ('Recommended for render 1', True, True, 1))
 check('and where the noise is', [held.image.letter for held in board.differences.thumbnails], ['A', 'B'])
+another = board.differences.another
+check('how long it would take at twice the size', (another.field.value(), another.size.text(), another.time.text(), another.between.text()),
+      (200, '320 x 180', 'About 16 s', 'between 14 s and 18 s'))
+another.field.setValue(50)
+check('and at half of it, said in place', (board.differences.another is another, another.size.text(), another.time.text(), board.percent), (True, '80 x 45', 'About 1.0 s', 50))
+another.field.setValue(100)
+check('at its own size', (another.time.text(), another.between.isHidden(), another.source.text()), ('4.0 s', True, 'Render 1 is of this size, and took that long.'))
+another.field.setValue(200)
 check('in the first of two panes', (panes(), board.pane, board.differences.foot.isVisible()), (['Samples && Bounces (1)', 'Scene'], 'samples', True))
 click(board.differences.advised.aims[1])
 subject, denoised, found, *_ = board.advised()
