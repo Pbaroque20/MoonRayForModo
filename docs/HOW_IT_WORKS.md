@@ -386,7 +386,8 @@ start waits for, in the order of what each second of reading saves it, and the a
   directory of one size to the next, through the whole file: 0.24 s a texture on a hard disk, one texture after another.
   What realtime reads, the sizes up to 1024 pixels, is the file's last tenth or less (163 MB of the 2.5 GB of Sponza's 92),
   read in one go with the directories before it.
-- **XPU2's other files**, as it noted them: its program, the tessellations it kept, the lights' pictures.
+- **XPU2's other files**, as it noted them: its program, the lights' pictures, and the tessellations it kept, which it packs:
+  the AC Cobra's take 313 MB instead of 806, and are unpacked by several threads as they are read.
 - **The larger sizes of the textures**, which a render may want.
 
 The textures are noted beside the scene file's other notes whenever a renderer is started on the scene, and MoonLightIPR's

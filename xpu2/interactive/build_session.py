@@ -121,7 +121,7 @@ def build_session(source, runtime, async_build, out, cpu_test=False, isa='both')
                 exe, native = build_units(source, [HERE / n for n in ('xpu2_session.cc', 'xpu2_scene.cc', 'xpu2_cpu.cc', 'xpu2_meshopt.cc', 'xpu2_bc6h.cc')],
                     work / 'native', [runtime / 'libembree4.dll', runtime / 'librendering_lpe.dll',
                     runtime / 'librendering_displayfilter.dll', runtime / 'libdeepfile.dll',
-                    runtime / 'libOpenEXR-3_4.dll', runtime / 'libImath-3_2.dll', *kernels, *film, '-lcfgmgr32', '-lwinmm', '-lbcrypt', '-lws2_32', '-liphlpapi'],
+                    runtime / 'libOpenEXR-3_4.dll', runtime / 'libImath-3_2.dll', *kernels, *film, '-lcfgmgr32', '-lwinmm', '-lbcrypt', '-lws2_32', '-liphlpapi', '-lzstd'],
                     ['-I' + str(v) for v in include] + ['-I' + str(source / 'upstream/meshoptimizer/src'), '-DXPU2_SPLIT_UNITS',
                     '-mno-fma'] + flags + kernel_flags + film_flags)
             finally:

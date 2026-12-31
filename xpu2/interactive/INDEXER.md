@@ -467,6 +467,15 @@ MoonRay's own levels, and the image stays MoonRay's.
    texture file's size and time, read once while the session leases the file (texture::File::stamp) and the DLL's
    once a process: read again for each mesh piece, they took 18-30 s of Sponza's preparation (382 pieces, 184 textures,
    2026-11-18), cache hit or not.
+   Packed since 2026-12-30 (`kept_meshes.h`, `packed_runs.h`): a hard disk took ten seconds for the AC Cobra's 806 MB. Each
+   array goes in runs of 4 MB (zstd at its quickest, with its checksum), as it is or with its numbers' bytes sorted, whichever
+   leaves less of its first megabyte: what stands at triangles' corners packs best as it is, what stands at vertices sorted. One
+   thread reads a file, and whichever has nothing else to do unpacks a run. The Cobra's take 313 MB, Sponza's 96 of 357; the
+   tessellations and their keys are the same as before. The Cobra's first picture in Modo's window, realtime switched on six
+   seconds after the scene was open: 16.4 s to 9.2 with nothing of it in memory, 5.5 to 5.6 with all of it there. A file kept
+   before is read as ever, and packed while the session rests (atRest: a second after its picture is done, until a command
+   comes). A session that ends writes what is left as it is, so that it ends no later than it did. A packed file ends with its
+   magic number once more: one cut short, or left with noughts by a machine that went down, is let go of and its mesh made again.
 5. **Tighter stand-ins.** Done as boxes round runs of 128 of the mesh's own triangles (session 145), not an inflated
    coarse level: an offset shell is hard to make enclose a displaced surface everywhere (open edges, negative heights,
    subdivision bulging past its cage), and a ray slipping through would lose a hit; every triangle is inside its box.

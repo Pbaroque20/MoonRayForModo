@@ -6858,6 +6858,8 @@ int session(const Args& args, const fs::path& directory) {
         // A render on its own ends with its frame.
         if (standalone().on) return complete ? 0 : 1;
         for (int tick = 0; !waiting(); ++tick) {
+            // A second at rest: meshes that an older XPU2 kept as they were are packed, until a command comes (kept_meshes.h).
+            if (tick == 50) cpu::atRest(true);
             if (!command.enabled()) pause(20);
             else if (command.waitOrPress(20) == 2 && wakes && gpu && gpuUsable && scene.plan && scene.plan->realtime) {
                 // The mouse went down in Modo: a drag may come, and the card is woken for it (GpuLane::stir) until it does, or until
@@ -6882,6 +6884,7 @@ int session(const Args& args, const fs::path& directory) {
                 rheaEarlyPhaseOne(false);
             }
         }
+        cpu::atRest(false);
         std::string mode_, delta, full;
         {
             std::ifstream file;

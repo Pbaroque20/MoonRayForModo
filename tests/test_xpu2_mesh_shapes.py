@@ -68,13 +68,13 @@ class MeshShapesTest(unittest.TestCase):
 
 class CacheTest(unittest.TestCase):
     def test_the_cache_goes_by_it(self):
-        scene = (SOURCE / 'cpu_scene.h').read_text(encoding='utf-8')
+        scene, kept = ((SOURCE / name).read_text(encoding='utf-8') for name in ('cpu_scene.h', 'kept_meshes.h'))
         # Written: a quickly made shape only while it is its mesh's newest, and the file that goes for it with it.
-        self.assertIn('const bool quick=m->madeSeconds<2;', scene)
-        self.assertIn('old=meshShapes().now(m->name,path,quick);', scene)
-        self.assertIn('if(!quick||meshShapes().isNewest(m->name,path))writeGeometryFile(key,*m);', scene)
+        self.assertIn('const bool quick = m->madeSeconds < 2;', kept)
+        self.assertIn('old = meshShapes().now(m->name, path, quick);', kept)
+        self.assertIn('if (!quick || meshShapes().isNewest(m->name, path)) writeGeometryFile(key, *m, ', kept)
         # Read back, by the name of the mesh that asks.
-        self.assertIn('meshShapes().now(mesh,path,false);', scene)
+        self.assertIn('meshShapes().now(mesh, path, false);', kept)
         self.assertEqual(scene.count('loadGeometry(cacheKey,meshName,keptReads)'), 2)
         # How long a tessellation took goes with the mesh made of it, both kinds.
         self.assertEqual(scene.count('m->madeSeconds=s.seconds;'), 2)

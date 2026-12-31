@@ -26,6 +26,7 @@
 #include <cstring>
 #include <fstream>
 #include "host_texture.h"
+#include "packed_runs.h"
 #include <OpenImageIO/imagebuf.h>
 #include <OpenImageIO/imagebufalgo.h>
 #include <algorithm>
@@ -3545,111 +3546,9 @@ struct GeometryCacheCounts{std::atomic<unsigned> reused{0},saved{0};std::atomic<
  // The files that were cut short, not asked for again.
  std::mutex lock;std::set<std::filesystem::path> broken;};
 inline GeometryCacheCounts& geometryCacheCounts(){static GeometryCacheCounts c;return c;}
-constexpr uint32_t GeometryCacheMagic=0x58324743u,GeometryCacheVersion=1u;  // "X2GC"
-template<class T>inline void writeVector(std::ofstream& f,const std::vector<T>& v){const uint64_t n=v.size();f.write(reinterpret_cast<const char*>(&n),8);
- if(n)f.write(reinterpret_cast<const char*>(v.data()),std::streamsize(n*sizeof(T)));}
-template<class T>inline bool readVector(std::ifstream& f,std::vector<T>& v,uint64_t limit){uint64_t n=0;f.read(reinterpret_cast<char*>(&n),8);
- if(!f||n>limit/sizeof(T))return false;v.resize(size_t(n));if(n)f.read(reinterpret_cast<char*>(v.data()),std::streamsize(n*sizeof(T)));return bool(f);}
 #include "mesh_shapes.h"
 inline MeshShapes& meshShapes(){static MeshShapes s;return s;}
-// A kept mesh whose arrays are still to be read, and their reading. False for a file that does not hold them (cut short).
-struct KeptMesh{std::shared_ptr<MeshData> mesh;std::filesystem::path path;uint64_t size=0;};
-constexpr std::streamoff KeptHead=8+12+std::streamoff(sizeof MeshData::worldToObject);
-inline bool readKept(const KeptMesh& k){
- MeshData& m=*k.mesh;std::ifstream f(k.path,std::ios::binary);f.seekg(KeptHead);std::vector<char> dk;
- if(!readVector(f,m.positions,k.size)||!readVector(f,m.triangles,k.size)||!readVector(f,m.normals,k.size)||!readVector(f,m.uvs,k.size)||
-    !readVector(f,m.prims,k.size)||!readVector(f,m.primData,k.size)||!readVector(f,m.polyVertices,k.size)||!readVector(f,m.dpds,k.size)||
-    !readVector(f,m.dpdt,k.size)||!readVector(f,dk,k.size))return false;
- for(const auto& tr:m.triangles)if(tr.a>=m.positions.size()||tr.b>=m.positions.size()||tr.c>=m.positions.size())return false;
- std::error_code ec;std::filesystem::last_write_time(k.path,std::filesystem::file_time_type::clock::now(),ec);  // the most recently used, last to be let go
- return true;}
-// A plan's kept meshes read by a few threads beside its loop, which goes on with the next mesh meanwhile and asks nothing of
-// their arrays: one after another, a car's 213 (519 MB) took 0.7 s of its first picture's 3.6. finish: all of them there.
-struct KeptBroken:std::runtime_error{using std::runtime_error::runtime_error;};
-class KeptReads{
- std::mutex lock;std::condition_variable wake;std::deque<KeptMesh> queue;std::vector<std::thread> pool;bool over=false;
- std::exception_ptr failed;std::string broken;
- void read(){
-  for(;;){KeptMesh k;
-   {std::unique_lock<std::mutex> g(lock);wake.wait(g,[this]{return over||!queue.empty();});if(queue.empty())return;k=std::move(queue.front());queue.pop_front();}
-   try{if(readKept(k))continue;
-    auto& c=geometryCacheCounts();{std::lock_guard<std::mutex> g(c.lock);c.broken.insert(k.path);}
-    std::error_code ec;std::filesystem::remove(k.path,ec);std::lock_guard<std::mutex> g(lock);broken=k.path.filename().string();
-   }catch(...){std::lock_guard<std::mutex> g(lock);if(!failed)failed=std::current_exception();}}}
- void end(){{std::lock_guard<std::mutex> g(lock);over=true;}wake.notify_all();}
-public:
- std::vector<std::shared_ptr<const MeshData>> meshes;
- void add(KeptMesh k){
-  meshes.push_back(k.mesh);{std::lock_guard<std::mutex> g(lock);queue.push_back(std::move(k));}wake.notify_one();
-  if(pool.size()<std::min(8u,std::max(1u,std::thread::hardware_concurrency())))try{pool.emplace_back([this]{read();});}catch(const std::system_error&){}}
- void finish(){
-  end();read();for(auto& t:pool)t.join();pool.clear();
-  if(failed)std::rethrow_exception(failed);if(!broken.empty())throw KeptBroken("a kept tessellation was cut short ("+broken+")");}
- ~KeptReads(){{std::lock_guard<std::mutex> g(lock);queue.clear();}end();for(auto& t:pool)t.join();}
-};
-// A mesh's prepared data from the cache, its arrays to be read by reads, or null.
-inline std::shared_ptr<MeshData> loadGeometry(const std::string& key,const std::string& mesh,KeptReads& reads){
- namespace sf=std::filesystem;const sf::path path=geometryCacheFolder()/(key+".x2g");std::error_code ec;
- if(!sf::exists(path,ec))return nullptr;const uint64_t size=uint64_t(sf::file_size(path,ec));if(ec||size<uint64_t(KeptHead))return nullptr;
- {auto& c=geometryCacheCounts();std::lock_guard<std::mutex> g(c.lock);if(c.broken.count(path))return nullptr;}
- std::ifstream f(path,std::ios::binary);uint32_t head[2]={0,0};f.read(reinterpret_cast<char*>(head),8);
- if(!f||head[0]!=GeometryCacheMagic||head[1]!=GeometryCacheVersion)return nullptr;
- auto m=std::make_shared<MeshData>();uint32_t rates[3]={0,0,0};f.read(reinterpret_cast<char*>(rates),12);f.read(reinterpret_cast<char*>(m->worldToObject),sizeof m->worldToObject);
- if(!f)return nullptr;m->normalRate=rates[0];m->uvRate=rates[1];m->instanced=rates[2]!=0;  // (its displacement's key is the caller's)
- auto& c=geometryCacheCounts();c.reused++;c.reusedBytes+=size_t(size);meshShapes().now(mesh,path,false);reads.add({m,path,size});
- return m;}
-// The cache's writer: one thread taking the meshes to write in turn (saveGeometry), started with the first and joined
-// before the session ends (finishGeometryCache): a session that exited while it wrote left the file unfinished, and the
-// next session tessellated again. One thread for them all: a thread for each, and each trimming the folder after it, a
-// car's 334 plain meshes slowed the preparation that made them threefold.
-struct CacheWriter{std::mutex lock;std::condition_variable wake;std::deque<std::function<void()>> queue;
- std::thread thread;bool stopping=false;};
-inline CacheWriter& cacheWriter(){static CacheWriter w;return w;}
-inline void writeGeometryFile(const std::string& key,const MeshData& mesh){
- namespace sf=std::filesystem;std::error_code ec;const sf::path folder=geometryCacheFolder();sf::create_directories(folder,ec);
- const sf::path path=folder/(key+".x2g"),part=folder/(key+".part");const MeshData* m=&mesh;
- {std::ofstream f(part,std::ios::binary|std::ios::trunc);if(!f)return;const uint32_t head[2]={GeometryCacheMagic,GeometryCacheVersion};f.write(reinterpret_cast<const char*>(head),8);
-  const uint32_t rates[3]={m->normalRate,m->uvRate,m->instanced?1u:0u};f.write(reinterpret_cast<const char*>(rates),12);f.write(reinterpret_cast<const char*>(m->worldToObject),sizeof m->worldToObject);
-  writeVector(f,m->positions);writeVector(f,m->triangles);writeVector(f,m->normals);writeVector(f,m->uvs);writeVector(f,m->prims);writeVector(f,m->primData);
-  writeVector(f,m->polyVertices);writeVector(f,m->dpds);writeVector(f,m->dpdt);writeVector(f,std::vector<char>(m->displacementKey.begin(),m->displacementKey.end()));
-  if(!f){f.close();sf::remove(part,ec);return;}}
- sf::rename(part,path,ec);if(ec)sf::remove(part,ec);}
-// The folder brought back within its size, the oldest files let go (once the writer has nothing more to write).
-inline void trimGeometryCache(){
- namespace sf=std::filesystem;std::error_code ec;const sf::path folder=geometryCacheFolder();
- double gb=20;if(const char* v=std::getenv("XPU2_SESSION_GEOMETRY_CACHE_GB"))gb=std::max(0.1,std::atof(v));
- std::vector<std::pair<sf::file_time_type,sf::path>> files;uint64_t total=0;
- for(const auto& e:sf::directory_iterator(folder,ec))if(e.path().extension()==".x2g"){total+=uint64_t(e.file_size(ec));files.push_back({e.last_write_time(ec),e.path()});}
- std::sort(files.begin(),files.end());
- for(const auto& [when,file]:files){if(double(total)<=gb*double(1ull<<30))break;total-=uint64_t(sf::file_size(file,ec));sf::remove(file,ec);}}
-inline void finishGeometryCache(){
- CacheWriter& w=cacheWriter();{std::lock_guard<std::mutex> g(w.lock);w.stopping=true;}w.wake.notify_all();
- if(w.thread.joinable())w.thread.join();
- std::lock_guard<std::mutex> g(w.lock);w.stopping=false;}
-// A mesh's prepared data into the cache, by the writer (written under another name, then renamed, so that a file the
-// cache holds is whole). A mesh's data is never changed once made (a move places it by an instance's transform), so the
-// writer reads it while the session goes on. One quickly made that another shape of its mesh has followed before the writer
-// came to it is not written (a disk slower than the poses).
-// A job for the writer (a file into the cache), done in turn after those before it.
-inline void cacheWrite(std::function<void()> job){
- CacheWriter& w=cacheWriter();std::lock_guard<std::mutex> g(w.lock);
- w.queue.push_back(std::move(job));
- if(!w.thread.joinable())w.thread=std::thread([&w]{
-  for(;;){std::function<void()> next;
-   {std::unique_lock<std::mutex> g(w.lock);w.wake.wait(g,[&w]{return !w.queue.empty()||w.stopping;});
-    if(w.queue.empty()){break;}
-    next=std::move(w.queue.front());w.queue.pop_front();}
-   next();
-   bool idle=false;{std::lock_guard<std::mutex> g(w.lock);idle=w.queue.empty();}
-   if(idle)trimGeometryCache();}});
- w.wake.notify_one();}
-inline void saveGeometry(const std::string& key,std::shared_ptr<const MeshData> m){
- if(!m->steps.empty()||m->points||m->curveBasis||m->gate)return;
- geometryCacheCounts().saved++;
- const bool quick=m->madeSeconds<2;const std::filesystem::path path=geometryCacheFolder()/(key+".x2g"),old=meshShapes().now(m->name,path,quick);
- cacheWrite([key,path,old,quick,m=std::move(m)]{
-  if(!quick||meshShapes().isNewest(m->name,path))writeGeometryFile(key,*m);
-  if(!old.empty()){std::error_code ec;std::filesystem::remove(old,ec);}});}
+#include "kept_meshes.h"  // its files: written by a thread of the session's, read as a plan is made
 // A mesh's key: what shaped its tessellation.
 inline std::string geometryKey(const rdl::SceneObject& o,const std::vector<std::shared_ptr<const ix::Buffer>>& sig,const std::string& displacementKey,
                                const Plan& plan,bool shared,const rdl::SceneVariables& sv){

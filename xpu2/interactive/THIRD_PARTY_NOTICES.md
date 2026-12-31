@@ -17,7 +17,7 @@ Keep these notices and license texts with redistributed source or binaries as th
 
 ## External dependencies
 
-MoonRay/scene_rdl2, Embree, OpenImageIO, NVIDIA CUDA/NVRTC/OptiX, and the Windows build dependencies retain their separate licenses. This source publication does not distribute their SDKs, runtime binaries, or a right to relicense them. Obtain required SDKs and dependencies under their own terms. It also does not relicense the rest of MoonRayForModo or the earlier architecture experiments.
+MoonRay/scene_rdl2, Embree, OpenImageIO, Zstandard (BSD-3-Clause, https://facebook.github.io/zstd/), NVIDIA CUDA/NVRTC/OptiX, and the Windows build dependencies retain their separate licenses. This source publication does not distribute their SDKs, runtime binaries, or a right to relicense them. Obtain required SDKs and dependencies under their own terms. It also does not relicense the rest of MoonRayForModo or the earlier architecture experiments.
 
 ## ISPC Texture Compressor
 

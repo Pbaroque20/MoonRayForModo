@@ -117,7 +117,7 @@ def build_all(source, runtime, out):
         kernels, kernel_flags = bc6h_kernels(source, out / 'bc6h')
         exe, report['native_build'] = build_units(source, [HERE / 'async_probe.cc', HERE / 'xpu2_meshopt.cc', HERE / 'xpu2_bc6h.cc'], out / 'native',
                                                   [runtime / 'libembree4.dll', runtime / 'librendering_lpe.dll', runtime / 'librendering_displayfilter.dll',
-                                                   *kernels, '-lcfgmgr32', '-lwinmm'],
+                                                   *kernels, '-lcfgmgr32', '-lwinmm', '-lzstd'],
                                                   ['-I' + str(v) for v in include] + ['-I' + str(source / 'upstream/meshoptimizer/src')] + kernel_flags)
         # MoonRay's sampler tables (a random walk's sequences) beside the GPU program.
         sampler = source / 'upstream/openmoonray/moonray/moonray/lib/rendering/pbr/sampler'
