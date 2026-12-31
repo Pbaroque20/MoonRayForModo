@@ -38,7 +38,7 @@ class KernelRules(unittest.TestCase):
 
     def test_the_paths_limit_goes_from_the_scene_to_the_kernel(self):
         self.assertIn("int(settings['max_subsurface_per_path'])", self.scene)
-        self.assertIn('renderer.setMaxSubsurface(maxSubsurface)', self.loader)
+        self.assertIn('renderer.setMaxSubsurface(head.maxSubsurface)', self.loader)
         self.assertIn('subsurfaces < params.maxSubsurface', self.kernel)
         self.assertEqual(self.kernel.count('++subsurfaces;'), 2)
 

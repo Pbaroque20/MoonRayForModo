@@ -27,6 +27,7 @@ class DisplayTable {
     float k = 0, scale = 0;
     std::vector<uint8_t> rgba;
     std::string loaded;     // the file read, so that it is not read again with every scene
+    uint64_t which = 0;     // a number of its own for each table read
 
     float shaped(float v) const {
         if (!(v > 0)) return 0.0f;     // negatives and NaN: black, as the display processor clamps them
@@ -45,6 +46,9 @@ public:
     uint32_t size() const { return n; }
     float shaper() const { return k; }
     float steps() const { return scale * float(n - 1) * 1.442695041f; }
+    // And what a card's program needs beside them (Renderer::readDrawn): the side of the lattice one step of log2 is, and which table it is.
+    float across() const { return scale; }
+    uint64_t number() const { return which; }
 
     // Loads the table at path; false (and none loaded) where it cannot be read.
     bool load(const std::string& path) {
@@ -65,6 +69,8 @@ public:
         std::vector<uint8_t> table(size_t(size) * size * size * 4);
         if (!in.read(reinterpret_cast<char*>(table.data()), std::streamsize(table.size()))) return false;
         rgba.swap(table);
+        static uint64_t tables = 0;
+        which = ++tables;
         n = size;
         loaded = path;
         k = shaperK;

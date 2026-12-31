@@ -47,6 +47,27 @@ FOLDED = {'diffCol': None, 'diffAmt': (-math.inf, math.inf), 'rough': (0, 1), 'm
           'lumiAmt': (-math.inf, math.inf), 'tranAmt': (0, 1), 'tranCol': None, 'tranRough': (0, 1), 'coatAmt': (0, 1),
           'coatRough': (0, 1), 'dissolve': (0, 1), 'aniso': (-1, 1), 'subsAmt': (0, 1), 'subsCol': None}
 LAYER_GROUP_BEGIN, LAYER_GROUP_END, LAYER_MASK_BASE, MASK_REGISTERS, GROUP_DEPTH = 32, 33, 40, 4, 4
+
+
+def plain_groups(layers):
+    """The groups of a material's rows, by their ids, that hand on what they hold as it is: laid on normally and whole, neither inverted nor
+    masked. To the graphics card they are no groups. Opened there, everything in them was worked out at every hit, constants and all: a car
+    whose materials sit in Shader Tree groups had 19 to 22 rows for each, one to three of them pictures, and a constant dissolve of nothing
+    among them made every one a material that rays have to ask whether it is there."""
+    from . import textures
+    masked, found = set(), {}
+    for layer in layers:
+        effect, groups = textures.EFFECT_ALIASES.get(layer.get('effect'), layer.get('effect')), layer.get('groups') or []
+        if effect == 'layerMask':
+            masked.add(layer.get('mask_target', ''))
+        elif effect == 'groupMask' and groups:
+            masked.add(groups[-1].get('id'))
+        for group in groups:
+            whole = group.get('blend', 'normal') == 'normal' and float(group.get('opacity', 1)) >= 1 and not group.get('invert')
+            found[group.get('id')] = found.get(group.get('id'), True) and whole
+    return {identity for identity, whole in found.items() if whole and identity and identity not in masked}
+
+
 LAYER_MASKED, LAYER_MASK_SHIFT = 1 << 11, 12
 MATERIAL_THIN, MATERIAL_COAT_DIMS, MATERIAL_BECKMANN, MATERIAL_CONDUCTOR, MATERIAL_HAIR, MATERIAL_VOLUME = 1, 2, 16, 32, 64, 128
 # A fog's switch (form 'j'): rain's drops follow its record (Rainbows in rain).
@@ -2346,10 +2367,11 @@ class Compiler:
             self.layer(CHANNELS['displace'], value=[float(source.get('displacement_value', 0))] * 3)
         # A constant row blended over a constant is still a constant. Until a channel gets a row
         # that varies across the surface, its rows are folded into the value it starts from, which
-        # leaves most materials with no layers for the GPU to run at each hit. Gradients read
-        # other channels as they stand part way up the stack, so with one present nothing is folded.
+        # leaves most materials with no layers for the GPU to run at each hit. A gradient may read
+        # another channel as it stands part way up the stack: that one keeps its rows.
         folded = {effect: triple(defaults[effect]) for effect in FOLDED}
-        foldable = set() if any(layer.get('kind') == 'gradient' for layer in layers) else set(FOLDED)
+        foldable = set(FOLDED) - {layer['gradient'].get('input') for layer in layers if layer.get('kind') == 'gradient' and layer.get('gradient')
+                                  and layer['gradient'].get('input') != textures.EFFECT_ALIASES.get(layer.get('effect'), layer.get('effect'))}
 
         def put(effect, channel, blend_name, mode, flags=0, value=(0, 0, 0), opacity=1.0, constant=False):
             """Blend a constant row here if its channel is still constant; otherwise leave it to the GPU."""
@@ -2411,6 +2433,7 @@ class Compiler:
                 path.append(group)
 
         layers = colour_map_rows(layers)
+        through = plain_groups(layers)
         for layer in layers:
             layer = dict(layer)
             effect = textures.EFFECT_ALIASES.get(layer['effect'], layer['effect'])
@@ -2436,7 +2459,7 @@ class Compiler:
                 layer.update(kind='constant', value=list(layer['node_default']))
                 layer.pop('invert', None)
                 kind = 'constant'
-            enter(layer.get('groups') or [])
+            enter([group for group in layer.get('groups') or [] if group.get('id') not in through])
             blend = layer.get('blend', 'normal')
             if kind == 'materialBase':
                 # A material row sets every channel at once, blended over the rows below it.

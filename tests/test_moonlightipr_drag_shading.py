@@ -26,8 +26,10 @@ class DragShading(unittest.TestCase):
         loader = read('moonlightipr/session/scene_loader.cpp')
         self.assertIn('SCENE_DRAG = 64,', loader)
         self.assertIn('renderer.setDragShading(drag);', loader)
-        self.assertIn('renderer.setMaxDepth(std::min(maxDepth, 1u), std::min(maxDiffuseDepth, 1u), std::min(maxGlossyDepth, 1u), 0u,', loader)
-        self.assertIn('std::min(maxMirrorDepth, 2u)', loader)
+        self.assertIn('renderer.setMaxDepth(std::min(head.maxDepth, 1u), std::min(head.maxDiffuseDepth, 1u), std::min(head.maxGlossyDepth, 1u), 0u, presenceShadows,', loader)
+        self.assertIn('std::min(head.maxMirrorDepth, 2u)', loader)
+        # Of a scene loaded whole and of a step laid over one alike.
+        self.assertEqual(loader.count('    finish(head);\n'), 2)
 
     def test_one_light_a_sample_while_dragging(self):
         renderer = read('moonlightipr/src/renderer.cpp')

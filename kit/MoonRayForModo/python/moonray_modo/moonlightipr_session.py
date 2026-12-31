@@ -7,7 +7,7 @@ from functools import lru_cache
 from pathlib import Path
 from PySide2 import QtCore
 from .threads import forgotten
-from . import disk_work, moonlightipr_scene, native
+from . import disk_work, moonlightipr_scene, moonlightipr_steps, native
 from . import terminal
 
 EXECUTABLE = 'moonlightipr_session.exe'
@@ -63,27 +63,42 @@ def rejected(reason):
     return 'MoonLightIPR rejected the scene' + (': ' + reason if reason else '') + '. Open Render Log for details.'
 
 
-# What a session is told a dwVintageFilter's film with ("film modo-film-v1 ..."): it stands in a program that knows it.
+# The most steps of a drag told ahead of the session's answers.
+STEPS_AHEAD = 24
+# What a session is told a dwVintageFilter's film with ("film modo-film-v1 ..."): it stands in a program that knows it, as the word a
+# drag's step is told with does (moonlightipr_steps.WORD).
 FILMS = b'modo-film-v1'
 
 
 @lru_cache(maxsize=4)
-def _films(path, changed, size):
-    return FILMS in Path(path).read_bytes()
+def _words(path, changed, size):
+    program = Path(path).read_bytes()
+    return frozenset(word for word in (FILMS, moonlightipr_steps.WORD) if word in program)
 
 
-def shows_film(directory):
-    """Whether the MoonLightIPR of this folder puts its pictures through a dwVintageFilter's film itself (Session.film):
-    read off the program, once. The pictures of one built before it go through a program of their own (live_filters)."""
+def _knows(directory, word):
+    """Whether the MoonLightIPR of a folder knows a word: read off the program, once."""
     program = Path(directory) / EXECUTABLE
 
     def look():
         try:
             held = program.stat()
-            return _films(str(program), held.st_mtime_ns, held.st_size)
+            return _words(str(program), held.st_mtime_ns, held.st_size)
         except OSError:
-            return False
-    return disk_work.known(('moonlightipr film', str(program)), look)
+            return frozenset()
+    return word in disk_work.known(('moonlightipr words', str(program)), look)
+
+
+def shows_film(directory):
+    """Whether the MoonLightIPR of this folder puts its pictures through a dwVintageFilter's film itself (Session.film).
+    The pictures of one built before it go through a program of their own (live_filters)."""
+    return _knows(directory, FILMS)
+
+
+def takes_steps(directory):
+    """Whether it takes a drag's steps as where things now stand alone (moonlightipr_steps); each is packed whole for one built before it.
+    MOONRAY_MODO_IPR_STEPS=0: so for any, to compare."""
+    return os.environ.get('MOONRAY_MODO_IPR_STEPS') != '0' and _knows(directory, moonlightipr_steps.WORD)
 
 
 def used_kernels_list():
@@ -144,6 +159,8 @@ class Packer(QtCore.QThread):
         super().__init__(parent)
         self.request, self.known, self.path = request, set(known), path
         self.outcome = None
+        # What a drag's steps are laid over this scene by (moonlightipr_steps), once it is packed.
+        self.placed = moonlightipr_steps.Placed(request['snapshot'], request['environment'], request['runtime'])
         # The files the scene is made of, for the next time it is opened (read_ahead): its images as they are made for the session,
         # and its meshes as they are kept packed.
         self.files = []
@@ -162,7 +179,7 @@ class Packer(QtCore.QThread):
             from .textures import collect_files
             with WRITING, collect_files(self.files), noting(self.files):
                 payload, keys, warnings = moonlightipr_scene.pack(request['snapshot'], request['width'], request['height'],
-                    request['environment'], self.known, request['samples'], request['denoise'], request['runtime'])
+                    request['environment'], self.known, request['samples'], request['denoise'], request['runtime'], placed=self.placed)
             from .entities import seen_through_vintage, traced_vintage
             # (The first of the three asks little; the last checks every item of the scene.)
             if seen_through_vintage(request['snapshot']) and not traces_glass(request['directory']) and traced_vintage(request['snapshot']):
@@ -212,6 +229,10 @@ class Session(QtCore.QObject):
         self.root = Path(self.workspace.name)
         self.latest = None; self.sent = None; self.current = None; self.directory = None; self.toon = None; self.glass = None
         self.held_pack = None
+        # The scene last sent whole, which a drag's steps are laid over (moonlightipr_steps.Placed), and whether the session takes them.
+        self.whole = None; self.takes_steps = False
+        # The steps told and not yet answered, by their number: they are told as they are made, and the session takes the newest.
+        self.steps = {}
         # Mesh keys the running process is known to hold; their data is not sent again.
         self.known = set()
         self.partial = ''; self.stopping = False; self.closed = False
@@ -262,6 +283,7 @@ class Session(QtCore.QObject):
         if not self.clear_to_start():
             self._launch_later(); return
         self.partial = ''; self.sent = None; self.known = set(); self._drop_held(True); self.directory = request['directory']
+        self.whole = None; self.takes_steps = takes_steps(self.directory); self.steps = {}
         self.toon = native.toon_terminator()
         self.glass = native.glass_alpha()
         self.thin_glass = native.thin_glass_shadows()
@@ -305,6 +327,7 @@ class Session(QtCore.QObject):
         50 ms), the session's applying (20) and its rendering (20) end to end, about ten steps a second (2026-12-16)."""
         request = self.latest
         if not request or self.packer is not None or getattr(self, 'held_pack', None) is not None: return
+        if self._step(request): return
         self.latest = None
         known = self.sent['keys'] if self.sent is not None and self.sent.get('keys') is not None else self.known
         self.packer = Packer(request, known, self.root / ('%d.mls' % request['id']), self)
@@ -324,6 +347,40 @@ class Session(QtCore.QObject):
             self.status.emit(cache_folder.CACHING if cache_folder.missed() > missed
                              else cache_folder.LOADING if cache_folder.found() > found else PREPARING)
         QtCore.QTimer.singleShot(1000, said)
+
+    def _step(self, request):
+        """A drag's step told as that alone, where the session holds the scene it is a step of (moonlightipr_steps): made in a moment, here, with
+        no file and no thread, and told at once. The session passes over those a newer one has overtaken by the time it is done with the
+        picture before. True: told, or waiting in latest for the scene it belongs to to be applied."""
+        whole = getattr(self, 'whole', None)
+        if whole is None or not self.takes_steps or not request['snapshot'].get('_drag') or not self.running() or self.stopping: return False
+        from . import drag_timing
+        began = drag_timing.now()
+        try:
+            told = moonlightipr_steps.step(whole, request['snapshot'], request['width'], request['height'], request['environment'],
+                                           request['samples'], request['denoise'], request['runtime'])
+        except (ValueError, KeyError, TypeError, RuntimeError, OSError):
+            told = None     # packed whole, it says what is wrong with it
+        if told is None: return False
+        # (Nor many of them ahead of a session that does not answer.)
+        if self.sent is not None or len(self.steps) >= STEPS_AHEAD: return True
+        drag_timing.add('pack', drag_timing.now() - began)
+        self.latest = None
+        self.steps[request['id']] = dict(request, written=drag_timing.now())
+        self._tell(request, 'step %d %s %d %s' % (request['id'], moonlightipr_steps.WORD.decode('ascii'), whole.id, told.hex()))
+        return True
+
+    def _step_answered(self, generation, applied):
+        """The session took a step up, or passed it over for a newer one (applied); or could not lay it over its scene, which has that one and
+        those after it packed whole."""
+        step = self.steps.pop(generation)
+        if applied:
+            from . import drag_timing
+            drag_timing.add('apply', drag_timing.now() - step['written']); self.acknowledged.emit(generation)
+        else:
+            if self.whole is not None: self.whole.refused = True
+            if self.latest is None and generation == self.current: self.latest = {key: value for key, value in step.items() if key != 'written'}
+        self._dispatch()
 
     def _packed(self):
         worker = self.packer
@@ -356,9 +413,9 @@ class Session(QtCore.QObject):
             read_ahead.started(files=dict.fromkeys([program_cache()] + worker.files))
         if self.sent is not None:
             # Packed while the one before is applied: sent once it is (_read).
-            self.held_pack = (request, path, keys, warnings)
+            self.held_pack = (request, path, keys, warnings, worker.placed)
             return
-        self._send(request, path, keys, warnings)
+        self._send(request, path, keys, warnings, worker.placed)
 
     def _drop_held(self, again):
         """A scene packed while the one before was applied, let go: packed against meshes a new process does not hold.
@@ -368,13 +425,20 @@ class Session(QtCore.QObject):
         disk_work.remove(held[1])
         if again and self.latest is None: self.latest = held[0]
 
-    def _send(self, request, path, keys, warnings):
-        """Hands a packed scene to the session."""
-        from . import drag_timing
+    def _send(self, request, path, keys, warnings, placed=None):
+        """Hands a packed scene to the session. placed: what a drag's steps are laid over it by."""
         if self.closed or self.stopping or not self.running():
             disk_work.remove(path)
             return
         self.warnings.emit(warnings)
+        self.whole = placed
+        if placed is not None: placed.id = request['id']
+        from . import drag_timing
+        self._tell(request, 'scene %d %s' % (request['id'], path))
+        self.sent = dict(request, keys=keys, path=path, written=drag_timing.now())
+
+    def _tell(self, request, line):
+        """Tells the session of a scene, whole or as a step (line), and what is looked at of it."""
         # The AOV looked at, said before every scene: a session newly started has not been told, and one told already
         # passes it over.
         self.process.write(('aov %d %s\n' % self.aov_now).encode('utf-8'))
@@ -386,15 +450,14 @@ class Session(QtCore.QObject):
         if table is not None: self.process.write(('display 0 %s\n' % table).encode('utf-8'))
         # And the film they go through (film).
         if getattr(self, 'film_now', ''): self._tell_film()
-        self.process.write(('scene %d %s\n' % (request['id'], path)).encode('utf-8'))
-        self.sent = dict(request, keys=keys, path=path, written=drag_timing.now())
+        self.process.write((line + '\n').encode('utf-8'))
         self.current = request['id']
         # A step of a drag (render.DRAG_SAMPLES): its one frame comes after the next step is sent, so it is shown even
         # though replaced (_read), never older than a frame shown already.
         if (request.get('snapshot') or {}).get('_drag'):
             steps = self.__dict__.setdefault('drag_steps', [])
             steps.append(request['id'])
-            del steps[:-8]
+            del steps[:-STEPS_AHEAD - 1]
         # The picture looked at is said again with every scene: a session newly started has not been told.
         self.process.write(b'view 0 denoised\n' if getattr(self, 'denoised_view', True) else b'view 0 beauty\n')
 
@@ -456,7 +519,9 @@ class Session(QtCore.QObject):
                 self.compiling.emit(parts[1] == 'COMPILING')
                 continue
             if self.stopping or self.closed: continue
-            if parts[1] in ('APPLIED', 'FAILED') and self.sent and generation == self.sent['id']:
+            if parts[1] in ('APPLIED', 'FAILED') and generation in self.steps:
+                self._step_answered(generation, parts[1] == 'APPLIED')
+            elif parts[1] in ('APPLIED', 'FAILED') and self.sent and generation == self.sent['id']:
                 sent, self.sent = self.sent, None
                 disk_work.remove(sent['path'])      # (on Modo's thread, up to 0.25 s a step with the disk busy)
                 if parts[1] == 'APPLIED':
@@ -467,6 +532,7 @@ class Session(QtCore.QObject):
                     held, self.held_pack = getattr(self, 'held_pack', None), None
                     if held is not None: self._send(*held)
                 else:
+                    self.whole = None
                     # Packed against meshes the session did not take: packed again, unless a newer one waits.
                     held, self.held_pack = getattr(self, 'held_pack', None), None
                     if held is not None:
@@ -544,7 +610,9 @@ class Session(QtCore.QObject):
     def hold(self):
         """Stop sampling where the render stands, its picture kept: the mouse is pressed, and a drag is shown at its
         first samples alone (render.DRAG_SAMPLES). resume takes it up again where nothing was moved. Returns whether
-        a render under way was held: none is where none was sent, or the last one is done or still waits its turn."""
+        a render under way was held: none is where none was sent, or the last one is done or still waits its turn. The graphics card is
+        woken for the drag that may come, whether or not there was anything to hold."""
+        if self.running() and not self.stopping and not self.closed and getattr(self, 'takes_steps', False): self.process.write(b'wake\n')
         if (not self.running() or self.stopping or self.closed or self.current is None or self.latest is not None
                 or self.packer is not None or getattr(self, 'done', None) == self.current):
             return False

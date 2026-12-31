@@ -198,7 +198,7 @@ class Looked(unittest.TestCase):
                                     timer=SimpleNamespace(interval=lambda: now[0], setInterval=lambda ms: now.__setitem__(0, ms)))
             looks(panel, dragged)
             self.assertEqual(now[0], wanted)
-        self.assertIn('self._look_every(held and xdrag)', source('kit/MoonRayForModo/python/moonray_modo/panel.py'))
+        self.assertIn('self._look_every(held and (xdrag or ipr))', source('kit/MoonRayForModo/python/moonray_modo/panel.py'))
 
     def test_the_last_of_a_movement_is_sent_too(self):
         """A hand that comes to rest between two steps: what it moves goes where it is, not where it was a step before."""

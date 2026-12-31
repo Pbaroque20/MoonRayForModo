@@ -8,7 +8,8 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BIN = ROOT / 'toolchain/msys64/ucrt64/bin'
-BUILD = ROOT / 'build/moonlightipr'
+# (--build <folder>: elsewhere, for a worktree whose build folder is another checkout's.)
+BUILD = pathlib.Path(sys.argv[sys.argv.index('--build') + 1]) if '--build' in sys.argv else ROOT / 'build/moonlightipr'
 CUDART = ROOT / 'toolchain/xpu/cuda_cudart-windows-x86_64-12.8.90-archive/bin'
 env = os.environ.copy()
 env['PATH'] = os.pathsep.join([str(BIN), str(CUDART), env.get('PATH', '')])

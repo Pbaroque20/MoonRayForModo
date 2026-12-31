@@ -5,6 +5,8 @@
 #include "device/shared.h"
 #include "transform_blend.h"
 #include "glitter_host.h"
+#include "card_picture.h"
+#include "step_log.h"
 
 #include <cuda_runtime.h>
 #include <optix.h>
@@ -136,6 +138,7 @@ struct Mesh {
     std::array<int32_t, UV_SLOTS> uvSlots = noUvSlots();
     bool ownsMaterials = false;
     uint32_t maxMaterial = 0;
+    std::vector<uint32_t> worn;     // and the materials its triangles have, each once
     // A small mesh's points and triangles kept on the host too (up to HOST_MESH_TRIANGLES): a fog's box, for finding the
     // fog the camera stands in (Impl::updateCameraMedium).
     std::vector<float> hostPositions;
@@ -405,6 +408,9 @@ struct Renderer::Impl {
         }
     }
     size_t materialCount = 0, layerCount = 0, lightCount = 0;
+    // For solid: whether a material may let a ray by, and whether an instance is cut, or shows what a cut opened.
+    std::vector<uint8_t> letsBy, cut;
+    bool solidStale = false;
     // What the camera reads each image at (LaunchParams::textureDemand), a slot an image then one a UDIM set.
     Buffer textureDemand;
     Buffer meshTable, instanceTable, materialTable, layerTable, tileTable, hairTable, volumeTable, toonTable, iridescenceTable, albedoTables, instanceInput, instanceAccel, accelTemp;
@@ -425,6 +431,12 @@ struct Renderer::Impl {
     Buffer envPixels, envBackground, envMarginal, envConditional, distantLights, lights, lightTriangles, lightFilters;
     Buffer lightDistributions, distantDistributions;
     Buffer beauty, albedo, normal, denoised, lighting, paramsBuffer;
+    CardPicture pictures;       // what is done with a picture on its way to the screen, on the card
+    Buffer leaving, squareNoise, drawnThrough;   // a picture as it leaves the card; each square's noise; the display's table
+    uint64_t drawnTable = 0;    // which table that is (Renderer::readDrawn)
+    Buffer stirred;             // memory cleared to keep the card awake (Renderer::stir)
+    cudaEvent_t stirDone = nullptr;
+    bool geometryAovs = true;   // the geometry AOVs gathered with each sample (Renderer::setGeometryAovs)
     // Keep Metallic Flakes (Renderer::setKeepFlakes): asked for; the light of the glitter's flakes, summed over the samples
     // (DeviceGlitter::flakes); the materials' paint slots as uploaded, and which hold glitter, whose flakes pointer is set
     // as a render starts (flakeTarget).
@@ -493,6 +505,7 @@ struct Renderer::Impl {
 
     ~Impl() {
         if (launched) cudaEventDestroy(launched);
+        if (stirDone) cudaEventDestroy(stirDone);
         if (denoiser) optixDenoiserDestroy(denoiser);
         destroyPipeline();
         if (context) optixDeviceContextDestroy(context);
@@ -872,8 +885,30 @@ struct Renderer::Impl {
         return count < 2 ? 0 : std::min(count - 2, size_t(std::max(time, 0.0f) * float(count - 1)));
     }
 
+    // Whether every ray that meets this one is stopped by it: the any-hit test (kernel.cu, __anyhit__presence) lets none by where none of a
+    // mesh's materials is partly absent, thin glass, a fog's edge or left out, and no cutter takes anything of it away. A ray then need not
+    // run it there. One windscreen in a scene had it run for every triangle that any shadow ray met: two thirds of a drag's picture of
+    // a car. (Strands have a test of their own shape; a ray that asks for the test, at a rounded edge, has it all the same:
+    // OPTIX_RAY_FLAG_ENFORCE_ANYHIT.) MOONLIGHTIPR_SOLID=0: run everywhere, as before.
+    bool solid(size_t i, std::vector<signed char>& known) const {
+        static const bool on = [] {
+            const char* value = std::getenv("MOONLIGHTIPR_SOLID");
+            return !value || value[0] != '0';
+        }();
+        const Instance& held = instances[i];
+        const Mesh& mesh = *meshes[held.mesh];
+        if (!on || mesh.curves || (params.booleanRoles && (i >= cut.size() || cut[i]))) return false;
+        const auto stops = [&](uint32_t material) { return material < letsBy.size() && !letsBy[material]; };
+        if (!mesh.ownsMaterials) return stops(held.material);
+        signed char& all = known[held.mesh];
+        if (all < 0) all = std::all_of(mesh.worn.begin(), mesh.worn.end(), stops) ? 1 : 0;
+        return all != 0;
+    }
+
     // time runs from 0, the shutter opening, to 1, its closing.
     void buildInstances(float time = 0.0f) {
+        std::vector<signed char> stopsAll(meshes.size(), -1);
+        solidStale = false;
         std::vector<OptixInstance> input(instances.size());
         std::vector<DeviceInstance> table(instances.size());
         bool mixed = false;
@@ -895,7 +930,7 @@ struct Renderer::Impl {
             input[i].sbtOffset = meshes[instances[i].mesh]->curves ? (meshes[instances[i].mesh]->linear ? 2 : 1) : 0;
             input[i].visibilityMask = instances[i].visibility & 255u;
             if ((instances[i].visibility & 31u) != 31u) mixed = true;
-            input[i].flags = OPTIX_INSTANCE_FLAG_NONE;
+            input[i].flags = solid(i, stopsAll) ? OPTIX_INSTANCE_FLAG_DISABLE_ANYHIT : OPTIX_INSTANCE_FLAG_NONE;
             input[i].traversableHandle = meshes[instances[i].mesh]->handle;
             table[i] = {instances[i].mesh, instances[i].material, instances[i].light, instances[i].visibility >> 8, instances[i].value};
         }
@@ -1126,6 +1161,8 @@ struct Renderer::Impl {
             if (instance.light >= 0 && size_t(instance.light) >= lightCount)
                 throw std::runtime_error("MoonLightIPR instance refers to a missing light");
         }
+        // Materials or cuts changed since the instances were laid out: what stops every ray may be another (solid).
+        if (solidStale) buildInstances();
         validated = true;
     }
 
@@ -1190,18 +1227,27 @@ struct Renderer::Impl {
     void converge() {
         const uint32_t width = params.width, height = params.height;
         const size_t count = size_t(width) * height;
-        std::vector<float> all(count * 4), even(count * 4);
-        ML_CHECK(cudaMemcpy(all.data(), reinterpret_cast<void*>(beauty.ptr), all.size() * sizeof(float), cudaMemcpyDeviceToHost));
-        ML_CHECK(cudaMemcpy(even.data(), reinterpret_cast<void*>(half.ptr), even.size() * sizeof(float), cudaMemcpyDeviceToHost));
         const uint32_t columns = params.doneColumns, rows = (height + CLEAN_TILE - 1) / CLEAN_TILE;
+        const bool card = pictures.ready();
+        std::vector<float> all, even, sums(card ? size_t(columns) * rows : 0);
+        if (card) {
+            squareNoise.reserve(sums.size() * sizeof(float));
+            ML_CHECK(pictures.run(CardPicture::Noise, sums.size(), beauty.ptr, half.ptr, done.ptr, unsigned(width), unsigned(height), CLEAN_TILE, unsigned(columns),
+                                  unsigned(sums.size()), squareNoise.ptr));
+            ML_CHECK(cudaMemcpy(sums.data(), reinterpret_cast<void*>(squareNoise.ptr), sums.size() * sizeof(float), cudaMemcpyDeviceToHost));
+        } else {
+            all.resize(count * 4), even.resize(count * 4);
+            ML_CHECK(cudaMemcpy(all.data(), reinterpret_cast<void*>(beauty.ptr), all.size() * sizeof(float), cudaMemcpyDeviceToHost));
+            ML_CHECK(cudaMemcpy(even.data(), reinterpret_cast<void*>(half.ptr), even.size() * sizeof(float), cudaMemcpyDeviceToHost));
+        }
         bool everywhere = true;
         for (uint32_t row = 0; row < rows; ++row)
             for (uint32_t column = 0; column < columns; ++column) {
                 const size_t tile = size_t(row) * columns + column;
                 if (tileDone[tile]) continue;
-                float noise = 0.0f;
-                uint32_t pixels = 0;
-                for (uint32_t y = row * CLEAN_TILE; y < std::min(height, (row + 1) * CLEAN_TILE); ++y)
+                float noise = card ? sums[tile] : 0.0f;
+                uint32_t pixels = card ? (std::min(height, (row + 1) * CLEAN_TILE) - row * CLEAN_TILE) * (std::min(width, (column + 1) * CLEAN_TILE) - column * CLEAN_TILE) : 0;
+                for (uint32_t y = row * CLEAN_TILE; !card && y < std::min(height, (row + 1) * CLEAN_TILE); ++y)
                     for (uint32_t x = column * CLEAN_TILE; x < std::min(width, (column + 1) * CLEAN_TILE); ++x, ++pixels) {
                         const size_t i = (size_t(y) * width + x) * 4;
                         float apart = 0.0f;
@@ -1223,6 +1269,12 @@ struct Renderer::Impl {
 
     void download(const Buffer& source, float* rgb) {
         const size_t count = size_t(params.width) * params.height;
+        if (pictures.ready()) {
+            leaving.reserve(count * 3 * sizeof(float));
+            ML_CHECK(pictures.run(CardPicture::Threes, count, source.ptr, leaving.ptr, unsigned(count)));
+            ML_CHECK(cudaMemcpy(rgb, reinterpret_cast<void*>(leaving.ptr), count * 3 * sizeof(float), cudaMemcpyDeviceToHost));
+            return;
+        }
         std::vector<float> pixels(count * 4);
         ML_CHECK(cudaMemcpy(pixels.data(), reinterpret_cast<void*>(source.ptr), pixels.size() * sizeof(float), cudaMemcpyDeviceToHost));
         for (size_t i = 0; i < count; ++i) std::copy(&pixels[i * 4], &pixels[i * 4] + 3, rgb + i * 3);
@@ -1261,8 +1313,27 @@ struct Renderer::Impl {
         const size_t count = size_t(params.width) * params.height;
         // The surface colour is never quite nothing, so that dividing by it is safe; the same is multiplied back.
         const float floor = 0.05f;
+        const bool card = pictures.ready(), parted = flakesAt && samples;
+        const auto at = [](const Buffer& buffer) { return buffer.ptr; };
+        const CUdeviceptr none = 0;
         std::vector<float> colour, light;
-        if (alone) {
+        if (card && parted) {
+            // Keep Metallic Flakes, on the card: as below.
+            const size_t bytes = count * 4 * sizeof(float);
+            for (Buffer* buffer : {&lighting, &flakeRest, &flakeMean, &flakesCleaned}) buffer->reserve(bytes);
+            std::vector<unsigned> taken;
+            if (params.done) {
+                taken.assign(tileDone.size(), 0u);
+                for (size_t t = 0; t < taken.size(); ++t) taken[t] = tileDone[t] ? tileSamples[t] : 0u;
+                squareSamples.upload(taken);
+            }
+            ML_CHECK(pictures.run(CardPicture::Parted, count, at(beauty), alone ? at(albedo) : none, CUdeviceptr(flakesAt), taken.empty() ? none : at(squareSamples),
+                                  unsigned(samples), unsigned(params.width), unsigned(count), CLEAN_TILE, unsigned(params.doneColumns), floor, at(flakeMean), at(lighting),
+                                  at(flakeRest)));
+        } else if (alone && card) {
+            lighting.reserve(count * 4 * sizeof(float));
+            ML_CHECK(pictures.run(CardPicture::Light, count, beauty.ptr, albedo.ptr, lighting.ptr, unsigned(count), floor));
+        } else if (alone) {
             colour.resize(count * 4);
             light.resize(count * 4);
             ML_CHECK(cudaMemcpy(colour.data(), reinterpret_cast<void*>(albedo.ptr), colour.size() * sizeof(float), cudaMemcpyDeviceToHost));
@@ -1270,11 +1341,12 @@ struct Renderer::Impl {
             for (size_t i = 0; i < count; ++i)
                 for (int c = 0; c < 3; ++c) light[i * 4 + c] /= std::max(colour[i * 4 + c], 0.0f) + floor;
             lighting.upload(light.data(), light.size() * sizeof(float));
+            stepLog()("divided by its colour");
         }
         // Keep Metallic Flakes: the flakes' light (its sum over the samples, averaged) out of the picture before it is
         // denoised, and the light itself denoised apart (the kit's denoising.flake_steps, FLAKES_KEPT of it as rendered).
         std::vector<float> flakeLight;
-        if (flakesAt && samples) {
+        if (parted && !card) {
             flakeLight.resize(count * 4);
             ML_CHECK(cudaMemcpy(flakeLight.data(), reinterpret_cast<void*>(flakes.ptr), flakeLight.size() * sizeof(float), cudaMemcpyDeviceToHost));
             std::vector<float> rest(count * 4);
@@ -1313,10 +1385,10 @@ struct Renderer::Impl {
         // not by the denoiser's one share for the whole picture.
         const char* fixedShare = std::getenv("MOONLIGHTIPR_DENOISE_KEEP");
         denoiserParams.blendFactor = fixedShare ? keptShare() : 0.0f;
-        auto run = [&](Buffer& input) {
+        auto run = [&](Buffer& input, Buffer& output) {
             OptixDenoiserLayer layer = {};
             layer.input = image(input);
-            layer.output = image(denoised);
+            layer.output = image(output);
             ML_CHECK(optixDenoiserComputeIntensity(denoiser, nullptr, &layer.input, denoiserIntensity.ptr,
                 denoiserScratch.ptr, denoiserScratchBytes));
             ML_CHECK(optixDenoiserInvoke(denoiser, nullptr, &denoiserParams, denoiserState.ptr, denoiserSizes.stateSizeInBytes,
@@ -1330,7 +1402,7 @@ struct Renderer::Impl {
                 for (size_t i = 0; i < count; ++i)
                     for (int c = 0; c < 3; ++c) own[i * 4 + c] /= std::max(colour[i * 4 + c], 0.0f) + floor;
             flakeRest.upload(own.data(), own.size() * sizeof(float));
-            run(flakeRest);
+            run(flakeRest, denoised);
             flakesDone.resize(count * 4);
             ML_CHECK(cudaMemcpy(flakesDone.data(), reinterpret_cast<void*>(denoised.ptr), flakesDone.size() * sizeof(float), cudaMemcpyDeviceToHost));
             // The picture without them, back where denoise reads it.
@@ -1342,7 +1414,20 @@ struct Renderer::Impl {
                 flakeRest.upload(rest.data(), rest.size() * sizeof(float));
             }
         }
-        run(alone ? lighting : flakeLight.empty() ? beauty : flakeRest);
+        if (card && parted) run(flakeRest, flakesCleaned);
+        run(alone || (card && parted) ? lighting : flakeLight.empty() ? beauty : flakeRest, denoised);
+        if (stepLog().on) ML_CHECK(cudaDeviceSynchronize()), stepLog()("denoised");
+        if (card) {
+            // By the colour again, and the picture's own detail put back (keepDetail).
+            const float most = keptShare();
+            const bool detail = !fixedShare && most > 0.0f && !tileNoise.empty() && params.doneColumns;
+            if (detail) squareNoise.upload(tileNoise);
+            if (alone || detail || parted)
+                ML_CHECK(pictures.run(CardPicture::Back, count, at(denoised), alone ? at(albedo) : none, at(beauty), detail ? at(squareNoise) : none, unsigned(params.width),
+                                      unsigned(count), CLEAN_TILE, unsigned(params.doneColumns), floor, most, DETAIL_NOISE, parted ? at(flakeMean) : none,
+                                      parted ? at(flakesCleaned) : none, FLAKES_KEPT));
+            return;
+        }
         if (alone || !flakeLight.empty()) {
             light.resize(count * 4);
             ML_CHECK(cudaMemcpy(light.data(), reinterpret_cast<void*>(denoised.ptr), light.size() * sizeof(float), cudaMemcpyDeviceToHost));
@@ -1354,6 +1439,7 @@ struct Renderer::Impl {
                         light[i * 4 + c] += FLAKES_KEPT * flakeLight[i * 4 + c] + (1.0f - FLAKES_KEPT) * flakesDone[i * 4 + c] * by;
                 }
             denoised.upload(light.data(), light.size() * sizeof(float));
+            stepLog()("multiplied back");
         }
         if (!fixedShare) keepDetail(count);
     }
@@ -1385,6 +1471,8 @@ struct Renderer::Impl {
     // Keep Metallic Flakes: how much of the flakes' light is put back as rendered (the kit's denoising.FLAKES_KEPT).
     static constexpr float FLAKES_KEPT = 0.5f;
     Buffer flakeRest;
+    // On the card: the flakes' light as a mean over the samples, that denoised, and the samples each square took.
+    Buffer flakeMean, flakesCleaned, squareSamples;
 };
 
 Renderer::Renderer(const std::string& ptxPath) : impl(new Impl) {
@@ -1535,6 +1623,14 @@ uint32_t Renderer::addMesh(const MeshDesc& desc) {
         mesh->materialIds.upload(desc.materialIds, desc.triangleCount * sizeof(uint32_t));
         mesh->ownsMaterials = true;
         mesh->maxMaterial = *std::max_element(desc.materialIds, desc.materialIds + desc.triangleCount);
+        if (mesh->maxMaterial < (1u << 20)) {
+            std::vector<char> found(size_t(mesh->maxMaterial) + 1, 0);
+            for (size_t t = 0; t < desc.triangleCount; ++t) found[desc.materialIds[t]] = 1;
+            for (uint32_t m = 0; m <= mesh->maxMaterial; ++m)
+                if (found[m]) mesh->worn.push_back(m);
+        } else {
+            mesh->worn.push_back(mesh->maxMaterial);    // (no such material: validate says so)
+        }
     }
     mesh->triangleCount = uint32_t(desc.triangleCount);
     mesh->vertexCount = desc.vertexCount;
@@ -2290,6 +2386,11 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
             material.flags |= MATERIAL_HAS_PRESENCE;
         if (material.flags & (MATERIAL_HAS_PRESENCE | MATERIAL_VOLUME | MATERIAL_ABSENT)) impl->params.presence = 1;
     }
+    std::vector<uint8_t> letsBy(table.size());
+    const auto may = [&](size_t i) { return (table[i].flags & (MATERIAL_HAS_PRESENCE | MATERIAL_VOLUME | MATERIAL_ABSENT)) != 0; };
+    for (size_t i = 0; i < table.size(); ++i)
+        letsBy[i] = may(i) || ((table[i].flags & MATERIAL_TWO_SIDED) && (size_t(table[i].backMaterial) >= table.size() || may(size_t(table[i].backMaterial))));
+    if (letsBy != impl->letsBy) impl->letsBy = std::move(letsBy), impl->solidStale = true;
     impl->layerTable.upload(layerTable);
     impl->params.layers = impl->layerTable.ptr;
     impl->layerTextures = std::move(used);
@@ -2307,6 +2408,7 @@ void Renderer::setMaterial(uint32_t index, const Material& material) {
     const DeviceMaterial value = toDevice(material);
     ML_CHECK(cudaMemcpy(reinterpret_cast<void*>(impl->materialTable.ptr + index * sizeof(DeviceMaterial)), &value,
         sizeof(value), cudaMemcpyHostToDevice));
+    if (!impl->letsBy[index]) impl->letsBy[index] = 1, impl->solidStale = true;      // (not looked into: the test says)
     impl->restart();
 }
 
@@ -2855,10 +2957,12 @@ void Renderer::render() {
     impl->paramsBuffer.upload(&impl->params, sizeof(LaunchParams));
     ML_CHECK(optixLaunch(impl->pipeline, nullptr, impl->paramsBuffer.ptr, sizeof(LaunchParams), &impl->sbt,
         impl->params.width, impl->params.height, 1));
+    if (stepLog().on) ML_CHECK(cudaDeviceSynchronize()), stepLog()("rendered");
     // The geometry AOVs, where they are gathered: a program of their own, one ray a pixel.
-    if (impl->params.aovs)
+    if (impl->params.aovs && impl->geometryAovs)
         ML_CHECK(optixLaunch(impl->pipeline, nullptr, impl->paramsBuffer.ptr, sizeof(LaunchParams), &impl->aovsSbt,
             impl->params.width, impl->params.height, 1));
+    if (stepLog().on) ML_CHECK(cudaDeviceSynchronize()), stepLog()("geometry AOVs");
     ML_CHECK(cudaEventRecord(impl->launched, nullptr));
     ++impl->samples;
     if (impl->params.done && impl->samples == impl->nextCheck) {
@@ -2874,6 +2978,8 @@ void Renderer::setBooleans(const std::string& description) {
     impl->params.cutters = impl->params.cutterList = impl->params.booleanRoles = 0;
     impl->params.booleanRoleCount = 0;
     impl->booleanGrids.clear();
+    impl->cut.clear();
+    impl->solidStale = true;
     if (description.empty()) return;
     // Its surfaces are instances, in world space as the cutters are.
     sdfb::Scene scene;
@@ -2886,6 +2992,7 @@ void Renderer::setBooleans(const std::string& description) {
         if (found != scene.roles.end()) roles[i] = found->second, any = true;
     }
     if (!any) return;
+    for (const sdfb::Role& role : roles) impl->cut.push_back(role.count || role.cap >= 0 ? 1 : 0);
     std::map<const float*, CUdeviceptr> sent;
     auto grid = [&](sdfb::Grid& g) {
         if (!g.values) return;
@@ -3094,6 +3201,24 @@ void Renderer::readDenoised(float* rgb) {
     impl->download(impl->denoised, rgb);
 }
 
+bool Renderer::readDrawn(const DisplayLattice& table, bool clean, uint8_t* rgba) {
+    if (!impl->samples) throw std::runtime_error("MoonLightIPR has no samples to read");
+    if (!impl->pictures.ready() || table.size < 2 || !table.colours) return false;
+    if (clean) impl->denoise();
+    const size_t count = size_t(impl->params.width) * impl->params.height;
+    if (impl->drawnTable != table.number || !impl->drawnThrough.ptr) {
+        impl->drawnThrough.upload(table.colours, size_t(table.size) * table.size * table.size * 4);
+        impl->drawnTable = table.number;
+    }
+    impl->leaving.reserve(count * 4);
+    ML_CHECK(impl->pictures.run(CardPicture::Drawn, count, (clean ? impl->denoised : impl->beauty).ptr, impl->drawnThrough.ptr, unsigned(table.size), table.shaper,
+                                table.scale, unsigned(impl->params.width), unsigned(impl->params.height), impl->leaving.ptr));
+    ML_CHECK(cudaMemcpy(rgba, reinterpret_cast<void*>(impl->leaving.ptr), count * 4, cudaMemcpyDeviceToHost));
+    return true;
+}
+
+void Renderer::setGeometryAovs(bool on) { impl->geometryAovs = on; }
+
 void Renderer::setAovs(bool on) {
     if (on == (impl->params.aovs != 0)) return;
     if (on) {
@@ -3148,6 +3273,14 @@ void Renderer::readPass(uint32_t pass, float* rgb) {
     ML_CHECK(cudaMemcpy2D(pixels.data(), 4 * sizeof(float), reinterpret_cast<const char*>(impl->params.passes) + (pass - 1) * 4 * sizeof(float),
                           PASS_SLOTS * 4 * sizeof(float), 4 * sizeof(float), count, cudaMemcpyDeviceToHost));
     for (size_t i = 0; i < count; ++i) std::copy(&pixels[i * 4], &pixels[i * 4] + 3, rgb + i * 3);
+}
+
+void Renderer::stir() {
+    impl->stirred.reserve(size_t(16) << 20);
+    for (int k = 0; k < 8; ++k) ML_CHECK(cudaMemsetAsync(reinterpret_cast<void*>(impl->stirred.ptr), 0, impl->stirred.bytes, nullptr));
+    if (!impl->stirDone) ML_CHECK(cudaEventCreateWithFlags(&impl->stirDone, cudaEventDisableTiming));
+    ML_CHECK(cudaEventRecord(impl->stirDone, nullptr));
+    while (cudaEventQuery(impl->stirDone) == cudaErrorNotReady) std::this_thread::yield();
 }
 
 void Renderer::synchronize() { ML_CHECK(cudaDeviceSynchronize()); }

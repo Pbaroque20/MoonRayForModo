@@ -144,7 +144,7 @@ class GlitterEngineTests(unittest.TestCase):
     def test_keep_metallic_flakes_reaches_the_session(self):
         from moonray_modo import moonlightipr_scene as scene
         self.assertEqual(scene.SCENE_KEEP_FLAKES, 32)
-        self.assertIn('renderer.setKeepFlakes((sceneFlags & SCENE_KEEP_FLAKES) != 0);', text('moonlightipr/session/scene_loader.cpp'))
+        self.assertIn('renderer.setKeepFlakes((head.flags & SCENE_KEEP_FLAKES) != 0);', text('moonlightipr/session/scene_loader.cpp'))
         renderer = text('moonlightipr/src/renderer.cpp')
         from moonray_modo import denoising
         # Half of the flakes' light put back as rendered, as the kit's own split for MoonRay's renders.

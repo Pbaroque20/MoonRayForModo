@@ -52,12 +52,14 @@ class Program(unittest.TestCase):
     def test_the_last_thing_done_to_a_picture(self):
         self.assertIn('ModoFilmImage sharedImage;', self.SOURCE)
         # Made of the picture as it is read for the kit, after the denoiser; an AOV has a name of its own, and passes by it.
-        read = self.SOURCE.index('if (showDenoised) renderer.readDenoised(pixels.data()); else renderer.readBeauty(pixels.data());')
-        read = self.SOURCE[read:self.SOURCE.index('return "beauty";', read)]
+        read = self.SOURCE.index('if (showDenoised) renderer.readDenoised(to); else renderer.readBeauty(to);')
+        read = self.SOURCE[read:self.SOURCE.index('auto interrupted = [&]() {', read)]
         # (Between the two, in realtime, what a hazy lens spreads: rhea/lens_glow.h, over the denoised picture and before the film.)
-        self.assertIn('if (settings.glow && lensGlow.of(*settings.glow, pixels.data(), 3, settings.width, settings.height, several))', read)
+        self.assertIn('if (settings.glow && lensGlow.of(*settings.glow, to, 3, settings.width, settings.height, several))', read)
         self.assertEqual(read.count('renderer.'), 2)
-        self.assertEqual(len(re.findall(r'sharedImage\.publish\(generation, key,', self.SOURCE)), 2)
+        # Handed over as numbers in one place, for the film to take; a drag's picture drawn on the card is handed over only where there is none.
+        self.assertEqual(self.SOURCE.count('sharedImage.publishBytes(generation, pictureName(), settings.width, settings.height, 3 * sizeof(float),'), 1)
+        self.assertIn('aovShown < 0 && !passShown && !sharedImage.films()) {', self.SOURCE)
         # Another film is heard in the middle of a render, which goes on, and between two.
         self.assertIn('if (line.rfind("film ", 0) == 0) {', self.SOURCE)
         self.assertIn('if (verb == "film") {', self.SOURCE)

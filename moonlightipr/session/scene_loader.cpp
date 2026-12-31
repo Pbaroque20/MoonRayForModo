@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Raphael Tobar. MoonLightIPR is not affiliated with DreamWorks Animation; see moonlightipr/NOTICE.md.
 #include "scene_loader.h"
 #include "subdivide.h"
+#include "../src/step_log.h"
 #include "../../vintage/lens_table.h"
 #include "../../rhea/lens_view.h"
 
@@ -47,6 +48,7 @@ public:
         data.assign(std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>());
         if (data.empty()) throw std::runtime_error("Cannot read MoonLightIPR scene: " + path);
     }
+    Reader(const char* from, size_t size) : data(from, from + size) {}
     template <class T> T value() {
         T result;
         std::memcpy(&result, bytes(sizeof(T)), sizeof(T));
@@ -448,8 +450,21 @@ std::vector<float> smoothNormals(const std::vector<float>& positions, const std:
 
 }
 
-SceneSettings SceneLoader::apply(const std::string& path) {
-    Reader in(path);
+// What a scene says before its images: the picture, how far its light goes, and the camera.
+struct SceneHead {
+    SceneSettings settings;
+    uint32_t maxDepth = 0, maxDiffuseDepth = 0, maxGlossyDepth = 0, maxVolumeDepth = 0, maxMirrorDepth = 0;
+    uint32_t flags = 0, sampleClampDepth = 0, maxSubsurface = 0;
+    float sampleClamp = 0.0f, roughnessClamp = 0.0f, volumeFactors[3] = {}, workingSpace[9] = {};
+    RenderSettings rendering;
+    Camera camera, cameraClose;
+    helios::Options lens;
+    float lensUnit = 0.0f;
+    // Where the frame falls in the shutter, 0 its opening and 1 its closing (form 'U').
+    float frameMoment = 0.5f;
+};
+
+static SceneHead readHead(Reader& in, const std::string& path) {
     // "MLS" and a letter for the form of the scene, which changes whenever what is written in it does: "C" since
     // the scene's sample clamp is written in it, "D" since a toon material's ramps are, "E" since a hair toon's highlights are,
     // "F" since the lights' poses at the shutter's close are, "G" since the volume scattering factors are, "H" since the
@@ -463,31 +478,23 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     if (mark != 0x70534c4d)
         throw std::runtime_error("This MoonLightIPR and the plugin are of different versions (the scene is form '" + std::string(1, char(mark >> 24))
                                  + "', this MoonLightIPR reads 'p'). Install the kit and its runtime from the same release.");
-    ++generation;
-    SceneSettings settings;
+    SceneHead head;
+    SceneSettings& settings = head.settings;
     settings.width = in.value<uint32_t>();
     settings.height = in.value<uint32_t>();
-    const uint32_t maxDepth = in.value<uint32_t>(), maxDiffuseDepth = in.value<uint32_t>(), maxGlossyDepth = in.value<uint32_t>();
-    const uint32_t maxVolumeDepth = in.value<uint32_t>();
-    const uint32_t maxMirrorDepth = in.value<uint32_t>();
+    for (uint32_t* depth : {&head.maxDepth, &head.maxDiffuseDepth, &head.maxGlossyDepth, &head.maxVolumeDepth, &head.maxMirrorDepth}) *depth = in.value<uint32_t>();
     settings.targetSamples = in.value<uint32_t>();
-    const uint32_t sceneFlags = in.value<uint32_t>();
+    const uint32_t sceneFlags = head.flags = in.value<uint32_t>();
     settings.denoise = (sceneFlags & SCENE_DENOISE) != 0;
-    // The render rests once the picture is clean: noise of about a step of an 8-bit screen's colour, or three where
-    // the denoiser takes away what is left, rather than gathering every sample of a scene that needs few.
     settings.flatOut = (sceneFlags & SCENE_FLAT_OUT) != 0;
-    renderer.setKeepFlakes((sceneFlags & SCENE_KEEP_FLAKES) != 0);
-    renderer.setConvergence(settings.flatOut ? 0.0f : settings.denoise ? 0.012f : 0.004f);
-    const float sampleClamp = in.value<float>();
-    const uint32_t sampleClampDepth = in.value<uint32_t>();
-    const uint32_t maxSubsurface = in.value<uint32_t>();
-    const float roughnessClamp = in.value<float>();
-    float volumeFactors[3];
-    in.floats(volumeFactors, 3);
-    float workingSpace[9];
-    in.floats(workingSpace, 9);
+    head.sampleClamp = in.value<float>();
+    head.sampleClampDepth = in.value<uint32_t>();
+    head.maxSubsurface = in.value<uint32_t>();
+    head.roughnessClamp = in.value<float>();
+    in.floats(head.volumeFactors, 3);
+    in.floats(head.workingSpace, 9);
 
-    Camera camera;
+    Camera& camera = head.camera;
     in.floats(camera.eye, 3);
     in.floats(camera.target, 3);
     in.floats(camera.up, 3);
@@ -509,9 +516,7 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     camera.domeOffset = in.value<float>();
     camera.domeParallax = in.value<float>();
     // The frame's noise (form 'g').
-    RenderSettings rendering;
-    rendering.noiseSeed = in.value<uint32_t>();
-    renderer.setRenderSettings(rendering);
+    head.rendering.noiseSeed = in.value<uint32_t>();
     // A SphericalCamera's Inside Out with an offset radius (form 'i').
     camera.offsetRadius = in.value<float>();
     camera.insideOut = in.value<uint32_t>() != 0;
@@ -526,19 +531,252 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     camera.bokeh.resize(size_t(camera.bokehSize) * camera.bokehSize);
     if (!camera.bokeh.empty()) in.floats(camera.bokeh.data(), camera.bokeh.size());
     // A dwVintageCamera's lens, traced glass by glass (form 'o').
-    float lensUnit = 0.0f;
-    const helios::Options lensOptions = vintageLens(in, lensUnit);
+    head.lens = vintageLens(in, head.lensUnit);
     // With motion blur, the camera again as it is when the shutter closes.
-    Camera cameraClose = camera;
-    // Where the frame falls in the shutter, 0 its opening and 1 its closing (form 'U').
-    float frameMoment = 0.5f;
+    Camera& cameraClose = head.cameraClose = camera;
     if (sceneFlags & SCENE_MOTION) {
         in.floats(cameraClose.eye, 3);
         in.floats(cameraClose.target, 3);
         in.floats(cameraClose.up, 3);
         cameraClose.verticalFovDegrees = in.value<float>();
-        frameMoment = std::clamp(in.value<float>(), 0.0f, 1.0f);
+        head.frameMoment = std::clamp(in.value<float>(), 0.0f, 1.0f);
     }
+    return head;
+}
+
+// Its lights, and what they point to.
+struct SceneLights {
+    std::vector<DistantLight> distant;
+    std::vector<Light> local;
+    std::vector<std::vector<float>> triangles;
+    std::vector<std::vector<LightFilter>> filters;
+};
+
+// textures and grids: the renderer's numbers of the scene's images and grids, which the lights name by their place among them.
+static SceneLights readLights(Reader& in, const std::vector<uint32_t>& textures, const std::vector<uint32_t>& grids) {
+    const auto image = [&](int32_t texture) {
+        if (texture >= int32_t(textures.size())) throw std::runtime_error("MoonLightIPR scene light refers to a missing texture");
+        return texture < 0 ? -1 : int32_t(textures[texture]);
+    };
+    // How a light's picture is laid across it (form W): MoonRay's texture transform, its repeats, its border colour and
+    // its flags (PictureTransform).
+    auto readPicture = [&in](PictureTransform& picture) {
+        in.floats(picture.m, 6);
+        picture.repsU = in.value<float>();
+        picture.repsV = in.value<float>();
+        in.floats(picture.border, 3);
+        picture.flags = in.value<uint32_t>();
+    };
+    SceneLights lights;
+    lights.distant.resize(in.value<uint32_t>());
+    for (DistantLight& light : lights.distant) {
+        in.floats(light.direction, 3);
+        in.floats(light.radiance, 3);
+        light.angularExtentDegrees = in.value<float>();
+        // Bit 1: seen by the camera; bits 3 to 5 (form S): hidden from diffuse light, reflections, refractions.
+        const uint32_t seen = in.value<uint32_t>();
+        light.visibleInCamera = (seen & 1u) != 0;
+        light.hiddenFrom = (seen >> 2) & 63u;
+        in.floats(light.axisX, 3);
+        in.floats(light.axisY, 3);
+        light.texture = image(in.value<int32_t>());
+        in.floats(light.seenRadiance, 3);
+        light.seenExtentDegrees = in.value<float>();
+        readPicture(light.picture);
+        // Its extras (form 'i'): shadow distances, then aspect and focal plane (a spot's), then flags.
+        light.shadowNear = in.value<float>();
+        light.shadowFar = in.value<float>();
+        in.value<float>();
+        in.value<float>();
+        light.terminator = (in.value<uint32_t>() & 1u) != 0;
+    }
+
+    std::vector<Light>& localLights = lights.local;
+    localLights.resize(in.value<uint32_t>());
+    std::vector<std::vector<float>>& lightTriangles = lights.triangles;
+    std::vector<std::vector<LightFilter>>& lightFilters = lights.filters;
+    lightTriangles.resize(localLights.size());
+    lightFilters.resize(localLights.size());
+    for (size_t l = 0; l < localLights.size(); ++l) {
+        Light& light = localLights[l];
+        const uint32_t kind = in.value<uint32_t>();
+        if (kind > Light::Mesh) throw std::runtime_error("MoonLightIPR scene has an unknown light kind");
+        light.kind = Light::Kind(kind);
+        in.floats(light.position, 3);
+        in.floats(light.axisX, 3);
+        in.floats(light.axisY, 3);
+        in.floats(light.direction, 3);
+        light.width = in.value<float>();
+        light.height = in.value<float>();
+        light.radius = in.value<float>();
+        in.floats(light.radiance, 3);
+        light.outerConeDegrees = in.value<float>();
+        light.innerConeDegrees = in.value<float>();
+        light.texture = image(in.value<int32_t>());
+        // Bit 1: seen by the camera. Bit 2: a mesh light that is no surface of the scene (a Modo Mesh Light's shape).
+        // Bits 3 to 5 (form S): hidden from diffuse light, reflections, refractions.
+        const uint32_t seen = in.value<uint32_t>();
+        light.visibleInCamera = (seen & 1u) != 0;
+        light.alone = (seen & 2u) != 0;
+        light.hiddenFrom = (seen >> 2) & 63u;
+        readPicture(light.picture);
+        // Its extras (form 'i'): shadow distances, a spot's aspect ratio and focal plane, then flags (1 ray termination,
+        // 2 two-sided, from bit 2 a spot's falloff curve).
+        light.shadowNear = in.value<float>();
+        light.shadowFar = in.value<float>();
+        light.aspect = in.value<float>();
+        light.focalPlane = in.value<float>();
+        const uint32_t extras = in.value<uint32_t>();
+        light.terminator = (extras & 1u) != 0;
+        light.twoSided = (extras & 2u) != 0;
+        light.falloffType = (extras >> 2) & 7u;
+        lightFilters[l].resize(in.value<uint32_t>());
+        for (LightFilter& filter : lightFilters[l]) {
+            const uint32_t filterKind = in.value<uint32_t>();
+            if (filterKind > LightFilter::Group) throw std::runtime_error("MoonLightIPR scene has an unknown light filter");
+            filter.kind = LightFilter::Kind(filterKind);
+            filter.flags = in.value<uint32_t>();
+            in.floats(filter.values, 4);
+            in.floats(filter.rows, 12);
+            const int32_t named = in.value<int32_t>();
+            if (filter.kind == LightFilter::Vdb) {
+                // A grid, by its place among the scene's grids.
+                if (named < 0 || named >= int32_t(grids.size())) throw std::runtime_error("MoonLightIPR scene light filter refers to a missing grid");
+                filter.texture = int32_t(grids[named]);
+            } else {
+                filter.texture = image(named);
+            }
+            in.floats(filter.more, 12);
+            filter.ramp = image(in.value<int32_t>());
+        }
+        light.filters = lightFilters[l].data();
+        light.filterCount = lightFilters[l].size();
+        if (light.kind == Light::Mesh) {
+            lightTriangles[l] = in.array<float>(size_t(in.value<uint32_t>()) * 9);
+            light.triangles = lightTriangles[l].data();
+            light.triangleCount = lightTriangles[l].size() / 9;
+        }
+    }
+    return lights;
+}
+
+// The scene as it was last applied whole, for a drag's steps to be laid over (SceneLoader::step).
+struct SceneLoader::Whole {
+    uint32_t flags = 0;
+    float workingSpace[9] = {};
+    bool lens = false, still = true;    // whether nothing of it moves while the shutter is open
+    std::vector<uint32_t> textures, grids;
+    std::vector<Instance> instances;
+    SceneLights lights;
+    // What the step before put elsewhere, to be put back by one that does not.
+    bool moved = false, lit = false;
+};
+
+SceneLoader::SceneLoader(Renderer& renderer) : renderer(renderer) {}
+SceneLoader::~SceneLoader() = default;
+
+// What a scene's head asks of the renderer before the rest of it is read.
+void SceneLoader::begin(const SceneHead& head) {
+    renderer.setKeepFlakes((head.flags & SCENE_KEEP_FLAKES) != 0);
+    // The render rests once the picture is clean: noise of about a step of an 8-bit screen's colour, or three where
+    // the denoiser takes away what is left, rather than gathering every sample of a scene that needs few.
+    renderer.setConvergence(head.settings.flatOut ? 0.0f : head.settings.denoise ? 0.012f : 0.004f);
+    renderer.setRenderSettings(head.rendering);
+}
+
+// Its lens. Its words are the table's own, which goes on living with them. A step of a drag, one sample a pixel, has all three colours in
+// each ray; the release has them parted again.
+void SceneLoader::fitLens(SceneHead& head) {
+    lens = head.lensUnit > 0.0f ? lenstrace::Table::of(head.lens, head.lensUnit, lens) : nullptr;
+    SceneSettings& settings = head.settings;
+    settings.glow = lens && (head.flags & SCENE_GLOW) && !lens->clear.empty() ? lensOver(lens->lens(), head.camera, settings.width, settings.height) : nullptr;
+    renderer.setLens(lens ? std::shared_ptr<const std::vector<uint32_t>>(lens, &lens->rays((head.flags & SCENE_DRAG) != 0, settings.glow != nullptr)) : nullptr);
+}
+
+// And what it asks once the scene is there.
+void SceneLoader::finish(SceneHead& head) {
+    SceneSettings& settings = head.settings;
+    const bool presenceShadows = (head.flags & SCENE_PRESENCE_SHADOWS) != 0;
+    // A step of a followed drag (the kit's render.DRAG_SAMPLES, one sample shown at once): the minimum of a material
+    // preview, its direct light and one bounce, one light a sample, two glass crossings, no fog scattering. The release's
+    // full render is a scene of its own, without the flag, so the settings come back with it.
+    const bool drag = (head.flags & SCENE_DRAG) != 0;
+    settings.drag = drag;
+    settings.colours = lens && !drag && lens->lens().bands > 1 ? 3u : 1u;
+    renderer.setDragShading(drag);
+    if (drag)
+        renderer.setMaxDepth(std::min(head.maxDepth, 1u), std::min(head.maxDiffuseDepth, 1u), std::min(head.maxGlossyDepth, 1u), 0u, presenceShadows,
+                             std::min(head.maxMirrorDepth, 2u));
+    else
+        renderer.setMaxDepth(head.maxDepth, head.maxDiffuseDepth, head.maxGlossyDepth, head.maxVolumeDepth, presenceShadows, head.maxMirrorDepth);
+    renderer.setSampleClamp(head.sampleClamp, head.sampleClampDepth);
+    renderer.setRoughnessClamp(head.roughnessClamp);
+    renderer.setMaxSubsurface(head.maxSubsurface);
+    renderer.setVolumeScattering(head.volumeFactors[0], head.volumeFactors[1], head.volumeFactors[2]);
+    if (settings.width != renderer.width() || settings.height != renderer.height()) renderer.resize(settings.width, settings.height);
+    renderer.setCamera(head.camera);
+    renderer.setCameraMotion(head.flags & SCENE_MOTION ? &head.cameraClose : nullptr);
+}
+
+// A step of a drag: the scene applied last (apply) with its camera, some of its objects or its lights elsewhere, everything else of it as it
+// is on the card. Its bytes: a head as a scene's; how many placements stand elsewhere than in that scene, each its number and where it
+// stands; whether the lights do, and then all of them. Read whole before anything of it is taken up. Throws where the scene is not one it can
+// be laid over: the host sends that whole then.
+SceneSettings SceneLoader::step(const char* data, size_t size) {
+    if (!whole || !whole->still) throw std::runtime_error("MoonLightIPR has no scene to lay this step over");
+    Reader in(data, size);
+    SceneHead head = readHead(in, "a step");
+    if ((head.flags & SCENE_MOTION) || ((head.flags ^ whole->flags) & SCENE_WORKING_SPACE) || (head.lensUnit > 0.0f) != whole->lens ||
+        !std::equal(head.workingSpace, head.workingSpace + 9, whole->workingSpace))
+        throw std::runtime_error("MoonLightIPR cannot lay this step over the scene it has");
+    const uint32_t moved = in.value<uint32_t>();
+    std::vector<Instance> instances;
+    if (moved || whole->moved) instances = whole->instances;
+    for (uint32_t i = 0; i < moved; ++i) {
+        const uint32_t at = in.value<uint32_t>();
+        if (at >= instances.size()) throw std::runtime_error("MoonLightIPR step moves a placement that is not there");
+        Instance& instance = instances[at];
+        in.floats(instance.transform, 12);
+        std::copy(instance.transform, instance.transform + 12, instance.closeTransform);
+        std::copy(instance.transform, instance.transform + 12, instance.frameTransform);
+    }
+    const bool lit = in.value<uint32_t>() != 0;
+    SceneLights lights;
+    if (lit) {
+        lights = readLights(in, whole->textures, whole->grids);
+        if (lights.distant.size() != whole->lights.distant.size() || lights.local.size() != whole->lights.local.size())
+            throw std::runtime_error("MoonLightIPR step has other lights than its scene");
+    }
+    if (!in.finished()) throw std::runtime_error("MoonLightIPR step has trailing data");
+    begin(head);
+    fitLens(head);
+    if (lit || whole->lit) {
+        const SceneLights& now = lit ? lights : whole->lights;
+        renderer.setDistantLights(now.distant.data(), now.distant.size());
+        renderer.setLights(now.local.data(), now.local.size());
+        whole->lit = lit;
+    }
+    renderer.setLightMotion(nullptr, 0, nullptr, 0);
+    if (!instances.empty()) {
+        renderer.setInstances(instances.data(), instances.size());
+        whole->moved = moved != 0;
+    }
+    finish(head);
+    stepLog()("a step");
+    return head.settings;
+}
+
+SceneSettings SceneLoader::apply(const std::string& path) {
+    Reader in(path);
+    StepLog& lap = stepLog();
+    lap("file read");
+    whole.reset();      // (what a drag's steps are laid over: not this one before it is all there)
+    SceneHead head = readHead(in, path);
+    ++generation;
+    begin(head);
+    SceneSettings& settings = head.settings;
+    const uint32_t sceneFlags = head.flags;
+    const float frameMoment = head.frameMoment;
 
     // Read new images before the materials whose layers will refer to them.
     struct TextureEntry {
@@ -968,114 +1206,20 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     }
     const uint64_t environmentNow = in.hash(environmentStart, in.position());
 
-    const auto image = [&](int32_t texture) {
-        if (texture >= int32_t(textureIndices.size())) throw std::runtime_error("MoonLightIPR scene light refers to a missing texture");
-        return texture < 0 ? -1 : int32_t(textureIndices[texture]);
-    };
-    // How a light's picture is laid across it (form W): MoonRay's texture transform, its repeats, its border colour and
-    // its flags (PictureTransform).
-    auto readPicture = [&in](PictureTransform& picture) {
-        in.floats(picture.m, 6);
-        picture.repsU = in.value<float>();
-        picture.repsV = in.value<float>();
-        in.floats(picture.border, 3);
-        picture.flags = in.value<uint32_t>();
-    };
-    std::vector<DistantLight> lights(in.value<uint32_t>());
-    for (DistantLight& light : lights) {
-        in.floats(light.direction, 3);
-        in.floats(light.radiance, 3);
-        light.angularExtentDegrees = in.value<float>();
-        // Bit 1: seen by the camera; bits 3 to 5 (form S): hidden from diffuse light, reflections, refractions.
-        const uint32_t seen = in.value<uint32_t>();
-        light.visibleInCamera = (seen & 1u) != 0;
-        light.hiddenFrom = (seen >> 2) & 63u;
-        in.floats(light.axisX, 3);
-        in.floats(light.axisY, 3);
-        light.texture = image(in.value<int32_t>());
-        in.floats(light.seenRadiance, 3);
-        light.seenExtentDegrees = in.value<float>();
-        readPicture(light.picture);
-        // Its extras (form 'i'): shadow distances, then aspect and focal plane (a spot's), then flags.
-        light.shadowNear = in.value<float>();
-        light.shadowFar = in.value<float>();
-        in.value<float>();
-        in.value<float>();
-        light.terminator = (in.value<uint32_t>() & 1u) != 0;
-    }
-
-    std::vector<Light> localLights(in.value<uint32_t>());
-    std::vector<std::vector<float>> lightTriangles(localLights.size());
-    std::vector<std::vector<LightFilter>> lightFilters(localLights.size());
-    for (size_t l = 0; l < localLights.size(); ++l) {
-        Light& light = localLights[l];
-        const uint32_t kind = in.value<uint32_t>();
-        if (kind > Light::Mesh) throw std::runtime_error("MoonLightIPR scene has an unknown light kind");
-        light.kind = Light::Kind(kind);
-        in.floats(light.position, 3);
-        in.floats(light.axisX, 3);
-        in.floats(light.axisY, 3);
-        in.floats(light.direction, 3);
-        light.width = in.value<float>();
-        light.height = in.value<float>();
-        light.radius = in.value<float>();
-        in.floats(light.radiance, 3);
-        light.outerConeDegrees = in.value<float>();
-        light.innerConeDegrees = in.value<float>();
-        light.texture = image(in.value<int32_t>());
-        // Bit 1: seen by the camera. Bit 2: a mesh light that is no surface of the scene (a Modo Mesh Light's shape).
-        // Bits 3 to 5 (form S): hidden from diffuse light, reflections, refractions.
-        const uint32_t seen = in.value<uint32_t>();
-        light.visibleInCamera = (seen & 1u) != 0;
-        light.alone = (seen & 2u) != 0;
-        light.hiddenFrom = (seen >> 2) & 63u;
-        readPicture(light.picture);
-        // Its extras (form 'i'): shadow distances, a spot's aspect ratio and focal plane, then flags (1 ray termination,
-        // 2 two-sided, from bit 2 a spot's falloff curve).
-        light.shadowNear = in.value<float>();
-        light.shadowFar = in.value<float>();
-        light.aspect = in.value<float>();
-        light.focalPlane = in.value<float>();
-        const uint32_t extras = in.value<uint32_t>();
-        light.terminator = (extras & 1u) != 0;
-        light.twoSided = (extras & 2u) != 0;
-        light.falloffType = (extras >> 2) & 7u;
-        lightFilters[l].resize(in.value<uint32_t>());
-        for (LightFilter& filter : lightFilters[l]) {
-            const uint32_t filterKind = in.value<uint32_t>();
-            if (filterKind > LightFilter::Group) throw std::runtime_error("MoonLightIPR scene has an unknown light filter");
-            filter.kind = LightFilter::Kind(filterKind);
-            filter.flags = in.value<uint32_t>();
-            in.floats(filter.values, 4);
-            in.floats(filter.rows, 12);
-            const int32_t named = in.value<int32_t>();
-            if (filter.kind == LightFilter::Vdb) {
-                // A grid, by its place among the scene's grids.
-                if (named < 0 || named >= int32_t(gridIndices.size())) throw std::runtime_error("MoonLightIPR scene light filter refers to a missing grid");
-                filter.texture = int32_t(gridIndices[named]);
-            } else {
-                filter.texture = image(named);
-            }
-            in.floats(filter.more, 12);
-            filter.ramp = image(in.value<int32_t>());
-        }
-        light.filters = lightFilters[l].data();
-        light.filterCount = lightFilters[l].size();
-        if (light.kind == Light::Mesh) {
-            lightTriangles[l] = in.array<float>(size_t(in.value<uint32_t>()) * 9);
-            light.triangles = lightTriangles[l].data();
-            light.triangleCount = lightTriangles[l].size() / 9;
-        }
-    }
+    SceneLights sceneLights = readLights(in, textureIndices, gridIndices);
+    std::vector<DistantLight>& lights = sceneLights.distant;
+    std::vector<Light>& localLights = sceneLights.local;
 
     // Load new meshes before replacing the instances that will refer to them.
     std::vector<Displacing> displacing;
+    bool meshMoves = false;     // one changes shape while the shutter is open
     std::vector<uint32_t> meshIndices(in.value<uint32_t>());
     std::vector<std::vector<int32_t>> meshSlots(meshIndices.size());
     for (size_t m = 0; m < meshIndices.size(); ++m) {
         uint32_t& meshIndex = meshIndices[m];
         const uint64_t key = in.value<uint64_t>();
         const uint32_t flags = in.value<uint32_t>();
+        if (flags & MESH_MOVES) meshMoves = true;
         meshSlots[m] = in.array<int32_t>(UV_SLOT_COUNT);
         auto cached = meshes.find(key);
         if ((flags & MESH_HAS_DATA) && (flags & MESH_CURVES)) {
@@ -1356,17 +1500,17 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     for (const Instance& instance : instances)
         if ((instance.visibility >> 8) >= setCount) throw std::runtime_error("MoonLightIPR scene instance refers to a missing light set");
     if (!in.finished()) throw std::runtime_error("MoonLightIPR scene has trailing data");
+    lap("taken apart, new images and meshes loaded");
 
     // A back material that is not among the scene's is none.
     for (auto& m : materials)
         if (m.backMaterial >= int(materials.size())) m.backMaterial = -1;
-    // Before the materials: both choose the kernel. Its words are the table's own, which goes on living with them. A step of a
-    // drag, one sample a pixel, has all three colours in each ray; the release has them parted again.
-    lens = lensUnit > 0.0f ? lenstrace::Table::of(lensOptions, lensUnit, lens) : nullptr;
-    settings.glow = lens && (sceneFlags & SCENE_GLOW) && !lens->clear.empty() ? lensOver(lens->lens(), camera, settings.width, settings.height) : nullptr;
-    renderer.setLens(lens ? std::shared_ptr<const std::vector<uint32_t>>(lens, &lens->rays((sceneFlags & SCENE_DRAG) != 0, settings.glow != nullptr)) : nullptr);
+    // Before the materials: both choose the kernel.
+    fitLens(head);
+    lap("lens");
     renderer.setMaterials(materials.data(), materials.size(), layers.data(), layers.size(), tiles.data(), tiles.size());
-    renderer.setWorkingSpace(sceneFlags & SCENE_WORKING_SPACE ? workingSpace : nullptr);
+    lap("materials");
+    renderer.setWorkingSpace(sceneFlags & SCENE_WORKING_SPACE ? head.workingSpace : nullptr);
     for (auto entry = grids.begin(); entry != grids.end();) {
         if (generation - entry->second.lastUsed >= MESH_RETENTION) {
             renderer.removeGrid(entry->second.index);
@@ -1380,6 +1524,7 @@ SceneSettings SceneLoader::apply(const std::string& path) {
         } else ++entry;
     }
     for (size_t m = 0; m < meshIndices.size(); ++m) renderer.setMeshUvSlots(meshIndices[m], meshSlots[m].data());
+    lap("coordinates");
     // Displaced meshes, now their materials can be read: each vertex is looked up on the first triangle that has it,
     // and moved along its smooth normal by the height there times its material's Displacement Distance.
     for (Displacing& held : displacing) {
@@ -1437,9 +1582,12 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     renderer.setLights(localLights.data(), localLights.size());
     renderer.setLightMotion(closingDistant.data(), closingDistant.size(), closingLocal.data(), closingLocal.size());
     renderer.setLightSets(lightSets.data(), setWords, setCount);
+    lap("lights");
     renderer.setInstances(instances.data(), instances.size());
+    lap("instances");
     renderer.setBooleans(booleans);
     renderer.setRoundEdges(rounds);
+    lap("cuts and edges");
     for (auto entry = meshes.begin(); entry != meshes.end();) {
         if (generation - entry->second.lastUsed >= MESH_RETENTION) {
             renderer.removeMesh(entry->second.index);
@@ -1528,25 +1676,18 @@ SceneSettings SceneLoader::apply(const std::string& path) {
         renderer.setEnvironment(environment);
         environmentHash = environmentNow;
     }
-    // A step of a followed drag (the kit's render.DRAG_SAMPLES, one sample shown at once): the minimum of a material
-    // preview, its direct light and one bounce, one light a sample, two glass crossings, no fog scattering. The release's
-    // full render is a scene of its own, without the flag, so the settings come back with it.
-    const bool drag = (sceneFlags & SCENE_DRAG) != 0;
-    settings.drag = drag;
-    settings.colours = lens && !drag && lens->lens().bands > 1 ? 3u : 1u;
-    renderer.setDragShading(drag);
-    if (drag)
-        renderer.setMaxDepth(std::min(maxDepth, 1u), std::min(maxDiffuseDepth, 1u), std::min(maxGlossyDepth, 1u), 0u,
-                             (sceneFlags & SCENE_PRESENCE_SHADOWS) != 0, std::min(maxMirrorDepth, 2u));
-    else
-        renderer.setMaxDepth(maxDepth, maxDiffuseDepth, maxGlossyDepth, maxVolumeDepth, (sceneFlags & SCENE_PRESENCE_SHADOWS) != 0, maxMirrorDepth);
-    renderer.setSampleClamp(sampleClamp, sampleClampDepth);
-    renderer.setRoughnessClamp(roughnessClamp);
-    renderer.setMaxSubsurface(maxSubsurface);
-    renderer.setVolumeScattering(volumeFactors[0], volumeFactors[1], volumeFactors[2]);
-    if (settings.width != renderer.width() || settings.height != renderer.height()) renderer.resize(settings.width, settings.height);
-    renderer.setCamera(camera);
-    renderer.setCameraMotion(sceneFlags & SCENE_MOTION ? &cameraClose : nullptr);
+    finish(head);
+    // Kept for a drag's steps.
+    whole = std::make_unique<Whole>();
+    whole->flags = sceneFlags;
+    std::copy(head.workingSpace, head.workingSpace + 9, whole->workingSpace);
+    whole->lens = lens != nullptr;
+    whole->still = !meshMoves && std::none_of(instances.begin(), instances.end(), [](const Instance& i) { return i.moves; });
+    whole->textures = std::move(textureIndices);
+    whole->grids = std::move(gridIndices);
+    whole->instances = std::move(instances);
+    whole->lights = std::move(sceneLights);
+    lap("environment, size and camera");
     return settings;
 }
 

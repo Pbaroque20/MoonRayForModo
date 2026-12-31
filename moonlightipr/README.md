@@ -86,8 +86,9 @@ build to an installed kit during development.
   the albedo, denoised and multiplied back, so that a printed pattern is not smoothed away,
   and from 32 samples on a growing share of the picture's own detail is kept beside the
   denoised one (half at 256 samples, four fifths from 1024). `tools/check_moonlightipr_denoise.py`
-  measures what it keeps. The divide and multiply run on the CPU; their cost at 4K has not
-  been measured.
+  measures what it keeps. The divide, the multiply and a drag's picture as it is shown are
+  worked out on the card (`src/picture/picture.cu`, `src/card_picture.h`); where a driver
+  refuses that program the processor does it, as `MOONLIGHTIPR_PICTURES_HOST=1` has it do.
 - `probe/moonlightipr_probe.cpp`: renders a built-in scene, times samples and the
   material, transform and camera edit paths, and writes images.
 - `session/`: `moonlightipr_session.exe`, a long-lived process. It reads packed scenes
@@ -672,7 +673,36 @@ used to stall this step for minutes, which is fixed; the whole scene is also no 
 again every 15 seconds while IPR runs.
 
 With MoonLightIPR selected the panel looks for changes every 60 ms and renders an edit once the
-mouse button is let go.
+mouse button is let go. In a drag it follows (*Follow drags*) it looks every 30 ms.
+
+### A drag's steps, 2026-12-30
+
+The camera pulled in Modo's window with *Follow drags* on, a car of 36 million triangles at
+1920 x 1080 on an RTX 3090, Denoised Beauty with Keep Metallic Flakes:
+
+| What a picture waited for | Before | Now |
+|---|---|---|
+| The scene packed for the step | 43.6 ms | 1.0 ms |
+| One sample a pixel | 84 ms, and 9.5 for the geometry AOVs | 38 to 43 ms |
+| Divided by the surface colour, denoised, multiplied back | 244 ms | 25 to 29 ms |
+| Read from the card and drawn | 95 ms | 2.2 ms |
+| Pictures a second | 2.0 | 12 to 13 |
+
+- *Materials without the rows that change nothing* (`moonlightipr_materials.plain_groups`). A Shader
+  Tree material in groups came to the card as some twenty rows, all but none to three of them one
+  colour over another, and every row is worked out at every hit. A group laid on normally, whole and
+  without a mask now stands for the rows in it, so that those of one colour are worked out as the
+  scene is packed. This was the most of a sample, at rest too: 88 ms a sample before, 41 now.
+- *A step says only what moved* (`moonlightipr_steps.py`, `SceneLoader::step`): the camera, the placings
+  and the lights, laid over the scene sent last. `MOONRAY_MODO_IPR_STEPS=0` sends the scene whole.
+- *The picture stays on the card* until it is drawn (`card_picture.h`), and is drawn straight into the
+  memory the window reads.
+- *A picture is shown though the next step already waits*, and steps that wait behind a newer one are
+  passed over. Before, a quick drag had each finished picture thrown away for the next step.
+- *The card is kept awake* between two steps: with little to do it falls to a tenth of its speed.
+  `MOONLIGHTIPR_STIR=0` leaves it to itself.
+
+`MOONLIGHTIPR_STEP_LOG=1` says of each step what its picture waited for.
 
 ## Known gaps in the hookup
 
@@ -682,6 +712,7 @@ mouse button is let go.
   than plain sRGB; its cost during fast IPR updates has not been measured.
 - Viewport navigation reaches MoonLightIPR when the mouse button comes up, unless Follow drags is
   on in the Preview Preferences (off by default), which follows each step of a drag.
+- A bump works out every row of its material four more times, those the bump does not read as well.
 
 ![A moving cube and a moving spot light, MoonRay left and MoonLightIPR right](../docs/images/moonlightipr-motion.png)
 

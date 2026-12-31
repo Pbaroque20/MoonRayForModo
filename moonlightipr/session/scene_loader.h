@@ -15,6 +15,8 @@ namespace rhea { struct LensFrame; }     // rhea/lens_view.h
 
 namespace moonlightipr {
 
+struct SceneHead;
+
 struct SceneSettings {
     uint32_t width = 0;
     uint32_t height = 0;
@@ -30,14 +32,23 @@ struct SceneSettings {
 
 class SceneLoader {
 public:
-    explicit SceneLoader(Renderer& renderer) : renderer(renderer) {}
+    explicit SceneLoader(Renderer& renderer);
+    ~SceneLoader();
 
     // Meshes are keyed by content, so a file may omit the data of one already loaded and
     // an unchanged mesh keeps its acceleration structure. Images are named by path and
     // read once. Throws std::runtime_error.
     SceneSettings apply(const std::string& path);
+    // A step of a drag, laid over the scene applied last: where its camera, its objects and its lights now stand, and nothing else of it. Read
+    // from its bytes as they came (moonlightipr_steps.py). Throws std::runtime_error where it cannot be laid over that scene.
+    SceneSettings step(const char* data, size_t size);
 
 private:
+    struct Whole;
+    std::unique_ptr<Whole> whole;
+    void begin(const SceneHead& head);
+    void fitLens(SceneHead& head);
+    void finish(SceneHead& head);
     struct CachedMesh {
         uint32_t index;
         uint64_t lastUsed;

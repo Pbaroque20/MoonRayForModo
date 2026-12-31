@@ -46,13 +46,25 @@ file(GLOB texcompObjects "${MOONLIGHTIPR_TEXCOMP}/kernel*.o")
 if(NOT texcompObjects)
   message(FATAL_ERROR "No ISPC Texture Compressor kernels in ${MOONLIGHTIPR_TEXCOMP}: build with tools/build_moonlightipr.py")
 endif()
+# What is done with a picture between the renderer and the screen (src/picture/picture.cu), precise as the compositor's, and held by the
+# library itself (src/card_picture.h).
+set(PICTURE_PTX "${CMAKE_BINARY_DIR}/shaders/picture/MoonLightIPRPicture.ptx")
+set(PICTURE_HEADER "${CMAKE_BINARY_DIR}/generated/card_picture_ptx.h")
+add_custom_command(OUTPUT "${PICTURE_HEADER}"
+  COMMAND "${PYTHON_EXECUTABLE}" "${ROOT}/tools/compile_moonlightipr_ptx.py"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/picture/picture.cu" "${PICTURE_PTX}" --precise
+  COMMAND "${PYTHON_EXECUTABLE}" "${ROOT}/tools/embed_text.py" "${PICTURE_PTX}" "${PICTURE_HEADER}" CardPicturePtx
+  DEPENDS src/picture/picture.cu "${ROOT}/tools/compile_moonlightipr_ptx.py" "${ROOT}/tools/embed_text.py"
+  VERBATIM)
+add_custom_target(picture_ptx DEPENDS "${PICTURE_HEADER}")
+
 add_library(moonlightipr STATIC src/renderer.cpp src/texture_prep.cpp src/texcomp.cpp ${texcompObjects})
 set_source_files_properties(${texcompObjects} PROPERTIES EXTERNAL_OBJECT TRUE GENERATED TRUE)
 set_source_files_properties(src/texcomp.cpp PROPERTIES INCLUDE_DIRECTORIES "${MOONLIGHTIPR_TEXCOMP};${TEXCOMP_SOURCE}")
 set_source_files_properties(src/texture_prep.cpp PROPERTIES INCLUDE_DIRECTORIES "${TEXCOMP_SOURCE}")
-target_include_directories(moonlightipr PUBLIC include PRIVATE src)
+target_include_directories(moonlightipr PUBLIC include PRIVATE src "${CMAKE_BINARY_DIR}/generated")
 target_link_libraries(moonlightipr PRIVATE CUDA::cudart OptiX::OptiX)
-add_dependencies(moonlightipr moonlightipr_ptx)
+add_dependencies(moonlightipr moonlightipr_ptx picture_ptx)
 
 add_executable(moonlightipr_probe probe/moonlightipr_probe.cpp)
 target_link_libraries(moonlightipr_probe PRIVATE moonlightipr)

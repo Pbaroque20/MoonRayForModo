@@ -8,6 +8,7 @@ never silently.
 """
 import hashlib
 import math
+import re
 import struct
 import subprocess
 from array import array
@@ -1481,7 +1482,7 @@ def _copied(value):
     return value
 
 
-def pack(scene, width, height, environment=0.15, known=(), samples=256, denoise=True, runtime=None):
+def pack(scene, width, height, environment=0.15, known=(), samples=256, denoise=True, runtime=None, placed=None):
     # Ocean nodes' tiles are made for the frame being packed (ocean.writing), with the kit's modo_ocean.dll.
     from . import ocean
     with ocean.writing(scene.get('time') or 0.0, runtime):
@@ -1489,7 +1490,7 @@ def pack(scene, width, height, environment=0.15, known=(), samples=256, denoise=
         # Displaced instances' scale in their mesh's points, as MoonRay and XPU2 have them, and a sea's own scale too
         # (a mesh wearing an Ocean node, no other): MoonLightIPR displaces in a mesh's own space (instance_scale).
         from . import instance_scale
-        return _configured(ocean.fitted(instance_scale.baked(scene, single=True)), width, height, environment, known, samples, denoise, runtime)
+        return _configured(ocean.fitted(instance_scale.baked(scene, single=True)), width, height, environment, known, samples, denoise, runtime, placed)
 
 
 def lens_focus_tilt(camera, scene_scale=1.0):
@@ -1566,11 +1567,12 @@ def dome_eye(camera):
     return [offset if math.isfinite(offset) else 0.0, parallax if math.isfinite(parallax) and parallax > 0 else 0.0]
 
 
-def _configured(scene, width, height, environment=0.15, known=(), samples=256, denoise=True, runtime=None):
+def _configured(scene, width, height, environment=0.15, known=(), samples=256, denoise=True, runtime=None, placed=None):
     """Serialize a snapshot. Return (bytes, mesh keys, warnings).
 
     known holds the mesh keys the receiving session has already loaded; their data is left out.
     runtime is the MoonRay folder whose oiiotool converts textures; the default runtime if omitted.
+    placed (moonlightipr_steps.Placed) is given what a drag's steps are laid over the scene by.
     """
     from .working_space import configuration as working_configuration
     from .textures import configuration as texture_configuration
@@ -1581,42 +1583,14 @@ def _configured(scene, width, height, environment=0.15, known=(), samples=256, d
     from .graph_bake import final as final_bakes
     # A Render's (its images at their full size): MoonShine graphs baked at a final render's sizes too (graph_bake.final).
     with working_configuration(scene.get('asset_settings', {})), texture_configuration(scene.get('asset_settings', {})), conversions.together(),             final_bakes(bool(scene.get('_full_textures'))):
-        return _pack(scene, int(width), int(height), float(environment), set(known), int(samples), bool(denoise), runtime)
+        return _pack(scene, int(width), int(height), float(environment), set(known), int(samples), bool(denoise), runtime, placed)
 
 
-def _pack(scene, width, height, environment, known, samples, denoise, runtime):
-    from . import geometry, options
-    if scene.get('_draft') == 2:
-        # A draft's lines are as clean after a few passes as after hundreds, and there is nothing in them to denoise.
-        # Fewer still while a drag is being followed, which wants pictures more than clean ones.
-        samples, denoise = min(samples, int(scene.get('_draft_samples') or 12)), False
-    from .moonlightipr_materials import Compiler
+def _head(scene, listed, width, height, samples, denoise, runtime, warnings):
+    """What a scene says before its images: the picture, how far its light goes, and the camera, in the packed form (the session's readHead).
+    Return (its parts, the camera, whether things move while the shutter is open, where the frame falls in that). A step of a drag says this
+    much again and hardly anything else (moonlightipr_steps)."""
     from .working_space import TO_AP1, enabled as working_enabled
-    if not 16 <= width <= 16384 or not 16 <= height <= 16384:
-        raise ValueError('Image dimensions must be between 16 and 16384')
-    if samples < 1:
-        raise ValueError('MoonLightIPR needs at least one sample')
-    # N-gons cut by the MoonRay Source Override's rules or MoonRay's own (native.ngon_ears), read once for the pack.
-    from . import native, polygons
-    polygons.follow(native.ngon_ears())
-    from . import left_out
-    warnings = left_out.moonlightipr(scene)
-    # Which lights light an object is drawn (light_sets); whose shadows fall where is still MoonRay's to work out.
-    if any(held.get('shadow_exclude') or held.get('shadow_receivers')
-           for held in (scene.get('production') or {}).get('objects', {}).values() if isinstance(held, dict)):
-        warnings.append('MoonLightIPR casts every shadow alike: the shadows objects are set not to cast, and those set not to fall on '
-                        'other objects, show in MoonRay only.')
-    if any(isinstance(held, dict) and held.get('sss_trace_set') for held in (scene.get('materials') or {}).values()):
-        warnings.append('MoonLightIPR does not join neighbouring objects in subsurface light: a material\'s subsurface neighbours show in MoonRay only.')
-    # MoonRay's own items arrive beside the Modo ones; draw those that have a counterpart here.
-    from .entities import preview as preview_entities, replaces_environment
-    if replaces_environment(scene):
-        environment = 0.0   # the preview environment light goes too
-    # The MoonRay items as the scene has them, before they are made into what MoonLightIPR draws: a material's volume
-    # item is looked up among them.
-    from .entities import checked as checked_entities
-    listed = checked_entities(scene)
-    scene = preview_entities(scene, warnings)
     # A stereo camera's eye: moved sideways, its film the other way (stereo.placed); the left for both eyes.
     from . import stereo
     camera = stereo.placed(scene['camera'], scene)
@@ -1792,6 +1766,47 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     if len(steps) == 2 and float(steps[1]) > float(steps[0]):
         frame_moment = min(1.0, max(0.0, -float(steps[0]) / (float(steps[1]) - float(steps[0]))))
 
+    if motion:
+        parts.append(struct.pack('<10f', *placed(camera.get('matrix_close', camera.get('matrix', IDENTITY)),
+                                                 camera.get('focal_mm_close', camera['focal_mm']))))
+        parts.append(struct.pack('<f', frame_moment))
+    return parts, camera, motion, frame_moment
+
+
+def _pack(scene, width, height, environment, known, samples, denoise, runtime, placed=None):
+    from . import geometry, options
+    if scene.get('_draft') == 2:
+        # A draft's lines are as clean after a few passes as after hundreds, and there is nothing in them to denoise.
+        # Fewer still while a drag is being followed, which wants pictures more than clean ones.
+        samples, denoise = min(samples, int(scene.get('_draft_samples') or 12)), False
+    from .moonlightipr_materials import Compiler
+    if not 16 <= width <= 16384 or not 16 <= height <= 16384:
+        raise ValueError('Image dimensions must be between 16 and 16384')
+    if samples < 1:
+        raise ValueError('MoonLightIPR needs at least one sample')
+    # N-gons cut by the MoonRay Source Override's rules or MoonRay's own (native.ngon_ears), read once for the pack.
+    from . import native, polygons
+    polygons.follow(native.ngon_ears())
+    from . import left_out
+    warnings = left_out.moonlightipr(scene)
+    # Which lights light an object is drawn (light_sets); whose shadows fall where is still MoonRay's to work out.
+    if any(held.get('shadow_exclude') or held.get('shadow_receivers')
+           for held in (scene.get('production') or {}).get('objects', {}).values() if isinstance(held, dict)):
+        warnings.append('MoonLightIPR casts every shadow alike: the shadows objects are set not to cast, and those set not to fall on '
+                        'other objects, show in MoonRay only.')
+    if any(isinstance(held, dict) and held.get('sss_trace_set') for held in (scene.get('materials') or {}).values()):
+        warnings.append('MoonLightIPR does not join neighbouring objects in subsurface light: a material\'s subsurface neighbours show in MoonRay only.')
+    # MoonRay's own items arrive beside the Modo ones; draw those that have a counterpart here.
+    from .entities import preview as preview_entities, replaces_environment
+    if replaces_environment(scene):
+        environment = 0.0   # the preview environment light goes too
+    # The MoonRay items as the scene has them, before they are made into what MoonLightIPR draws: a material's volume
+    # item is looked up among them.
+    from .entities import checked as checked_entities
+    listed = checked_entities(scene)
+    scene = preview_entities(scene, warnings)
+    parts, camera, motion, frame_moment = _head(scene, listed, width, height, samples, denoise, runtime, warnings)
+
     def at_frame(opening, ending, frame):
         """A placement at the frame, packed: where it was read there, else on the line between its ends."""
         if frame is not None:
@@ -1802,11 +1817,6 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
         """A placement's moments from the shutter's opening to its closing (motion_steps), packed: how many, and each; none
         where its ends and the frame tell its way."""
         return struct.pack('<I', len(held or ())) + b''.join(struct.pack('<12f', *transform(m)) for m in held or ())
-    if motion:
-        parts.append(struct.pack('<10f', *placed(camera.get('matrix_close', camera.get('matrix', IDENTITY)),
-                                                 camera.get('focal_mm_close', camera['focal_mm']))))
-        parts.append(struct.pack('<f', frame_moment))
-
     materials = dict(scene.get('materials', {}))
     materials.setdefault('', {'color': [.5, .5, .5], 'roughness': .4, 'metallic': 0})
     from .clay import material as clay_material
@@ -1868,6 +1878,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     closing = {'distant': [], 'local': []}
     named = {'distant': [], 'local': []}
     distant, local = lights(scene, warnings, environment, compiler, closing, named)
+    own, lamps, standing = len(local), set(), set()     # (for a drag's steps: moonlightipr_steps.Placed)
     # Each instance's object and materials, for the lights that reach it (light_sets), by its place among the instances.
     linked = []
     boolean_names = {}  # render booleans: each mesh's instances by name (form 'k')
@@ -1958,6 +1969,8 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
         if not mesh['faces']:
             continue
         cut, sea_camera = cuts.get(id(mesh)), sea_cameras.get(id(mesh))
+        if seas and sea_worn(mesh):
+            standing.add(mesh.get('identity'))      # (its scale is in its points: instance_scale)
         if cut is not None and mesh.get('subdivision'):
             mesh = dict(mesh, subdivision_level=cut['subdivision'])
         if screen_shared and displacement_budget.screen_cut(mesh, displaces, sea_worn):
@@ -2016,6 +2029,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
             if record:
                 light = len(local)
                 local.append(record)
+                lamps.add(mesh.get('identity'))
                 named['local'].append(mesh.get('source_item') or str(mesh.get('identity', '')).split('|')[0])
                 # A mesh light is held where it is during the shutter.
                 closing['local'].append([0.0] * 12)
@@ -2130,7 +2144,12 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime):
     from . import round_edges
     if round_edges.on():
         rounds = (round_edges.description(scene, boolean_names) or '').encode('utf-8')
+        # Told in the scene's space, where each rounding mesh stands.
+        rounding = {name.decode('ascii') for name in re.findall(rb'^(?:mesh|same) (i\d+)', rounds, re.M)}
+        standing.update(identity for identity, names in boolean_names.items() if not rounding.isdisjoint(names))
     parts += [struct.pack('<I', len(rounds)), rounds]
+    if placed is not None:
+        placed.pack(compiler, named, own, local, boolean_names, lamps, standing)
     # Drop cached triangulations of meshes that have left the scene.
     for identity in [k for k, v in _packed.items() if v[0] not in used]:
         del _packed[identity]

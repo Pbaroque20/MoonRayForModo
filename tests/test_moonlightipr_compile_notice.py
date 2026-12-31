@@ -28,7 +28,8 @@ class CompileNotice(unittest.TestCase):
         self.assertIn('event(compiling ? "COMPILING" : "COMPILED", compilingFor)', session)
         # Set before the renderer is made (its first kernel), and to each scene's generation as it is loaded.
         self.assertLess(session.index('moonlightipr::setCompileNotice('), session.index('moonlightipr::Renderer renderer('))
-        self.assertIn('compilingFor = generation;\n                settings = loader.apply(path);', session)
+        self.assertLess(session.index('compilingFor = generation;'), session.index('settings = loader.apply(path);'))
+        self.assertLess(session.index('compilingFor = generation;'), session.index('settings = loader.step(bytes.data(), bytes.size());'))
 
     def test_the_kit_shows_it_in_the_status_line(self):
         kit = ROOT / 'kit/MoonRayForModo/python/moonray_modo'

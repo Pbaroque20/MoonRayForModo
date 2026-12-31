@@ -4194,8 +4194,8 @@ class Panel(Tools, QtWidgets.QWidget):
         self._live_tick()
 
     def _look_every(self,dragged=False):
-        """How often Modo's scene is looked at (_live_tick). While XPU2 RT follows a drag, twice as often: a step of it is made at a
-        look, so that the renderer set out from where the mouse had been up to 60 ms before, and waited where it was done sooner."""
+        """How often Modo's scene is looked at (_live_tick). While realtime follows a drag (XPU2's, MoonLightIPR's), twice as often: a step of it
+        is made at a look, so that the renderer set out from where the mouse had been up to 60 ms before, and waited where it was done sooner."""
         wanted=DRAG_LOOK_MS if dragged else 60 if self._engine()=='moonlightipr' or self._rt_capable() else 150
         if self.timer.interval()!=wanted:self.timer.setInterval(wanted)
 
@@ -4226,7 +4226,7 @@ class Panel(Tools, QtWidgets.QWidget):
             if (ipr and self._ipr_drags()) or xdrag:self._camera_watch()
             else:self._camera_seen=None
         self._drag_note(held and (ipr or xdrag),'MoonLightIPR' if ipr else 'XPU2 RT')
-        self._look_every(held and xdrag)
+        self._look_every(held and (xdrag or ipr))
         if held and ipr and not getattr(self,'_drag_frozen',False):
             # The mouse pressed: MoonLightIPR stops sampling where it stands, from then to the release no step of the
             # drag goes further than its first samples (render.DRAG_SAMPLES), nor the picture before its first move.

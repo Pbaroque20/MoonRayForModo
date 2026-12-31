@@ -5,6 +5,10 @@
 //
 // Commands arrive on standard input, one per line:
 //   scene <generation> <path>   load a packed scene and restart accumulation
+//   step <generation> modo-step-v1 <whole> <bytes>   the scene last loaded whole (its generation) with its camera, some of its objects or
+//                               its lights elsewhere: SceneLoader::step's bytes in hexadecimal, so that a drag's steps need no file and
+//                               nothing else of the scene is told again. Answered as a scene is; FAILED asks for the scene whole.
+//   wake                        a drag may come (the mouse went down in Modo): the graphics card is kept awake for a moment (Renderer::stir)
 //   pause                       stop sampling but keep everything loaded
 //   continue <generation>       sample on from where a pause left that scene (a mouse pressed that moved nothing)
 //   finish <generation>         stop sampling and send what is rendered so far as the finished picture
@@ -30,6 +34,7 @@
 #include "display_lut.h"
 #include "scene_loader.h"
 #include "modo_film_image.h"
+#include "../src/step_log.h"
 #include "../../rhea/lens_glow.h"
 
 #include <algorithm>
@@ -58,6 +63,13 @@ public:
     bool waiting() {
         std::lock_guard<std::mutex> lock(mutex);
         return !lines.empty();
+    }
+    // Whether another scene, or another step of a drag, waits behind the line taken last: that one is not worth rendering any more.
+    bool overtaken() {
+        std::lock_guard<std::mutex> lock(mutex);
+        for (const std::string& line : lines)
+            if (line.compare(0, 5, "step ") == 0 || line.compare(0, 6, "scene ") == 0) return true;
+        return false;
     }
     // The line that next() would give, without taking it.
     std::string front() {
@@ -115,6 +127,23 @@ void demandSaid(const std::string& generation, const std::vector<uint32_t>& dema
 void filmTold(ModoFilmImage& image, const std::string& word, const std::string& film) {
     if (word == "modo-film-v1") image.look(film);
     else std::cerr << "MoonLightIPR ignored a film not told as modo-film-v1" << std::endl;
+}
+
+// The bytes of a step, as its command has them after the generation: "modo-step-v1 <whole> <hexadecimal>". The first word stands in this
+// program for the host to find (moonlightipr_steps.py), which tells a step to no other. whole: the scene loaded last.
+std::vector<char> stepBytes(const std::string& told, const std::string& whole) {
+    const size_t first = told.find(' '), second = first == std::string::npos ? first : told.find(' ', first + 1);
+    if (second == std::string::npos || told.compare(0, first, "modo-step-v1") != 0) throw std::runtime_error("it is not told as modo-step-v1");
+    if (whole.empty() || told.compare(first + 1, second - first - 1, whole) != 0) throw std::runtime_error("the scene it belongs to is not the one loaded");
+    const auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
+    std::vector<char> bytes;
+    bytes.reserve((told.size() - second) / 2);
+    for (size_t i = second + 1; i + 1 < told.size(); i += 2) {
+        const int high = digit(told[i]), low = digit(told[i + 1]);
+        if (high < 0 || low < 0) throw std::runtime_error("its bytes are not hexadecimal");
+        bytes.push_back(char(high * 16 + low));
+    }
+    return bytes;
 }
 
 }
@@ -194,6 +223,8 @@ int main(int argc, char** argv) {
         // The scene last applied, for a finish to send as it stands.
         moonlightipr::SceneSettings lastSettings;
         std::string lastGeneration;
+        // The scene last loaded whole, which a drag's steps are laid over (step).
+        std::string wholeGeneration;
         rhea::LensGlow lensGlow;
         // Which picture is sent of a scene that is denoised: the denoised one, or the beauty as it is rendered.
         // Both are there all the while; the host says which it is looking at, and may change its mind at any time.
@@ -206,21 +237,22 @@ int main(int argc, char** argv) {
         int aovShown = -1;
         unsigned passShown = 0;
         std::string aovName;
-        // The picture sent: the AOV looked at, else the denoised picture or the beauty. Its name is returned.
-        auto readPicture = [&](const moonlightipr::SceneSettings& settings) -> std::string {
-            if (aovShown >= 0 && renderer.aovs()) { renderer.readAov(uint32_t(aovShown), pixels.data()); return aovName; }
+        // The picture sent: the AOV looked at, else the denoised picture or the beauty. Its name, and its numbers, three floats a pixel.
+        auto pictureName = [&]() -> std::string { return (aovShown >= 0 || passShown) && renderer.aovs() ? aovName : std::string("beauty"); };
+        auto readPicture = [&](const moonlightipr::SceneSettings& settings, float* to) {
+            if (aovShown >= 0 && renderer.aovs()) return renderer.readAov(uint32_t(aovShown), to);
             // A light pass: not denoised.
-            if (passShown && renderer.aovs()) { renderer.readPass(passShown, pixels.data()); return aovName; }
+            if (passShown && renderer.aovs()) return renderer.readPass(passShown, to);
             // The denoised picture whenever it is looked at: a render made without denoising (a Render, its denoised
             // beauty chosen once it is done) is denoised as it stands, not rendered again; the denoiser's albedo and
             // normal are gathered with every sample.
-            if (showDenoised) renderer.readDenoised(pixels.data()); else renderer.readBeauty(pixels.data());
+            if (showDenoised) renderer.readDenoised(to); else renderer.readBeauty(to);
+            moonlightipr::stepLog()("read back");
             // Realtime through a hazy lens: what it spreads, laid over the picture.
             const size_t across = size_t(settings.width) * 3;
             const auto several = [](size_t n, const auto& f) { rhea::LensView::several(int(n), [&](int k) { f(size_t(k)); }); };
-            if (settings.glow && lensGlow.of(*settings.glow, pixels.data(), 3, settings.width, settings.height, several))
-                several(settings.height, [&](size_t y) { lensGlow.row(unsigned(y), &pixels[y * across], 3, &pixels[y * across]); });
-            return "beauty";
+            if (settings.glow && lensGlow.of(*settings.glow, to, 3, settings.width, settings.height, several))
+                several(settings.height, [&](size_t y) { lensGlow.row(unsigned(y), &to[y * across], 3, &to[y * across]); });
         };
         // Takes what the host says about that as it comes, in the middle of a render or between two. True where
         // something else is waiting, which is for the render to give way to.
@@ -260,14 +292,20 @@ int main(int argc, char** argv) {
         };
         auto send = [&](const moonlightipr::SceneSettings& settings, const std::string& generation) {
             if (!sharedImage.ready(generation)) return false;
-            const std::string key = readPicture(settings);
             // Said before the frame, so that the frame is shown with its own count.
             samplesSent(generation, renderer.sampleCount());
-            return sharedImage.publish(generation, key, settings.width, settings.height,
-                [&](size_t i, float* rgb) { rgb[0] = pixels[i * 3]; rgb[1] = pixels[i * 3 + 1]; rgb[2] = pixels[i * 3 + 2]; });
+            // Read straight to where the kit takes it from.
+            return sharedImage.publishBytes(generation, pictureName(), settings.width, settings.height, 3 * sizeof(float),
+                [&](void* to) { readPicture(settings, static_cast<float*>(to)); });
         };
 
+        // The graphics card kept awake until then (Renderer::stir): from one step of a drag to the next, and for the first of one as the
+        // mouse goes down. MOONLIGHTIPR_STIR=0: never.
+        const char* stirs = std::getenv("MOONLIGHTIPR_STIR");
+        const bool wakes = !stirs || stirs[0] != '0';
+        auto awake = std::chrono::steady_clock::now();
         for (;;) {
+            while (wakes && !commands.waiting() && std::chrono::steady_clock::now() < awake) renderer.stir();
             std::istringstream command(commands.next());
             std::string verb, generation, path;
             command >> verb >> generation;
@@ -313,6 +351,10 @@ int main(int argc, char** argv) {
                         std::this_thread::sleep_for(std::chrono::milliseconds(2));
                 continue;
             }
+            if (verb == "wake") {
+                awake = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+                continue;
+            }
             if (verb == "pause") continue;      // stop sampling; the loaded scene stays for the next one
             if (verb == "continue") {
                 // The mouse pressed for a drag stopped the render (pause) and was let go having moved nothing: the
@@ -347,15 +389,30 @@ int main(int argc, char** argv) {
                 }
                 continue;
             }
-            if (verb != "scene" || generation.empty() || path.empty()) {
+            if ((verb != "scene" && verb != "step") || generation.empty() || path.empty()) {
                 std::cerr << "MoonLightIPR ignored an unknown command" << std::endl;
+                continue;
+            }
+            // A step of a drag with a newer one behind it: passed over, so that each picture is of where the mouse was a moment ago and not
+            // of where it was as the picture before it began. Answered all the same.
+            if (verb == "step" && commands.overtaken()) {
+                event("APPLIED", generation);
                 continue;
             }
             try {
                 compilingFor = generation;
-                settings = loader.apply(path);
+                moonlightipr::stepLog().begin();
+                if (verb == "step") {
+                    const std::vector<char> bytes = stepBytes(path, wholeGeneration);
+                    settings = loader.step(bytes.data(), bytes.size());
+                } else {
+                    wholeGeneration.clear();
+                    settings = loader.apply(path);
+                    wholeGeneration = generation;
+                }
+                moonlightipr::stepLog().say(generation + " applied");
             } catch (const std::exception& error) {
-                std::cerr << "MoonLightIPR scene rejected: " + std::string(error.what()) + "\n" << std::flush;
+                std::cerr << (verb == "step" ? "MoonLightIPR step not taken: " : "MoonLightIPR scene rejected: ") + std::string(error.what()) + "\n" << std::flush;
                 event("FAILED", generation);
                 continue;
             }
@@ -365,7 +422,6 @@ int main(int argc, char** argv) {
             lastGeneration = generation;
 
         render:
-            pixels.resize(size_t(settings.width) * settings.height * 3);
             // Taken up again (continue): begun as long ago as its samples took at the pace, so that it goes on at that pace.
             const auto began = std::chrono::steady_clock::now() - (resumed
                 ? std::chrono::duration_cast<std::chrono::steady_clock::duration>(
@@ -395,26 +451,36 @@ int main(int argc, char** argv) {
                 // is made of its numbers and draws it.)
                 if (settings.drag && displayTable.ready() && aovShown < 0 && !passShown && !sharedImage.films()) {
                     if (!displayImage.ready()) return false;
-                    const std::string key = readPicture(settings);
-                    if (key == "beauty") {
-                        samplesSent(generation, renderer.sampleCount());
-                        const bool sent = displayImage.publishBytes(generation, "display8_beauty", settings.width, settings.height, 4,
-                            [&](void* target) { displayTable.apply(pixels.data(), settings.width, settings.height, static_cast<uint8_t*>(target)); });
-                        if (sent) published = renderer.sampleCount();
-                        return sent;
-                    }
+                    samplesSent(generation, renderer.sampleCount());
+                    const bool sent = displayImage.publishBytes(generation, "display8_beauty", settings.width, settings.height, 4, [&](void* target) {
+                        uint8_t* rgba = static_cast<uint8_t*>(target);
+                        // All of it on the card, and across once; but where a lens's glow is laid over it, or the card will not.
+                        const moonlightipr::DisplayLattice table{displayTable.colors(), displayTable.size(), displayTable.shaper(), displayTable.across(),
+                                                                 displayTable.number()};
+                        if (!settings.glow && renderer.readDrawn(table, showDenoised, rgba)) return;
+                        pixels.resize(size_t(settings.width) * settings.height * 3);
+                        readPicture(settings, pixels.data());
+                        displayTable.apply(pixels.data(), settings.width, settings.height, rgba);
+                    });
+                    if (sent) published = renderer.sampleCount();
+                    moonlightipr::stepLog()("made ready to draw");
+                    moonlightipr::stepLog().say(generation + " drawn");
+                    return sent;
                 }
-                if (!sharedImage.ready(generation)) return false;
-                const std::string key = readPicture(settings);
-                samplesSent(generation, renderer.sampleCount());
-                const bool sent = sharedImage.publish(generation, key, settings.width, settings.height,
-                    [&](size_t i, float* rgb) { rgb[0] = pixels[i * 3]; rgb[1] = pixels[i * 3 + 1]; rgb[2] = pixels[i * 3 + 2]; });
+                const bool sent = send(settings, generation);
                 if (sent) published = renderer.sampleCount();
+                moonlightipr::stepLog()("handed over");
+                moonlightipr::stepLog().say(generation + " sent, " + std::to_string(renderer.sampleCount()) + " samples");
                 return sent;
             };
+            moonlightipr::stepLog().begin();
             while (renderer.sampleCount() < settings.targetSamples && !renderer.converged() && !interrupted()) {
+                // (A drag's picture is drawn alone: its geometry AOVs are gathered again once it is let go.)
+                renderer.setGeometryAovs(!settings.drag || aovShown >= 0);
                 renderer.render();
                 if (renderer.sampleCount() >= 16) sendDemand();
+                // A step of a drag is shown though the next is there already: given way to, a quick drag showed none of its pictures.
+                if (settings.drag && publish()) lastFrame = std::chrono::steady_clock::now();
                 // Paced: the samples are spread over about PACE, however quickly the graphics card could gather
                 // them, so that it is left room between them and an edit (a step of a drag) has it at once. The
                 // first is shown as soon as it is rendered, with no wait; a scene the card cannot render that quickly is not slowed.
@@ -449,6 +515,7 @@ int main(int argc, char** argv) {
                 std::cout << "MoonLightIPR clean at " << renderer.sampleCount() << " samples a pixel" << std::endl;
             if (!interrupted()) sendDemand();
             if (!interrupted()) event("DONE", generation);
+            if (settings.drag) awake = std::chrono::steady_clock::now() + std::chrono::milliseconds(1500);
         }
     } catch (const std::exception& error) {
         std::cerr << "MoonLightIPR session failed: " << error.what() << std::endl;

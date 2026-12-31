@@ -535,6 +535,15 @@ struct RenderSettings {
 void setCompileNotice(std::function<void(bool compiling)> notice);
 
 // Every setter restarts accumulation. Errors are reported as std::runtime_error.
+// The display's transform as a table (session/display_lut.h): size x size x size RGBA colours, a value v looked up at log2(1 + shaper v) * scale
+// of its side. number tells it from every other table: each is sent to the card once.
+struct DisplayLattice {
+    const uint8_t* colours = nullptr;
+    uint32_t size = 0;
+    float shaper = 0.0f, scale = 0.0f;
+    uint64_t number = 0;
+};
+
 class Renderer {
 public:
     // ptxPath is the device program built from src/device/kernel.cu.
@@ -642,6 +651,9 @@ public:
     void readBeauty(float* rgb);
     // Same, after the OptiX denoiser guided by the albedo and normal buffers.
     void readDenoised(float* rgb);
+    // The picture ready to draw, the denoised one (clean) or the beauty: through the display's table, as RGBA bytes, rows top to
+    // bottom, all of it done on the card and copied from it once. False: the card does not do it, and the caller has to.
+    bool readDrawn(const DisplayLattice& table, bool clean, uint8_t* rgba);
     // Keep Metallic Flakes (the kit's Render Settings > Denoising): the light MoonRay's glitter reflects to the camera is
     // set aside from the picture the denoiser is given, denoised on its own, and put back half as rendered, half
     // denoised, so that flakes of a pixel or less keep their sparkle. Only where a material has glitter; a render begins
@@ -651,6 +663,9 @@ public:
     // next sample on: a render begins again when they are switched on or off. readAov copies one as readBeauty does.
     void setAovs(bool on);
     bool aovs() const;
+    // Whether the geometry AOVs are gathered with each sample (as they are from the start), a ray a pixel of their own: not where a
+    // picture is made that nobody looks at them of (a step of a drag). For the samples from here on.
+    void setGeometryAovs(bool on);
     void readAov(uint32_t slot, float* rgb);
     // A light pass (1 diffuse, 2 glossy, 3 emission, 4 background), gathered with the AOVs from the beauty's own paths:
     // the four add up to the beauty, fog before the first surface apart; or 5, the shadow matte (0 lit to 1 in shadow).
@@ -661,6 +676,11 @@ public:
     // Held at one moment of the shutter (0 its opening, 1 its closing) instead of spread over it: no motion blur, the
     // motion of what moves kept for the motion vectors. Off, the samples are spread over the shutter as before.
     void setMotionHeld(bool held, float moment = 0.5f);
+
+    // The card brought up from its idle clocks before a drag, and kept from them between its steps: with a step's work alone it is busy a
+    // fraction of the time, and an RTX 3090 then runs at a tenth to a half of its speed. Plain work (memory cleared), a fifth of a
+    // millisecond of it a call at full speed, waited for so that nothing has to wait behind it.
+    void stir();
 
     // Blocks until queued GPU work has finished; for timing.
     void synchronize();

@@ -1,0 +1,138 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright (c) 2026 Raphael Tobar. MoonLightIPR is not affiliated with DreamWorks Animation; see moonlightipr/NOTICE.md.
+// What is done with a picture between the renderer and the screen, on the graphics card: a thread a pixel (card_picture.h). The
+// processor did it, the picture across the bus six times for it and one thread going through its pixels three times. Compiled with precise
+// arithmetic (tools/compile_moonlightipr_ptx.py --precise), so that the numbers are the ones the processor works out.
+
+namespace {
+
+// The larger of a value and nothing as std::max has it, which keeps a value that is no number.
+__device__ __forceinline__ float positive(float v) { return v < 0.0f ? 0.0f : v; }
+__device__ __forceinline__ unsigned thread() { return blockIdx.x * blockDim.x + threadIdx.x; }
+
+// How a difference shows on the screen (Renderer::Impl::shown).
+__device__ __forceinline__ float shown(float value) {
+    const float squeezed = positive(value) / (1.0f + positive(value));
+    return squeezed <= 0.0031308f ? 12.92f * squeezed : 1.055f * powf(squeezed, 1.0f / 2.4f) - 0.055f;
+}
+
+}
+
+// The light alone: the picture divided by its surfaces' colour, which is never quite nothing (floor).
+extern "C" __global__ void pictureLight(const float4* picture, const float4* colour, float4* light, unsigned count, float floor) {
+    const unsigned i = thread();
+    if (i >= count) return;
+    const float4 p = picture[i], c = colour[i];
+    light[i] = make_float4(p.x / (positive(c.x) + floor), p.y / (positive(c.y) + floor), p.z / (positive(c.z) + floor), p.w);
+}
+
+// The same with the light of a glitter's flakes parted from it (Keep Metallic Flakes): their sum over the samples as a mean (light), the
+// picture without it (rest) and that mean alone (own), both divided by the colour where there is one. taken: the samples a square of the
+// picture took, where it was judged clean before the rest of it (0: as many as all, or none: no square was).
+extern "C" __global__ void pictureParted(const float4* picture, const float4* colour, const float4* flakes, const unsigned* taken, unsigned samples, unsigned width,
+                                         unsigned count, unsigned square, unsigned columns, float floor, float4* light, float4* rest, float4* own) {
+    const unsigned i = thread();
+    if (i >= count) return;
+    const unsigned held = taken ? taken[(i / width / square) * columns + (i % width) / square] : 0u;
+    const float many = float(held ? held : samples);
+    const float4 p = picture[i], f = flakes[i], m = make_float4(f.x / many, f.y / many, f.z / many, f.w);
+    float4 r = make_float4(p.x - m.x, p.y - m.y, p.z - m.z, p.w), o = m;
+    if (colour) {
+        const float4 c = colour[i];
+        const float x = positive(c.x) + floor, y = positive(c.y) + floor, z = positive(c.z) + floor;
+        r.x /= x, r.y /= y, r.z /= z;
+        o.x /= x, o.y /= y, o.z /= z;
+    }
+    light[i] = m, rest[i] = r, own[i] = o;
+}
+
+// And back: the denoised light by the colour again (none: it was denoised as it is), a share of the flakes' light as rendered and the rest
+// of it denoised (light, cleaned: pictureParted's; none), and the picture's own detail where its noise there allows
+// (Renderer::Impl::keepDetail: noise a number for each square of the picture, none where nothing is kept).
+extern "C" __global__ void pictureBack(float4* denoised, const float4* colour, const float4* picture, const float* noise, unsigned width, unsigned count,
+                                       unsigned square, unsigned columns, float floor, float most, float step, const float4* light, const float4* cleaned, float kept) {
+    const unsigned i = thread();
+    if (i >= count) return;
+    float4 v = denoised[i];
+    float by[3] = {1.0f, 1.0f, 1.0f};
+    if (colour) {
+        const float4 c = colour[i];
+        by[0] = positive(c.x) + floor, by[1] = positive(c.y) + floor, by[2] = positive(c.z) + floor;
+        v.x *= by[0], v.y *= by[1], v.z *= by[2];
+    }
+    if (light) {
+        const float4 m = light[i], q = cleaned[i];
+        v.x += kept * m.x + (1.0f - kept) * q.x * by[0], v.y += kept * m.y + (1.0f - kept) * q.y * by[1], v.z += kept * m.z + (1.0f - kept) * q.z * by[2];
+    }
+    if (noise) {
+        const float held = noise[(i / width / square) * columns + (i % width) / square];
+        if (!(held < 0.0f)) {
+            const float least = held < 1e-6f ? 1e-6f : held, allowed = step / least, share = allowed < most ? allowed : most;
+            if (share > 0.0f) {
+                const float4 p = picture[i];
+                v.x += share * (p.x - v.x), v.y += share * (p.y - v.y), v.z += share * (p.z - v.z);
+            }
+        }
+    }
+    denoised[i] = v;
+}
+
+// Three floats a pixel, as the kit takes a picture it converts itself.
+extern "C" __global__ void pictureThrees(const float4* picture, float* out, unsigned count) {
+    const unsigned i = thread();
+    if (i >= count) return;
+    const float4 p = picture[i];
+    out[3 * size_t(i)] = p.x, out[3 * size_t(i) + 1] = p.y, out[3 * size_t(i) + 2] = p.z;
+}
+
+// Ready to draw: through the display's table (session/display_lut.h's apply), RGBA bytes, rows top to bottom.
+extern "C" __global__ void pictureDrawn(const float4* picture, const uchar4* lattice, unsigned n, float k, float scale, unsigned width, unsigned height, uchar4* out) {
+    const unsigned i = thread();
+    if (i >= width * height) return;
+    const float4 p = picture[i];
+    const float value[3] = {p.x, p.y, p.z};
+    unsigned at[3];
+    float part[3];
+    for (int c = 0; c < 3; ++c) {
+        const float v = value[c], way = v > 0.0f ? log2f(1.0f + k * v) * scale : 0.0f;  // negatives and what is no number: black
+        const float s = (way < 1.0f ? way : 1.0f) * float(n - 1);
+        at[c] = unsigned(s) < n - 2 ? unsigned(s) : n - 2;
+        part[c] = s - float(at[c]);
+    }
+    const uchar4* from = lattice + (size_t(at[2]) * n + at[1]) * n + at[0];
+    float drawn[3];
+    for (int c = 0; c < 3; ++c) {
+        const auto held = [&](unsigned r, unsigned g, unsigned b) {
+            const uchar4 q = from[(size_t(b) * n + g) * n + r];
+            return float(c == 0 ? q.x : c == 1 ? q.y : q.z);
+        };
+        const float c00 = held(0, 0, 0) + (held(1, 0, 0) - held(0, 0, 0)) * part[0], c10 = held(0, 1, 0) + (held(1, 1, 0) - held(0, 1, 0)) * part[0];
+        const float c01 = held(0, 0, 1) + (held(1, 0, 1) - held(0, 0, 1)) * part[0], c11 = held(0, 1, 1) + (held(1, 1, 1) - held(0, 1, 1)) * part[0];
+        const float c0 = c00 + (c10 - c00) * part[1], c1 = c01 + (c11 - c01) * part[1];
+        const float whole = c0 + (c1 - c0) * part[2] + 0.5f;
+        drawn[c] = whole < 0.0f ? 0.0f : whole > 255.0f ? 255.0f : whole;
+    }
+    out[size_t(height - 1 - i / width) * width + i % width] =
+        make_uchar4((unsigned char)drawn[0], (unsigned char)drawn[1], (unsigned char)drawn[2], 255);
+}
+
+// How far the mean of a square's even samples lies from the mean of them all, summed over its pixels (Renderer::Impl::converge): a
+// thread a square, those done left as they are.
+extern "C" __global__ void pictureNoise(const float4* all, const float4* even, const unsigned char* done, unsigned width, unsigned height, unsigned square,
+                                        unsigned columns, unsigned count, float* noise) {
+    const unsigned i = thread();
+    if (i >= count || (done && done[i])) return;
+    const unsigned x0 = (i % columns) * square, y0 = (i / columns) * square;
+    const unsigned x1 = x0 + square < width ? x0 + square : width, y1 = y0 + square < height ? y0 + square : height;
+    float sum = 0.0f;
+    for (unsigned y = y0; y < y1; ++y)
+        for (unsigned x = x0; x < x1; ++x) {
+            const size_t at = size_t(y) * width + x;
+            const float4 a = all[at], e = even[at];
+            float apart = 0.0f;
+            const float d[3] = {fabsf(shown(a.x) - shown(e.x)), fabsf(shown(a.y) - shown(e.y)), fabsf(shown(a.z) - shown(e.z))};
+            for (int c = 0; c < 3; ++c) apart = apart < d[c] ? d[c] : apart;
+            sum += apart;
+        }
+    noise[i] = sum;
+}
