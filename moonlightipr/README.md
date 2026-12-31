@@ -729,8 +729,11 @@ A sphere that cuts 14 parts of a CAD assembly, dragged in Modo's window at 1920 
   the AC Cobra at Full HD 53 and 21. Against 64 samples a pixel both are as far off (0.032 and 0.030,
   root mean square); fine seams are softer and a car paint's flakes rest until the release, whose
   first picture is a whole one. Chosen at a drag's first step where a whole picture would take over
-  30 ms; the preferences' *Drag pictures* says always or never. Not beneath a lens's glow, for an AOV,
-  or through a film.
+  30 ms; the preferences' *Drag pictures* says always or never. Not for an AOV or through a film.
+- *What a hazy lens spreads is laid over a drag's picture on the card* (`SpreadLight`,
+  `rhea/lens_glow.h`): the picture's cells are added up there, the few hundred sums sent to each other
+  on the processor, and laid over it as it is drawn. The picture went to the processor and back for it,
+  25 ms of the coffee maker's 49; now 2, and the same picture to the last byte.
 - `tools/check_moonlightipr_session_steps.py` holds each kind of step against the scene packed whole
   with things there: nine of nine the same to the last bit.
 

@@ -23,17 +23,11 @@ public:
     // each(n, f): f(0) to f(n - 1), on any threads. False: this camera's lens spreads nothing.
     template <class Each>
     bool of(const LensFrame& v, const float* color, size_t step, unsigned w, unsigned h, const Each& each) {
-        const LensView* lens = v.glass.get();
-        if (!lens || !lens->spreads || !w || !h) return false;
-        lay(v, *lens, w, h);
-        const size_t cells = size_t(gw) * gh;
-        // Each cell's light as it comes to the glass, past the hood, times how much of a cell it is: none where the lens lets next to nothing
-        // through (part).
+        if (!ready(v, w, h)) return false;
         each(size_t(gh), [&](size_t j) {
             const unsigned y0 = unsigned(j) * size, y1 = std::min(h, y0 + size);
             for (unsigned i = 0; i < gw; ++i) {
                 const unsigned x0 = i * size, x1 = std::min(w, x0 + size);
-                const size_t cell = j * gw + i;
                 float sum[3] = {};
                 for (unsigned y = y0; y < y1; ++y) {
                     const float* p = color + (size_t(y) * w + x0) * step;
@@ -43,13 +37,73 @@ public:
                         if (all > 0 && all < 1e30f) sum[0] += p[0], sum[1] += p[1], sum[2] += p[2];
                     }
                 }
-                const float* much = &through[cell * 3];
-                for (int c = 0; c < 3; ++c) {
-                    const float mean = part[cell] > 0 ? sum[c] * kept[c] / (float(size * size) * much[c]) : 0.0f;
-                    lit[c][cell] = mean > 0 && mean < 1e30f ? mean : 0.0f;
-                }
+                take(j * gw + i, sum);
             }
         });
+        spread(each);
+        return true;
+    }
+
+    // The same in steps, for a picture that stays on the graphics card (MoonLightIPR's drags: moonlightipr/src/picture/picture.cu). The cells for
+    // it: size pixels a side, across x down of them. False: this camera's lens spreads nothing.
+    bool ready(const LensFrame& v, unsigned w, unsigned h) {
+        const LensView* lens = v.glass.get();
+        if (!lens || !lens->spreads || !w || !h) return false;
+        lay(v, *lens, w, h);
+        return true;
+    }
+    unsigned cell() const { return size; }
+    unsigned across() const { return gw; }
+    unsigned down() const { return gh; }
+    // What of the picture's own light stays where it is, and what is laid over it from the light of each cell, added up over its pixels
+    // (three floats a cell): as many again, between the cells' middles as row lays them.
+    const float* stays() const { return kept; }
+    template <class Each>
+    const float* laid(const float* sums, const Each& each) {
+        for (size_t cell = 0; cell < size_t(gw) * gh; ++cell) take(cell, sums + cell * 3);
+        spread(each);
+        return more.data();
+    }
+
+    // A row of the picture as the lens leaves it (three floats a pixel), from that row of the clean one.
+    void row(unsigned y, const float* clean, size_t step, float* out) const {
+        const float at = std::clamp((float(y) + 0.5f) / float(size) - 0.5f, 0.0f, float(gh - 1));
+        const unsigned j = std::min(unsigned(at), gh > 1 ? gh - 2 : 0u), next = gh > 1 ? 1u : 0u;
+        const float f = at - float(j);
+        const float *a = &more[size_t(j) * gw * 3], *b = a + size_t(next) * gw * 3;
+        float line[(Most + 1) * 3];  // the cells at this row's height
+        for (unsigned k = 0; k < gw * 3; ++k) line[k] = a[k] + f * (b[k] - a[k]);
+        std::copy_n(&line[(gw - 1) * 3], 3, &line[gw * 3]);
+        for (unsigned x = 0; x < width; ++x, out += 3, clean += step) {
+            const float* l = &line[size_t(left[x]) * 3];
+            const float g = way[x];
+            for (int c = 0; c < 3; ++c) out[c] = clean[c] * kept[c] + l[c] + g * (l[3 + c] - l[c]);
+        }
+    }
+
+private:
+    unsigned size = 0, gw = 0, gh = 0, width = 0, height = 0, number = 0;  // a cell's pixels; the cells; what they were laid for
+    double axis[3] = {};
+    float kept[3] = {1, 1, 1};  // of the clean picture's light, what stays where it is
+    std::vector<float> kernel[3], lit[3], more, way;
+    std::vector<float> through, part, none;  // what the glass alone lets through at a cell; how much of one it is, past the hood; what lands from beside the picture
+    std::vector<unsigned> left;
+    std::vector<size_t> edge;
+
+    // A cell's light as it comes to the glass, past the hood, times how much of a cell it is: none where the lens lets next to nothing
+    // through (part).
+    void take(size_t cell, const float* sum) {
+        const float* much = &through[cell * 3];
+        for (int c = 0; c < 3; ++c) {
+            const float mean = part[cell] > 0 ? sum[c] * kept[c] / (float(size * size) * much[c]) : 0.0f;
+            lit[c][cell] = mean > 0 && mean < 1e30f ? mean : 0.0f;
+        }
+    }
+
+    // Every cell's light sent to every other.
+    template <class Each>
+    void spread(const Each& each) {
+        const size_t cells = size_t(gw) * gh;
         const auto bright = [&](size_t k) { return 0.2126f * lit[0][k] + 0.7152f * lit[1][k] + 0.0722f * lit[2][k]; };
         // Beside the picture: its edge's cells, those more than twice as bright as the one in the middle of them all left out.
         float beside[3] = {};
@@ -77,33 +131,7 @@ public:
                 for (size_t i = 0; i < gw; ++i) more[(j * gw + i) * 3 + c] = through[(j * gw + i) * 3 + c] * (sum[i] + none[(j * gw + i) * 3 + c] * beside[c]);
             }
         });
-        return true;
     }
-
-    // A row of the picture as the lens leaves it (three floats a pixel), from that row of the clean one.
-    void row(unsigned y, const float* clean, size_t step, float* out) const {
-        const float at = std::clamp((float(y) + 0.5f) / float(size) - 0.5f, 0.0f, float(gh - 1));
-        const unsigned j = std::min(unsigned(at), gh > 1 ? gh - 2 : 0u), next = gh > 1 ? 1u : 0u;
-        const float f = at - float(j);
-        const float *a = &more[size_t(j) * gw * 3], *b = a + size_t(next) * gw * 3;
-        float line[(Most + 1) * 3];  // the cells at this row's height
-        for (unsigned k = 0; k < gw * 3; ++k) line[k] = a[k] + f * (b[k] - a[k]);
-        std::copy_n(&line[(gw - 1) * 3], 3, &line[gw * 3]);
-        for (unsigned x = 0; x < width; ++x, out += 3, clean += step) {
-            const float* l = &line[size_t(left[x]) * 3];
-            const float g = way[x];
-            for (int c = 0; c < 3; ++c) out[c] = clean[c] * kept[c] + l[c] + g * (l[3 + c] - l[c]);
-        }
-    }
-
-private:
-    unsigned size = 0, gw = 0, gh = 0, width = 0, height = 0, number = 0;  // a cell's pixels; the cells; what they were laid for
-    double axis[3] = {};
-    float kept[3] = {1, 1, 1};  // of the clean picture's light, what stays where it is
-    std::vector<float> kernel[3], lit[3], more, way;
-    std::vector<float> through, part, none;  // what the glass alone lets through at a cell; how much of one it is, past the hood; what lands from beside the picture
-    std::vector<unsigned> left;
-    std::vector<size_t> edge;
 
     // What a row of cells has of the light of them all.
     void land(const std::vector<float>& kernel, const std::vector<float>& from, size_t row, float* sum) const {

@@ -312,6 +312,7 @@ int main(int argc, char** argv) {
         std::string aovName;
         // The picture sent: the AOV looked at, else the denoised picture or the beauty. Its name, and its numbers, three floats a pixel.
         auto pictureName = [&]() -> std::string { return (aovShown >= 0 || passShown) && renderer.aovs() ? aovName : std::string("beauty"); };
+        const auto several = [](size_t n, const auto& f) { rhea::LensView::several(int(n), [&](int k) { f(size_t(k)); }); };
         auto readPicture = [&](const moonlightipr::SceneSettings& settings, float* to) {
             if (aovShown >= 0 && renderer.aovs()) return renderer.readAov(uint32_t(aovShown), to);
             // A light pass: not denoised.
@@ -323,7 +324,6 @@ int main(int argc, char** argv) {
             moonlightipr::stepLog()("read back");
             // Realtime through a hazy lens: what it spreads, laid over the picture.
             const size_t across = size_t(settings.width) * 3;
-            const auto several = [](size_t n, const auto& f) { rhea::LensView::several(int(n), [&](int k) { f(size_t(k)); }); };
             if (settings.glow && lensGlow.of(*settings.glow, to, 3, settings.width, settings.height, several))
                 several(settings.height, [&](size_t y) { lensGlow.row(unsigned(y), &to[y * across], 3, &to[y * across]); });
         };
@@ -501,7 +501,7 @@ int main(int argc, char** argv) {
             }
             event("APPLIED", generation);
             if (settings.drag && !lastSettings.drag) dragQuartered = dragSize.quarter(settings.width, settings.height);
-            renderer.setQuarter(settings.drag && dragQuartered && showDenoised && drawsItself() && !settings.glow);
+            renderer.setQuarter(settings.drag && dragQuartered && showDenoised && drawsItself());
             afterDrag = lastSettings.drag && !settings.drag;
             lastSettings = settings;
             lastGeneration = generation;
@@ -541,10 +541,21 @@ int main(int argc, char** argv) {
                     samplesSent(generation, renderer.sampleCount());
                     const bool sent = displayImage.publishBytes(generation, "display8_beauty", settings.width, settings.height, 4, [&](void* target) {
                         uint8_t* rgba = static_cast<uint8_t*>(target);
-                        // All of it on the card, and across once; but where a lens's glow is laid over it, or the card will not.
+                        // All of it on the card, and across once, what a hazy lens spreads laid over it there; but where the card will not.
                         const moonlightipr::DisplayLattice table{displayTable.colors(), displayTable.size(), displayTable.shaper(), displayTable.across(),
                                                                  displayTable.number()};
-                        if (!settings.glow && renderer.readDrawn(table, showDenoised, rgba)) return;
+                        moonlightipr::SpreadLight spread;
+                        if (settings.glow && lensGlow.ready(*settings.glow, settings.width, settings.height)) {
+                            spread.size = lensGlow.cell(), spread.across = lensGlow.across(), spread.down = lensGlow.down();
+                            std::copy_n(lensGlow.stays(), 3, spread.kept);
+                            // (Some hundreds of cells: done before other threads would have begun.)
+                            spread.laid = [&](const float* sums) {
+                                return lensGlow.laid(sums, [](size_t n, const auto& f) {
+                                    for (size_t k = 0; k < n; ++k) f(k);
+                                });
+                            };
+                        }
+                        if (renderer.readDrawn(table, showDenoised, rgba, &spread)) return;
                         pixels.resize(size_t(settings.width) * settings.height * 3);
                         readPicture(settings, pixels.data());
                         displayTable.apply(pixels.data(), settings.width, settings.height, rgba);

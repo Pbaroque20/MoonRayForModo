@@ -92,7 +92,7 @@ class DragPictures(unittest.TestCase):
     def test_one_size_for_a_drag_and_never_its_numbers(self):
         # Chosen at the first step and kept to the release; a picture whose numbers are asked for, or one something is laid over, is drawn whole.
         self.assertIn('if (settings.drag && !lastSettings.drag) dragQuartered = dragSize.quarter(settings.width, settings.height);', self.SESSION)
-        self.assertIn('renderer.setQuarter(settings.drag && dragQuartered && showDenoised && drawsItself() && !settings.glow);', self.SESSION)
+        self.assertIn('renderer.setQuarter(settings.drag && dragQuartered && showDenoised && drawsItself());', self.SESSION)
         send = self.SESSION.index('auto send = [&](')
         self.assertLess(self.SESSION.index('whole();', send), self.SESSION.index('readPicture(settings, ', send))
         self.assertIn('if (!showDenoised) whole();', self.SESSION)

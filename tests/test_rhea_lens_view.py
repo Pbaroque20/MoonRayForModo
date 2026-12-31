@@ -45,6 +45,7 @@ int main() {
     std::mt19937 at(62);
     auto U = [&](double a, double b) { return std::uniform_real_distribution<double>(a, b)(at); };
     int lenses = 0, unmade = 0, missed = 0, brighter = 0, remade = 0, worn = 0, turned = 0, rings = 0, behind = 0, dull = 0, spots = 0, wrong = 0;
+    long steps = 0;
     double back = 0, near = 0, far = 0, through = 0, card = 0, light = 0, glowing = 0, least = 9, greatest = 0, without = 0, even = 0;
     for (int model = 0; model < 40; ++model) {
         helios::Options o;
@@ -158,6 +159,35 @@ int main() {
         rhea::LensGlow glow;
         const auto each = [](size_t n, const auto& f) { for (size_t k = 0; k < n; ++k) f(k); };
         dull += !glow.of(hazy.lensFrame(), drawn.data(), 4, W, H, each) || glow.of(clean.lensFrame(), drawn.data(), 4, W, H, each) || !glow.of(hazy.lensFrame(), drawn.data(), 4, W, H, each);
+        // In steps, for a picture that stays on the card (moonlightipr/src/picture/picture.cu's pictureCells and pictureDrawn, by hand here).
+        rhea::LensGlow parts;
+        steps += !parts.ready(hazy.lensFrame(), W, H) || parts.ready(clean.lensFrame(), W, H);
+        {
+            const unsigned size = parts.cell(), across = parts.across(), down = parts.down();
+            std::vector<float> sums(size_t(across) * down * 3), rowMade(size_t(W) * 3);
+            for (unsigned y = 0; y < H; ++y)
+                for (unsigned x = 0; x < W; ++x)
+                    for (int k = 0; k < 3; ++k) sums[(size_t(y / size) * across + x / size) * 3 + k] += drawn[(size_t(y) * W + x) * 4 + k];
+            const float* laid = parts.laid(sums.data(), each);
+            const auto between = [&](unsigned at, unsigned cells, float& way) {
+                const float s = std::min(std::max((float(at) + 0.5f) / float(size) - 0.5f, 0.0f), float(cells - 1));
+                const unsigned cell = std::min(unsigned(s), cells - 2);
+                way = s - float(cell);
+                return cell;
+            };
+            for (unsigned y = 0; y < H; y += 7) {
+                glow.row(y, &drawn[size_t(y) * W * 4], 4, rowMade.data());
+                float f, g;
+                const unsigned row = between(y, down, f);
+                for (unsigned x = 0; x < W; ++x) {
+                    const float* a = laid + (size_t(row) * across + between(x, across, g)) * 3;
+                    for (int k = 0; k < 3; ++k) {
+                        const float here = a[k] + f * (a[across * 3 + k] - a[k]), there = a[3 + k] + f * (a[across * 3 + 3 + k] - a[3 + k]);
+                        steps += drawn[(size_t(y) * W + x) * 4 + k] * parts.stays()[k] + here + g * (there - here) != rowMade[x * 3 + k];
+                    }
+                }
+            }
+        }
         for (const auto& at : {std::pair<unsigned, unsigned>{430, 200}, {480, 270}, {330, 330}, {640, 300}, {200, 420}}) {
             double sum = 0;
             constexpr int N = 40000;
@@ -211,6 +241,7 @@ int main() {
         }
     }
     std::printf("worn %d turned %d rings %d behind %d\n", worn, turned, rings, behind);
+    std::printf("steps %ld\n", steps);
     std::printf("spots %d dull %d wrong %d glowing %.4f least %.4f greatest %.4f without %.4f even %.4f\n", spots, dull, wrong, glowing / spots, least, greatest, without / spots, even);
     std::printf("lenses %d unmade %d missed %d brighter %d remade %d back %.5f near %.4f far %.4f through %.6f card %.6f light %.4f\n", lenses, unmade, missed, brighter,
                 remade, back, near, far, through, card, light);
@@ -255,6 +286,8 @@ class LensView(unittest.TestCase):
         # A lamp's light beside it, through such a lens: a tenth of what the lens shows there without what it spreads, all of it with (its
         # own samples are 40,000 a place, and a tenth apart from place to place); and as much light as it brings to an evenly lit picture.
         self.assertEqual((said['dull'], said['spots'], said['wrong']), (0, 25, 0), said)
+        # And made in steps, its cells added up elsewhere: the same picture to the last bit.
+        self.assertEqual(said['steps'], 0, said)
         self.assertLess(said['without'], 0.15, said)
         self.assertLess(said['glowing'], 0.12, said)
         self.assertGreater(said['least'], 0.7, said)

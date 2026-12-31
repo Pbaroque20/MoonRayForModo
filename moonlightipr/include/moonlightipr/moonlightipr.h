@@ -544,6 +544,15 @@ struct DisplayLattice {
     uint64_t number = 0;
 };
 
+// Light laid over a picture as it is drawn: what a hazy lens spreads of the light in it (rhea/lens_glow.h). The picture's cells, size x size
+// pixels, across x down of them, are added up on the card; from those sums (three floats a cell) laid makes the light that comes over it, as
+// many again; of the picture's own, the share kept stays where it is.
+struct SpreadLight {
+    uint32_t size = 0, across = 0, down = 0;
+    float kept[3] = {1.0f, 1.0f, 1.0f};
+    std::function<const float*(const float* sums)> laid;
+};
+
 class Renderer {
 public:
     // ptxPath is the device program built from src/device/kernel.cu.
@@ -665,8 +674,9 @@ public:
     // Same, after the OptiX denoiser guided by the albedo and normal buffers.
     void readDenoised(float* rgb);
     // The picture ready to draw, the denoised one (clean) or the beauty: through the display's table, as RGBA bytes, rows top to
-    // bottom, all of it done on the card and copied from it once. False: the card does not do it, and the caller has to.
-    bool readDrawn(const DisplayLattice& table, bool clean, uint8_t* rgba);
+    // bottom, all of it done on the card and copied from it once; spread, where there is any, laid over it first. False: the card does not
+    // do it, and the caller has to.
+    bool readDrawn(const DisplayLattice& table, bool clean, uint8_t* rgba, const SpreadLight* spread = nullptr);
     // Keep Metallic Flakes (the kit's Render Settings > Denoising): the light MoonRay's glitter reflects to the camera is
     // set aside from the picture the denoiser is given, denoised on its own, and put back half as rendered, half
     // denoised, so that flakes of a pixel or less keep their sparkle. Only where a material has glitter; a render begins

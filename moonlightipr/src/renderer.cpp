@@ -435,6 +435,7 @@ struct Renderer::Impl {
     Buffer beauty, albedo, normal, denoised, lighting, paramsBuffer;
     CardPicture pictures;       // what is done with a picture on its way to the screen, on the card
     Buffer leaving, squareNoise, drawnThrough;   // a picture as it leaves the card; each square's noise; the display's table
+    Buffer cellLight, laidOver;                  // the light of a picture's cells, and what a hazy lens lays over it from that (SpreadLight)
     uint64_t drawnTable = 0;    // which table that is (Renderer::readDrawn)
     Buffer stirred;             // memory cleared to keep the card awake (Renderer::stir)
     cudaEvent_t stirDone = nullptr;
@@ -3353,7 +3354,7 @@ void Renderer::readDenoised(float* rgb) {
     impl->download(impl->denoised, rgb);
 }
 
-bool Renderer::readDrawn(const DisplayLattice& table, bool clean, uint8_t* rgba) {
+bool Renderer::readDrawn(const DisplayLattice& table, bool clean, uint8_t* rgba, const SpreadLight* spread) {
     if (!impl->samples) throw std::runtime_error("MoonLightIPR has no samples to read");
     if (!impl->pictures.ready() || table.size < 2 || !table.colours) return false;
     clean = clean || impl->quarter;
@@ -3364,9 +3365,25 @@ bool Renderer::readDrawn(const DisplayLattice& table, bool clean, uint8_t* rgba)
         impl->drawnTable = table.number;
     }
     impl->leaving.reserve(count * 4);
-    ML_CHECK(impl->pictures.run(CardPicture::Drawn, count, (clean ? impl->denoised : impl->beauty).ptr, impl->drawnThrough.ptr, unsigned(table.size), table.shaper,
-                                table.scale, unsigned(impl->shownWidth), unsigned(impl->shownHeight),
-                                unsigned(impl->quarter ? impl->params.width * 2 : impl->params.width), impl->leaving.ptr));
+    const DevicePtr picture = (clean ? impl->denoised : impl->beauty).ptr;
+    const unsigned width = impl->shownWidth, height = impl->shownHeight, wide = impl->quarter ? impl->params.width * 2 : impl->params.width;
+    DevicePtr over = 0;
+    SpreadLight none;
+    if (spread && spread->size && spread->across && spread->down) {
+        const size_t cells = size_t(spread->across) * spread->down;
+        impl->cellLight.reserve(cells * 3 * sizeof(float));
+        ML_CHECK(impl->pictures.run(CardPicture::Cells, cells, picture, width, height, wide, unsigned(spread->size), unsigned(spread->across), unsigned(cells),
+                                    impl->cellLight.ptr));
+        std::vector<float> sums(cells * 3);
+        ML_CHECK(cudaMemcpy(sums.data(), reinterpret_cast<void*>(impl->cellLight.ptr), sums.size() * sizeof(float), cudaMemcpyDeviceToHost));
+        impl->laidOver.upload(spread->laid(sums.data()), sums.size() * sizeof(float));
+        over = impl->laidOver.ptr;
+    } else {
+        spread = &none;
+    }
+    ML_CHECK(impl->pictures.run(CardPicture::Drawn, count, picture, impl->drawnThrough.ptr, unsigned(table.size), table.shaper, table.scale, width, height, wide,
+                                impl->leaving.ptr, over, unsigned(spread->size), unsigned(spread->across), unsigned(spread->down), spread->kept[0], spread->kept[1],
+                                spread->kept[2]));
     ML_CHECK(cudaMemcpy(rgba, reinterpret_cast<void*>(impl->leaving.ptr), count * 4, cudaMemcpyDeviceToHost));
     return true;
 }

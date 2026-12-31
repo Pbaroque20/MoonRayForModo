@@ -10,6 +10,14 @@ namespace {
 __device__ __forceinline__ float positive(float v) { return v < 0.0f ? 0.0f : v; }
 __device__ __forceinline__ unsigned thread() { return blockIdx.x * blockDim.x + threadIdx.x; }
 
+// Where a pixel lies between the middles of the cells it is laid over from (rhea/lens_glow.h's row): the cell before it, and how far to the next.
+__device__ __forceinline__ unsigned between(unsigned pixel, unsigned size, unsigned cells, float& way) {
+    const float s = (float(pixel) + 0.5f) / float(size) - 0.5f, last = float(cells - 1), at = s < 0.0f ? 0.0f : s > last ? last : s;
+    const unsigned most = cells > 1 ? cells - 2 : 0u, cell = unsigned(at) < most ? unsigned(at) : most;
+    way = at - float(cell);
+    return cell;
+}
+
 // How a difference shows on the screen (Renderer::Impl::shown).
 __device__ __forceinline__ float shown(float value) {
     const float squeezed = positive(value) / (1.0f + positive(value));
@@ -85,14 +93,44 @@ extern "C" __global__ void pictureThrees(const float4* picture, float* out, unsi
     out[3 * size_t(i)] = p.x, out[3 * size_t(i) + 1] = p.y, out[3 * size_t(i) + 2] = p.z;
 }
 
+// The light of a picture's cells, size x size pixels each and across of them in a row, added up over their pixels: a thread a cell, three
+// floats each (rhea/lens_glow.h's of, whose sums these are).
+extern "C" __global__ void pictureCells(const float4* picture, unsigned width, unsigned height, unsigned wide, unsigned size, unsigned across, unsigned count,
+                                        float* sums) {
+    const unsigned i = thread();
+    if (i >= count) return;
+    const unsigned x0 = (i % across) * size, y0 = (i / across) * size;
+    const unsigned x1 = x0 + size < width ? x0 + size : width, y1 = y0 + size < height ? y0 + size : height;
+    float r = 0.0f, g = 0.0f, b = 0.0f;
+    for (unsigned y = y0; y < y1; ++y)
+        for (unsigned x = x0; x < x1; ++x) {
+            const float4 p = picture[size_t(y) * wide + x];
+            const float all = p.x + p.y + p.z;
+            if (all > 0.0f && all < 1e30f) r += p.x, g += p.y, b += p.z;
+        }
+    sums[3 * i] = r, sums[3 * i + 1] = g, sums[3 * i + 2] = b;
+}
+
 // Ready to draw: through the display's table (session/display_lut.h's apply), RGBA bytes, rows top to bottom. wide: how long the picture's own
-// rows are, of which width are shown.
+// rows are, of which width are shown. laid: light laid over it first, three floats for each of its cells (pictureCells; none), of its own light
+// the share keptR, keptG, keptB staying where it is.
 extern "C" __global__ void pictureDrawn(const float4* picture, const uchar4* lattice, unsigned n, float k, float scale, unsigned width, unsigned height, unsigned wide,
-                                        uchar4* out) {
+                                        uchar4* out, const float* laid, unsigned size, unsigned across, unsigned down, float keptR, float keptG, float keptB) {
     const unsigned i = thread();
     if (i >= width * height) return;
     const float4 p = picture[size_t(i / width) * wide + i % width];
-    const float value[3] = {p.x, p.y, p.z};
+    float value[3] = {p.x, p.y, p.z};
+    if (laid) {
+        const float kept[3] = {keptR, keptG, keptB};
+        float f, g;
+        const unsigned row = between(i / width, size, down, f), column = between(i % width, size, across, g);
+        const float *a = laid + (size_t(row) * across + column) * 3, *b = a + (down > 1 ? size_t(across) * 3 : 0);
+        const unsigned next = across > 1 ? 3 : 0;
+        for (int c = 0; c < 3; ++c) {
+            const float here = a[c] + f * (b[c] - a[c]), there = a[next + c] + f * (b[next + c] - a[next + c]);
+            value[c] = value[c] * kept[c] + here + g * (there - here);
+        }
+    }
     unsigned at[3];
     float part[3];
     for (int c = 0; c < 3; ++c) {
