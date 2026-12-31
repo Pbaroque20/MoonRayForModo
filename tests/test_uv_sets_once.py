@@ -61,6 +61,19 @@ class AliasedKeys(unittest.TestCase):
         self.assertEqual(coordinates.aliased_keys([quad('a', UVS, {'own': [tuple(uv) for uv in UVS]})]), set())
         self.assertEqual(coordinates.aliased_keys([quad('a', [], {'own': UVS})]), set())
 
+    def test_compared_once_for_as_long_as_the_two_stand(self):
+        numbers = [0, 0, 1, 0, 1, 1, 0, 1]
+        held, again, other = (rows.Rows(array('f', each), 2, None) for each in (numbers, numbers, [2 * v for v in numbers]))
+        meshes = [quad('a', held, {'own': again}), quad('b', held, {'tiled': other})]
+        with patch.object(rows, 'same_numbers', side_effect=rows.same_numbers) as compared:
+            for _ in range(3):
+                self.assertEqual(coordinates.aliased_keys(meshes), {'own'})
+            self.assertEqual(compared.call_count, 2)
+            # An edited mesh comes back as other numbers: looked at again.
+            moved = rows.Rows(array('f', numbers), 2, None)
+            self.assertEqual(coordinates.aliased_keys([quad('a', moved, {'own': again})]), {'own'})
+            self.assertEqual(compared.call_count, 3)
+
 
 class Written(unittest.TestCase):
     def test_once_where_the_layer_lays_on_the_meshs_own_uvs(self):

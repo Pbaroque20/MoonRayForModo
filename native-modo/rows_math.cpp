@@ -298,6 +298,33 @@ extern "C" __declspec(dllexport) int MR_bounds(const float* in, long long rows, 
     return 0;
 }
 
+// The lengths of a mesh's edges, added up (sum), over faces spread evenly over it, one of every step: each face's corners in turn and back to
+// its first, as moonlightipr_detail.extent walks them. Its walk was half of what a car's first writing for realtime took, and held Python's lock.
+// Returns how many edges those are, -1 where a corner is of no point.
+extern "C" __declspec(dllexport) long long MR_edges(const float* points, long long pointCount, const int32_t* corners, long long cornerCount,
+                                                    const int32_t* counts, long long faces, long long step, double* sum) {
+    long long at=0, edges=0;
+    double total=0.0;
+    for(long long f=0;f<faces;++f) {
+        const long long n=counts[f];
+        if(n<0 || at+n>cornerCount) return -1;
+        if(n>0 && f%step==0) {
+            for(long long k=0;k<=n;++k) {
+                const long long corner=corners[at+(k==n?0:k)], before=corners[at+(k?k-1:0)];
+                if(corner<0 || corner>=pointCount) return -1;
+                if(!k) continue;
+                const float *a=points+3*before, *b=points+3*corner;
+                const double x=double(b[0])-double(a[0]), y=double(b[1])-double(a[1]), z=double(b[2])-double(a[2]);
+                total+=std::sqrt(x*x+y*y+z*z);
+            }
+            edges+=n;
+        }
+        at+=n;
+    }
+    *sum=total;
+    return edges;
+}
+
 // Faces by kind (their material's place among the mesh's tags; count of them, each under kinds): table (null for none)
 // says which kind each counts as. Gives the kinds that occur in the order they first come (order, room for kinds), each
 // face's place in that order (out), and where starts and faces are given (room for kinds + 1, and count), the faces of

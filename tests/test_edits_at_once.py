@@ -326,7 +326,7 @@ class SceneWriterWays(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         worker = SimpleNamespace(arguments=arguments, path=Path(folder.name) / 'scene.rdla', context=({'runtime': 'r'},), generation=2,
-                                 applied=applied, prepared=None, outcome=None, abandoned=False, moved=False, check=False, beside=False)
+                                 applied=applied, prepared=None, outcome=None, abandoned=False, moved=False, check=False, beside=False, grown=None)
         worker.__dict__.update(ways)
         run(worker)
         return worker
@@ -375,11 +375,15 @@ class SceneWriterWays(unittest.TestCase):
         source = (PACKAGE / 'render.py').read_text(encoding='utf-8')
         begin = source[source.index('    def _begin_pass(self'):]
         started = begin.index('self.writer.start()')
-        waited = begin.index('if self.session.applied and self.write_took<=QUICK and self.writer.wait(QUICK_WAIT):')
+        waited = begin.index('if self.session.applied and self.write_took<=quick and self.writer.wait(wait):')
         self.assertLess(started, waited)
         self.assertLess(waited, begin.index('self._written()', waited))
         self.assertIn('self.write_took = worker.took if worker.applied else 0', source)     # the first edit is waited for too
         self.assertIn('QUICK=.05;QUICK_WAIT=70', source)
+        # Something new in the scene is waited for longer, that once: Modo draws all its views again before it says anything.
+        self.assertIn("quick,wait=(ADDED,ADDED_WAIT) if self.__dict__.pop('added',False) else (QUICK,QUICK_WAIT)", begin)
+        self.assertIn('ADDED=.2;ADDED_WAIT=250', source)
+        self.assertIn('self.renderer.added=bool(reuse and not held and (new or gone or seen))', (PACKAGE / 'panel.py').read_text(encoding='utf-8'))
 
 
 class SentToTheSession(unittest.TestCase):
@@ -1175,6 +1179,33 @@ class RunsAsked(unittest.TestCase):
                 run = dict(mesh, vertices=rows.Rows(array('f', [v for p in mesh['vertices'] for v in p]), 3, 'bounds:%s' % (library is None)))
                 for a, b in zip(moonlightipr_detail.extent(run), moonlightipr_detail.extent(mesh)):
                     self.assertAlmostEqual(sum(a) if isinstance(a, list) else a, sum(b) if isinstance(b, list) else b, 5)
+
+    def test_edges(self):
+        import math
+        import random
+        chance = random.Random(8)
+        points = array('f', [chance.uniform(-9, 9) for _ in range(3 * 90)])
+        for sizes in ([4] * 700, [chance.randint(1, 7) for _ in range(700)]):
+            corners = array('l', [chance.randrange(90) for _ in range(sum(sizes))])
+            for step in (1, 2, 5):
+                total, count, at = 0.0, 0, 0
+                for face, size in enumerate(sizes):
+                    if face % step == 0:
+                        ring = [points[3 * c:3 * c + 3] for c in corners[at:at + size]]
+                        for a, b in zip(ring, ring[1:] + ring[:1]):
+                            total += math.sqrt((b[0] - a[0]) ** 2 + (b[1] - a[1]) ** 2 + (b[2] - a[2]) ** 2)
+                        count += size
+                    at += size
+                for library in adapters():
+                    with self.subTest(adapter=library is not None, step=step, first=sizes[0]), With(library):
+                        faces = rows.Faces(corners, array('l', sizes), 'edges')
+                        found = rows.edges(rows.Rows(points, 3, 'edges'), faces, step)
+                        if library is None:
+                            self.assertIsNone(found)
+                        elif hasattr(library, 'MR_edges'):
+                            self.assertEqual(found[1], count)
+                            self.assertAlmostEqual(found[0], total, 6)
+                            self.assertIsNone(rows.edges(rows.Rows(points[:30], 3, 'fewer'), faces, step))
 
     def test_a_number_out_of_range_is_refused(self):
         for library in adapters()[1:]:

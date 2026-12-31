@@ -94,6 +94,9 @@ CHECK_MOVED=1500
 # An edit is waited for on Modo's thread, at most so many milliseconds, where the one before it was written in no more than this,
 # in seconds (Renderer._begin_pass).
 QUICK=.05;QUICK_WAIT=70
+# So long for something new in the scene or gone from it (Renderer.added): it comes alone, not as one of many steps, and Modo has all its
+# views to draw again after it, a third of a second with a car.
+ADDED=.2;ADDED_WAIT=250
 
 
 class SceneWriter(QtCore.QThread):
@@ -1307,14 +1310,14 @@ class Renderer(QtCore.QObject):
         # The film looked at, which XPU2's realtime makes of its own pictures: told with this render's scene and settings, or put
         # away where another renders it, or it is no film of the scene now.
         if self.film_key or (self.pass_xpu2 and snapshot.get('_realtime') and self._filtering(self.buffers.key)):self._select_view(self.buffers.key)
-        # XPU2 RT (Rhea): realtime that XPU2 renders with Rhea chosen takes Rhea's outputs (rdla.rhea_lines) in a file
-        # of their own beside the preview's; anything else has none.
-        snapshot.pop('_rhea_outputs',None)
         # Its text's meshes and materials keep their numbers while the scene is open, for the session to be told of what is new alone
         # (text_numbers, scene_delta.grown).
         if snapshot['_xpu2']:
             from . import scene_watch
             snapshot['_numbers']='scene %s'%scene_watch.identity()
+        # XPU2 RT (Rhea): realtime that XPU2 renders with Rhea chosen takes Rhea's outputs (rdla.rhea_lines) in a file
+        # of their own beside the preview's; anything else has none.
+        snapshot.pop('_rhea_outputs',None)
         if snapshot['_xpu2'] and snapshot.get('_realtime') and not request['output'] and native.xpu2_rt_engine()=='rhea':
             snapshot['_rhea_outputs']=str(self.current_base.with_suffix('.rhea.exr'))
         native.told(snapshot,request['runtime'])
@@ -1452,7 +1455,8 @@ class Renderer(QtCore.QObject):
                 self.writer.start()
                 # An edit written in a moment (as the one before it was) goes on from here: the word that the thread is done waits
                 # until Modo has drawn its own view anew, a fifth of a second after a character's joint is turned (2026-12-27).
-                if self.session.applied and self.write_took<=QUICK and self.writer.wait(QUICK_WAIT):
+                quick,wait=(ADDED,ADDED_WAIT) if self.__dict__.pop('added',False) else (QUICK,QUICK_WAIT)
+                if self.session.applied and self.write_took<=quick and self.writer.wait(wait):
                     self._written()
                 return
             if native.binary_geometry():

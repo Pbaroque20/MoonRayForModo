@@ -46,9 +46,10 @@ def inventory(scene):
         result.append({'path':name,'missing':not bool(files),'tiles':len(files),'bytes':sum(p.stat().st_size for p in files.values())})
     return result
 
-def signature(scene):
+def signature(scene,names=None):
+    """How the files a scene names stand on disk. names: which those are, where that is known (paths walks through all of the scene)."""
     from .textures import source_tiles
-    return [(name,[(tile,p.stat().st_size,p.stat().st_mtime_ns) for tile,p in source_tiles(name).items()]) for name in paths(scene)]
+    return [(name,[(tile,p.stat().st_size,p.stat().st_mtime_ns) for tile,p in source_tiles(name).items()]) for name in (paths(scene) if names is None else names)]
 
 def changed(read,found):
     """Whether a file is another one now (found: signature) than the one a scene was read with (read: textures.facts)."""

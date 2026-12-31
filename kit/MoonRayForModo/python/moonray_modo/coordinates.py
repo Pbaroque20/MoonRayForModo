@@ -7,6 +7,7 @@ import json
 import math
 from contextlib import contextmanager
 from . import rows
+from .serialization import ByLists
 
 # The mesh's own UVs as a primitive attribute (rdla), beside its uv_list: what ModoTextureMap's named sets are measured
 # from where a bump moves the surface's st.
@@ -38,6 +39,26 @@ def front_corners(points_by_face, world_matrix, object_space=False):
     return values
 
 
+# Whether a mesh's named set is its own UVs, by the two (runs of numbers, which are never written into): they were compared again for every
+# mesh each time the scene was written, half of what a car's writing took, though a mesh that has not changed comes back as the same ones.
+_OWN = ByLists()
+
+
+def _own(values, uvs):
+    if values is uvs:
+        return True
+    if len(values) != len(uvs):
+        return False
+    if not (isinstance(values, rows.Rows) and isinstance(uvs, rows.Rows)):
+        return values == uvs
+    key = id(values), id(uvs)
+    held = _OWN.get(key, (values, uvs))
+    if held is None:
+        held = (values == uvs,)
+        _OWN.put(key, (values, uvs), held[0])
+    return held[0]
+
+
 def aliased_keys(meshes):
     """The named sets (a mesh's uv_sets, by coordinate key) that hold the mesh's own UVs (its uvs, written as uv_list
     and as modo_primary_uv) on every mesh that has them: a layer laid on with its mesh's UV map as it is, untiled and
@@ -51,7 +72,7 @@ def aliased_keys(meshes):
         for key, values in (mesh.get('uv_sets') or {}).items():
             if found.get(key) is False:
                 continue
-            found[key] = bool(uvs) and len(values) == len(uvs) and (values is uvs or values == uvs)
+            found[key] = bool(uvs) and _own(values, uvs)
     return frozenset(key for key, same in found.items() if same)
 
 
@@ -142,6 +163,20 @@ def inverse(matrix):
     return [v for row in rows for v in row[4:]]
 
 
+def facing(corners):
+    """(the axis a polygon faces along most, 1 or -1 which way), by Newell's normal: which side of a cube it is laid out by (cubic). However small it
+    is; one without an area faces nowhere, what is left of its normal being the rounding of its points, and is laid out from in front: it shows
+    nothing of it, where it stopped the whole scene. (native-modo/projections.cpp the same.)"""
+    normal, terms = [0., 0., 0.], 0.
+    for p, q in zip(corners, corners[1:] + corners[:1]):
+        parts = (p[1]-q[1])*(p[2]+q[2]), (p[2]-q[2])*(p[0]+q[0]), (p[0]-q[0])*(p[1]+q[1])
+        for i in range(3):
+            normal[i] += parts[i]
+            terms += abs(parts[i])
+    dominant = max(range(3), key=lambda i: abs(normal[i]))
+    return (2, 1) if abs(normal[dominant]) <= 1e-12 * terms else (dominant, 1 if normal[dominant] >= 0 else -1)
+
+
 def corner_layer(layer):
     """The layer as its coordinates are baked at the corners: Triplanar, three planes blended at each point, as its Z
     plane (x, y), the one an engine that reads the corners alone shows."""
@@ -163,20 +198,6 @@ def face(layer, positions, uv, world_matrix):
         inv = inverse(layer['locator_matrix'])
         if layer.get('object_space'):
             # The mesh's own space: where it stands in the world does not come into it.
-def facing(corners):
-    """(the axis a polygon faces along most, 1 or -1 which way), by Newell's normal: which side of a cube it is laid out by (cubic). However small it
-    is; one without an area faces nowhere, what is left of its normal being the rounding of its points, and is laid out from in front: it shows
-    nothing of it, where it stopped the whole scene. (native-modo/projections.cpp the same.)"""
-    normal, terms = [0., 0., 0.], 0.
-    for p, q in zip(corners, corners[1:] + corners[:1]):
-        parts = (p[1]-q[1])*(p[2]+q[2]), (p[2]-q[2])*(p[0]+q[0]), (p[0]-q[0])*(p[1]+q[1])
-        for i in range(3):
-            normal[i] += parts[i]
-            terms += abs(parts[i])
-    dominant = max(range(3), key=lambda i: abs(normal[i]))
-    return (2, 1) if abs(normal[dominant]) <= 1e-12 * terms else (dominant, 1 if normal[dominant] >= 0 else -1)
-
-
             points = [transform(p, inv) for p in positions]
         else:
             points = [transform(transform(p, world_matrix), inv) for p in positions]

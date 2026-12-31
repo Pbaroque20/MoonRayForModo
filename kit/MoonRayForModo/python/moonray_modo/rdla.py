@@ -1023,7 +1023,14 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         render_meshes, lambda held: bool((face_tags.worn(held) | {held.get('material', '')}) & displacement_tags),
         lambda held: wears_ocean(held, scene.get('materials'), sea_tags)) if held_render['displacement_tessellation'] else None
     by_view = False  # a mesh diced by the screen (LAST_CUT_BY_VIEW)
-    for index, mesh in enumerate(render_meshes):
+    # (Here and not in the loop: an import within a function goes through PySide's hook in Modo, and a setting is looked up. Asked for each
+    # mesh, they were a sixth of a car's writing.)
+    from . import native, polygons
+    from .coordinates import aliased, PRIMARY_UV
+    from .rows import repaired_normals
+    from .serialization import small
+    ears = native.ngon_ears()
+    for index, mesh in zip(mesh_numbers, render_meshes):
         cut = cuts.get(id(mesh))
         mesh = lighter.get(id(mesh), mesh)
         if cut and mesh.get('subdivision') and not mesh.get('adaptive_error') and 'instances' not in mesh:
@@ -1035,8 +1042,7 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         if not mesh.get('subdivision') and mesh.get('faces'):
             # N-gons cut here, as MoonLightIPR cuts them (polygons.cut_mesh), with "N-gons triangulated cleanly" on:
             # MoonRay is handed the same triangles. A subdivision surface keeps its n-gons, which its limit surface needs.
-            from . import native, polygons
-            if native.ngon_ears():
+            if ears:
                 polygons.follow(True)
                 mesh = polygons.cut_mesh(mesh)
         vertices = mesh['vertices']
@@ -1066,7 +1072,6 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
                     raise ValueError('Invalid face in ' + mesh['name'])
             return ''
         # Looked over once for as long as the mesh's lists stay the same ones, as their text is written once.
-        from .serialization import small
         small('checked:%d' % len(vertices), faces, checked)
         tag = mesh.get('material', '')
         if tag not in materials:
@@ -1158,7 +1163,6 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
                 from .coordinates import fallback_uvs
                 mesh=dict(mesh,uvs=fallback_uvs(faces))
             # A set that is the mesh's own UVs is read from modo_primary_uv (coordinates.aliased_keys): written once.
-            from .coordinates import aliased, PRIMARY_UV
             left_out=aliased()
             named_uvs={key:values for key,values in named_uvs.items() if key not in left_out}
             named_uvs[PRIMARY_UV]=mesh['uvs']
@@ -1265,7 +1269,6 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
                 values = polygon_normals(vertices, faces)
             if values and source == 'normals':
                 # No normal of no length, and none not a number, whichever way the mesh's normals were made (rows).
-                from .rows import repaired_normals
                 values = repaired_normals(values, faces, vertices)
             if values:
                 if len(values) != rows.corner_count(faces):

@@ -80,6 +80,8 @@ PLAYBACK_REST=0.35
 DRAFT_MOST=4500000
 # How long Modo's thread is left alone after an update of a followed scene, in lengths of that update.
 LIVE_REST=2.0
+# How long after the scene was read its files are looked at (_assets_signed), in seconds: when it has gone to the renderer.
+ASSETS_AFTER=.6
 # How often a drag that XPU2 RT follows is looked at, in milliseconds (Panel._look_every).
 DRAG_LOOK_MS=30
 # How often the picture there is follows the viewport's camera in a drag (_peek): each picture of a screen of 60 a second.
@@ -2759,18 +2761,18 @@ class Panel(Tools, QtWidgets.QWidget):
             self._geometry_cache=dict(scene,warnings=list(scene.get('warnings') or []),meshes=[dict(m) for m in scene['meshes']],materials=copied(scene['materials']),native_materials=copied(scene.get('native_materials',{})))
             for key in ('_item_transforms','_loose_items','_shapes'):
                 if key in held:self._geometry_cache[key]=held[key]
-            if full_capture or isinstance(reuse,dict):
-                # What shapes each mesh beside itself (a rig's joints, a falloff, an operation's source), for the moves after
             # What it is kept under on the disk, for a render of the scene as it is saved (_reading_as_saved). An edit's reading has none.
             if held_key is not None:self._geometry_cache['_held_key']=held_key
             if '_shown_items' in held:self._geometry_cache['_shown_items']=held['_shown_items']
+            if full_capture or isinstance(reuse,dict):
+                # Which of its meshes Modo renders, for something hidden or shown again after it (incremental.grown).
+                from .incremental import shown_items
+                self._geometry_cache['_shown_items']=shown_items(modo.Scene())
+                # What shapes each mesh beside itself (a rig's joints, a falloff, an operation's source), for the moves after
                 # this reading (incremental.classify). What ties them holds till the scene is read whole.
                 from . import shapes
                 self._geometry_cache['_shapes']=shapes.note(modo.Scene(),None if full_capture else noted)
         if full_capture or isinstance(reuse,dict):self._last_full_capture=time.monotonic()
-                # Which of its meshes Modo renders, for something hidden or shown again after it (incremental.grown).
-                from .incremental import shown_items
-                self._geometry_cache['_shown_items']=shown_items(modo.Scene())
         if (full_capture or isinstance(reuse,dict)) and self._geometry_cache is not None and scene.get('_evaluated_data') is not None:
             # Whether each evaluated mesh stands where its item does, which lets a later move of an item be followed
             # without evaluating every mesh again, and which copies (a replicator's, no item's) are read again with it.
@@ -2815,7 +2817,7 @@ class Panel(Tools, QtWidgets.QWidget):
         Modo's, a textured scene's walk and its files' stats were a small hang at each edit and once a second while
         realtime rested. The finding waits in _asset_results for the live tick, which takes it only for the scene it
         was found of: baseline, what that scene's files are; otherwise a look to compare with it."""
-        import _thread
+        import _thread,time
         from .assets import changed,signature
         from .textures import facts
         if not baseline:self._asset_busy=True
@@ -2823,9 +2825,17 @@ class Panel(Tools, QtWidgets.QWidget):
         # How they stood when the scene was read: an edit's reading takes them as the one before it found them
         # (textures.known_files). One that is another by now is said as a look that finds a change.
         read=facts() if baseline else {}
+        # (Once a second while realtime rests: which files those are is known from the first look.)
+        names=None if baseline else [name for name,_ in getattr(self,'_asset_signature',None) or ()] or None
         def work():
             try:
-                found=signature(scene);results.append((scene,baseline,found))
+                if baseline:
+                    # Once the scene has gone to the renderer: the walk through all of it and the scene's writing, on a thread of its own as well,
+                    # took turns with Python's lock, and an edit reached the renderer a tenth of a second later. Of a scene read again since, no
+                    # more is asked.
+                    time.sleep(ASSETS_AFTER)
+                    if scene is not self._asset_scene:return
+                found=signature(scene,names);results.append((scene,baseline,found))
                 if changed(read,found):results.append((scene,False,None))
             except Exception:pass
             finally:
@@ -3832,16 +3842,6 @@ class Panel(Tools, QtWidgets.QWidget):
             return self._scene_mark()==self._scene_id and self._read_alike(self._capture_key(),getattr(self,'_kept_key',None))
         except Exception:return False
 
-    def _followed_reading(self):
-        """The scene read as an edit followed is (_live_tick), where the reading kept still holds (_kept_in_step): its
-        meshes kept, only what was told of since read again (incremental.classify), and a drag's items looked at again.
-        Asked when realtime is switched on again and by the tools that look at the scene (_scene_now). None where the
-        scene must be read whole. What was told is not taken off the list: realtime takes it up as ever."""
-        if not self._kept_in_step():return None
-        import modo
-        from .incremental import classify
-        items=set(self.changes.items)|set(getattr(self,'_drag_moved',None) or ())
-        try:reuse=classify(modo.Scene(),items,self._geometry_cache) if items else True
     def _reading_as_saved(self):
         """The scene read with the meshes and the materials of the last reading, where that is the one the Scene cache has for the scene as it
         stands: made of its file, nothing changed in it since (scene_reading.key, stands), by what a reading kept on the disk is taken for. A render
@@ -3856,6 +3856,16 @@ class Panel(Tools, QtWidgets.QWidget):
         except Exception:return None
         return self._capture(True)
 
+    def _followed_reading(self):
+        """The scene read as an edit followed is (_live_tick), where the reading kept still holds (_kept_in_step): its
+        meshes kept, only what was told of since read again (incremental.classify), and a drag's items looked at again.
+        Asked when realtime is switched on again and by the tools that look at the scene (_scene_now). None where the
+        scene must be read whole. What was told is not taken off the list: realtime takes it up as ever."""
+        if not self._kept_in_step():return None
+        import modo
+        from .incremental import classify
+        items=set(self.changes.items)|set(getattr(self,'_drag_moved',None) or ())
+        try:reuse=classify(modo.Scene(),items,self._geometry_cache) if items else True
         except Exception:return None
         if not reuse:return None
         return self._capture(reuse,items if reuse in ('transforms','materials') else None)

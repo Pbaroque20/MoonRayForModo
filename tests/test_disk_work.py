@@ -296,9 +296,10 @@ class Watched(unittest.TestCase):
     def test_said_as_a_look_that_finds_a_change(self):
         source = (KIT / 'panel.py').read_text(encoding='utf-8')
         start = source.index('    def _assets_signed(self,scene,baseline):')
-        space = {'__package__': 'moonray_modo', '__name__': 'moonray_modo.panel_part'}
+        space = {'__package__': 'moonray_modo', '__name__': 'moonray_modo.panel_part', 'ASSETS_AFTER': 0.02}
         exec('class Panel:\n' + source[start:source.index('\n    def ', start + 10)], space)
         panel, scene = space['Panel'](), {'materials': {}}
+        panel._asset_scene = scene
 
         def looked(baseline, wanted):
             import time
@@ -315,6 +316,26 @@ class Watched(unittest.TestCase):
         self.assertEqual(looked(False, 1), [(True, False, False)])
         (self.folder / 'paint.png').write_bytes(b'saved anew' * 9)
         self.assertEqual(looked(True, 2), [(True, True, False), (True, False, True)])
+        # Which files a scene names is asked once: a walk through all of it, every second while realtime rested.
+        with textures.known_files(False):
+            for held in self.names:
+                textures.tile_facts(held)
+        with mock.patch.object(assets, 'paths', side_effect=lambda scene: self.names) as walked:
+            panel._assets_signed(scene, True)
+            while not panel._asset_results:
+                __import__('time').sleep(0.005)
+            panel._asset_signature = panel._asset_results.pop()[2]
+            panel._assets_signed(scene, False)
+            while not panel._asset_results:
+                __import__('time').sleep(0.005)
+            self.assertEqual((panel._asset_results.pop()[2], walked.call_count), (panel._asset_signature, 1))
+        # After the scene has gone to the renderer, and not of one read again since.
+        self.assertLess(0.3, float(source[source.index('\nASSETS_AFTER=') + 14:].split('\n')[0]))
+        with mock.patch.object(assets, 'paths', lambda scene: self.names):
+            panel._assets_signed(scene, True)
+            panel._asset_scene = {}
+            __import__('time').sleep(0.15)
+        self.assertEqual(panel._asset_results, [])
         # The live tick takes the first for how the files stand and the second for a change.
         tick = source[source.index('    def _live_tick(self):'):]
         self.assertIn('if baseline:self._asset_signature=found\n', tick)

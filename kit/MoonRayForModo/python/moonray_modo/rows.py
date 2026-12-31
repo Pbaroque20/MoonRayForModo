@@ -58,6 +58,13 @@ def adapter(library):
         library.MR_mark.restype = None
     except AttributeError:
         pass
+    # The edges' lengths of some of its faces (MR_edges), in newer ones again.
+    try:
+        library.MR_edges.argtypes = [ctypes.c_void_p, ctypes.c_longlong, ctypes.c_void_p, ctypes.c_longlong, ctypes.c_void_p, ctypes.c_longlong,
+                                     ctypes.c_longlong, ctypes.c_void_p]
+        library.MR_edges.restype = ctypes.c_longlong
+    except AttributeError:
+        pass
     NATIVE = library
 
 
@@ -288,6 +295,17 @@ def bounds(value, width=3):
     if native.MR_bounds(_address(held), len(held) // width, width, ctypes.addressof(out)):
         return None
     return list(out[:width]), list(out[width:])
+
+
+def edges(vertices, faces, step):
+    """The lengths of the edges of one face of every step, added up, and how many those are, over the runs they came in, by the adapter. None
+    where it cannot (lists, an older adapter, a corner of no point)."""
+    native, points, run, sizes = _native(), numbers(vertices, 3), corners(faces), counts(faces)
+    if points is None or run is None or sizes is None or run.itemsize != 4 or sizes.itemsize != 4 or not hasattr(native, 'MR_edges'):
+        return None
+    total = ctypes.c_double()
+    found = native.MR_edges(_address(points), len(points) // 3, _address(run), len(run), _address(sizes), len(sizes), step, ctypes.byref(total))
+    return None if found < 0 else (total.value, found)
 
 
 def kinds(values, count, table=None, sort=False):

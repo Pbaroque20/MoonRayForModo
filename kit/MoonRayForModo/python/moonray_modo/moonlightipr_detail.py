@@ -55,11 +55,12 @@ def extent(mesh):
     radius = math.sqrt(sum((b - a) ** 2 for a, b in zip(lows, highs))) / 2
     # The mean edge, from up to 256 faces spread over the mesh (more took seconds over a car's 334 meshes, for the same
     # level to within a fraction of a halving).
-    total, count = 0.0, 0
     step = max(1, len(faces) // 256)
-    from .rows import numbers
+    from .rows import edges, numbers
+    measured = edges(vertices, faces, step)
+    total, count = measured or (0.0, 0)
     flat = numbers(vertices, 3)
-    for index in range(0, len(faces), step):
+    for index in range(0, len(faces), step) if measured is None else ():
         # Each corner's point once, from the run of numbers where there is one (a list made of each held Python's lock for a
         # second over a car's 213 meshes).
         points = [flat[3 * a:3 * a + 3] for a in faces[index]] if flat is not None else [vertices[a] for a in faces[index]]
