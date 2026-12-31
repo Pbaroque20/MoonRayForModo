@@ -267,11 +267,17 @@ class Wiring(unittest.TestCase):
         light = gpu[gpu.index('const void* rheaLaunch('):gpu.index('std::string rheaLightTimes()')]
         self.assertNotIn('commitTiles();', light)
         self.assertEqual(light.count('landHeld(false);'), 2)          # before its launch and after it
-        self.assertIn('if (useGpu) gpu_->tilesAsTheyCome(full);', render)
-        self.assertIn('if (!full) gpu_->landTiles(); else if (!gpu_->landHeld() && any) break;', render)
+        # A render's frame neither (the user, 2026-12-30: "textures stream in at first and at high resolutions, both cpu/gpu stalls").
+        self.assertIn('const bool beside = full || (partial && GpuLane::tilesBeside() > 1);', render)
+        self.assertIn('if (useGpu) gpu_->tilesAsTheyCome(beside, !full);', render)
+        self.assertIn('if (beside) allIn = gpu_->landHeld(); else gpu_->landTiles();', render)
+        # With nothing else to launch, those whose tiles are in go; the rest wait, and none is run in vain while tiles are on their way.
+        self.assertIn('const bool any = alone && allIn;', render)
+        self.assertIn('if (alone && !refineCount) break;', render)
         held = gpu[gpu.index('bool landHeld('):gpu.index('void tilesAsTheyCome(')]
         self.assertIn('tilesReadOf_ = plan_;', held)                  # its textures kept while they are read
-        self.assertIn('if (!beside || fine_.awayFailed ||', held)    # a tile that cannot be read: read again, and its reason said
+        self.assertIn('if (!tilesBeside() || fine_.awayFailed ||', held)    # a tile that cannot be read: read again, and its reason said
+        self.assertIn('if (rest.size() > readPart_)', held)           # a part at a time, so that they come bit by bit
         commit = gpu[gpu.index('    void commitTiles() {'):gpu.index('    void sendTiles() {')]
         self.assertIn('collectRead();', commit)                       # any frame's launch lets go of the scene it was read for
         self.assertRegex(gpu, r'tilesRead_\.wait\(\);[^\n]*\n\s*collectRead\(\);\n\s*plan_\.reset\(\);')

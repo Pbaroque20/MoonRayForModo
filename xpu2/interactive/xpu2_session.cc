@@ -6737,8 +6737,15 @@ int session(const Args& args, const fs::path& directory) {
                     result = stagedFrame(*renderer, options, watch, *scene.plan, checkpoints);
                 else if (rheaNow)
                     result = rheaFrames(options);
-                else
+                else {
+                    // A render of a picture so large that one sample a pixel takes the card many launches: coarse first, the view whole in
+                    // pixels of 4 x 4 after the first two or three, and sharper from there. Cell by cell it stood in black for as long as
+                    // that sample took, 20 s of a car's at 3840 x 2160 (the user, 2026-12-30: "xpu2 performance on larger resolutions").
+                    // Not where its state is saved to be taken up again (above). XPU2_SESSION_RENDER_COARSE=0: cell by cell.
+                    if (!scene.plan->realtime && generations && size_t(width) * height >= 2000000 && envOn("XPU2_SESSION_RENDER_COARSE", true))
+                        options.coarseFirst = coarseStart = true;
                     result = renderer->render(options);
+                }
                 // Stopped while this frame's own pictures were still held back behind an earlier pass's (the coarse first
                 // pass's): that pass's last picture was the one shown, and is the one kept below; the frame's few samples
                 // would show as flat blocks in its place.

@@ -933,7 +933,11 @@ public:
         U64 queuedSamples = 0, stalls = 0, lastParked = 0;
         // The GPU's cellular workers, each in its cell (async_grid.h choose): a launch's share each.
         const bool full = state.fullLaunches = o.fullLaunches && useGpu && adaptive && plan_->realtime && !chainFrame && gpu_->followers().empty();
-        if (useGpu) gpu_->tilesAsTheyCome(full);
+        // Texture tiles still on the disk are read beside the frame (GpuLane::landHeld), a level coarser shown meanwhile, and the
+        // samples that wanted them rendered again as they come. Waited for before each launch, the first second's of a large
+        // picture held the card and the picture until the last of them was there.
+        const bool beside = full || (partial && GpuLane::tilesBeside() > 1);
+        if (useGpu) gpu_->tilesAsTheyCome(beside, !full);
         std::vector<U32> gpuCells(useGpu ? std::max(1u, o.gpuWorkers) : 0u, ~0u);
         for (U32 w = 0; w < gpuCells.size(); ++w) gpuCells[w] = grid.seed(Device::Gpu, w, U32(gpuCells.size()));
         std::vector<Chunk> claim;
@@ -1024,7 +1028,22 @@ public:
         U32 refineStalls = 0;
         std::string failure;
         double looked = at();
+        // What each second went to (GpuLane::tileLog): on the card, on texture tiles, and what became of the samples.
+        struct { double next = 1, card = 0, tiles = 0; U64 launches = 0, made = 0, again = 0, processor = 0; } told;
+        if (useGpu) told.tiles = gpu_->tileSeconds();
+        double cardSeconds = 0;
+        auto tellSecond = [&] {
+            const U64 processor = cpuLane.counters.refined.load();
+            std::printf("MoonRay XPU2: %4.0f s: %llu launches, %.2f s on the card, %.2f s for tiles; provisional samples: %.2f M made, %.2f M "
+                        "rendered again on the card, %.2f M on the processor, %.2f M waiting; tiles: %zu on the card so far, %zu asked for\n",
+                        told.next, (unsigned long long)(result.launches - told.launches), cardSeconds - told.card, gpu_->tileSeconds() - told.tiles,
+                        double(result.provisional - told.made) * 1e-6, double(result.refinedGpu - told.again) * 1e-6,
+                        double(processor - told.processor) * 1e-6, double(refines.size()) * 1e-6, gpu_->fineLoaded(), gpu_->tilesAsked());
+            std::fflush(stdout);
+            told = {std::floor(at()) + 1, cardSeconds, gpu_->tileSeconds(), result.launches, result.provisional, result.refinedGpu, processor};
+        };
         while (failure.empty()) {
+            if (useGpu && GpuLane::tileLog() && at() >= told.next) tellSecond();
             if (watch) {
                 if (watch->stop && watch->stop()) {
                     result.stopHeardSeconds = at() - looked;
@@ -1100,6 +1119,7 @@ public:
                     queuedSamples -= std::min(queuedSamples, c.samples);
                     lastLaunchSeconds = c.deviceSeconds;
                     lastLaunchSamples = c.samples;
+                    cardSeconds += c.deviceSeconds;
                     // Every launch's rate, kept across frames for realtime's launch sizes (launchSize).
                     if (c.deviceSeconds > 0 && c.samples > 0) gpu_->noteRate(double(c.samples + c.parkedRun + c.refinesRun) / c.deviceSeconds);
                     // Launches too small to keep the GPU full understate its rate.
@@ -1143,13 +1163,16 @@ public:
                     // nothing in flight, any (their tiles are asked for again), so the frame never waits on the CPU.
                     U32 refineCount = 0;
                     if (partial && refines.size()) {
-                        const bool any = grid.empty() && !gpu_->inFlight();
-                        // Full launches never wait for the disk, so that a stop is seen at once: with nothing else to launch,
-                        // this comes back until the tiles are in.
-                        if (!full) gpu_->landTiles();
-                        else if (!gpu_->landHeld() && any) break;
+                        const bool alone = grid.empty() && !gpu_->inFlight();
+                        // Never waiting for the disk (beside), so that a stop is seen at once: with nothing else to launch, this
+                        // comes back until more tiles are in.
+                        bool allIn = true;
+                        if (beside) allIn = gpu_->landHeld();
+                        else gpu_->landTiles();
+                        const bool any = alone && allIn;
                         refineCount = U32(refines.take([&](U32 tile) { return any || gpu_->tileResident(tile); }, refineBatch.data(),
                                                        refineBatch.size(), size_t(4) * refineBatch.size()));
+                        if (alone && !refineCount) break;
                         if (any && refineCount) {
                             const size_t left = refines.size() + refineCount;
                             if (left < refineLow) {
@@ -1165,24 +1188,37 @@ public:
                     // A regional seed's passes: a chunk holds what its pass gives a pixel, up to samplesPerChunk. Taken for that many,
                     // launches went out 2.5 to 4 times too small, the card's threads mostly idle (the user's Cobra, 2026-12-23).
                     const double realtimeItems = !adaptive ? 0.0 : state.coarse() ? state.coarseItems() : state.regionalItems(gridOptions.samplesPerChunk);
-                    const U32 want = std::min(launchSize(o, grid, gpuRate, cpuLane, queuedSamples, start, realtimeItems, nullptr, full && state.inOrder()),
-                                              gpu_->chunkRoom(refineCount));
+                    // An adaptive render's launch is counted in samples as its chunks are claimed: one of the first pass holds a
+                    // quarter of a later one's, one of a coarse start four (firstLevel). Sized in chunks as though each held as many,
+                    // the first pass's launches had half a sample for each of the card's threads.
+                    const bool counted = !plan_->realtime && adaptive;
+                    const U64 most = !counted ? ~0ull
+                                              : std::min<U64>(std::max<U64>(U64(gpuRate * o.windowMs / 1000.0), U64(gpu_->launchThreads()) * launchEach()),
+                                                              gpu_->sampleRoom(refineCount));
+                    const U32 want = std::min(launchSize(o, grid, gpuRate, cpuLane, queuedSamples, start, realtimeItems, nullptr, full && state.inOrder(), counted),
+                                              counted ? (most ? ~0u : 0u) : gpu_->chunkRoom(refineCount));
                     claim.resize(want);
                     U32 got = 0;
                     if (want) {
                         // The GPU's cellular workers take the launch's shares, each from its cell, moving by the cellular
                         // rules where that cell has nothing more it may take now.
                         const U32 share = (want + U32(gpuCells.size()) - 1) / U32(gpuCells.size());
-                        for (U32 w = 0; w < gpuCells.size() && got < want; ++w)
-                            for (U32 need = std::min(share, want - got), moves = 0; need && moves < 8; ++moves) {
+                        const U64 mostEach = counted ? (most + gpuCells.size() - 1) / gpuCells.size() : ~0ull;
+                        for (U32 w = 0; w < gpuCells.size() && got < want; ++w) {
+                            U64 taken = 0;
+                            for (U32 need = std::min(share, want - got), moves = 0; need && moves < (counted ? 1024u : 8u) && taken < mostEach; ++moves) {
                                 const U32 cell = grid.choose(Device::Gpu, gpuCells[w], w);
                                 if (cell == ~0u) break;
                                 gpuCells[w] = cell;
-                                const U32 n = grid.claim(cell, need, claim.data() + got, Device::Gpu);
+                                const U32 n = grid.claim(cell, counted ? std::min(need, 8u) : need, claim.data() + got, Device::Gpu);
                                 if (n && grid.owner(cell) != Device::Gpu) result.gpuStolenChunks += n;
+                                if (counted)
+                                    for (U32 i = got; i < got + n; ++i)
+                                        taken += U64(__builtin_popcountll(state.tables.masks[chunkPass(claim[i]) % PassSlots][claim[i].tile])) * claim[i].count;
                                 got += n;
                                 need -= n;
                             }
+                        }
                         if (got) grid.gpuClaimed();
                     }
                     const double accountStart = at();
@@ -1204,7 +1240,8 @@ public:
                     const double launchStart = at();
                     if (!gpu_->launch(claim.data(), got, refineBatch.data(), refineCount, launchSamples)) break;
                     for (U32 k = 0; k < refineCount; ++k) refinesOut.push_back(refineBatch[k].pixel);
-                    flights(claim.data(), got);
+                    // (A coarse start is everywhere at once: no cell of it is outlined.)
+                    flights(claim.data(), counted && state.coarse() ? 0 : got);
                     if (result.timeline.firstLaunch < 0) result.timeline.firstLaunch = at();
                     result.launchTrace.push_back({at(), -1, 0, accountStart - claimStart, launchStart - accountStart,
                                                   at() - launchStart, got, 0, launchSamples});
@@ -1982,7 +2019,11 @@ private:
                 // A seed in shares: a line for each, once its last region goes out.
                 const U32 shares = regionalPasses > regionalCount ? regionalPasses / regionalCount : 0;
                 if (shares && j < regionalPasses) shareSamples += samples, shareLive += live.size();
-                if (onGenerationLog && (!shares || j >= regionalPasses)) onGenerationLog(shares ? shares + (j - regionalPasses) : j, samples, live.size(), spent);
+                // (The first sample's passes over the whole view, firstLevel, are one generation, told of with their last.)
+                if (levels > 1 && j + 1 < levels) shareSamples += samples;
+                else if (levels > 1) {
+                    if (onGenerationLog) onGenerationLog(j + 1 - levels, samples + (j + 1 == levels ? shareSamples : 0), live.size(), spent);
+                } else if (onGenerationLog && (!shares || j >= regionalPasses)) onGenerationLog(shares ? shares + (j - regionalPasses) : j, samples, live.size(), spent);
                 else if (onGenerationLog && (j + 1) % regionalCount == 0) onGenerationLog(j / regionalCount, shareSamples, shareLive, spent);
                 if (shares && j < regionalPasses && (j + 1) % regionalCount == 0) shareSamples = 0, shareLive = 0;
                 if (onGeneration) onGeneration(live);
@@ -2292,13 +2333,19 @@ private:
         return order;
     }
 
+    // The samples a launch of a render gives each of its threads at the least (XPU2_SESSION_LAUNCH_SAMPLES).
+    static U64 launchEach() {
+        static const U64 each = [] { const char* v = std::getenv("XPU2_SESSION_LAUNCH_SAMPLES"); return U64(v && std::atoi(v) > 0 ? std::atoi(v) : 2); }();
+        return each;
+    }
     // How many chunks the next GPU launch takes: about one window of the GPU's
     // measured work; near the end, the share that lets both devices finish at
     // the same moment, given what the GPU already has queued. gpuRate and
     // queuedSamples in samples; a chunk of the range at the frontier holds a
     // tile's pixels times its samples.
     U32 launchSize(const RenderOptions& o, const Grid& grid, double gpuRate, const CpuLane& cpuLane, U64 queuedSamples,
-                   std::chrono::steady_clock::time_point start, double realtimeItems = 0, const GpuLane* lane = nullptr, bool full = false) const {
+                   std::chrono::steady_clock::time_point start, double realtimeItems = 0, const GpuLane* lane = nullptr, bool full = false,
+                   bool counted = false) const {
         const GpuLane* const card = lane ? lane : gpu_;  // another graphics card's (multi_device.h), else the first
         U64 remainingChunks = 0;
         for (U32 i = 0; i < grid.cellCount(); ++i) remainingChunks += grid.remaining(i);
@@ -2312,7 +2359,7 @@ private:
         // so a pass sent whole showed nothing until it ended (a whole first pass of a large frame takes many seconds).
         // Never below two samples a launch thread: a launch with fewer leaves most of the GPU's threads idle, its time
         // the slowest path's, and its rate (which sizes the next ones) far under the GPU's.
-        const U64 least = (U64(card->launchThreads()) * 2 + itemsPerChunk - 1) / itemsPerChunk;
+        const U64 least = (U64(card->launchThreads()) * launchEach() + itemsPerChunk - 1) / itemsPerChunk;
         // Realtime: launches of about 15 ms at the GPU's rate (this frame's, else as earlier frames found it), so that an
         // edit cancels the frame within a launch or two and pictures go out between them: the GPU less full, the
         // answer sooner. Between one sample a launch thread and 128K samples (or the threads, where more): a launch with
@@ -2326,6 +2373,7 @@ private:
             const U64 chunks = std::max<U64>(1, U64(samples / (realtimeItems > 0 ? realtimeItems : double(itemsPerChunk))));
             return U32(std::min<U64>({chunks, cap, remainingChunks}));
         }
+        if (counted) return U32(std::min<U64>(cap, remainingChunks));  // (by their samples, as they are claimed)
         if (plan_->adaptive) {
             const U64 want = gpuRate ? std::max<U64>(U64(gpuRate * o.windowMs / 1000.0 / itemsPerChunk), least) : U64(o.firstChunks);
             return U32(std::min<U64>({want, cap, remainingChunks}));

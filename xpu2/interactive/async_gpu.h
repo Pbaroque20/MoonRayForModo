@@ -46,8 +46,8 @@ struct GpuOptions {
     bool profileChain = false;         // time the pass chain's stages on the device (a diagnostic)
     size_t fineBudget = 0;  // VRAM for fine-detail tiles (0: from the card's free memory and the scene's needs)
     U32 launchThreads = 1u << 16;      // fixed grid size of every render launch
-    U32 maxChunksPerLaunch = 16384;
-    U32 ringChunks = 1u << 17;         // mailbox ring capacity, in chunks
+    U32 maxChunksPerLaunch = 65536;    // (a coarse start's hold four samples each: RenderOptions::coarseFirst)
+    U32 ringChunks = 1u << 18;         // mailbox ring capacity, in chunks: three launches' and more
     // Called as the programs compile: OptiX compile tasks done so far, and those known to remain.
     std::function<void(unsigned done, unsigned waiting)> compileProgress;
     // The program's map module (async_maps.cu), called by the material module's callables, and its light and lobe
@@ -1954,7 +1954,7 @@ public:
         const U64 parkedBegin = parkedIssued_, parkedEnd = parkedTail_;
         if (!count && parkedBegin == parkedEnd && !refineCount) return false;
         // Each sample this launch runs makes at most one provisional sample, on top of those the launches in flight may.
-        const U64 mayRefine = partial_ ? U64(count) * itemsPerChunk_ + (parkedEnd - parkedBegin) + refineCount : 0;
+        const U64 mayRefine = partial_ ? (samples ? samples : U64(count) * itemsPerChunk_) + (parkedEnd - parkedBegin) + refineCount : 0;
         cpu::need(refineBound() + mayRefine <= refineCapacity_, "Provisional-sample ring would overflow");
         // The bounded queue: whatever this launch runs could park again, on top of
         // every launch still in flight (the host sizes launches, MEM-05).
@@ -2282,42 +2282,66 @@ public:
     // to the GPU; landTiles() commits those asked for so far first.
     bool tileResident(U32 tile) const { return tile && tile < fine_.tileSlot.size() && fine_.tileSlot[tile] != NoSlot; }  // flat ones too
     void landTiles() { commitTiles(); }
+    // XPU2_SESSION_TILE_LOG=1: each batch of texture tiles is said, and what each second of a frame went to (async_render.h): the
+    // seconds the feeder gave to tiles since the lane was made, and the tiles asked for that the card has yet to get.
+    static bool tileLog() {
+        static const bool on = [] { const char* v = std::getenv("XPU2_SESSION_TILE_LOG"); return v && v[0] == '1'; }();
+        return on;
+    }
+    double tileSeconds() const { return tileSeconds_; }
+    size_t tilesAsked() const { return fine_.pending.size() + fine_.away.size(); }
     // The tiles asked for sent up as far as the host holds them; the others read from the disk on threads of their own, the card
     // going on (a level coarser there meanwhile), and sent up by a later call. True: none is still being read. A hard disk busy
     // for another program held a drag's picture 0.65 s, and the feeder 0.5 s between two launches (a stop unseen), for ten
     // tiles (the user's Cobra, 2026-12-23). A frame that ends has them all (commitTiles takes back those being read), and waits
     // as ever for the first frames' tiles, loaded ahead of their asking; a drag's picture (ahead: false) leaves those to it.
-    // XPU2_SESSION_TILES_BESIDE=0: every tile waited for.
+    // They are read a part at a time, the oldest asked for first, as many as a quarter of a second or so brings (readPart_), so
+    // that they come bit by bit: a large picture asks for 100,000 and more in its first second.
+    // XPU2_SESSION_TILES_BESIDE=0: every tile waited for; 1: beside realtime's frames alone; else a render's too.
+    static int tilesBeside() {
+        static const int beside = [] { const char* v = std::getenv("XPU2_SESSION_TILES_BESIDE"); return v ? std::atoi(v) : 2; }();
+        return beside;
+    }
     bool landHeld(bool ahead = true) {
-        static const bool beside = [] { const char* v = std::getenv("XPU2_SESSION_TILES_BESIDE"); return !v || std::atoi(v) != 0; }();
         collectRead();
         if (!fine_.tiles) return true;
-        if (!beside || fine_.awayFailed || (ahead && fine_.prefetchAt < fine_.prefetch.size())) {
+        if (!tilesBeside() || fine_.awayFailed || (ahead && fine_.prefetchAt < fine_.prefetch.size())) {
             commitTiles();
             return true;
         }
+        if (tilesRead_.valid() && !fine_.away.empty() && fine_.pending.size() == leftToRead_) return false;  // nothing came, and nothing more is asked for
         const auto missing = std::stable_partition(fine_.pending.begin(), fine_.pending.end(), [&](U32 tile) {
             const auto& source = fine_.sources[tile];
             return fine_.tileSlot[tile] != NoSlot || !source.mip || !source.mip->load || source.mip->pages[source.page];
         });
         std::vector<U32> rest(missing, fine_.pending.end());
         fine_.pending.erase(missing, fine_.pending.end());
-        if (!fine_.pending.empty() && freeParamSlots() >= 2) sendTiles();
+        const bool sent = fine_.pending.empty() || freeParamSlots() >= 2;
+        if (sent && !fine_.pending.empty()) sendTiles();
         if (rest.empty()) return fine_.away.empty();
         if (tilesRead_.valid()) {  // one reading at a time: these with the next
             fine_.pending.insert(fine_.pending.end(), rest.begin(), rest.end());
+            leftToRead_ = sent ? fine_.pending.size() : ~size_t(0);
             return false;
         }
+        if (rest.size() > readPart_) {
+            fine_.pending.insert(fine_.pending.end(), rest.begin() + std::ptrdiff_t(readPart_), rest.end());
+            rest.resize(readPart_);
+        }
+        leftToRead_ = sent ? fine_.pending.size() : ~size_t(0);
+        // A render's go before the processor's own samples, which keep every core busy: the card, many times as quick, has a sample
+        // to render again for each that is late. Behind a realtime picture's threads.
         try {
-            tilesRead_ = std::async(std::launch::async, [sources = unread(rest), node = options_.node] {
+            tilesRead_ = std::async(std::launch::async, [sources = unread(rest), node = options_.node, soon = tilesSoon_]() -> double {
                 multi::OnNode near(node);
-                SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+                SetThreadPriority(GetCurrentThread(), soon ? THREAD_PRIORITY_ABOVE_NORMAL : THREAD_PRIORITY_BELOW_NORMAL);
+                const auto began = std::chrono::steady_clock::now();
                 try {
                     decode(sources, node);
                 } catch (...) {
-                    return false;
+                    return -1.0;
                 }
-                return true;
+                return std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
             });
         } catch (const std::system_error&) {  // no more threads to be had
             fine_.pending.insert(fine_.pending.end(), rest.begin(), rest.end());
@@ -2328,8 +2352,9 @@ public:
         fine_.away = std::move(rest);
         return false;
     }
-    // Whether a frame's launches go on without the tiles still on the disk (landHeld): told by each frame.
-    void tilesAsTheyCome(bool on) { tilesAsTheyCome_ = on; }
+    // Whether a frame's launches go on without the tiles still on the disk (landHeld), and whether those are read before the
+    // processor's samples: told by each frame.
+    void tilesAsTheyCome(bool on, bool soon = false) { tilesAsTheyCome_ = on, tilesSoon_ = soon; }
     bool partial() const { return partial_; }
     // The GPU profile (XPU2_PROFILE): the frame's clock ticks in each stage (ProfileStage), as of the last launch collected.
     const U64L* profile() const { return profile_; }
@@ -2338,6 +2363,12 @@ public:
         if (!partial_) return options_.maxChunksPerLaunch;
         const U64 used = refineBound() + refineCount + (parkedTail_ - parkedIssued_);
         return used >= refineCapacity_ ? 0u : U32(std::min<U64>(options_.maxChunksPerLaunch, (refineCapacity_ - used) / itemsPerChunk_));
+    }
+    // The samples it may take so, whatever its chunks hold; short of a cell's, which are claimed at once.
+    U64 sampleRoom(U32 refineCount) const {
+        if (!partial_) return ~0ull;
+        const U64 used = refineBound() + refineCount + (parkedTail_ - parkedIssued_) + (1u << 17);
+        return used >= refineCapacity_ ? 0 : refineCapacity_ - used;
     }
     static constexpr U32 RefineInCapacity = 1u << 17;  // provisional samples one launch renders again
     U32 launchThreads() const { return options_.launchThreads; }
@@ -4945,10 +4976,12 @@ private:
     // whichever frame's, and as a scene goes, so that no scene outlives its last picture for it.
     void collectRead() {
         if (!tilesRead_.valid() || tilesRead_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
-        const bool read = tilesRead_.get();
+        const double took = tilesRead_.get();  // under nothing: it failed
         tilesReadOf_.reset();
         if (fine_.away.empty()) return;  // taken back (commitTiles), or another scene's
-        fine_.awayFailed = !read;
+        fine_.awayFailed = took < 0;
+        if (took > 0.4) readPart_ = std::max<size_t>(readPart_ / 2, 64);
+        else if (took >= 0 && took < 0.1 && fine_.away.size() >= readPart_) readPart_ = std::min<size_t>(readPart_ * 2, 65536);
         fine_.pending.insert(fine_.pending.begin(), fine_.away.begin(), fine_.away.end());
         fine_.away.clear();
     }
@@ -5039,7 +5072,10 @@ private:
         std::vector<TileUpdate> updates;
         // Those not yet decoded on the host (a level read on demand) decoded first, at the feeder's priority (async_render.h): the
         // card waits for them.
-        decode(unread(fine_.pending), options_.node);
+        const auto began = std::chrono::steady_clock::now();
+        const std::vector<Fine::Source> missing = unread(fine_.pending);
+        decode(missing, options_.node);
+        const auto decoded = std::chrono::steady_clock::now();
         // Each kind's least recently used resident tiles, not the ones asked for now, as many as its slots are short.
         std::vector<size_t> wanted(fine_.classes.size(), 0);
         for (U32 tile : fine_.pending) {
@@ -5147,6 +5183,19 @@ private:
             i = j;
         }
         guard.reset();
+        // What kept the card waiting is said where it is long (XPU2_SESSION_TILE_LOG=1: always).
+        {
+            const auto seconds = [](auto from, auto to) { return std::chrono::duration<double>(to - from).count(); };
+            const auto now = std::chrono::steady_clock::now();
+            tileSeconds_ += seconds(began, now);
+            if (tileLog() || seconds(began, now) > 0.25) {
+                size_t bytes = 0;
+                for (const Copy& c : copies) bytes += c.bytes;
+                std::printf("MoonRay XPU2: texture tiles: %zu sent to the card (%.0f MB) in %.2f s, %.2f of them %zu parts of files read and decoded; %zu more asked for\n",
+                            copies.size(), double(bytes) / 1048576.0, seconds(began, now), seconds(began, decoded), missing.size(), later.size() + deferred.size());
+                std::fflush(stdout);
+            }
+        }
         fine_.pending = std::move(deferred);
         fine_.pending.insert(fine_.pending.end(), later.begin(), later.end());
         if (!updates.empty()) {
@@ -5516,9 +5565,11 @@ private:
     // place in it and those read but not yet taken; each launch slot's provisional samples to render again.
     bool partial_ = false;
     // Tiles being read beside the frame (landHeld): the plan their levels belong to, kept while they are, and the reading.
-    bool tilesAsTheyCome_ = false;
+    bool tilesAsTheyCome_ = false, tilesSoon_ = false;
+    double tileSeconds_ = 0;
     cpu::PlanView tilesReadOf_;
-    std::future<bool> tilesRead_;
+    std::future<double> tilesRead_;  // the seconds it took
+    size_t readPart_ = 2048, leftToRead_ = 0;  // the tiles of one reading at most; those that wait for the next, as last looked at
     bool exceptionLogged_ = false;  // the diagnostic's first exception logged
     U64L profile_[ProfileStages] = {};
     B lowFlags_, refines_;
