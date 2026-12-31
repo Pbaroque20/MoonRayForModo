@@ -2810,3 +2810,55 @@ Held against Rhea's next picture, on the coffee maker: off by 5 to 9 of 255 (roo
 **What it does not do.** A lamp or an object that is dragged changes the light or the shape, and is shown as Rhea has it. A reflection goes with its
 surface until the next picture. A band that comes out from behind an edge is filled from beside it, and the wider the longer Rhea takes: a faster
 step still makes a better picture.
+
+## 68. Something new in the scene, or gone from it (2026-12-31)
+
+The user: "let's also mitigate lags when a scene item is added in RT, such as lights and other meshes". A light made in Modo was seen in Rhea's
+picture 5.7 s later (the AC Cobra, 1920 x 1080, in Modo's window), a copy of its largest mesh after 7.9. The kit read the scene whole, XPU2
+loaded it whole, and Rhea learned all its light again.
+
+**What XPU2 is told.** What is new, what is changed and what is gone, object by object (the kit's `scene_objects.py`, xpu2/interactive/INDEXER.md
+27), so that each part of it goes on with what it has: the plan with its meshes, materials and lights, the processor with each mesh's own tree
+(`CpuScene::Others`), the card with its meshes and textures (`GpuLane::updateObjects`, 3 to 6 ms, 26 with a mesh of 120,000 triangles to be
+made).
+
+**What Rhea keeps.** `Scene::findObjects` holds the meshes of the two plans against each other: one that has the same geometry in the same place
+stands.
+
+- *Meshes, instances and materials came or went, the lamps are what they were* (`Realtime::objectsEdited`): the store's light stays. Its cells go
+  by each object's number among the plan's meshes, which one mesh more shifts, so they are numbered anew (`ObjectStore::renumber`); what is gone,
+  or stands elsewhere, takes its cells along, and an object in another material the colours it was seen in. What is new has none and is lit by
+  rays (59). All of it counts for less beside what XPU2 finds from then on, as after a Render Boolean's cut (66): a new object throws a shadow
+  and sends light back.
+- *Lamps alone came or went* (`Realtime::lampsChanged`): a lamp that is new is told as one that was dark, one that is gone as one that is dark
+  now, by the rays that tell of a lamp that is dragged (60). Each is known by its name, for its number may be another one's now. One that is gone
+  lit what every light lights, or the light is learned anew: which objects it lit by a link cannot be asked any more.
+- *Both at once*: learned anew.
+
+**The card first.** The picture is drawn on the card, with what is new on it, where the processor drew it before, and in one go, as an edit's is:
+0.2 s to the finished one. In rings from the middle out, as a view is drawn at rest, it was soft round the edges for a tenth of a second. Where
+realtime goes on from a render the card is first too: at 3840 x 2160 the processor was 6 s about that picture, and the card's scene, made in half
+a second, waited for it.
+
+**After**, in Modo's window, the AC Cobra at 1920 x 1080, seconds from the command to the first picture with it:
+
+| | Before | Now |
+|---|---|---|
+| A light | 5.7 | 1.1 |
+| A cube | 5.7 | 1.0 |
+| A copy of the largest mesh, 120,000 triangles | 7.7 | 3.3 |
+| An instance of it | 6.6 | 1.9 |
+| A material of its own for the cube | 8.1 | 2.7 |
+| A MoonRay RectLight | 5.9 | 1.2 |
+| The cube hidden | 5.7 | 1.1 |
+| The light deleted | 5.7 | 0.7 |
+| The instance deleted | 5.6 | 0.8 |
+| The copy deleted | 5.5 | 1.0 |
+
+A second and more of a copy's time is Modo's own: it draws its own views of the new mesh first, and the preview's window waits with them.
+
+**A trap.** The card has a list of which volume each mesh bounds, one place a mesh. Left at its old length with a mesh added, a path read past
+its end, took what it found for a volume and the card gave up (CUDA error 700). `GpuLane::sendMeshLists` has every such list; a new one belongs
+there.
+
+`XPU2_SESSION_RHEA_KEEP_OBJECTS=0`: the light learned anew. `XPU2_SESSION_OBJECTS_ALONE=0`: the card's scene made whole.

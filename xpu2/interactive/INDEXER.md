@@ -896,6 +896,68 @@ to that start it is 20 s with the files in memory, 11 to 12 of them the kit's re
 volumes' tree over the volumes' meshes alone, every other mesh left out of it and not only masked (30.0 % of the card's time for 29.4: the calls
 are the cost, not the walk).
 
+## 27. What is new in a scene, or gone from it, told object by object (2026-12-31)
+
+The user: "let's also mitigate lags when a scene item is added in RT, such as lights and other meshes". Only an edit of values went to the scene
+that is loaded (22). A light added to the AC Cobra writes other lines, so the kit read the scene whole, XPU2 loaded it whole, and the plan, both
+devices' scenes and Rhea's light were made anew: 5.7 s until the light was seen.
+
+**The change** (the kit's `scene_objects.py`, `scene_objects.h` here) is the new text without the statements that are in both. Before it stand
+lines that say what no text can say of a scene that is loaded, for RDLA adds to a set and sets values, but takes nothing away and puts nothing
+back:
+
+```
+-- scene objects changed
+--! gone "<name>"                   an object that is in the scene no more
+--! rows "<name>"                   a geometry out of the layer and the geometry sets, to be put in again as the text has it
+--! emptied "<name>"                a set, to be filled again
+--! unset "<name>" "<attribute>"    an attribute at its default, with nothing connected
+```
+
+An object goes by its name, so each keeps its own from text to text: a mesh and a material have a number for as long as realtime follows the
+scene, not their place among the others (`text_numbers.py`), and each material numbers what it is made of in a range of its own. The lists that
+changed go beside the text as a binary scene, as an edit's do. For a car it is 10 to 17 KB in place of 250, found in 4 to 11 ms.
+
+XPU2 says that it takes such changes as it starts, `@@MODO_XPU2 TAKES lists cuts objects`. What the kit does not understand is sent whole
+(`scene_objects.Unclear`); what XPU2 cannot make is answered with `@@MODO_SESSION WHOLE <id>`, and the kit sends the scene.
+`scene_objects_check.cc` makes such a change to a loaded scene and holds the two scenes against each other, object by object and row by row, with
+the new text loaded fresh.
+
+**What goes on with what it has** (`Scene::byObjects`):
+
+- *The plan* goes on from the one before, as after any edit: the meshes, materials and textures that stand are the same ones.
+  `Scene::findObjects` finds each mesh of the one among the meshes of the other. A mesh of more than one material is so many pieces, and each
+  goes by its part (`meshPieces`). They went by the number of their row in the layer, which moves up once a row before it is taken out: one layer
+  switched off on the Cobra's tyres had 75 of its 135 meshes made anew, 3.7 s, and none of them was found among those kept on the disk, whose
+  keys had the numbers in them as well.
+- *The processor* keeps each mesh's own tree and makes the one over them all anew (`CpuScene::Others`): 8 to 25 ms with a car, 0.6 s made whole.
+  In realtime, whose scene is in two levels.
+- *The card* keeps its meshes, its textures with every tile among them and its films (`GpuLane::updateObjects`): 3 to 6 ms, 26 with a mesh of
+  120,000 triangles to be made. It says why where it cannot, and its scene is made again. What it is told of each mesh by its place,
+  `sendMeshLists` sends: a list left out there is read past its end once a mesh is added (CUDA error 700).
+- *Rhea* keeps its light (rhea/DESIGN.md 68).
+
+**From a render to realtime, and back**, is told the same way. Meshes are cut otherwise there, and there are other outputs, so the card's scene
+is made again, with the meshes it has. What it used to wait for:
+
+- *The processor's scene.* It is another one there, in two levels for realtime and in one for a render, which is traced faster in it. It is made
+  on a thread of its own while the card takes its scene (`Scene::cpuBeside`, `takeCpu`).
+- *The pictures of lights*, 384 MB of an HDRI. They stay on the card (`GpuLane::cardPictures_`), and so does the launch threads' memory where it
+  is large enough, 1.9 GB.
+- *The picture's memory on the host*, over a gigabyte of locked pages at 3840 x 2160, a quarter of a second to be had. It stays where the size
+  does (`GpuLane::hostFilm`).
+- *The picture before.* One that was stopped, realtime's or a render's, is finished with all its outputs for as long as nothing else is asked
+  for. Once a command waits it is let go, and its files with it, as far as they are written (`writeOutputs`, unwanted): seven of them took 2.5 s
+  at that size.
+
+**After**, in Modo's window, a car of 20 million triangles at 3840 x 2160: RT switched on after a render shows its first picture after 2.1 s, 9.2
+before; the card's scene is made in 0.5 to 0.6 of that. A render pressed after realtime has its scene 1.5 s after the press, 5.2 before.
+
+The pictures are the same: of six such changes to the Cobra, each picture was, to the last bit, the one of the new text loaded fresh.
+
+`XPU2_SESSION_OBJECTS_ALONE=0`: the card's scene made whole for each. `XPU2_SESSION_CPU_BESIDE=0`: the processor's scene first, then the card's.
+In the kit, `MOONRAY_MODO_OBJECTS=0`: every such change sent as a whole scene.
+
 ## Order
 
 As of 2026-10-30, where it could be checked against the code:

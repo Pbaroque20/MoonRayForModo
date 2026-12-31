@@ -6,6 +6,15 @@ decision; work that needed none is in `docs/PARAMETER_SOAK_RESULTS.md`.
 
 ## Open
 
+### 17. A Render right after RT: from what RT has read, or from the scene read anew? (2026-12-31)
+When you press *Render*, the kit reads the whole scene from Modo again. That is on purpose: a render is right even where RT should have
+missed a change. With the Lamborghini it holds Modo for about 10 seconds, with the AC Cobra for one. Since today a scene that has not been
+changed since it was saved is spared that, because what RT has read is then proven to be the same. But mostly you press Render after
+you have changed something in RT, and then the scene is read whole. RT has been told of each of those changes as you made it, and shows them.
+- **Option A (recommended):** the first Render after RT goes on from what RT has read, and starts about 10 seconds sooner in a scene like the
+  Lamborghini. Press Render once more, and the scene is read anew, as now, should something ever look out of date.
+- **Option B:** leave it: once anything has changed, every Render reads the scene anew. Slower, and the safest.
+
 ### 16. A hazy lens in RT: its lamps' glow smooth, or as white specks? (2026-12-30): decided, Option A ("yes do the smooth glow in RT")
 Haze, dust and diffusion filters on a \*dwVintageCamera send part of the light elsewhere in the picture. With a lamp in the frame
 that is a halo and a veil over everything, and your finished, denoised renders have it. XPU2 RT shows it as white specks: in your

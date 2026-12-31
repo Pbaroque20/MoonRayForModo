@@ -53,7 +53,7 @@ build to an installed kit during development.
 
 ## What exists
 
-- Textures (`src/texture_prep.cpp`, `TextureDesc`, `PreparedTexture`): each picture goes to the card as a mip chain, BC7 for 8-bit pictures (sRGB kept as BC7 sRGB) and BC6H for floats that fit it (none negative or past a half's range, alpha 1), by Intel's ISPC Texture Compressor on every core; sizes not a multiple of four stay uncompressed with full mips, and the packer's gradients (MLF1) stay as they are. The session keeps each prepared picture beside the packer's file as `<file>.mlt` and reads it from there the next time. The kernel reads a mip level by the camera ray's cone (`Hit::coneWidth`, `coneSpread`, `footprint`, worked out in `resolveMaterial` for a material with layers, and `tex2DGrad` in `sampleImage`); bounce rays read level 0. Where the pictures would not fit on the card the largest are kept in pinned mapped host memory and read by the texture unit through a pitch-2D texture object (`TextureDesc::hostResident`), so the kernel has no branch for them; `MOONLIGHTIPR_TEXTURES_IN_MEMORY=1` forces every picture there and `MOONLIGHTIPR_TEXTURE_PREP=plain` or `mips` leaves out compression (tests). The kit gives a Render and Render Animation full-size pictures (`_full_textures`), realtime pictures 1024 across. On the test scenes the card's time is within 0-3% of before; on Grass the 8K maps went from 256 MB to 89 MB each.
+- Textures (`src/texture_prep.cpp`, `TextureDesc`, `PreparedTexture`): each picture goes to the card as a mip chain, BC7 for 8-bit pictures (sRGB kept as BC7 sRGB) and BC6H for floats that fit it (none negative or past a half's range, alpha 1), by Intel's ISPC Texture Compressor on every core; sizes not a multiple of four stay uncompressed with full mips, and the packer's gradients (MLF1) stay as they are. The session keeps each prepared picture beside the packer's file as `<file>.mlt` and reads it from there the next time. A picture that is a colour in one place and a height in another is needed decoded from sRGB and as it is: the one made second is kept as `<file>.2.mlt`. The kernel reads a mip level by the camera ray's cone (`Hit::coneWidth`, `coneSpread`, `footprint`, worked out in `resolveMaterial` for a material with layers, and `tex2DGrad` in `sampleImage`); bounce rays read level 0. Where the pictures would not fit on the card the largest are kept in pinned mapped host memory and read by the texture unit through a pitch-2D texture object (`TextureDesc::hostResident`), so the kernel has no branch for them; `MOONLIGHTIPR_TEXTURES_IN_MEMORY=1` forces every picture there and `MOONLIGHTIPR_TEXTURE_PREP=plain` or `mips` leaves out compression (tests). The kit gives a Render and Render Animation full-size pictures (`_full_textures`), realtime pictures 1024 across. On the test scenes the card's time is within 0-3% of before; on Grass the 8K maps went from 256 MB to 89 MB each.
 - `include/moonlightipr/moonlightipr.h`: the host API. Triangle meshes, instances, a
   material table, a latitude-longitude environment and a pinhole camera go in;
   accumulated and denoised linear RGB come out.
@@ -787,6 +787,52 @@ Held against the picture that came next, in the window: off by 5 to 7 of 255 (ro
 the last one, not moved, was off by 10 to 15. `tools/check_moved_picture.py` tries it by itself.
 
 (\* A class of this kit's own, proposed for MoonRay: it is not one of MoonRay's.)
+
+### Something new in the scene, or gone from it, 2026-12-31
+
+A light, a mesh, a copy, an instance or a material made while realtime runs, one taken away, hidden, or brought back by Undo, had the kit read the
+whole scene again. It reads now what is new and what is gone, and the rest stays as it was read (`incremental.grown`, `changes.Changes`); the session
+keeps every mesh it has on the card, as before. In Modo's window, the AC Cobra at 1920 x 1080 on an RTX 3090, seconds from the command to the first
+picture with it:
+
+| | Before | Now |
+|---|---|---|
+| A light | 1.8 | 0.6 |
+| A cube | 1.8 | 0.8 |
+| A copy of the largest mesh, 120,000 triangles | 3.6 | 2.7 |
+| An instance of it | 3.0 | 1.7 |
+| A material of its own for the cube | 7.9 | 2.2 |
+| A MoonRay RectLight | 2.0 | 0.6 |
+| The cube hidden | 2.6 | 0.7 |
+| The light deleted | 1.8 | 0.4 |
+| The instance deleted | 1.7 | 0.5 |
+| The copy deleted | 1.7 | 0.7 |
+
+What is left of a copy's time is mostly Modo's own: it draws its own views of the new mesh first.
+
+*A material keeps its place* (`text_numbers.places`). A mesh is sent with its faces' materials by their places in the scene's table. Numbered by their
+order alone, one more moved the others along, and all of a car's meshes were sent and built again for a cube's material, 4 s of the session's time.
+Now each keeps the place it was given first for as long as the scene is open, in a drag's steps as well, and the next new one takes the place of one
+that is gone.
+
+*A kernel that is ready stands in for one that is not* (`src/ready_kernels.h`). The render kernel is compiled for the features a scene uses, and OptiX
+takes one to three minutes over a set it has not met on this computer. A glass given to a mesh, or the last light taken away, could be such a set, and
+the preview stood still for a minute. Now the smallest compiled kernel that has all the features and others besides draws in the meantime: the same
+picture, up to half as fast. The exact one is compiled in a process of its own (`moonlightipr_session --warm <kernel> <features>`, below normal
+priority) and draws from the next scene on. Which ones are ready is written down beside OptiX's cache (`MoonLightIPRCompiled.txt`), each with a mark
+of its text and of the driver, as either being another has it compiled again. The kit's warm-up compiles the kernel with every feature last, so that
+there is always one to stand in. `MOONLIGHTIPR_EXACT_KERNEL=1` waits for the exact one, as before; `MOONRAY_MODO_MOONLIGHTIPR_WARM=0` compiles
+nothing beside a preview.
+
+*A finer image is made beside the preview.* Where the camera reads an image finer than it was given (`DEMAND`, the Texture Manager's *On demand*), or
+its size is set there, the kit converts it anew. The scene was packed only once that was done: a layer switched on again was seen 5.6 s later, as its
+images were wanted at 2048 pixels and more for the first time. The scene goes on with the largest version there is now, and is packed again once the
+finer one is made (`conversions.BESIDE`, `Compiler.texture`, `Session._finer`). Compressing it for the card, which held the picture still for half a
+second an image, is done there as well, by `moonlightipr_session --prepare <srgb> <file> [...]`, which needs no card.
+
+The materials that are kept from one pack to the next (`_materials_compiled`) went by the scene and its settings alone. What the card asks for is neither
+of the two, so an image got finer only once a material was edited, and the list of which image each slot of `DEMAND` is was empty after every pack
+that took them over: from 0.6.4 to 0.6.6. They go by it now, and the list is kept with them (`moonlightipr_textures.wanted_now`, `slots_held`).
 
 ## Known gaps in the hookup
 
