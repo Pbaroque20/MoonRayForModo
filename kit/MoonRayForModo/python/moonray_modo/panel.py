@@ -4305,6 +4305,9 @@ class Panel(Tools, QtWidgets.QWidget):
             settings=self._live_settings if chained else {k:v for k,v in self._settings_values().items()
                                                           if k not in ('display','preview_buffer','aovs','moonlightipr_aovs','recovery','denoising','compositor')}
             changed=settings!=self._live_settings or time!=self._last_time or self._scene_mark()!=self._scene_id
+            # Of the settings only the render's own (its samples, its bounces): nothing of the scene is read by them, and they go into the
+            # reading there is (_configure_snapshot). Each had the scene read whole, a car's 11 s of Modo's thread.
+            render_alone=changed and time==self._last_time and self._scene_mark()==self._scene_id and scene_settings.render_alone(settings,self._live_settings)
             settling=not held and getattr(self,'_live_digest_pending',False)
             # A drag held at its first samples, let go with nothing more told: its scene is sampled to the end all the same.
             released=not held and getattr(self,'_drag_held',False)
@@ -4324,7 +4327,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 self._drag_count('waited: a Render Boolean')
                 self.changes.put_back(full,items)
                 self.release_timer.start();return
-            reuse=not full and not changed and bool(items or settling or released) and self._geometry_cache is not None
+            reuse=not full and (not changed or render_alone) and bool(items or settling or released or render_alone) and self._geometry_cache is not None
             if reuse:
                 from .incremental import classify
                 reuse=classify(modo.Scene(),items,self._geometry_cache,self._drag_reshaped if held else None) if items else True

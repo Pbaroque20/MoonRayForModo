@@ -52,6 +52,9 @@ def adapter_text(raw):
     return raw.decode('utf-8', errors='moonray-system-code-page')
 
 
+# The Render item's channels that say which picture is made of the scene, not what is in it: its size, the shape of its pixels, the
+# region and the frames of a render. (seen_by_size: where a mesh hangs on them all the same.)
+PICTURE = frozenset(('resX', 'resY', 'pAspect', 'region', 'regX0', 'regX1', 'regY0', 'regY1', 'first', 'last', 'step'))
 # The form of what is kept: one kept in another is not taken.
 FORM = 3
 KIND = 'Geometry'
@@ -104,12 +107,21 @@ def _digests(call, meshes, scene=None):
     return found
 
 
-def _channels(digest, item, read):
-    """The item's own channels' values into digest: numbers and text, not objects (its mesh, its matrices)."""
+def of_the_picture(name):
+    """Whether a channel of the Render item is one of the picture's (PICTURE), or one of the kit's render settings, which no mesh is
+    made by (render_channels: what they say of the meshes, whether they are read as modeled or as Modo evaluates them, is asked apart)."""
+    return name in PICTURE or name.startswith('mr_')
+
+
+def _channels(digest, item, read, but=None):
+    """The item's own channels' values into digest: numbers and text, not objects (its mesh, its matrices). but: a channel's
+    name -> whether it is left out."""
     import lx
     integer, number, text = lx.symbol.i_TYPE_INTEGER, lx.symbol.i_TYPE_FLOAT, lx.symbol.i_TYPE_STRING
     for index in range(item.ChannelCount()):
         try:
+            if but is not None and but(item.ChannelName(index)):
+                continue
             kind = item.ChannelType(index)
             if kind == integer:
                 value = read.Integer(item, index)
@@ -175,8 +187,10 @@ def fingerprints(time, identities=None, watched=None):
         return None
     earlier = {}
     smoothing = _smoothing(scene, read)
+    # (Taken whether or not it serves: what is told of from here on is an edit of what is read now. Left as it was, the first reading of
+    # a scene had anything edited still, and the second looked every mesh over again: 3 s for a car's.)
+    heard = _EDITS.heard(watched) if watched is not None and (identities is None or watched.get('smoothing') == smoothing) else None
     if watched is not None and watched.get('smoothing') == smoothing:
-        heard = _EDITS.heard(watched)
         # Only where nothing else makes a mesh's geometry (no mesh operations, no kind of item not known to make none)
         # does an edit of the mesh's item say all there is to know.
         if heard is not None and watched.get('time') == float(time) and watched.get('moment') == _moment(time) and own_geometry(scene):
@@ -257,9 +271,24 @@ class _Heard:
             def _any(self, *args):
                 heard.mark(None)
 
-            def sil_ChannelValue(self, action, item, index):
+            def _set(self, item, index=None):
+                # A channel (index) or a tag of an item. Of the Render item, one of the picture's (of_the_picture), or the kit's
+                # record of its render settings, is noted apart (quiet).
+                try:
+                    held = lx.object.Item(item)
+                    if held.Type() == lx.service.Scene().ItemTypeLookup('polyRender') and (index is None or of_the_picture(held.ChannelName(index))):
+                        heard.mark(held.Ident(), 'picture')
+                        return
+                except (RuntimeError, LookupError, TypeError):
+                    pass
                 self._item(item)
-            sil_ItemAdd = sil_ItemRemove = sil_ItemParent = sil_ItemChild = sil_ItemTag = _item
+
+            def sil_ChannelValue(self, action, item, index):
+                self._set(item, index)
+
+            def sil_ItemTag(self, item, *args):
+                self._set(item)
+            sil_ItemAdd = sil_ItemRemove = sil_ItemParent = sil_ItemChild = _item
             sil_ItemPostDelete = sil_SceneClear = sil_ItemAddChannel = sil_ItemRemoveChannel = _any
             sil_ItemLocal = sil_ItemSource = sil_ItemPackage = _any
         made = Listener()
@@ -271,24 +300,27 @@ class _Heard:
             return
         self.listener = (made, com)
 
-    def mark(self, identity):
+    def mark(self, identity, among='edited'):
         for held in _SESSION.values():
             if identity is None:
                 held['everything'] = True
             else:
-                held['edited'].add(identity)
+                held.setdefault(among, set()).add(identity)
 
     def quiet(self, held):
-        """Whether nothing at all was told of since held's fingerprints were taken (and something was listening)."""
-        return self.listener is not None and not held.get('everything', True) and not held.get('edited')
+        """Whether nothing was told of since held's fingerprints were taken (and something was listening), or nothing but the
+        picture's size and the render's settings, where Modo cuts no mesh by the picture's pixels."""
+        if self.listener is None or held.get('everything', True) or held.get('edited'):
+            return False
+        return not held.get('picture') or not (held.get('displaced', True) or cut_by_view())
 
     def heard(self, held):
         """The items edited since held's fingerprints were taken, cleared for the next; None where anything may have
         changed, or nothing was listening."""
         if self.listener is None:
             return None
-        everything, edited = held.get('everything', True), set(held.get('edited') or ())
-        held['everything'], held['edited'] = False, set()
+        everything, edited = held.get('everything', True), set(held.get('edited') or ()) | set(held.get('picture') or ())
+        held['everything'], held['edited'], held['picture'] = False, set(), set()
         return None if everything else edited
 
 
@@ -347,7 +379,10 @@ def _settings(time, displaced):
     read = lx.object.Scene(scene).Channels(None, float(time))
     digest = hashlib.blake2b(digest_size=16)
     digest.update(b'displaced' if displaced else b'plain')
-    _channels(digest, lx.object.Item(scene.renderItem), read)
+    # Another size of the picture or another number of samples makes no other mesh, unless Modo cuts them by the picture's pixels: a
+    # car's 20 million triangles were read anew for each, 11 s of Modo's thread (the user, 2026-12-30: "at high resolutions, both
+    # cpu/gpu stalls").
+    _channels(digest, lx.object.Item(scene.renderItem), read, None if displaced or cut_by_view(scene) else of_the_picture)
     if displaced:
         # Modo displaces by the Shader Tree's textures: every layer's channels, and the images they name as they stand.
         layer = lx.service.Scene().ItemTypeLookup('textureLayer')
@@ -558,6 +593,18 @@ def _on(item, channel='enable'):
     """Whether a channel of a Shader Tree item is on, not 0; one that cannot be told counts as on."""
     try:
         return bool(item.channel(channel).get())
+    except (AttributeError, LookupError, RuntimeError, TypeError):
+        return True
+
+
+def cut_by_view(scene=None):
+    """Whether Modo cuts subdivision surfaces by the view, finer where they are near (the Render item's Adaptive Subdivision). Where
+    it cannot be told, it does."""
+    try:
+        if scene is None:
+            import modo
+            scene = modo.Scene()
+        return bool(scene.renderItem.channel('subdAdapt').get())
     except (AttributeError, LookupError, RuntimeError, TypeError):
         return True
 

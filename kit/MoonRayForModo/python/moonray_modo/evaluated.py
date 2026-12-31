@@ -923,6 +923,10 @@ def _capture_kept(time, path, displaced):
         # reading where it was made under the same key, taken in place of the one on disk.
         memory = geometry_cache.session(bool(displaced)) if held_key is not None else None
         prints = geometry_cache.fingerprints(time, watched=memory) if held_key is not None else None
+        # Till this reading is whole (_remember) anything may have been edited: what was told of has been taken off the list, and one that
+        # fails on its way leaves the reading before it standing.
+        if memory is not None:
+            memory['everything'] = True
         report['fingerprint_seconds'] = round(clock.perf_counter() - began, 3)
         report['fingerprints'] = None if prints is None else len(prints)
         if prints is not None and memory and memory['key'] == held_key and memory['held'] is not None:
@@ -1004,6 +1008,7 @@ def _capture_kept(time, path, displaced):
 def _remember(memory, held_key, held):
     """The reading just made or taken held in memory for the open scene, for the next start of a preview."""
     if memory is not None and held is not None:
+        memory['everything'] = False
         memory['key'], memory['held'] = held_key, (held[0], held[1], held[2])
         memory['displaced'] = bool(held_key[3]) if held_key and len(held_key) > 3 else None
 

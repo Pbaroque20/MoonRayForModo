@@ -132,16 +132,20 @@ def textures_of(text):
 
 def uv_span(mesh):
     """The larger side of the box the mesh's UVs fill (its first map's, as rdla writes them), at least a little."""
-    from .rows import numbers
+    from .rows import bounds, numbers
     uvs = mesh.get('uvs')
-    if uvs is None or not len(uvs):
+    if uvs is None or len(uvs) < 2:
         return 1.0
-    flat = numbers(uvs, 2)
-    flat = flat if flat is not None else [c for uv in uvs for c in uv]
-    if len(flat) < 4:
-        return 1.0
-    us, vs = flat[0::2], flat[1::2]
-    span = max(max(us) - min(us), max(vs) - min(vs))
+    # By the adapter, which leaves Python's lock to Modo meanwhile: gone through here, a car's held Modo for 1.4 s after each press of
+    # Render.
+    box = bounds(uvs, 2)
+    if box is not None:
+        span = max(box[1][0] - box[0][0], box[1][1] - box[0][1])
+    else:
+        flat = numbers(uvs, 2)
+        flat = flat if flat is not None else [c for uv in uvs for c in uv]
+        us, vs = flat[0::2], flat[1::2]
+        span = max(max(us) - min(us), max(vs) - min(vs))
     return span if span > 1e-6 and math.isfinite(span) else 1.0
 
 

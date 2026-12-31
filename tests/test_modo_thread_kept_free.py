@@ -269,11 +269,15 @@ class Undone(Exposure):
 
     def test_anything_else_of_the_record_is_looked_at(self):
         self.held.consume()
-        self.item.record.update(samples=8, compositor={'nodes': {}})
+        self.item.record.update(surface=2, compositor={'nodes': {}})
         self.held.tagged(self.item)
         self.assertTrue(self.held.consume()[0])
         self.held.tagged(self.item)
-        self.assertFalse(self.held.consume()[0], 'told of once more, the same')
+        self.assertEqual(self.held.consume(), (False, set()), 'told of once more, the same')
+        # Of the render alone: an edit of the Render item, which nothing of the scene is read again for (incremental.classify).
+        self.item.record.update(samples=8)
+        self.held.tagged(self.item)
+        self.assertEqual(self.held.consume(), (False, {'polyRender004'}))
         # Another scene's record, though its item has the same name, is another record.
         other = self.kind(scene=200, samples=8)
         self.held.tagged(other)

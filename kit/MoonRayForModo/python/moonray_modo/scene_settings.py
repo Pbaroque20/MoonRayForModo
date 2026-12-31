@@ -358,6 +358,32 @@ for _, _, _entries in GROUPS:
     FIELDS.extend(entry for entry in _entries if all(entry['key'] != held['key'] for held in FIELDS))
 del _entries
 
+# The groups of settings that no reading of the scene asks for (host.snapshot): how what was read is rendered and written out. They go
+# into the scene once it is read (scene_setup.configure), so that another sample count leaves the reading there is as it is.
+RENDER_GROUPS = ('XPU Sampling', 'XPU2 Sampling', 'MoonLightIPR', 'Bounces', 'Volumes', 'Noise and Filtering', 'Denoising', 'Render Region',
+                 'Output Renders', 'System')
+_OF_THE_RENDER = {tuple(part for part in entry['path'] if isinstance(part, str)) for group, _, entries in GROUPS if group in RENDER_GROUPS
+                  for entry in entries if entry['path']}
+
+
+def read_by(values):
+    """Settings without those of the render alone (RENDER_GROUPS): what a reading of the scene may ask for."""
+    result = {}
+    for key, value in values.items():
+        if (key,) in _OF_THE_RENDER:
+            continue
+        if isinstance(value, dict) and any(len(path) > 1 and path[0] == key for path in _OF_THE_RENDER):
+            value = {name: held for name, held in value.items() if (key, name) not in _OF_THE_RENDER}
+            if not value:
+                continue
+        result[key] = value
+    return result
+
+
+def render_alone(now, then):
+    """Whether settings differ from those before in nothing but what is the render's alone."""
+    return isinstance(now, dict) and isinstance(then, dict) and read_by(now) == read_by(then)
+
 
 def hex_to_rgb(text):
     text = str(text).strip().lstrip('#')

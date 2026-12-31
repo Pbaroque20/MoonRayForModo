@@ -128,6 +128,13 @@ def classify(scene, identities, cache, known=None):
     after them, that move the same, take it from there."""
     if touches_particles(scene, identities, cache):
         return False
+    # The Render item, of which Modo told the picture's size or a setting of the render (changes: anything else of it has the scene
+    # read): no edit of a mesh or a material, unless they were read for a picture of that size.
+    picture={identity for identity in identities if scene.item(identity).type=='polyRender'}
+    if picture:
+        if seen_by_size(scene, cache):return False
+        identities=set(identities)-picture
+        if not identities:return True
     types={_judged_as(scene.item(identity).type) for identity in identities}
     if 'mesh' in types and types<=LIGHTS|{'mesh'}:
         # Modo's evaluated geometry too, where each mesh's geometry is its own (own_geometry): the surfaces of the meshes
@@ -204,6 +211,17 @@ def classify(scene, identities, cache, known=None):
     # Texture locators can change baked coordinate data; mesh/deformer changes can
     # affect other items. They use the full path until dependency evidence exists.
     return False
+
+
+def seen_by_size(scene,cache):
+    """Whether what was read of the meshes hangs on the picture's size: a texture thrown onto them from the camera (a Front
+    projection), Modo's subdivision cut by the view, or its displacement, cut by pixels. Where it cannot be told, it does."""
+    from .geometry_cache import cut_by_view
+    from .coordinates import descriptors
+    try:
+        if cut_by_view(scene) or (cache.get('_evaluated_data') or {}).get('_modo_displaced'):return True
+        return any(held.get('projection')=='front' for tag,material in (cache.get('materials') or {}).items() for held in descriptors({tag:material}).values())
+    except Exception:return True
 
 
 def _noted(scene,cache):

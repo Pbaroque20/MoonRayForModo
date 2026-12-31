@@ -3,6 +3,7 @@
 """Conservative host notifications; scene access is deferred to the idle timer."""
 import contextlib,os
 import lx,lxifc,weakref
+from .geometry_cache import of_the_picture
 
 # Modo's hide commands: Hide Selected, Hide Unselected, Invert Hidden, Unhide, Unhide Selected Items, the item list's own Hide
 # Unselected, and Render Hide Selected and Render Unhide (tools/probe_cl_surface_list.py). Hiding items
@@ -349,15 +350,16 @@ class Changes(lxifc.SceneItemListener):
         for item in (source,target):
             identity=self._place(item)
             if identity is not None:self.items.add(identity)
-    def _as_rendered(self,item):
-        """Whether the Render item's record of the scene's settings (properties.TAG), told of as written, says of the render
-        what it said when it was last looked at. The view and the exposure its pictures are shown by and the compositor's
-        graph are in that record and no part of a render: undone in Modo, each had the whole scene read again (what the kit
-        writes itself is told beforehand, nothing_to_render)."""
-        known=self.__dict__.setdefault('_records',{});place=self._record_place(item);held=self._record(item)
-        same=held is not None and known.get(place)==held
+    def _record_says(self,item):
+        """What the Render item's record of the scene's settings (properties.TAG), told of as written, says anew since it was last
+        looked at: None, nothing of the render; 'render', something of the render alone (its samples, its bounces:
+        scene_settings.read_by); 'scene', something a reading of the scene may ask for. The view and the exposure its pictures are
+        shown by and the compositor's graph are in that record and no part of a render: undone in Modo, each had the whole scene
+        read again (what the kit writes itself is told beforehand, nothing_to_render)."""
+        known=self.__dict__.setdefault('_records',{});place=self._record_place(item);held=self._record(item);before=known.get(place)
         known[place]=held
-        return same
+        if held is not None and before==held:return None
+        return 'render' if held is not None and before is not None and before[0]==held[0] else 'scene'
     @staticmethod
     def _record_place(item):
         """The Render item and the scene it is in: two scenes' have one name."""
@@ -365,13 +367,16 @@ class Changes(lxifc.SceneItemListener):
         return getattr(context,'__peekobj__',lambda:None)(),item.Ident()
     @staticmethod
     def _record(item):
-        """What the record on the Render item says of a render, or None where there is none to read."""
+        """What the record on the Render item says of a render: what a reading of the scene may ask of it, and all; or None where
+        there is none to read."""
         import json,lxu
         from .properties import TAG
         try:held=json.loads(lx.object.StringTag(item).Get(lxu.utils.lxID4(TAG)))
         except (RuntimeError,LookupError,TypeError,ValueError):return None
         if not isinstance(held,dict):return None
-        return json.dumps({key:value for key,value in held.items() if key not in ('display','compositor')},sort_keys=True)
+        from .scene_settings import read_by
+        held={key:value for key,value in held.items() if key not in ('display','compositor')}
+        return tuple(json.dumps(part,sort_keys=True) for part in (read_by(held),held))
     def _remember_record(self):
         """The record of the scene now open looked at before Modo first tells of it: the first undo too then knows what it was."""
         try:
@@ -405,7 +410,10 @@ class Changes(lxifc.SceneItemListener):
             kind=lx.service.Scene().ItemTypeName(item.Type())
             from .incremental import MATERIALS
             if kind in MATERIALS or kind.startswith('material.'):self.items.add(item.Ident());self._hear()
-            elif kind=='polyRender' and self._as_rendered(item):pass
+            elif kind=='polyRender':
+                said=self._record_says(item)
+                if said=='render':self.items.add(item.Ident());self._hear()
+                elif said:self.full=True
             elif not self._beside(item):self.full=True
         except (RuntimeError,LookupError,TypeError):self.full=True
     def _reaches_out(self,item,name):
@@ -436,7 +444,9 @@ class Changes(lxifc.SceneItemListener):
             if self._schematic(item):return
             name=item.ChannelName(index)
             if self._shown_by(item,name):return
-            if self._reaches_out(item,name):self.full=True
+            # Of the Render item, the picture's size and frames and the render's settings: no mesh and no material is read by them
+            # (incremental.classify); any other channel of it has the scene read.
+            if self._reaches_out(item,name) or item.Type()==self._kind('polyRender') and not of_the_picture(name):self.full=True
             self.items.add(item.Ident());self.channel_items.add(item.Ident());self._hear()
         except (RuntimeError,LookupError):self.full=True
     def consume(self):
