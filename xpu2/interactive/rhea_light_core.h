@@ -225,7 +225,13 @@ struct Launch {
     unsigned* next = nullptr;  // the next point to take
     Own* own = nullptr;        // what each point's own rays tell, by a launch ahead of this one (none: not asked)
     unsigned* nextOwn = nullptr;
-    unsigned count = 0, pad = 0;
+    // The answers one after another as they are done, not each in its point's place (which: none), so that they can be fetched while the launch
+    // is at the others (landing.h): which point each is of, how many there are, and how many of each block of 2^blockShift are written.
+    // (In their points' places nearly every block had one that took ten rays, and was whole when all were.)
+    unsigned* which = nullptr;
+    unsigned* said = nullptr;
+    unsigned* blocks = nullptr;
+    unsigned count = 0, blockShift = 0;
 };
 
 // --- Both devices' atomics (the plain colours and the estimated patches are written as points are shaded) ----------------

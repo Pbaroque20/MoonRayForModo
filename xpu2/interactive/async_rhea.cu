@@ -22,13 +22,25 @@ extern "C" __global__ void __raygen__rheaLight() {
     surface::Ray ray;
     U32 at = 0;
     bool busy = false;
+    // A point's answer: in its place, or where they come one after another as they are done, in the next one.
+    const auto say = [&L](U32 k, const rhealight::Lit& o) {
+        if (!L.which) {
+            L.out[k] = o;
+            return;
+        }
+        const U32 to = atomicAdd(L.said, 1u);
+        L.out[to] = o;
+        L.which[to] = k;
+        __threadfence();
+        atomicAdd(L.blocks + (to >> L.blockShift), 1u);
+    };
     // A ray a pass: a thread done with its point takes the next in the same loop, so that its neighbours' rays are not
     // waited for.
     for (;;) {
         if (!busy || !rhealight::nextRay(L.s, p, ray)) {
             if (busy) {
                 rhealight::finish(backend, L.s, p);
-                L.out[at] = p.o;
+                say(at, p.o);
             }
             at = atomicAdd(L.next, 1u);
             if (at >= L.count) break;
@@ -38,7 +50,10 @@ extern "C" __global__ void __raygen__rheaLight() {
             rhealight::throughLens(L.s, x, y);
             if (surface::cameraSampleAt(*L.camera, x, y, 0.0f, 0.0f, ray) != surface::CameraResult::Made) {
                 if (L.met) L.met[at].obj = rhealight::NoRay;
-                else L.out[at].geom = rhealight::NoRay;
+                else {
+                    p.o.geom = rhealight::NoRay;
+                    say(at, p.o);
+                }
                 busy = false;
                 continue;
             }

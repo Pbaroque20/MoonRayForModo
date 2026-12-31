@@ -1963,10 +1963,16 @@ public:
     std::function<bool(const surface::Camera&, const xpu2::interactive::rheastore::LineSettings&, float*)> cardLines;
     // The light alone's points shaded on the card (Options::light, DESIGN.md 52; launch of its own, async_rhea.cu): a view's
     // settings and tables, raster places asked for; each one's parts, there until the next call; null where it does not take
-    // them now (a frame's launches out, its program not made yet), the CPU shading them (lightNode). What is given last is
-    // done by the calling thread while the card is at them. Empty: the CPU alone.
+    // them now (a frame's launches out, its program not made yet), the CPU shading them (lightNode). What is given next is
+    // done by the calling thread while the card is at them; the last takes the answers as they come (GpuLane::rheaLight). Empty: the
+    // CPU alone.
+    using Taking = std::function<void(const xpu2::interactive::rhealight::Lit*, const unsigned*, const std::function<size_t(size_t)>&)>;
+    // A picture that goes to the screen through a view transform: so many pixels of one row from x on, painted as soon as their colours stand, by
+    // whichever thread laid them (an outline's again once it is smoothed). painted: all of the last picture's are. Empty: nobody asks.
+    std::function<void(const float* rgb, unsigned x, unsigned y, unsigned count)> paint;
+    bool painted = false;
     std::function<const xpu2::interactive::rhealight::Lit*(const xpu2::interactive::rhealight::Job&, const xpu2::interactive::rhealight::Ask*, size_t,
-                                                           const std::function<void()>&)>
+                                                           const std::function<void()>&, const Taking&)>
         cardLight;
     // What rays through raster places meet and no more, by the same program (the outlines'): there until the next call of
     // either; null: not taken.
@@ -2027,7 +2033,7 @@ public:
         const size_t n = size_t(w) * h;
         answering_ = std::exchange(keepsAnswers, 0), answersTaken = 0;
         if (!answering_ && answered_) letGoAnswers();
-        rays = edgeRays = 0, stages = 0, unknown = 0, firstSeconds = 0, firstLooks = 0;
+        rays = edgeRays = 0, stages = 0, unknown = 0, firstSeconds = 0, firstLooks = 0, painted = false;
         coarseRaySeconds = coarsePictureSeconds = ringRaySeconds = ringPictureSeconds = fxaaSeconds = stageSeconds = coverSeconds = 0;
         covered = coverShaded = stepShaded = stepTaken = 0, lightGridSeconds = edgeShadeSeconds = 0;
         if (op.light && scene.plan) roughSky.update(*scene.plan, std::max(1u, op.threads), op.lightShadows);
@@ -3017,6 +3023,7 @@ public:
                                         sample(fine, x, y, p, nullptr);
                                         write(size_t(y) * w + x, p);
                                     }
+                                    if (paint) paint(&color[(size_t(y) * w + x0) * 3], x0, y, x1 - x0);
                                     continue;
                                 }
                                 const Bare *a = c, *b = c + 1, *d = c + fine.gw, *e = d + 1;
@@ -3036,27 +3043,32 @@ public:
                                     const float conf = left[3] + tx * more[3];
                                     outW[at] = near->w, outDepth[at] = near->depth, state[at] = conf > 0 ? 1 : 2, doubt[at] = std::clamp(1.0f - conf, 0.0f, 1.0f);
                                 }
+                                if (paint) paint(&color[(size_t(y) * w + x0) * 3], x0, y, x1 - x0);
                             }
                         }
                     });
                     besideSeconds += since(began);
                 };
                 const auto shading = Clock::now();
-                const Lits lits = count ? lightKept(1, nv, scene, count, w, h, threads, 1, picture) : Lits{};
-                if (count && !lits) return lightTogether_ = false;
-                if (!pictured) picture();
-                lap("light 2");
-                edge.fetch_add(count, std::memory_order_relaxed);
-                Tally tally;
-                parallel(threads, parts, [&](size_t part) {
-                    async::CpuBackend backend{scene};
-                    size_t made = 0, unknownHere = 0;
-                    Tally::Row row;
-                    partOf(part, [&](const Detail& d) {
-                        size_t from = d.at;
-                        cellPixels(d, [&](unsigned x, unsigned y, std::uint8_t) {
+                // The details' pixels from their answers: where those come as they are done (which: the point each is of; landed: how many are
+                // there, waited for), the first of them while the card is at the last.
+                bool laid = false;
+                const auto lay = [&](const Lits& lits, const unsigned* which, const std::function<size_t(size_t)>& landed) {
+                    laid = true;
+                    constexpr size_t Some = 1024;
+                    Tally tally;
+                    parallel(threads, (count + Some - 1) / Some, [&](size_t part) {
+                        const size_t upTo = std::min(count, (part + 1) * Some);
+                        if (landed && landed(upTo) < upTo) return;
+                        async::CpuBackend backend{scene};
+                        size_t made = 0, unknownHere = 0;
+                        Tally::Row row;
+                        for (size_t k = part * Some; k < upTo; ++k) {
+                            const size_t of = which ? which[k] : k;
+                            if (of >= count) continue;  // (a thread the card gave up said nothing)
+                            const unsigned x = unsigned(asks_[of].x), y = unsigned(asks_[of].y);
                             const size_t i = size_t(y) * w + x;
-                            const rl::Lit& l = lits[from++];
+                            const rl::Lit& l = lits[k];
                             row.add(l);
                             Node o;
                             o.at[0] = x + 0.5f, o.at[1] = float(y) + 0.5f, o.phase = std::uint8_t(phaseOf(x + 0.5, double(y) + 0.5));
@@ -3068,15 +3080,24 @@ public:
                             if (o.kind == 1 || o.kind == 2) finishEdge(backend, x, y, o, p);
                             else sample(fine, x, y, p, nullptr);  // (no ray there)
                             write(i, p);
+                            if (paint) paint(&color[i * 3], x, y, 1);
                             if (op.edgeRays > 0) shown_[i] = shownOf(o);
-                        });
+                        }
+                        tally.add(row);
+                        traced.fetch_add(made, std::memory_order_relaxed);
+                        empty.fetch_add(unknownHere, std::memory_order_relaxed);
                     });
-                    tally.add(row);
-                    traced.fetch_add(made, std::memory_order_relaxed);
-                    empty.fetch_add(unknownHere, std::memory_order_relaxed);
-                });
-                tallied(tally);
+                    tallied(tally);
+                };
+                const Taking come = [&](const rl::Lit* run, const unsigned* which, const std::function<size_t(size_t)>& landed) { lay(Lits{run}, which, landed); };
+                const Lits lits = count ? lightKept(1, nv, scene, count, w, h, threads, 1, picture, come) : Lits{};
+                if (count && !lits) return lightTogether_ = false;
+                if (!pictured) picture();
+                lap("light 2");
+                edge.fetch_add(count, std::memory_order_relaxed);
+                if (!laid) lay(lits, nullptr, {});
                 shownReady_ = op.edgeRays > 0;
+                painted = paint && (op.edgeRays > 0 || !op.antialias);
                 edgeShadeSeconds += since(shading);
                 lap("details");
                 return true;
@@ -4449,8 +4470,11 @@ private:
         });
         coverShaded = made.load();
         parallel(threads, h, [&](size_t y) {
-            for (size_t e = 0; e < coverX_[y].size(); ++e)
-                for (int ch = 0; ch < 3; ++ch) color[(y * w + coverX_[y][e]) * 3 + ch] = coverColour_[(coverAt_[y] + e) * 3 + ch];
+            for (size_t e = 0; e < coverX_[y].size(); ++e) {
+                float* const own = &color[(y * w + coverX_[y][e]) * 3];
+                for (int ch = 0; ch < 3; ++ch) own[ch] = coverColour_[(coverAt_[y] + e) * 3 + ch];
+                if (paint) paint(own, coverX_[y][e], unsigned(y), 1);
+            }
         });
     }
     // --- The light alone (Options::light, DESIGN.md 50) -------------------------------------------------------------------
@@ -4942,9 +4966,9 @@ private:
     void tallied(const Tally& t) { lightRays += t.all.rays, lightMatters += t.all.matters, lightLongest += t.all.longest; }
     // Points shaded: by the card (its answers where they came back, there until the next call), or on the CPU by the same
     // source; null: not taken. grain: how far apart they stand, in pixels. meanwhile: done while the card is at them (left
-    // undone on the CPU).
+    // undone on the CPU). taking: takes them as they come, after that (not called where they come together).
     const xpu2::interactive::rhealight::Lit* lightNow(const async::CpuScene& scene, const xpu2::interactive::rhealight::Ask* asks, size_t count, unsigned threads,
-                                                      unsigned grain, const std::function<void()>& meanwhile = {}) {
+                                                      unsigned grain, const std::function<void()>& meanwhile = {}, const Taking& taking = {}) {
         namespace rl = xpu2::interactive::rhealight;
         const auto began = std::chrono::steady_clock::now();
         const rl::Lit* back = nullptr;
@@ -4990,7 +5014,7 @@ private:
                     rl::shadePoint(backend, job_.s, ray, asks[k], out[k], own ? own + k : nullptr);
                 }
             });
-        } else if (!(back = cardLight(job_, asks, count, meanwhile)))
+        } else if (!(back = cardLight(job_, asks, count, meanwhile, taking)))
             return nullptr;
         lightSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
         lightPoints += count, ++lightCalls;
@@ -5062,9 +5086,9 @@ private:
     // connector has a hundred procedural maps on each, 0.25 s of the 0.32 of a cutter's step for 770,000 places, few of them another
     // than the step before.
     Lits lightKept(int kind, const View& nv, const async::CpuScene& scene, size_t count, unsigned w, unsigned h, unsigned threads, unsigned grain,
-                   const std::function<void()>& meanwhile) {
+                   const std::function<void()>& meanwhile, const Taking& taking = {}) {
         namespace rl = xpu2::interactive::rhealight;
-        if (!answering_ || op.lightCore || !cardMet) return Lits{lightNow(scene, asks_.data(), count, threads, grain, meanwhile)};
+        if (!answering_ || op.lightCore || !cardMet) return Lits{lightNow(scene, asks_.data(), count, threads, grain, meanwhile, taking)};
         Answers& a = answers_[kind];
         const size_t keys = kind ? size_t(w) * h : count;
         bool stand = answering_ == 2 && answered_ && a.w == w && a.h == h && a.at.size() == keys && a.held + count <= Answers::Most;

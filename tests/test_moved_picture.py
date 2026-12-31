@@ -182,7 +182,7 @@ class Asked(unittest.TestCase):
         self.assertIn('getenv("MOONLIGHTIPR_DRAG_DEPTHS")', (ROOT / 'moonlightipr/session/moonlightipr_session.cpp').read_text(encoding='utf-8'))
         session = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
         self.assertIn('getenv("XPU2_SESSION_DRAG_DEPTHS")', session)
-        self.assertIn('displayTable, sharedMutex, rheaView.drawnDepths());', session)
+        self.assertIn('displayTable, sharedMutex, rheaView.drawnDepths(), colours ? 3 : 4,', session)
 
     def test_the_picture_at_rest_that_a_drag_begins_from(self):
         text = (PACKAGE / 'render.py').read_text(encoding='utf-8')

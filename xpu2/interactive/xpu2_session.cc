@@ -2685,6 +2685,8 @@ public:
         camera.map = plan->lens->rays(false).data();
         hazy = asTheLens.init(camera, plan->width, plan->height) && asTheLens.lensView() && asTheLens.lensView()->spreads;
     }
+    // Whether it does: such a picture has to be whole before any pixel of it can go to the screen.
+    bool hazes() const { return hazy; }
     // A frame's beauty (rgba) as the lens leaves it, for the files it is written to.
     void finish(std::vector<float>& rgba, unsigned width, unsigned height) {
         if (rgba.size() != size_t(width) * height * 4 || !spreads("beauty", width, height, rgba.data(), 4)) return;
@@ -2792,22 +2794,28 @@ public:
     // its key display8_...: the kit shows it as it comes, nothing converted there), its rows by several threads at once; kept as
     // publishSoon keeps one where the kit has no room for it yet. Not while a fade is under way. depths: how deep what each pixel shows lies, handed
     // over with it where the kit asks (XPU2_SESSION_DRAG_DEPTHS=1; native-port/picture_depths.h).
+    // each: how many floats a pixel has (three where the drawing itself is given). painted: its pixels are through the transform already, each
+    // as soon as its colour stood (rows top to bottom), and only copied.
     bool publishDrawn(const std::string& generation, const std::string& beauty, unsigned width, unsigned height, const float* rgba, const DisplayTable& table, std::mutex& lock,
-                      const std::vector<float>* depths = nullptr) {
+                      const std::vector<float>* depths = nullptr, unsigned each = 4, const std::uint8_t* painted = nullptr) {
         late.have = false;
         const size_t colours = size_t(width) * height * 4;
         const size_t beside = depthsAsked() && depths && depths->size() == size_t(width) * height ? PictureDepths::bytes(width, height) : 0;
         const std::string key = (beside ? "display8z_" : "display8_") + beauty;
-        const bool spread = spreads(beauty, width, height, rgba, 4);
+        const bool spread = !painted && spreads(beauty, width, height, rgba, each);
         auto all = [&](void* to) {
             rhea::parallel(std::max(1u, std::thread::hardware_concurrency()), height, [&](size_t top) {
                 const size_t y = height - 1 - top;
-                const float* from = rgba + y * width * 4;
+                const float* from = rgba + y * width * each;
                 std::uint8_t* drawn = static_cast<std::uint8_t*>(to) + top * width * 4;
-                if (!spread) return table.row(from, 4, width, drawn);
+                if (painted) {
+                    std::memcpy(drawn, painted + top * width * 4, size_t(width) * 4);
+                    return;
+                }
+                if (!spread) return table.row(from, each, width, drawn);
                 static thread_local std::vector<float> line;
                 line.resize(size_t(width) * 3);
-                glow.row(unsigned(y), from, 4, line.data());
+                glow.row(unsigned(y), from, each, line.data());
                 table.row(line.data(), 3, width, drawn);
             });
             if (beside) layDepths(static_cast<char*>(to) + colours, *depths, width, height);
@@ -3911,9 +3919,10 @@ int session(const Args& args, const fs::path& directory) {
         // materials, where they are others than those the card's scene was made with; it shaded an edit's first pictures by the
         // old ones. XPU2_SESSION_RHEA_LIGHT_CARD=0: on the CPU, as where the card cannot take them.
         if (rheaView.op.light && rheaCardStore && envOn("XPU2_SESSION_RHEA_LIGHT_CARD", true) && gpu->rheaMaterials(scene.plan))
-            ow.cardLight = [&](const rhealight::Job& job, const rhealight::Ask* asks, size_t count, const std::function<void()>& meanwhile) {
+            ow.cardLight = [&](const rhealight::Job& job, const rhealight::Ask* asks, size_t count, const std::function<void()>& meanwhile,
+                               const rhea::ObjectWarp::Taking& taking) {
                 gpu->use();
-                return gpu->rheaLight(job, asks, count, meanwhile);
+                return gpu->rheaLight(job, asks, count, meanwhile, taking);
             };
         if (ow.cardLight)
             ow.cardMet = [&](const rhealight::Job& job, const rhealight::Ask* asks, size_t count) {
@@ -4247,6 +4256,7 @@ int session(const Args& args, const fs::path& directory) {
     // view the kit shows where it is the beauty or the denoised beauty: shown as it is (the surfaces' colours are smooth;
     // the denoiser is the GPU's), and in the denoised view the picture later fades start from. False: not shown here.
     // atOnce: drawn in one go, as a drag's step is (rheaAtOnce).
+    std::vector<std::uint8_t> rheaPainted;  // a drag's picture as it goes to the screen, painted while it is drawn
     auto rheaEarlyPhaseOne = [&](bool atOnce) -> bool {
         scene.takeCpu();
         if (!useShared || !scene.plan || !scene.cpuScene) return false;
@@ -4281,8 +4291,12 @@ int session(const Args& args, const fs::path& directory) {
                 if (shared.begin(key, w, h, rheaFadeSeconds, sharedMutex))
                     std::printf("MoonRay XPU2: Rhea: phase one fades in over the picture on screen (%.2f s)\n", rheaFadeSeconds);
             }
-            if (drawn && !shared.fading())
-                shared.publishDrawn(id, key, w, h, r.rgba.data(), displayTable, sharedMutex, rheaView.drawnDepths());
+            const bool straight = drawn && !shared.fading();
+            if (!straight && rheaView.drawnColours()) rheaView.layDepths();  // (its colours, where only the drawing has them yet)
+            const float* colours = rheaView.drawnColours();
+            if (straight)
+                shared.publishDrawn(id, key, w, h, colours ? colours : r.rgba.data(), displayTable, sharedMutex, rheaView.drawnDepths(), colours ? 3 : 4,
+                                    colours && rheaView.objectWarp.painted ? rheaPainted.data() : nullptr);
             else if (rheaShowLate) shared.publishSoon(id, key, w, h, rowsOf(r), sharedMutex);
             else shared.publishRows(id, key, w, h, rowsOf(r));
             handSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - handing).count();
@@ -4313,9 +4327,22 @@ int session(const Args& args, const fs::path& directory) {
         if (!ringsShown) rheaView.op.objectRings = 1;
         rheaView.objectWarp.op.stepHalf = rheaDragStep && rheaStepHalf ? 1 : 0;
         rheaView.depthsLater = rheaDragStep;
+        // (The denoised view keeps the picture to fade from, below.) XPU2_SESSION_RHEA_COLOURS_LATER=0: laid out at each step.
+        static const bool coloursLate = envOn("XPU2_SESSION_RHEA_COLOURS_LATER", true);
+        rheaView.coloursLater = coloursLate && drawn && key == "beauty";
+        // And its pixels put through the display transform as soon as their colours stand, while the card is at the light of others: 7 ms at
+        // 1920 x 1080 once all was done. XPU2_SESSION_RHEA_PAINT=0: then.
+        static const bool paints = envOn("XPU2_SESSION_RHEA_PAINT", true);
+        if (paints && rheaView.coloursLater && !shared.hazes()) {
+            rheaPainted.resize(n * 4);
+            rheaView.objectWarp.paint = [&](const float* rgb, unsigned x, unsigned y, unsigned count) {
+                displayTable.row(rgb, 3, count, &rheaPainted[((size_t(h) - 1 - y) * w + x) * 4]);
+            };
+        }
         rhea::stepLaps()("looks read");
         const async::RenderResult* first = rheaView.warpTo(*scene.plan);
-        rheaView.depthsLater = false;
+        rheaView.depthsLater = rheaView.coloursLater = false;
+        rheaView.objectWarp.paint = nullptr;
         rheaView.objectWarp.op.stepHalf = 0;
         rheaView.op.objectRings = ringsWas;
         rheaView.onStage = nullptr, rheaView.traceScene = nullptr;

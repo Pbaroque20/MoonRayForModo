@@ -333,7 +333,7 @@ public:
         // The warp's picture is another warp's from here on, unless objectInto lays it again: laidBefore, its outputs still
         // such a picture's (zeroed at every step before, the note of it cleared here and read below).
         laidBefore = &out == &warpPicture ? objectLaid : Laid{};
-        if (&out == &warpPicture) objectLaid = Laid{}, depthsDue = false;
+        if (&out == &warpPicture) objectLaid = Laid{}, depthsDue = coloursDue = false;
         else layDepths();
         warped.screen.rgba.clear(), warped.screen.aov.clear(), warped.screen.counts.clear();
         // No picture kept yet (realtime's first frame): the surfaces' colours (store) or, the store empty, the first look.
@@ -542,8 +542,10 @@ public:
         if (!op.phaseOneDump.empty()) dumpPhaseOne(w, h);
         const auto converting = std::chrono::steady_clock::now();
         if (&out == &warpPicture) objectLaid = mine;
-        depthsDue = depthsLater && &out == &warpPicture;
-        fill(!depthsDue);
+        coloursDue = coloursLater && &out == &warpPicture, depthsDue = coloursDue || (depthsLater && &out == &warpPicture);
+        if (coloursDue)
+            parallel(drew, h, [&](size_t y) { landed.fetch_add(size_t(std::count(warped.state.begin() + y * w, warped.state.begin() + (y + 1) * w, 1)), std::memory_order_relaxed); });
+        else fill(!depthsDue);
         convertSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - converting).count();
         stepLaps()("copied");
         warped.valid = true;
@@ -552,19 +554,27 @@ public:
     }
     // A drag's step shows the beauty alone: its picture's depth outputs, a pixel's outputs apart from the next one's (each
     // its own piece of memory: 5 ms at 1080 x 608), are written once something reads them (depthsLater: put off, layDepths).
-    bool depthsLater = false, depthsDue = false;
+    // And its colours, where it goes to the screen straight from the drawing (coloursLater, drawnColours): laid out by fours for
+    // whoever may read them later, they were 33 MB of a step at 1920 x 1080, 3 ms.
+    bool depthsLater = false, depthsDue = false, coloursLater = false, coloursDue = false;
     double convertSeconds = 0;  // the last picture laid out and copied from the drawing
     // How deep what each pixel of the last picture drawn shows lies, along the view (0: nothing is there), for a perspective camera's: the kit's
     // preview moves the picture on with the camera by it (native-port/picture_depths.h). Null for any other.
     const std::vector<float>* drawnDepths() const { return warped.view.kind == View::Perspective && !warped.depth.empty() ? &warped.depth : nullptr; }
+    // The colours of the last picture drawn, three a pixel, while they are nowhere else (coloursLater); null: its picture has them.
+    const float* drawnColours() const { return coloursDue && !warped.color.empty() ? warped.color.data() : nullptr; }
     void layDepths() {
+        const bool colours = std::exchange(coloursDue, false);
         if (!std::exchange(depthsDue, false)) return;
         const RealtimeOutputs& o = warped.outputs;
         const size_t stride = warped.stride, n = warped.depth.size();
-        if (!stride || warpPicture.aov.size() != n * stride) return;
+        const bool deep = stride && warpPicture.aov.size() == n * stride, coloured = colours && warpPicture.rgba.size() == n * 4 && warped.color.size() == n * 3;
+        if (!deep && !coloured) return;
         const size_t rows = 64, each = (n + rows - 1) / rows;
         parallel(std::max(1u, op.threads), rows, [&](size_t r) {
             for (size_t i = r * each; i < std::min(n, (r + 1) * each); ++i) {
+                if (coloured) std::copy_n(&warped.color[i * 3], 3, &warpPicture.rgba[i * 4]), warpPicture.rgba[i * 4 + 3] = warped.depth[i] > 0 ? 1.0f : 0.0f;
+                if (!deep) continue;
                 if (o.depthMin >= 0) warpPicture.aov[i * stride + size_t(o.depthMin)] = warped.depth[i];
                 if (o.depthMax >= 0) warpPicture.aov[i * stride + size_t(o.depthMax)] = warped.depth[i];
             }

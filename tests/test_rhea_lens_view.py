@@ -338,7 +338,9 @@ class LensView(unittest.TestCase):
         self.assertIn('camera.map = plan->lens->rays(false).data();', shared)  # (the lens as it is)
         self.assertIn('if (!hazy) return publishAsIs(generation, key, width, height, row);', shared)
         self.assertEqual(shared.count('spreads(key, width, height, clean.data(), 3)'), 2)  # (a picture, and one that waits for room)
-        self.assertIn('spreads(beauty, width, height, rgba, 4)', shared)
+        self.assertIn('const bool spread = !painted && spreads(beauty, width, height, rgba, each);', shared)
+        # (Such a picture is whole before any pixel of it goes to the screen.)
+        self.assertIn('if (paints && rheaView.coloursLater && !shared.hazes()) {', (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8'))
         # Set with the plan, before its first picture: Rhea's, ahead of the frame, and the frame's own.
         self.assertEqual(session.count('shared.through(scene.plan.get());'), 2)
         early = session[session.index('auto rheaEarlyPhaseOne = [&](bool atOnce) -> bool {'):]

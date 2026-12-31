@@ -53,12 +53,16 @@ struct PictureDepths {
         rows(height, [&](std::size_t top) {
             const std::size_t from = (height - 1 - top) * width;
             std::uint16_t* const row = own + top * width;
-            std::uint16_t before = 0, here = number(inverse(from), head.nearest);
+            // (Each number by itself, then the nearest of three: several at a time, where a chain from each to the next took them one by one.)
+            static thread_local std::vector<std::uint16_t> alone;
+            alone.assign(std::size_t(width) + 2, 0);
+            std::uint16_t* const at = alone.data() + 1;
+            const float by = head.nearest > 0 ? 65535.0f / head.nearest : 0.0f;
             for (std::size_t x = 0; x < width; ++x) {
-                const std::uint16_t next = x + 1 < width ? number(inverse(from + x + 1), head.nearest) : std::uint16_t(0);
-                row[x] = std::max(here, std::max(before, next));
-                before = here, here = next;
+                const float d = depth(from + x), share = by / d + 0.5f;
+                at[x] = std::uint16_t(int(d > 1e-6f && d < 1e15f ? (share < 65535.0f ? share : 65535.0f) : 0.0f));
             }
+            for (std::size_t x = 0; x < width; ++x) row[x] = std::max(at[x], std::max(at[x - 1], at[x + 1]));
         });
         rows(height, [&](std::size_t top) {
             const std::uint16_t *row = own + top * width, *above = top ? row - width : row, *below = top + 1 < height ? row + width : row;

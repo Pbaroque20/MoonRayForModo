@@ -22,6 +22,7 @@
 #include "async_gpu_abi.h"
 #include "rhea_store_core.h"
 #include "rhea_light_core.h"
+#include "landing.h"
 #include "aov_deep.h"
 #include <chrono>
 #include "gpu_lane.h"
@@ -3132,15 +3133,84 @@ public:
     // made): the caller shades them on the CPU. The store's copy and the view's lookups are those of the last rheaStoreView.
     // Its threads shade in the frame's own scratch, so a stopped frame's launches still out end first (the card's own wait),
     // and are collected here. Called on the thread that launches frames, with none being rendered.
-    const rhealight::Lit* rheaLight(const rhealight::Job& job, const rhealight::Ask* asks, size_t count, const std::function<void()>& meanwhile = {}) {
-        return static_cast<const rhealight::Lit*>(rheaLaunch(job, asks, count, false, meanwhile));
+    // taking: the caller takes the answers as they come, in the order they are done. It is given where they will lie, which point each is of,
+    // and what to ask how many of them are there: asked for more than there are, that waits for them. Any of the caller's threads may ask.
+    // Told of fewer than it asked for, there are no more to come (the card failed: this call says so). Not called where the answers come all
+    // together, each in its point's place.
+    using RheaTaking = std::function<void(const rhealight::Lit*, const U32*, const std::function<size_t(size_t)>&)>;
+    const rhealight::Lit* rheaLight(const rhealight::Job& job, const rhealight::Ask* asks, size_t count, const std::function<void()>& meanwhile = {},
+                                    const RheaTaking& taking = {}) {
+        return static_cast<const rhealight::Lit*>(rheaLaunch(job, asks, count, false, meanwhile, taking));
     }
     // What the rays through raster places meet, and no more: an outline's, by the same program (12 bytes sent a ray and 20
     // back; as firstHits 100 and 68, whose copying took longer than their tracing). There until the next call of either.
     const rhealight::Met* rheaMet(const rhealight::Job& job, const rhealight::Ask* asks, size_t count) {
-        return static_cast<const rhealight::Met*>(rheaLaunch(job, asks, count, true, {}));
+        return static_cast<const rhealight::Met*>(rheaLaunch(job, asks, count, true, {}, {}));
     }
-    const void* rheaLaunch(const rhealight::Job& job, const rhealight::Ask* asks, size_t count, bool hitsAlone, const std::function<void()>& meanwhile) {
+    // The card's context taken up for a moment by a thread that is not the lane's own, which waits meanwhile.
+    struct Borrowed {
+        gpu::Driver& d;
+        const bool other;
+        explicit Borrowed(gpu::Driver& driver) : d(driver), other(std::this_thread::get_id() != driver.owner) {
+            if (other) gpu::Driver::check(d.cuCtxSetCurrent_p(d.context));
+        }
+        ~Borrowed() {
+            if (other) d.cuCtxSetCurrent_p(nullptr);
+        }
+        Borrowed(const Borrowed&) = delete;
+        Borrowed& operator=(const Borrowed&) = delete;
+    };
+    // The stream the light's answers come by while its launch runs, made once. XPU2_SESSION_RHEA_LANDING=0: they come after it.
+    bool rheaLanding() {
+        static const bool off = [] {
+            const char* v = std::getenv("XPU2_SESSION_RHEA_LANDING");
+            return v && *v == '0';
+        }();
+        if (off) return false;
+        RheaLight& r = rheaLight_;
+        if (!r.landing) {
+            r.landingDone = std::make_shared<gpu::Event>(driver);
+            gpu::Driver::check(driver.cuStreamCreate_p(&r.landing, CU_STREAM_NON_BLOCKING));
+        }
+        return true;
+    }
+    // What landing.h asks of the card for the light's answers: the launch under way counts them, and they come by a stream of their own. Asked
+    // by whichever of the caller's threads waits, one at a time.
+    struct Fetching {
+        GpuLane& lane;
+        size_t blocks;
+        bool came() {
+            const Borrowed here(lane.driver);
+            return lane.rheaLight_.landingDone->ready();
+        }
+        void counts() {
+            const Borrowed here(lane.driver);
+            const RheaLight& r = lane.rheaLight_;
+            bring(r.blocksHost, r.blocks, 0, blocks * sizeof(U32)), send();
+        }
+        const U32* counted() const { return static_cast<const U32*>(lane.rheaLight_.blocksHost->host()); }
+        void answers(size_t first, size_t end) {
+            const Borrowed here(lane.driver);
+            const RheaLight& r = lane.rheaLight_;
+            bring(r.litHost, r.lit, first * sizeof(rhealight::Lit), end * sizeof(rhealight::Lit)), bring(r.whichHost, r.which, first * sizeof(U32), end * sizeof(U32)), send();
+        }
+        bool over() {
+            const Borrowed here(lane.driver);
+            return lane.rheaLight_.done->ready();
+        }
+
+    private:
+        void bring(const gpu::B& to, const gpu::B& from, size_t first, size_t end) {
+            gpu::Driver::check(lane.driver.cuMemcpyDtoHAsync_v2_p(static_cast<char*>(to->host()) + first, from->pointer + first, end - first, lane.rheaLight_.landing));
+        }
+        void send() {
+            const RheaLight& r = lane.rheaLight_;
+            gpu::Driver::check(lane.driver.cuEventRecord_p(r.landingDone->value, r.landing));
+            r.landingDone->ready();  // (to the card now, as the launch was)
+        }
+    };
+    const void* rheaLaunch(const rhealight::Job& job, const rhealight::Ask* asks, size_t count, bool hitsAlone, const std::function<void()>& meanwhile,
+                           const RheaTaking& taking) {
         if (!count || count > 0x7fffffffull || !job.camera || job.camera->map || !rheaLightReady()) return nullptr;
         const auto entered = std::chrono::steady_clock::now();
         RheaLight& r = rheaLight_;
@@ -3221,8 +3291,8 @@ public:
             L.s.worn = job.s.tolds ? L.s.plain + job.s.plains : nullptr;
         }
         // What a launch counts: the points taken, the patches made, the points taken ahead, the cubes told of, and those of lamps
-        // as they were.
-        constexpr size_t Counts = 5;
+        // as they were; and the answers given one after another (Launch::said).
+        constexpr size_t Counts = 6;
         if (room(r.counts, Counts * sizeof(U32))) gpu::Driver::check(driver.cuMemsetD8Async_p(r.counts->pointer, 0, Counts * sizeof(U32), stream_));
         ensure(r.countsHost, Counts * sizeof(U32));
         if (job.s.guesses) {
@@ -3324,6 +3394,27 @@ public:
         L.next = reinterpret_cast<U32*>(r.counts->pointer);
         L.count = U32(count);
         gpu::Driver::check(driver.cuMemsetD8Async_p(r.counts->pointer, 0, sizeof(U32), stream_));
+        // (8,192 points a block: 1 MB of answers.)
+        constexpr U32 BlockShift = 13;
+        const size_t blocks = (count + (size_t(1) << BlockShift) - 1) >> BlockShift;
+        const bool landing = taking && !hitsAlone && blocks > 1 && rheaLanding();
+        if (landing) {
+            // The counts go on from launch to launch, and what they were before this one is known (blocksWere). Set to nought at each, the
+            // stream that looks at them had to wait for that, which Windows' driver hands to the card in one packet with the launch: it
+            // waited for the launch.
+            if (room(r.blocks, blocks * sizeof(U32))) {
+                gpu::Driver::check(driver.cuMemsetD8Async_p(r.blocks->pointer, 0, r.blocks->bytes, r.landing));
+                gpu::Driver::check(driver.cuEventRecord_p(r.landingDone->value, r.landing));
+                while (!r.landingDone->ready()) std::this_thread::yield();
+                r.blocksWere.assign(r.blocks->bytes / sizeof(U32), 0u);
+            }
+            ensure(r.blocksHost, r.blocks->bytes);
+            room(r.which, count * sizeof(U32));
+            ensure(r.whichHost, r.which->bytes);
+            gpu::Driver::check(driver.cuMemsetD8Async_p(r.counts->pointer + 5 * sizeof(U32), 0, sizeof(U32), stream_));
+            L.said = reinterpret_cast<U32*>(r.counts->pointer) + 5, L.which = reinterpret_cast<U32*>(r.which->pointer);
+            L.blocks = reinterpret_cast<U32*>(r.blocks->pointer), L.blockShift = BlockShift;
+        }
         room(r.launch, sizeof L);
         copyIn(r.launch, &L, sizeof L);
         p.mode = 8;
@@ -3342,12 +3433,15 @@ public:
         gpu::Driver::check(driver.cuEventRecord_p(r.ended->value, stream_));
         const auto sent = std::chrono::steady_clock::now();
         const void* out = r.litHost->host();
-        copyOut(r.litHost, r.lit, litBytes);
-        copyOut(r.countsHost, r.counts, Counts * sizeof(U32));
         if (!r.done) r.done = std::make_shared<gpu::Event>(driver);
         ensure(r.read.state, sizeof(DeviceState));
-        readBack(r.read);
-        gpu::Driver::check(driver.cuEventRecord_p(r.done->value, stream_));
+        const auto over = [&] { gpu::Driver::check(driver.cuEventRecord_p(r.done->value, stream_)); };
+        const auto counted = [&] { copyOut(r.countsHost, r.counts, Counts * sizeof(U32)), readBack(r.read), over(); };
+        // (Where its answers come as it goes, nothing is to be copied behind the launch: Windows' driver has one queue for all copies, and one
+        // that waits there for the launch holds up every other, whatever its stream. Tried with a kernel of 65 ms: 2,129 small copies came
+        // while it ran, and with 64 bytes to be copied behind it, none.)
+        if (landing) over();
+        else copyOut(r.litHost, r.lit, litBytes), counted();
         slot.done = r.done;
         if (meanwhile) {
             // Sent to the card now, before the caller's own work: Windows' display driver holds a stream's commands in a batch
@@ -3355,6 +3449,17 @@ public:
             // and processor took turns, 17 to 19 ms of each step of the user's Cobra (2026-12-25).
             r.done->ready();
             meanwhile();
+        }
+        if (landing) {
+            // The answers given to the caller as they come. After the launch, the 56 MB of a step of the user's car at 1920 x 1080 took 5 ms to
+            // come and 8 more to be made into the picture, the card idle.
+            r.done->ready();
+            Fetching card{*this, blocks};
+            Landing<Fetching> answers(card, count, BlockShift, r.blocksWere);
+            taking(static_cast<const rhealight::Lit*>(r.litHost->host()), static_cast<const U32*>(r.whichHost->host()), [&](size_t need) { return answers.wait(need); });
+            answers.finish();
+            while (!r.done->ready()) std::this_thread::yield();
+            counted();
         }
         while (!r.done->ready()) std::this_thread::yield();
         const auto back = std::chrono::steady_clock::now();
@@ -5644,6 +5749,7 @@ private:
         chain_ = {};
         rheaLight_.stop = true;
         if (rheaLight_.compiling.joinable()) rheaLight_.compiling.join();
+        if (rheaLight_.landing) driver.cuStreamDestroy_v2_p(rheaLight_.landing);
         if (rheaLight_.pipeline) optixPipelineDestroy(rheaLight_.pipeline);
         if (rheaLight_.raygen) optixProgramGroupDestroy(rheaLight_.raygen);
         if (rheaLight_.ahead) optixProgramGroupDestroy(rheaLight_.ahead);
@@ -5686,6 +5792,12 @@ private:
         U64 facingsMade = 0, skyMade = 0, guessMade = 0, plainMade = 0, softMade = 0, anglesMade = 0, toldMade = 0, stoodMade = 0, goneMade = 0;
         Readback read;
         std::shared_ptr<gpu::Event> done, landed;
+        // Its answers fetched while it runs (Fetching): which point each is of, how many of each block are there, the stream they come by, and its
+        // last fetch.
+        B which, whichHost, blocks, blocksHost;
+        std::vector<U32> blocksWere;
+        CUstream landing = nullptr;
+        std::shared_ptr<gpu::Event> landingDone;
         size_t tiles = 0;  // texture tiles its launches asked for
         // Each launch's time on the card, and the host's before and after it (rheaLightTimes, which begins them anew).
         std::shared_ptr<TimingEvent> begun, between, ended;
