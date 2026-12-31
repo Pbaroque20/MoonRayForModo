@@ -172,9 +172,12 @@ SHEET_KEYS = {'XPU2 Sampling': 'MoonRayRenderXPU2', 'MoonLightIPR': 'MoonRayRend
 # MoonRay preferences (moonray.pref.pbrValidity).
 NOT_IN_FORM = {'aov_pbr_validity'}
 # The button at the top of the form (moonray.render.reset): its label, and its tooltip.
-RESET = ('Reset Render Settings', 'Every setting on this tab back to its default, as in a new scene, with any keys and channel links on them removed. The Render '
+RESET = ('Reset Render Settings', 'Every setting on this tab back to its default, as in a new scene, with any keys and channel links on them removed: those that '
+         'light the scene too, such as Use Modo Environments, which is on in a new scene. The Render '
          'Camera stays, and so does what has a window of its own: light links, light path expressions, texture sizes. Undo brings the old settings back. Greyed '
          'while there is nothing to reset')
+# The settings of the form that make the whole picture lighter or darker: what a reset did to them is said in the preview (reset_light).
+LIGHT = ('light_multiplier', 'modo_environment', 'environment_multiplier', 'environment', 'exposure')
 # What a reset leaves of a group: what is chosen in the Texture Manager.
 RESET_KEEPS = {'moonlightipr': ('texture_sizes', 'texture_default')}
 
@@ -473,6 +476,19 @@ def put(stored, entry, value):
         # Kept for the scenes to come, and for the next time Modo is opened.
         from . import display_memory
         display_memory.remember(path[1], value)
+
+
+def reset_light(before, after):
+    """What a reset changed of the scene's light (LIGHT), in words, '' for nothing; and those settings as they are after it. before, after:
+    all of its settings (complete)."""
+    said, held = [], {}
+    for entry in FIELDS:
+        if entry['key'] in LIGHT:
+            was, now = get(before, entry), get(after, entry)
+            held[entry['key']] = now
+            if was != now:
+                said.append('%s is %s again (it was %s)' % (entry['label'], *(('on' if value else 'off') if entry['kind'] == 'bool' else '%g' % value for value in (now, was))))
+    return ('Reset Render Settings changed the light: %s. MoonRay > Render Settings has it.' % ', '.join(said) if said else ''), held
 
 
 def reset(stored):

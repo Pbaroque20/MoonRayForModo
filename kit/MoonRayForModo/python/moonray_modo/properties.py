@@ -467,6 +467,35 @@ def can_reset(item):
     return scene_settings.reset(stored) != stored or bool(_set_render_channels(item))
 
 
+# What the last reset did to a scene's light: (which scene, what is said of it, those settings as it left them); None for nothing.
+RESET_LIGHT = None
+
+
+def _this_scene():
+    from .scene_watch import key
+    return key(modo.Scene().scene)
+
+
+def note_reset(before):
+    """Keeps what a reset did to the light of the open scene (reset_light). before: all of its settings as they were."""
+    global RESET_LIGHT
+    from . import scene_settings as settings
+    said, held = settings.reset_light(before, settings.complete(scene_settings()))
+    RESET_LIGHT = (_this_scene(), said, held) if said else None
+
+
+def reset_light(values):
+    """What is said of a reset that made the open scene's picture lighter or darker, for as long as its settings (values) are as it left
+    them; '' for nothing. An artist's scene came out washed out after a reset, its environment on again where the scene had been saved with
+    it off, and looked for it in the view (the user, 2026-12-31: "it looks brighter after pressing reset render settings")."""
+    if RESET_LIGHT is None:
+        return ''
+    from . import scene_settings as settings
+    scene, said, held = RESET_LIGHT
+    same = scene is not None and scene == _this_scene() and all(settings.get(values, entry) == held[entry['key']] for entry in settings.FIELDS if entry['key'] in held)
+    return said if same else ''
+
+
 def reset_render_settings(item):
     """Every setting the Render item's MoonRay form shows back to its default, as in a new scene (scene_settings.reset): those of
     its tag and its channels, with the keys on these and the links that drive them. With a render pass active, that pass's

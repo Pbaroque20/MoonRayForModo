@@ -214,6 +214,35 @@ class Render(unittest.TestCase):
         json.dumps(self.written)
 
 
+class Light(unittest.TestCase):
+    """What a reset did to the scene's light is said in the preview, for as long as it stands (the user, 2026-12-31: "it looks brighter
+    after pressing reset render settings"; the environment, off in the scene as saved, was on again)."""
+
+    def said(self, stored):
+        return scene_settings.reset_light(scene_settings.complete(stored), scene_settings.complete(scene_settings.reset(stored)))
+
+    def test_what_made_the_picture_lighter_is_named(self):
+        text, held = self.said({'modo_environment': False, 'light_multiplier': 2.5, 'render': {'max_depth': 6}})
+        self.assertIn('Use Modo Environments is on again (it was off)', text)
+        self.assertIn('Light Multiplier is 1 again (it was 2.5)', text)
+        self.assertNotIn('Total', text)                 # (the bounces are no matter of light and dark)
+        self.assertEqual(set(held), set(scene_settings.LIGHT))
+        self.assertEqual(self.said({'render': {'max_depth': 6}})[0], '')
+
+    def test_it_is_said_until_it_is_changed_and_of_that_scene_alone(self):
+        before = scene_settings.complete({'modo_environment': False})
+        with mock.patch.object(properties, 'scene_settings', lambda: {}), mock.patch.object(properties, '_this_scene', lambda: 7), mock.patch.object(properties, 'RESET_LIGHT', None):
+            self.assertEqual(properties.reset_light(scene_settings.complete({})), '')
+            properties.note_reset(before)
+            self.assertIn('on again', properties.reset_light(scene_settings.complete({})))
+            self.assertIn('on again', properties.reset_light(scene_settings.complete({'render': {'max_depth': 6}})))
+            self.assertEqual(properties.reset_light(before), '')
+            with mock.patch.object(properties, '_this_scene', lambda: 8):
+                self.assertEqual(properties.reset_light(scene_settings.complete({})), '')
+            properties.note_reset(scene_settings.complete({}))          # (a reset that changed none of it)
+            self.assertEqual(properties.reset_light(scene_settings.complete({})), '')
+
+
 class Form(unittest.TestCase):
     def test_the_button_is_first_on_the_form_and_has_its_name_for_undo(self):
         kit = ET.parse(str(ROOT / 'kit/MoonRayForModo/render_settings.cfg')).getroot()

@@ -115,6 +115,9 @@ def configure(scene, values):
             scene['warnings'].append("Modo's environment is not rendered: the MoonRay import turned it off, as the scene it brought in has "
                                      'none of its own. Turn on Use Modo Environments (MoonRay > Render Settings > Lighting) to see it.')
         scene['environments']=[]
+    from .properties import reset_light
+    said=reset_light(values)
+    if said:scene['warnings'].append(said)
     for environment in scene.get('environments',[]):
         environment['intensity'] *= values['environment_multiplier']
     from .background import apply as apply_background

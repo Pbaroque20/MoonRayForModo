@@ -181,11 +181,14 @@ def register():
         def basic_Execute(self,msg,flags):
             try:
                 from moonray_modo import engine_report
+                stood=scene_settings.complete(properties.scene_settings())
                 before=engine_report.changed_settings(properties.scene_settings())
-            except Exception:before=''
+            except Exception:stood=None;before=''
             properties.reset_render_settings(modo.Scene().renderItem)
             # What they were, in Modo's Event Log.
             if before:lx.out('MoonRay: Render Settings reset. They were (and are now): '+before)
+            # And what it did to the light, in the preview (properties.reset_light).
+            if stood is not None:properties.note_reset(stood)
     lx.bless(Reset,'moonray.render.reset')
 
     for entry in scene_settings.FIELDS:

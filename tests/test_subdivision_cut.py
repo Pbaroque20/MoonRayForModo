@@ -35,6 +35,7 @@ def configured(meshes, stored, materials=None):
     cut = source[source.index("LEFT_OUT = "):source.index('def scene_settings():')]
     exec(cut, properties.__dict__)
     properties.scene_settings = lambda: dict(stored)
+    properties.reset_light = lambda values: ''
     package = sys.modules['moonray_modo']
     from moonray_modo import extra_geometry
     with mock.patch.dict(sys.modules, {'moonray_modo.properties': properties}), mock.patch.object(package, 'properties', properties, create=True), \
