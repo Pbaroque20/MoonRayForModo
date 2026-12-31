@@ -29,11 +29,18 @@ def rows(stack):
 class CoversBumps(unittest.TestCase):
     def test_a_material_over_a_bump_flattens_it(self):
         bump = {'kind': 'constant', 'effect': 'bump', 'value': [.7, .7, .7], 'groups': []}
-        found = rows([row('under', [1, 0, 0], layers=[bump]), row('over', [0, 0, 1], .5)])
+        found = rows([row('under', [1, 0, 0], layers=[bump]), row('over', [0, 0, 1])])
         bumps = [r for r in found if r[0] == CHANNELS['bump']]
         self.assertEqual(bumps[0][1], (.7, .7, .7))
-        # Over it, the upper material's: flat, at that material's opacity.
-        self.assertEqual(bumps[-1], (CHANNELS['bump'], (0.0, 0.0, 0.0), .5))
+        # Over it, the upper material's: flat.
+        self.assertEqual(bumps[-1], (CHANNELS['bump'], (0.0, 0.0, 0.0), 1.0))
+
+    def test_one_that_does_not_cover_in_full_leaves_it_whole(self):
+        # As Modo's own renderer has it, at 95 % too (tools/probe_cl_row_blend_bump.py).
+        bump = {'kind': 'constant', 'effect': 'bump', 'value': [.7, .7, .7], 'groups': []}
+        for opacity in (.5, .95):
+            found = rows([row('under', [1, 0, 0], layers=[bump]), row('over', [0, 0, 1], opacity)])
+            self.assertEqual([r for r in found if r[0] == CHANNELS['bump']], [(CHANNELS['bump'], (.7, .7, .7), 1.0)])
 
     def test_a_material_over_a_normal_map_flattens_it(self):
         normal = {'kind': 'constant', 'effect': 'normal', 'value': [.2, .8, .9], 'groups': []}

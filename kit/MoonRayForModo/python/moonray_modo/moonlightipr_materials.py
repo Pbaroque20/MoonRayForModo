@@ -47,6 +47,8 @@ FOLDED = {'diffCol': None, 'diffAmt': (-math.inf, math.inf), 'rough': (0, 1), 'm
           'lumiAmt': (-math.inf, math.inf), 'tranAmt': (0, 1), 'tranCol': None, 'tranRough': (0, 1), 'coatAmt': (0, 1),
           'coatRough': (0, 1), 'dissolve': (0, 1), 'aniso': (-1, 1), 'subsAmt': (0, 1), 'subsCol': None}
 LAYER_GROUP_BEGIN, LAYER_GROUP_END, LAYER_MASK_BASE, MASK_REGISTERS, GROUP_DEPTH = 32, 33, 40, 4, 4
+# No relief: what a bump and a normal map say of a surface that leans nowhere.
+FLAT = (('bump', [0.0, 0.0, 0.0]), ('normal', [0.5, 0.5, 1.0]))
 
 
 def plain_groups(layers):
@@ -2390,7 +2392,7 @@ class Compiler:
         path = []           # the groups the current row sits in, outermost first
         pending = {}        # target identity -> mask register, written by a mask row before its target
         bumped = False
-        shaped = set()      # 'bump' and 'normal', once a row below has set them
+        shaped = set()      # 'bump', 'normal' and 'displace', once a row below has set them
 
         def masked(identity):
             """Flags for a row or group whose mask was written earlier; the register is then free."""
@@ -2426,6 +2428,13 @@ class Compiler:
                     self.layer(LAYER_GROUP_END, BLENDS.get(group.get('blend', 'normal'), 0),
                                (LAYER_INVERT if group.get('invert') else 0) | masked(group.get('id')), opacity=group.get('opacity', 1))
             for group in groups[common:]:
+                if group.get('id') in clearing and group.get('blend', 'normal') != 'normal' and group.get('id') not in pending:
+                    # A row in it takes the relief under it away (below): before the group opens, as at its end every channel
+                    # set in it is laid on by its Blend Mode, and two normals multiplied are none.
+                    for effect_name, flat in FLAT:
+                        if effect_name in shaped:
+                            put(effect_name, CHANNELS[effect_name], 'normal', 0, 0, flat, 1, constant=True)
+                            shaped.discard(effect_name)
                 if len(path) < GROUP_DEPTH:
                     self.layer(LAYER_GROUP_BEGIN)
                 else:
@@ -2434,6 +2443,7 @@ class Compiler:
 
         layers = colour_map_rows(layers)
         through = plain_groups(layers)
+        clearing = {group.get('id') for layer in layers if layer.get('kind') == 'materialBase' and graph.covers_whole(layer) for group in layer.get('groups') or []}
         for layer in layers:
             layer = dict(layer)
             effect = textures.EFFECT_ALIASES.get(layer['effect'], layer['effect'])
@@ -2481,11 +2491,15 @@ class Compiler:
                         value = [1 - v for v in value]
                     put(effect_name, channel, blend, BLENDS.get(blend, 0), mask, value, layer.get('opacity', 1), constant=True)
                 # Nor does it leave the bumps and normal maps of the rows below it, as Modo renders it (MoonRay's graph
-                # too, graph.bindings): where a row below set them, they go back to flat, blended as the row is. A
-                # material in a group over others showed the bumps of those under it (a report).
-                for effect_name, flat in (('bump', [0.0, 0.0, 0.0]), ('normal', [0.5, 0.5, 1.0])):
-                    if effect_name in shaped:
-                        put(effect_name, CHANNELS[effect_name], blend, BLENDS.get(blend, 0), mask, flat, layer.get('opacity', 1), constant=True)
+                # too, graph.bindings): where a row below set them, they go back to flat, where it covers in full (a row
+                # that does not leaves them whole), whatever its Blend Mode. A material in a group over others showed the
+                # bumps of those under it (a report).
+                for effect_name, flat in FLAT:
+                    if effect_name in shaped and graph.covers_whole(layer):
+                        put(effect_name, CHANNELS[effect_name], 'normal', 0, mask, flat, 1, constant=True)
+                if 'displace' in shaped:
+                    # A displacement goes by the row's opacity.
+                    put('displace', CHANNELS['displace'], 'normal', 0, mask, [0.0] * 3, layer.get('opacity', 1), constant=True)
                 continue
             if effect == 'layerMask':
                 # Held in a register until the row or group it masks comes up.
@@ -2683,7 +2697,7 @@ class Compiler:
             corrections = layer.get('corrections') or {}
             contrast, brightness = float(corrections.get('contrast', 1)), float(corrections.get('brightness', 1))
             bumped = bumped or effect == 'bump'
-            if effect in ('bump', 'normal'):
+            if effect in ('bump', 'normal', 'displace'):
                 shaped.add(effect)
             # Low Value and High Value come after the rest: a gain and an offset over what contrast and brightness give.
             from .texture_controls import remap

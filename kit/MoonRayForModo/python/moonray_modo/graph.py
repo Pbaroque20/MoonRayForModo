@@ -38,6 +38,18 @@ class _Named(dict):
 _NAMED = _Named()
 
 
+# What a Material row does to the relief of the rows under it, as Modo's own renderer has it (tools/probe_cl_row_blend_bump.py, 2026-12-31).
+# Bumps and normal maps: one that covers in full takes them away, whatever its Blend Mode; any other, at 95 % too, leaves them whole. A
+# displacement goes by the row's opacity, whatever its Blend Mode. (Up to 0.6.6 they were blended as colours are: a row that multiplies
+# multiplied two normals that lean nowhere into one that does.)
+NORMALS,BUMPS=('normal','normalCoat'),('bump','coatBump')
+
+
+def covers_whole(layer):
+    """Whether a Material row covers what is under it in full: by its own opacity, and by that of every Group it is in."""
+    return all(float(held.get('opacity',1))>=1 for held in [layer,*(layer.get('groups') or [])])
+
+
 def bindings(material, index, lines, glass=False, absorption=False, separate_masks=False, mask_state=None, group_mask=None):
     from .rdla import string, number, vector
     count = [0]
@@ -71,10 +83,13 @@ def bindings(material, index, lines, glass=False, absorption=False, separate_mas
     # Native material partitions share target masks and the enclosing mask value.
     pending_masks={} if mask_state is None else mask_state
     if group_mask is not None:current['groupMask']=group_mask
+    # Groups with a Material row in them; those with one that covers in full.
+    rows_in,covered=set(),set()
     def scoped_blend(background,foreground,group,mask,effect):
         if group.get('invert') and effect in textures.COLOR_EFFECTS:
             foreground=node('ModoTextureMap',{'background':rgb(1),'foreground':foreground,'blend':'3'})
-        attributes={'background':background,'foreground':foreground,'blend':str(BLENDS[group.get('blend','normal')]),'opacity':number(group.get('opacity',1))}
+        laid=effect in NORMALS or (effect in BUMPS and group['id'] in covered) or (effect=='displace' and group['id'] in rows_in)
+        attributes={'background':background,'foreground':foreground,'blend':'0' if laid else str(BLENDS[group.get('blend','normal')]),'opacity':number(group.get('opacity',1))}
         external=pending_masks.get(group['id'])
         if external:mask=node('ModoTextureMap',{'background':mask,'foreground':external,'blend':'1'}) if mask else external
         if mask is not None:attributes['mask']=mask
@@ -98,16 +113,22 @@ def bindings(material, index, lines, glass=False, absorption=False, separate_mas
             base_values=defaults_for(source)
             if whole_glow:glow_whole(base_values)
             if absorption:base_values.update(absorption_values(source))
+            covers=covers_whole(layer)
+            rows_in.update(group['id'] for group in layer.get('groups',[]))
+            if covers:covered.update(group['id'] for group in layer.get('groups',[]))
             for target,foreground in base_values.items():
                 if target in {'groupMask','layerMask'}|textures.INTERNAL_EFFECTS:continue
-                if target=='displace' and target not in used and not any(foreground if isinstance(foreground,(list,tuple)) else [foreground]):
+                if target in NORMALS+BUMPS and not covers:continue
+                if target=='displace' and target not in used and not any(target in held[2] for held in groups.stack) and \
+                        not any(foreground if isinstance(foreground,(list,tuple)) else [foreground]):
                     # A row of no displacement over a stack with none yet starts none. Written, it gave MoonRay a
                     # displacement of nothing, and MoonRay subdivided the mesh for it: every surface with materials
                     # stacked in the Shader Tree rendered rounded and shaded unlike the same material alone.
                     continue
                 if layer.get('invert') and target in textures.COLOR_EFFECTS:
                     foreground=[1-v for v in foreground] if isinstance(foreground,list) else 1-foreground
-                current[target]=node('ModoTextureMap',{'background':current[target],'foreground':rgb(foreground),'blend':str(BLENDS[layer.get('blend','normal')]),'opacity':number(layer.get('opacity',1)),**({'mask':row_mask} if row_mask else {})})
+                blend='0' if target in NORMALS+BUMPS+('displace',) else str(BLENDS[layer.get('blend','normal')])
+                current[target]=node('ModoTextureMap',{'background':current[target],'foreground':rgb(foreground),'blend':blend,'opacity':number(layer.get('opacity',1)),**({'mask':row_mask} if row_mask else {})})
                 used.add(target)
             continue
         drawn=layer_over(layer,effect,solid,current,node,rgb,material,glass,absorption)
