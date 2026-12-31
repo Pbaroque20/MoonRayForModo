@@ -498,6 +498,19 @@ def _groups_listed():
     return {lx.object.Item(order.FwdByIndex(own, i)).Ident(): i for i in range(order.FwdCount(own))}
 
 
+def tags_of(scene, identities):
+    """The material tags the polygons of these meshes carry."""
+    from .ocean_meshes import mesh_tags
+    found = set()
+    for identity in identities:
+        try:
+            item = scene.item(identity)
+            if item.type == 'mesh': found |= mesh_tags(item)
+        except (LookupError, RuntimeError, AttributeError, TypeError):
+            continue        # (one that is gone)
+    return found
+
+
 def worn_tags(found):
     """The material tags a reading's meshes, extra geometry (fur, curves, points, volumes) and native shapes wear, and
     '' (the base material, which every surface not otherwise tagged wears)."""
@@ -1348,6 +1361,30 @@ def asked_anew(now, then, reading, meshes):
             else 'smoothing' if any(smoothing_said(material) != smoothing_said(then[tag]) for tag, material in now.items() if tag in then) else '')
 
 
+def asked_of(now, then, reading, meshes):
+    """The meshes (their items' identities) to be read again for what edited materials ask of them (asked_anew): those that wear one that asks
+    for something else, or that came or went, and those with a weight map read now that they were read without. None where it is asked of
+    every mesh there is. now, then: the materials these meshes wear, by tag."""
+    from . import face_tags, shader_tree_masks
+    if tension_maps(now) != tension_maps(then) or shader_tree_masks.tags_newly_wanted(now, meshes):
+        return None
+    others = {tag for tag in set(now) | set(then) if tag not in now or tag not in then
+              or asked_anew({tag: now[tag]}, {tag: then[tag]}, {'materials': {}}, ())}
+    maps = painted_wanted(reading)
+
+    def wears(mesh):
+        # (A tag without a material of its own wears the base material.)
+        tags = face_tags.worn(mesh)
+        return not others.isdisjoint(tags) or ('' in others and any(tag not in reading['materials'] for tag in tags))
+    return {mesh['identity'].split('|')[0] for mesh in meshes if wears(mesh) or maps_newly_wanted(maps, [mesh])}
+
+
+def tags_in(groups):
+    """The material tags of a mesh's polygons as they are gathered (snapshot): a group put together whole, or a list of polygons."""
+    from . import face_tags
+    return {tag for found in groups.values() for tag in (face_tags.run(found[1])[0] if isinstance(found, tuple) else {polygon[1] for polygon in found})}
+
+
 def material_step(kept, cached, edited):
     """A step of a material's value being pulled (a colour, a slider): the scene sent last (kept) with the materials of these
     items read anew, and all else in it the same objects as they stand. None where more may hang on them, or where it cannot be
@@ -1411,7 +1448,40 @@ def materials_stand(read, cached, worn):
     return materials == cached['materials']
 
 
-def snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=False,dirty_meshes=None,shading_kept=False,edited=None):
+def instances_again(scene, meshes, sources):
+    """The meshes of a kept reading with the instances of these (identities) as the scene has them now, none of the meshes read: one made
+    or taken away (incremental.grown). A mesh that is hidden and has none left is not among them."""
+    from . import primitive_attributes
+    from .incremental import instance_source
+    found = {}
+    for instance in scene.items('meshInst', superType=False):
+        try:
+            source = instance_source(instance).id
+        except (ValueError, LookupError):
+            continue
+        if source in sources and render_visible(instance):
+            found.setdefault(source, []).append((instance.id, world_matrix(instance), primitive_attributes.read(instance)))
+    kept = []
+    for mesh in meshes:
+        source = mesh['identity'].split('|')[0]
+        if source in sources:
+            item = scene.item(source)
+            shown, records = render_visible(item), sorted(found.get(source, []), key=lambda record: record[0])
+            if not shown and not records:
+                continue
+            mesh = {key: value for key, value in mesh.items() if key not in ('instances', 'instance_ids', 'instance_attributes')}
+            if records:
+                if shown:
+                    records = [(source, world_matrix(item), primitive_attributes.read(item))] + records
+                mesh['instances'] = [place for _, place, _ in records]
+                mesh['instance_ids'] = [identity for identity, _, _ in records]
+                if any(own for _, _, own in records):
+                    mesh['instance_attributes'] = [own for _, _, own in records]
+        kept.append(mesh)
+    return kept
+
+
+def snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=False,dirty_meshes=None,shading_kept=False,edited=None,instances_of=None):
     """The scene as MoonRay is to be given it. The Shader Tree's order and its layer masks are found once for the
     reading (layers.held_tree), not again for each material's stack. edited: with refresh_materials, the items edited since
     reuse_geometry was read, where only theirs are to be read (material_edit)."""
@@ -1422,10 +1492,12 @@ def snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fals
     try:diagnosis.stale_caches()
     except Exception:pass
     diagnosis.READINGS[0]+=1
+    from . import material_edit
+    material_edit.AGAIN[:]=[]
     try:
         # (An edit's reading, of a scene read before, takes the image files as they were found: textures.known_files.)
         with held_tree(), held_channels(), mesh_reader.threads(), known_files(reuse_geometry is not None):
-            result=_snapshot(evaluated_geometry,reuse_geometry,refresh_materials,dirty_meshes,shading_kept,edited)
+            result=_snapshot(evaluated_geometry,reuse_geometry,refresh_materials,dirty_meshes,shading_kept,edited,instances_of)
     finally:
         diagnosis.READINGS[0]-=1
     # A scene with an environment that reaches no renderer: why, in the Render Log (environment_diagnosis.explain).
@@ -1434,7 +1506,7 @@ def snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fals
     return result
 
 
-def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=False,dirty_meshes=None,shading_kept=False,edited=None):
+def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=False,dirty_meshes=None,shading_kept=False,edited=None,instances_of=None):
     SLOW_READS.clear()
     scene = modo.Scene()
     try:
@@ -1591,11 +1663,14 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
         # hidden meshes alone had its Shader Tree stack and its images read at every edit of any other (Modo's
         # Shader Tree is slow to ask). A mesh shown or hidden, or tagged anew, is a reading of the whole scene.
         worn = worn_tags(reuse_geometry) if reuse_geometry is not None and refresh_materials and not evaluated_geometry else None
+        # And what the meshes read again wear, which nothing may have worn before.
+        if worn is not None and dirty_meshes: worn |= tags_of(scene, dirty_meshes)
         from . import left_out
         warnings.extend(left_out.group_blends(scene.items('mask',superType=False),channel))
         from . import material_edit
-        concerned = read_materials(scene, result, warnings, evaluated_geometry, worn, material_edit.touched(
-            scene, edited, reuse_geometry, lx.service.Selection().GetTime(), worn) if worn is not None and edited else None)
+        concerned = read_materials(scene, result, warnings, evaluated_geometry, worn, None if worn is None else material_edit.touched(
+            scene, edited, reuse_geometry, lx.service.Selection().GetTime(), worn, new=dirty_meshes is not None) if edited else material_edit.newly_worn(
+            reuse_geometry, lx.service.Selection().GetTime(), worn) if shading_kept else None)
         library = result['native_materials']
         if evaluated_geometry:
             from . import evaluated
@@ -1630,20 +1705,21 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
             # where Modo told of nothing at all since the last reading (geometry_cache's quiet reading).
             from . import geometry_cache
             quiet = not cached and bool(geometry_cache.LAST.get('quiet'))
-            # (cached: only the stacks of an edited layer or material are made anew.)
-            layers = material_edit.layers_edited(scene, edited, reuse_geometry.get('time'), lx.service.Selection().GetTime()) if cached and edited and not dirty_meshes else None
+            # (cached: only the stacks of an edited layer or material are made anew, one of a new layer among them.)
+            layers = material_edit.layers_edited(scene, edited, reuse_geometry.get('time'), lx.service.Selection().GetTime()) if cached and edited else None
             result['materials'] = evaluated.assign_materials(data, scene, warnings, shading_kept=shading_kept or quiet, before=cached, edited=layers)
             from . import shader_library
             result['materials'], _ = shader_library.mend(result['materials'], library, warnings, material_names(scene))
             shader_library.attach_dependencies(result['materials'],library)
             result['meshes'] = evaluated.meshes(data, result['materials'], warnings, scene)
             from . import reference_points
-            if reference_points.wanted(result['materials']):
+            resting = reference_points.tags(result['materials'])
+            if resting:
                 # Modo's render cache gives each piece its points as rendered, not which of the mesh's points they are:
                 # they serve as their own rest positions, so that glitter in reference space draws (as in object space,
                 # its flakes moving with a deformer).
                 for mesh in result['meshes']:
-                    if reference_points.NAME not in (mesh.get('point_attributes') or {}):
+                    if reference_points.NAME not in (mesh.get('point_attributes') or {}) and reference_points.on(mesh, resting, result['materials']):
                         mesh['point_attributes'] = dict(mesh.get('point_attributes') or {}, **{reference_points.NAME: {'kind': 'vec3', 'values': mesh['vertices']}})
             result['extra_geometry']=evaluated.extra_geometry(data,warnings)
             warnings.extend(left_out.vertex_maps_lost(result['materials']))
@@ -1651,34 +1727,44 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
             # Of the materials the edit may have changed (material_edit.concerned): the others ask what they did. And of those
             # read now: a whole reading has the ones nothing wears besides, and compared with them every edit of any material
             # read the whole scene again.
-            now, then = ({tag: material for tag, material in held['materials'].items()
-                          if tag in result['materials'] and (concerned is None or tag in concerned)} for held in (result, reuse_geometry))
-            anew = asked_anew(now, then, result if concerned is None else {'materials': now}, reuse_geometry['meshes'])
+            stay = [mesh for mesh in reuse_geometry['meshes'] if not dirty_meshes or mesh['identity'].split('|')[0] not in dirty_meshes]
+            # (Of a material that only the meshes read now wear, nothing is asked of the others.)
+            wearing = worn if dirty_meshes is None else worn_tags(dict(reuse_geometry, meshes=stay))
+            now, then = ({tag: material for tag, material in held['materials'].items() if tag in result['materials'] and tag in wearing
+                          and (concerned is None or tag in concerned)} for held in (result, reuse_geometry))
+            # Where other items were made or taken away with it, a mesh that stays may wear a material that came or went.
+            anew = ('a material made or taken away' if dirty_meshes is not None and any((tag in result['materials']) != (tag in reuse_geometry['materials']) for tag in wearing)
+                    else asked_anew(now, then, result if concerned is None else {'materials': now}, stay))
             if anew:
-                material_edit.WHOLE[0] = anew
-                return snapshot(evaluated_geometry=False)
-            result['meshes']=[dict(mesh) for mesh in reuse_geometry['meshes'] if not dirty_meshes or mesh['identity'].split('|')[0] not in dirty_meshes]
+                # The meshes that wear it read again with the others kept, as an edit of theirs has them: a picture put on a plain material, a
+                # noise, a projection had a whole car read, 10 s of Modo's thread for the largest.
+                from .incremental import read_alone
+                made = {tag: result['materials'][tag] for tag in wearing if tag in result['materials'] and (tag in now or tag not in reuse_geometry['materials'])}
+                gone = {tag: reuse_geometry['materials'][tag] for tag in wearing if tag in reuse_geometry['materials'] and (tag in then or tag not in result['materials'])}
+                again = asked_of(made, gone, result, stay)
+                if again is None or read_alone(scene, again, reuse_geometry):
+                    material_edit.WHOLE[0] = anew
+                    return snapshot(evaluated_geometry=False)
+                material_edit.AGAIN[:] = [anew, sorted(again)]
+                dirty_meshes = set(dirty_meshes or ()) | again
+                stay = [mesh for mesh in stay if mesh['identity'].split('|')[0] not in again]
+            result['meshes']=[dict(mesh) for mesh in stay]
+            if instances_of: result['meshes']=instances_again(scene, result['meshes'], instances_of)
         # Resolve each visible instance to one mesh prototype, including hidden sources.
         instances = {}
         from . import primitive_attributes
+        from .incremental import instance_source
         instance_attributes = {}
         # (Asked only where meshes are read: all of them, or those an edit changed, whose instances are read with them.)
         reads_meshes = not evaluated_geometry and (reuse_geometry is None or bool(dirty_meshes))
         for instance in (scene.items('meshInst', superType=False) if reads_meshes else []):
             if not render_visible(instance):
                 continue
-            source, visited = instance, set()
             try:
-                while source.type == 'meshInst':
-                    if source.id in visited:
-                        raise ValueError('cyclic instance source')
-                    visited.add(source.id)
-                    links = source.itemGraph('source').forward()
-                    if len(links) != 1:
-                        raise ValueError('missing or ambiguous source')
-                    source = links[0]
-                if source.type != 'mesh':
-                    raise ValueError('source is not a mesh')
+                source = instance_source(instance)
+                # (Those of the meshes read again alone: the others' are as they were.)
+                if dirty_meshes and source.id not in dirty_meshes:
+                    continue
                 instances.setdefault(source.id, []).append((instance.id,world_matrix(instance)))
                 # What this instance alone carries for its material to read.
                 instance_attributes[instance.id]=primitive_attributes.read(instance)
@@ -1687,7 +1773,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
         asking = result['materials'] if reads_meshes else {}
         # Rest positions, where a material reads its surface in reference space (glitter, a graph's node): reference_points.
         from . import reference_points
-        rest_wanted = reference_points.wanted(asking)
+        rest_wanted = reference_points.tags(asking)
         # Base-mesh points too where a Tension layer compares the mesh with them: tension.
         from . import tension as tension_layers
         tension_wanted = bool(tension_layers.wanted(asking)[0])
@@ -1973,7 +2059,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                     tension_rest = reference_points.read(item, len(vertices))
                 except (LookupError, RuntimeError, AttributeError, TypeError) as exc:
                     warnings.append('Base mesh of %s could not be read for its Tension: %s.' % (item.name, exc))
-            if rest_wanted:
+            if rest_wanted and any((tag if tag in asking else '') in rest_wanted for tag in tags_in(groups)):
                 try:
                     rest = reference_points.read(item, len(vertices))
                 except (LookupError, RuntimeError, AttributeError, TypeError) as exc:
@@ -2092,8 +2178,8 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                 instance.pop('instances')
                 instance.pop('instance_ids',None)
                 for key,descriptor in projected.items():
-                    instance['uv_sets'][key] = [uv for face in mesh['faces'] for uv in coordinates.face(
-                        descriptor,[mesh['vertices'][v] for v in face],[],transform)]
+                    # (All at once, by the plug-in: face by face, a noise put on the four tyres of a car held Modo for 77 s.)
+                    instance['uv_sets'][key] = coordinates.mesh_corners(descriptor,mesh['vertices'],mesh['faces'],[],transform)
                 expanded.append(instance)
         result['meshes'] = expanded
     if dirty_meshes and reuse_geometry:
@@ -2316,11 +2402,13 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
     # Objects made shadow catchers on their MoonRay Object tab, where no Backplate gave them its photo.
     backplate.catchers(result, warnings)
     from .native_light_links import capture as capture_light_links
+    told=len(warnings)
     result['native_light_links']=capture_light_links(scene,result,warnings)
     # Modo's light volumetrics and environment fog, as meshes of MoonRay fog: made anew at every reading, meshes kept
     # from an earlier one included, where the lights and the camera now stand.
     from .volumetrics import capture as capture_volumetrics
     capture_volumetrics(scene,result,warnings)
+    said_again += warnings[told:]
     # Render Boolean items: what they cut, and their cut faces as meshes (MoonRay Source Override "Render booleans").
     from .render_booleans import capture as capture_booleans
     capture_booleans(scene,result,warnings)
@@ -2336,7 +2424,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
     for entity in result['entities']:
         if entity.get('class')=='RainVolume':
             said=rain_sun(entity,result['lights'])[1]
-            if said:warnings.append(said)
+            if said:warnings.append(said);said_again.append(said)
     # Modo's Blob and Sprite items, made from their particles at this moment: a mesh and a VDB fog (particles).
     from . import particles
     particles.apply(scene,result,warnings)

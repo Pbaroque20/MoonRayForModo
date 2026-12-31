@@ -168,17 +168,18 @@ class Followed(unittest.TestCase):
 
     def test_every_preview_reads_the_scene_again(self):
         listener = types.SimpleNamespace(full=False)
-        listeners = [type('Held', (), {'full': False})() for _ in range(2)]
+        # (Items hidden: which are rendered now is looked at, Changes.shown. Polygons: the scene is read whole.)
+        listeners = [type('Held', (), {'full': False, 'shown': lambda self: setattr(self, 'full', 'seen')})() for _ in range(2)]
         for listener in listeners:
             self.changes._LIVE.add(listener)
         self.after('A', 'hide.sel')
-        self.assertTrue(all(listener.full for listener in listeners))
+        self.assertEqual([listener.full for listener in listeners], ['seen', 'seen'])
         for turn in (self.modo.undo, self.modo.again):
             before = self.changes.HIDDEN[0]
             for listener in listeners:
                 listener.full = False
             turn()
-            self.assertTrue(all(listener.full for listener in listeners))
+            self.assertEqual([listener.full for listener in listeners], ['seen', 'seen'])
             self.assertGreater(self.changes.HIDDEN[0], before)
 
     def test_an_identity_given_again_is_another_items(self):

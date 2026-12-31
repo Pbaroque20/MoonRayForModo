@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
 """Ordered Modo texture-layer sampling; no changes to the scene."""
+import types
 from pathlib import Path
 from . import textures
 from .mask_types import tag_kind
@@ -121,6 +122,12 @@ def _material_tag(item, texture=False):
             raise ValueError('mask requires Modo evaluated membership (type=%r, tag=%r)' % (kind,value))
         parent = parent.parent
     return tag if tag is not None else ''
+
+
+def tag_within(mask):
+    """The material tag of what is in a mask, as material_tag has it of each layer there."""
+    return _material_tag(types.SimpleNamespace(parent=mask))
+
 
 def texture_groups(layer, channel, stop_type='polyRender'):
     """Capture outer-to-inner scopes without flattening group masks or opacity. Found once for each layer while held_tree

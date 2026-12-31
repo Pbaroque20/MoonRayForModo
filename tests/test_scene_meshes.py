@@ -163,8 +163,9 @@ class Filled(unittest.TestCase):
 class Bypass(unittest.TestCase):
     """An edited mesh read with no render cache."""
     def setUp(self):
-        self.read = {}
+        self.read, self.hidden = {}, set()
         for each in (mock.patch.object(scene_meshes, 'read', side_effect=lambda asked, time: {name: self.read[name] for name in asked if name in self.read}),
+                     mock.patch.object(geometry_cache, '_rendered', side_effect=lambda name: name not in self.hidden),
                      mock.patch.object(geometry_cache, 'displacing', return_value={'bumps'})):
             each.start()
             self.addCleanup(each.stop)
@@ -208,6 +209,15 @@ class Bypass(unittest.TestCase):
         made, left, others = geometry_cache.bypass({'wheel', 'car', 'smoke'}, self.before, 0.0, True)
         self.assertEqual((left, others), ({'car', 'smoke'}, {}))
         self.assertEqual(made['prototypes']['2']['segments'][0]['vertices'].digest, 'run:3:p7')
+
+    def test_one_that_is_hidden_now(self):
+        # Its mesh is there to be read, but Modo renders it no more: the listing leaves it out. Read all the same, a copy hidden in
+        # realtime went on being shown (2026-12-31).
+        self.read, self.hidden = {'car': mesh(surface(7.0, uvs=('Texture',)), maps=('Texture',)), 'wheel': mesh(surface(7.0, (b'rubber', b'', b'')), maps=('Texture',))}, {'car'}
+        self.before[geometry_cache.DIRECT]['wheel'] = {'maps': ['Texture']}
+        self.assertEqual(geometry_cache.bypass({'car'}, self.before, 0.0, True), (None, {'car'}, {}))
+        made, left, others = geometry_cache.bypass({'car', 'wheel'}, self.before, 0.0, True)
+        self.assertEqual((left, others), ({'car'}, {}))
 
     def test_a_reading_made_without(self):
         del self.before[geometry_cache.DIRECT]
@@ -287,6 +297,9 @@ class Capture(unittest.TestCase):
         self.held = evaluated._bridge
         self.addCleanup(lambda: setattr(evaluated, '_bridge', self.held))
         geometry_cache.LAST.clear()
+        self.rendered = mock.patch.object(geometry_cache, '_rendered', return_value=True)
+        self.rendered.start()
+        self.addCleanup(self.rendered.stop)
 
     def stub(self, name, kept, material='', maps=()):
         return {'item': name, 'material': material, 'part': '', 'pick': '', 'features': features(*maps), **({'kept': kept} if kept else {'segments': [{'whose': 'its own'}]})}

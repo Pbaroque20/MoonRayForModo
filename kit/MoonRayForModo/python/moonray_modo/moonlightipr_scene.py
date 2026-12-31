@@ -1949,9 +1949,9 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime, p
                 pass    # Said again, and stopped on, when the loop comes to it.
         with ThreadPoolExecutor(max_workers=min(len(dense), os.cpu_count() or 4)) as pool:
             list(pool.map(ahead, dense))
-    # Rest positions go with the meshes where a glitter material reads reference space (reference_points.wanted).
+    # Rest positions go with the meshes whose material reads its surface in reference space (reference_points.tags).
     from . import reference_points
-    resting = reference_points.wanted(materials)
+    resting = reference_points.tags(materials)
     # Displaced meshes cut by the screen as MoonRay cuts them (rdla, displacement_budget): their resolution from the
     # budget they share, within Modo's Minimum Edge Length; split no finer than it (displaced, moonray_cap). Uniform
     # tessellation keeps the level's.
@@ -2002,7 +2002,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime, p
             if (mesh.get('normals') or not mesh.get('smooth', True)) and displaces(mesh):
                 mesh = welded(mesh)
             key, flags, payload, slot_map = mesh_payload(mesh, material_index, compiler.slots, cut.get('simplify') if cut else None,
-                                                         rest=resting)
+                                                         rest=reference_points.on(mesh, resting, materials))
         # A draft splits a sea (wears_ocean) by its distance from the camera its meshes are cut from, held through its
         # edits (_draft, moonlightipr_detail.held_dicing): split from the camera itself, each step of a camera drag gave
         # the sea a new key, and the session displaced it again (2.4 s a step on the dragon test scene). Realtime splits

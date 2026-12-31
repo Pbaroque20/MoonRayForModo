@@ -58,7 +58,7 @@ P transform(const P& p, const double* m) {
 // matrix (row-major, as coordinates.py holds them; world unused where objectSpace). axis 0 x, 1 y, 2 z; projection 0
 // planar, 1 cubic, 2 cylindrical, 3 spherical. uv: a..f, cos and sin of the rotation, scale x and y. out: two floats a
 // corner of each face with corners. Returns 0; -1 where a corner is out of range; -2 where a face cannot be cubic
-// (fewer than three corners, or degenerate): coordinates.py then reads it, to say so as it does.
+// (fewer than three corners): coordinates.py then reads it, to say so as it does.
 extern "C" __declspec(dllexport) int MR_project(const double* points, long long pointCount, const std::uint32_t* corners,
                                                 const std::int32_t* counts, long long faceCount, const double* inverse,
                                                 const double* world, int objectSpace, int axis, int projection,
@@ -91,19 +91,19 @@ extern "C" __declspec(dllexport) int MR_project(const double* points, long long 
             for (long long j = 0; j < size; ++j) { own[2 * j] = face[j].x + .5; own[2 * j + 1] = face[j].y + .5; }
         } else if (projection == 1) {
             if (size < 3) return -2;
-            double normal[3] = {0.0, 0.0, 0.0};
+            double normal[3] = {0.0, 0.0, 0.0}, terms = 0.0;
             for (long long j = 0; j < size; ++j) {
                 const P& p = face[j];
                 const P& q = face[(j + 1) % size];
-                normal[0] += (p.y - q.y) * (p.z + q.z);
-                normal[1] += (p.z - q.z) * (p.x + q.x);
-                normal[2] += (p.x - q.x) * (p.y + q.y);
+                const double parts[3] = {(p.y - q.y) * (p.z + q.z), (p.z - q.z) * (p.x + q.x), (p.x - q.x) * (p.y + q.y)};
+                for (int i = 0; i < 3; ++i) { normal[i] += parts[i]; terms += std::fabs(parts[i]); }
             }
             // max(range(3), key=abs): the first of the largest.
             int dominant = 0;
             for (int i = 1; i < 3; ++i) if (std::fabs(normal[i]) > std::fabs(normal[dominant])) dominant = i;
-            if (std::fabs(normal[dominant]) < 1e-12) return -2;
-            const double sign = normal[dominant] >= 0 ? 1.0 : -1.0;
+            double sign = normal[dominant] >= 0 ? 1.0 : -1.0;
+            // One without an area, its normal the rounding of its points: from in front (coordinates.facing).
+            if (std::fabs(normal[dominant]) <= 1e-12 * terms) { dominant = 2; sign = 1.0; }
             for (long long j = 0; j < size; ++j) {
                 const P& p = face[j];
                 if (dominant == 0) { own[2 * j] = -sign * p.z + .5; own[2 * j + 1] = p.y + .5; }

@@ -572,6 +572,16 @@ def keep(held_key, prints, data, stood):
 DIRECT = '_direct'
 
 
+def _rendered(identity):
+    """Whether the open scene has the item, and Modo renders it."""
+    import modo
+    from .host import render_visible
+    try:
+        return render_visible(modo.Scene().item(identity))
+    except LookupError:
+        return False
+
+
 def straight(identities, time, displaced=False):
     """Those of the mesh items (None: of all the scene's) that Modo renders and that are not left to its render cache
     (_left_to_the_cache), nor, displaced, displaced by any layer, read straight from their meshes where they can be:
@@ -676,7 +686,8 @@ def bypass(only, before, time, displaced):
     the surfaces stand is as before has it."""
     from . import scene_meshes
     noted, left = before.get(DIRECT) or {}, set(only)
-    mine = {identity for identity in left if identity in noted}
+    # (Not one that is hidden now: it is there to be read, but its surfaces are none of the scene's any more.)
+    mine = {identity for identity in left if identity in noted and _rendered(identity)}
     prototypes = dict(before.get('prototypes') or {})
     if mine and displaced:
         layers = displacing()

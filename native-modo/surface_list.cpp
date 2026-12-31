@@ -105,12 +105,14 @@ public:
         groups();
         hidden();
         layers();
+        for(const auto& known:request.meshes) partial=partial || known.second.kept==1;
         instances();
     }
     int write(std::ostream& out);
     // Meshes of the reading before that are to be read again for the list to be right, or that it had not: where a tag of theirs
     // splits them now that did not then (a mask made for it), or the reverse, or a texture asks for a UV map they came without.
     std::set<std::string> again;
+    bool partial=false;     // whether meshes are kept from the reading before
     // What splits meshes into surfaces: each mask that names a tag, after those it is in; of each its kind, tag and mesh.
     std::set<std::string> splitting() const {std::set<std::string> found;marks(tree,"",found);return found;}
 
@@ -311,7 +313,8 @@ private:
             if(!visible(item)) continue;
             if(source.Forward(item)!=1 || !source.Forward(item,0,of) || of.Type()!=types.mesh) throw std::runtime_error("an instance of no mesh");
             const std::string mesh=ident(of);
-            if(!request.meshes.count(mesh) && !empty(of)) throw std::runtime_error("an instance of a mesh not read: "+mesh);
+            // (Where the others are kept, one that is shown again is asked for below, with the meshes to be read again.)
+            if(!request.meshes.count(mesh) && !empty(of) && !(partial && visible(of))) throw std::runtime_error("an instance of a mesh not read: "+mesh);
             copies[mesh].push_back(item);
         }
     }
@@ -369,8 +372,6 @@ void text(std::ostream& out,const std::string& value) {
 int List::write(std::ostream& out) {
     std::ostringstream kept;kept.imbue(std::locale::classic());
     int count=0;
-    bool partial=false;
-    for(const auto& known:request.meshes) partial=partial || known.second.kept==1;
     if(partial) split_otherwise();
     out<<"{\"surfaces\":[";
     const auto surface=[&](CLxUser_Item& item,const std::string& name,int of,int copy,const Tags& tags,const std::string& layers) {

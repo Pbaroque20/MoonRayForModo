@@ -230,7 +230,7 @@ class Readings(unittest.TestCase):
         panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
         reading = panel[panel.index('    def _capture_read(self'):]
         kept = reading.index("for key in ('_item_transforms','_loose_items','_shapes'):")
-        self.assertIn('if full_capture or isinstance(reuse,dict):', reading[kept:kept + 400])
+        self.assertIn('if full_capture or isinstance(reuse,dict):', reading[kept:kept + 700])
         self.assertLess(kept, reading.index("self._geometry_cache['_shapes']=shapes.note(modo.Scene(),None if full_capture else noted)"))
 
     def test_a_drag_starts_with_nothing_found_by_the_one_before(self):

@@ -84,12 +84,34 @@ class NativeProjections(unittest.TestCase):
         expected = self.by_python(layer, [list(p) for p in flat], faces, [], WORLD)
         self.assertEqual(list(made.data), list(array('f', (v for p in expected for v in p))))
 
+    def test_a_polygon_without_an_area_stops_nothing(self):
+        # A noise put on a mesh that has one had the whole scene refused (the coffee maker, 2026-12-31), and a tiny one under a large texture.
+        layer = {'projection': 'cubic', 'locator_matrix': LOCATOR}
+        points, faces = [[0, 0, 0], [1, 0, 0], [2, 0, 0], [0, 1e-7, 0], [1e-7, 0, 0], [0, 0, 1e-7]], [[0, 1, 2], [0, 0, 0], [0, 3, 4], [0, 3, 5]]
+        made, expected = coordinates.mesh_corners(layer, points, faces, [], WORLD), self.by_python(layer, points, faces, [], WORLD)
+        self.assertEqual(len(made), 12)
+        self.assertTrue(all(math.isfinite(v) for uv in made for v in uv))
+        self.assertEqual([array('f', uv).tolist() for uv in made], [array('f', uv).tolist() for uv in expected])
+        # The tiny ones as they would be if they were large.
+        at_origin = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+        large = self.by_python(layer, [[1e6 * v for v in p] for p in points], faces, [], at_origin)
+        small = self.by_python(layer, points, faces, [], at_origin)
+        sides = lambda uvs, scale: [[round(scale * (v - held), 3) for v, held in zip(uv, uvs[6 + 3 * (at // 3)])] for at, uv in enumerate(uvs[6:])]
+        self.assertEqual(sides(small, 1e6), sides(large, 1.0))
+
     def test_a_face_that_cannot_be_cubic_is_refused_as_before(self):
         layer = {'projection': 'cubic', 'locator_matrix': LOCATOR}
-        with self.assertRaisesRegex(ValueError, 'degenerate'):
-            coordinates.mesh_corners(layer, [[0, 0, 0], [1, 0, 0], [2, 0, 0]], [[0, 1, 2]], [], WORLD)
         with self.assertRaisesRegex(ValueError, 'requires a polygon'):
             coordinates.mesh_corners(layer, [[0, 0, 0], [1, 0, 0]], [[0, 1]], [], WORLD)
+
+
+class Instances(unittest.TestCase):
+    def test_a_projection_onto_instances_goes_the_same_way(self):
+        # Each instance of a mesh with a noise on it has places of its own (host.snapshot). They were worked out face by face in Python: 77 s of
+        # Modo's thread for the four tyres of the AC Cobra (2026-12-31).
+        host = (Path(coordinates.__file__).parent / 'host.py').read_text(encoding='utf-8')
+        self.assertIn("instance['uv_sets'][key] = coordinates.mesh_corners(descriptor,mesh['vertices'],mesh['faces'],[],transform)", host)
+        self.assertEqual(host.count('coordinates.face('), 1)        # (the polygons of a small mesh, one by one)
 
 
 if __name__ == '__main__':

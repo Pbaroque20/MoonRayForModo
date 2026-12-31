@@ -163,6 +163,20 @@ def face(layer, positions, uv, world_matrix):
         inv = inverse(layer['locator_matrix'])
         if layer.get('object_space'):
             # The mesh's own space: where it stands in the world does not come into it.
+def facing(corners):
+    """(the axis a polygon faces along most, 1 or -1 which way), by Newell's normal: which side of a cube it is laid out by (cubic). However small it
+    is; one without an area faces nowhere, what is left of its normal being the rounding of its points, and is laid out from in front: it shows
+    nothing of it, where it stopped the whole scene. (native-modo/projections.cpp the same.)"""
+    normal, terms = [0., 0., 0.], 0.
+    for p, q in zip(corners, corners[1:] + corners[:1]):
+        parts = (p[1]-q[1])*(p[2]+q[2]), (p[2]-q[2])*(p[0]+q[0]), (p[0]-q[0])*(p[1]+q[1])
+        for i in range(3):
+            normal[i] += parts[i]
+            terms += abs(parts[i])
+    dominant = max(range(3), key=lambda i: abs(normal[i]))
+    return (2, 1) if abs(normal[dominant]) <= 1e-12 * terms else (dominant, 1 if normal[dominant] >= 0 else -1)
+
+
             points = [transform(p, inv) for p in positions]
         else:
             points = [transform(transform(p, world_matrix), inv) for p in positions]
@@ -173,15 +187,7 @@ def face(layer, positions, uv, world_matrix):
         if projection == 'cubic':
             if len(points)<3:
                 raise ValueError('Cubic projection requires a polygon')
-            normal=[0.,0.,0.]
-            for p,q in zip(points,points[1:]+points[:1]):
-                normal[0]+=(p[1]-q[1])*(p[2]+q[2])
-                normal[1]+=(p[2]-q[2])*(p[0]+q[0])
-                normal[2]+=(p[0]-q[0])*(p[1]+q[1])
-            dominant=max(range(3),key=lambda i:abs(normal[i]))
-            if abs(normal[dominant])<1e-12:
-                raise ValueError('Cubic projection cannot map a degenerate polygon')
-            sign=1 if normal[dominant]>=0 else -1
+            dominant,sign=facing(points)
         values = []
         for x,y,z in points:
             if projection == 'planar':
@@ -258,15 +264,7 @@ def mesh_corners(layer, vertices, faces, uv, world_matrix):
         if projection == 'cubic':
             if len(corners)<3:
                 raise ValueError('Cubic projection requires a polygon')
-            normal=[0.,0.,0.]
-            for p,q in zip(corners,corners[1:]+corners[:1]):
-                normal[0]+=(p[1]-q[1])*(p[2]+q[2])
-                normal[1]+=(p[2]-q[2])*(p[0]+q[0])
-                normal[2]+=(p[0]-q[0])*(p[1]+q[1])
-            dominant=max(range(3),key=lambda i:abs(normal[i]))
-            if abs(normal[dominant])<1e-12:
-                raise ValueError('Cubic projection cannot map a degenerate polygon')
-            sign=1 if normal[dominant]>=0 else -1
+            dominant,sign=facing(corners)
             if dominant==0: values.extend((-sign*z+.5,y+.5) for x,y,z in corners)
             elif dominant==1: values.extend((x+.5,-sign*z+.5) for x,y,z in corners)
             else: values.extend((sign*x+.5,y+.5) for x,y,z in corners)

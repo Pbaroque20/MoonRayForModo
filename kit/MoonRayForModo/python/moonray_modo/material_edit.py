@@ -18,6 +18,9 @@ MOST = 4
 WHY = ['']
 # What the materials last asked of the meshes that these had been read without, for which the whole scene was read again.
 WHOLE = ['']
+# The same where only the meshes that wear them were read again: [why, their identities]; empty where none were (host.asked_of). The panel
+# asks it after an edit's reading: the meshes are then not the ones it had.
+AGAIN = []
 
 
 class Notices(list):
@@ -111,10 +114,11 @@ def keep(result, library, warnings, time, before=None, read=()):
     result['_materials_read'] = mark
 
 
-def touched(scene, edited, cached, time, worn):
+def touched(scene, edited, cached, time, worn, new=False):
     """(the material tags an edit of these items touches, the reading (Read) the others are taken from), or None where all are
     to be read (WHY says why): the reading kept is not known here or is of another moment, or the edit may reach further than
-    its tag. worn: the tags something rendered wears."""
+    its tag. worn: the tags something rendered wears. new: materials that were not read before are read with them, one made since or
+    one that nothing wore (else they have all of them read)."""
     WHY[0] = ''
     mark = (cached or {}).get('_materials_read')
     read = KEPT.get(mark)
@@ -124,7 +128,7 @@ def touched(scene, edited, cached, time, worn):
     # (The newest again: the steps of a value pulled all go on from the reading before it, and each keeps one of its own.)
     KEPT[mark] = KEPT.pop(mark)
     from .layers import material_tag
-    tags = set()
+    tags = {tag for tag in worn if tag not in read.materials} if new else set()
     try:
         for identity in edited:
             item = scene.item(identity)
@@ -134,10 +138,14 @@ def touched(scene, edited, cached, time, worn):
             if not WHY[0]:
                 # (None: in a group switched off, or in one tag within another. No surface wears it, but a MoonRay material may
                 # be an input of others there.)
-                tag = material_tag(item, texture=True)
+                if item.type == 'mask':
+                    from .layers import tag_within
+                    tag = tag_within(item)
+                else:
+                    tag = material_tag(item, texture=True)
                 if tag == '':
                     WHY[0] = 'under no material tag: it lies under every other'
-                elif tag in worn and tag not in read.materials:
+                elif tag in worn and tag not in read.materials and not new:
                     WHY[0] = 'a material not read before'
             if WHY[0]:
                 return None
@@ -146,6 +154,16 @@ def touched(scene, edited, cached, time, worn):
         WHY[0] = str(exc) or type(exc).__name__
         return None
     return tags, read
+
+
+def newly_worn(cached, time, worn):
+    """As touched, for an edit of meshes alone, the Shader Tree as it was: the materials that something wears now (worn) and nothing did
+    when the kept reading was made. Every material of a car was read again for one mesh added."""
+    read = KEPT.get((cached or {}).get('_materials_read'))
+    if read is None or read.time != time:
+        WHY[0] = 'the last reading is not known' if read is None else 'another moment'
+        return None
+    return {tag for tag in worn if tag not in read.materials}, read
 
 
 def layers_edited(scene, edited, read_at, time):

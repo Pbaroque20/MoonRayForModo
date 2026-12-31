@@ -213,7 +213,7 @@ class Settings(unittest.TestCase):
     def test_realtime_takes_them_into_the_reading_there_is(self):
         source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
         self.assertIn('scene_settings.render_alone(settings,self._live_settings)', source)
-        self.assertIn('reuse=not full and (not changed or render_alone) and bool(items or settling or released or render_alone) and self._geometry_cache is not None', source)
+        self.assertIn('reuse=not full and (not changed or render_alone) and bool(items or gone or seen or settling or released or render_alone) and self._geometry_cache is not None', source)
 
 
 if __name__ == '__main__':

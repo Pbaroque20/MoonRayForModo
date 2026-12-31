@@ -220,7 +220,8 @@ def emit(scene,meshes,environment,lines):
             lines.append('table.insert(lights, %s {'%seen)
             lines.extend('  [%s] = %s,'%(string(k),v) for k,v in shown.items())
             lines.append('})')
-    for index,mesh in enumerate(meshes):
+    from .text_numbers import of_meshes
+    for index,mesh in zip(of_meshes(scene,meshes),meshes):
         identity=owner(mesh);settings=objects.get(identity,{})
         if not settings.get('mesh_light'):continue
         if 'instances' in mesh:raise ValueError('Mesh light '+mesh['name']+' requires instance sharing to be disabled in Object controls')

@@ -42,8 +42,16 @@ class Filters(unittest.TestCase):
 
     def test_what_makes_geometry_is_read_whole(self):
         for name, held in entities.catalog().items():
-            if held.get('category') in ('geometry', 'volume'):
+            if held.get('category') == 'geometry':
                 self.assertIs(self.judged('it', it=entities.item_type(name)), False, name)
+
+    def test_a_volume_s_edit_keeps_them_too(self):
+        # Read at each reading as the filters are, nothing of the meshes made from it: a fog, a cloud and a rain held against a whole reading
+        # after each edit (tools/probe_cl_items_added.py).
+        kinds = [name for name, held in entities.catalog().items() if held.get('category') == 'volume']
+        self.assertIn('FogVolume', kinds)
+        for name in kinds:
+            self.assertIs(self.judged('it', it=entities.item_type(name)), True, name)
 
 
 class Film:
@@ -174,7 +182,7 @@ class Panel(unittest.TestCase):
         source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
         tick = source[source.index('    def _live_tick(self):'):]
         asked = tick.index('if reuse is True and items and not settling and not released and self._films_alone(items):')
-        self.assertLess(tick.index('reuse=classify(modo.Scene(),items,self._geometry_cache,self._drag_reshaped if held else None) if items else True'), asked)
+        self.assertLess(tick.index('classify(modo.Scene(),items,self._geometry_cache,self._drag_reshaped if held else None) if items else True'), asked)
         self.assertLess(asked, tick.index('scene = self._capture(reuse'))
 
 

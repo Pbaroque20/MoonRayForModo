@@ -32,8 +32,8 @@ class Textures(unittest.TestCase):
             values=coordinates.face(descriptor,face,[],rdla.IDENTITY)
             self.assertEqual(len(set(u for u,v in values)),2)
             self.assertEqual(len(set(v for u,v in values)),2)
-        with self.assertRaises(ValueError):
-            coordinates.face(descriptor,[[0,0,0]]*3,[],rdla.IDENTITY)
+        # One without any area shows nothing: it stopped the whole scene (2026-12-31).
+        self.assertEqual(coordinates.face(descriptor,[[0,0,0]]*3,[],rdla.IDENTITY),[[.5,.5]]*3)
 
     def test_image_channel_selection_and_alpha_only_are_explicit(self):
         from moonray_modo.graph import bindings

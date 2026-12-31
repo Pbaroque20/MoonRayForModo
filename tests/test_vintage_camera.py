@@ -519,6 +519,10 @@ class XPU2(unittest.TestCase):
         self.assertLess(items, text.index('dark = vintage_darkness(result)'))
         self.assertLess(text.index('dark = vintage_darkness(result)'), text.index('said_again += warnings[told:]'))
         self.assertIn("result['_notices_again'] = sorted(set(said_again))", text)
+        # The links of lights, light volumes and a rain's or a fog's sun too: "has no sun" stood on with the fog gone.
+        links = text.index("told=len(warnings)\n    result['native_light_links']=capture_light_links(scene,result,warnings)")
+        self.assertIn("capture_volumetrics(scene,result,warnings)\n    said_again += warnings[told:]", text[links:links + 700])
+        self.assertIn("said=rain_sun(entity,result['lights'])[1]\n            if said:warnings.append(said);said_again.append(said)", text)
         # Notices still, wherever a scene's notices are left out of what it is.
         from moonray_modo import camera_text, incremental
         self.assertIn('_notices_again', camera_text.OF_THE_RENDER)

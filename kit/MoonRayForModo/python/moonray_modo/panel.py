@@ -2734,7 +2734,10 @@ class Panel(Tools, QtWidgets.QWidget):
         scene=scene_reading.load(held_key)
         if scene is None:
             if kept:self._reading()  # the kept one is not what the scene, its files or the preferences now give
-            scene = scene_reading.read(held_key,lambda:host.snapshot(evaluated_geometry=evaluated,reuse_geometry=self._geometry_cache if reuse else None,refresh_materials=reuse=='materials' or isinstance(reuse,dict),edited=transform_items if reuse=='materials' else None,dirty_meshes=reuse.get('dirty_meshes') if isinstance(reuse,dict) else None,shading_kept=isinstance(reuse,dict) and bool(reuse.get('shading_kept'))))
+            scene = scene_reading.read(held_key,lambda:host.snapshot(evaluated_geometry=evaluated,reuse_geometry=self._geometry_cache if reuse else None,refresh_materials=reuse=='materials' or isinstance(reuse,dict),edited=transform_items if reuse=='materials' else reuse.get('layers') if isinstance(reuse,dict) else None,dirty_meshes=reuse.get('dirty_meshes') if isinstance(reuse,dict) else None,shading_kept=isinstance(reuse,dict) and bool(reuse.get('shading_kept')),instances_of=reuse.get('instances_of') if isinstance(reuse,dict) else None))
+            # An edit of materials alone may have had the meshes that wear them read again (host.asked_of): from here on, an edit of those.
+            from . import material_edit
+            if reuse and material_edit.AGAIN:reuse=dict(reuse if isinstance(reuse,dict) else {},dirty_meshes=set(reuse.get('dirty_meshes') or () if isinstance(reuse,dict) else ())|set(material_edit.AGAIN[1]))
         # A move: every mesh where its item now stands, but the copies read again with it (incremental.classify).
         if reuse=='transforms' or (isinstance(reuse,dict) and reuse.get('placements')):
             from .incremental import refresh_transforms
@@ -2762,6 +2765,9 @@ class Panel(Tools, QtWidgets.QWidget):
                 from . import shapes
                 self._geometry_cache['_shapes']=shapes.note(modo.Scene(),None if full_capture else noted)
         if full_capture or isinstance(reuse,dict):self._last_full_capture=time.monotonic()
+                # Which of its meshes Modo renders, for something hidden or shown again after it (incremental.grown).
+                from .incremental import shown_items
+                self._geometry_cache['_shown_items']=shown_items(modo.Scene())
         if (full_capture or isinstance(reuse,dict)) and self._geometry_cache is not None and scene.get('_evaluated_data') is not None:
             # Whether each evaluated mesh stands where its item does, which lets a later move of an item be followed
             # without evaluating every mesh again, and which copies (a replicator's, no item's) are read again with it.
@@ -4308,7 +4314,8 @@ class Panel(Tools, QtWidgets.QWidget):
         if not held:self._live_drag_read=self._pull_waits=False;self._drag_reshaped={}
         try:
             import modo
-            full,items=self.changes.consume();time=lx.service.Selection().GetTime()
+            full,items=self.changes.consume(grown=True);time=lx.service.Selection().GetTime()
+            new,gone,seen=self.changes.consumed_new,self.changes.consumed_gone,self.changes.consumed_seen
             # The camera looked through, moved by navigating a viewport that looks through it: Modo tells of that only
             # once the mouse is let go, so where it stands is looked at while MoonLightIPR follows a drag.
             from . import drag_timing
@@ -4370,7 +4377,7 @@ class Panel(Tools, QtWidgets.QWidget):
             settling=not held and getattr(self,'_live_digest_pending',False)
             # A drag held at its first samples, let go with nothing more told: its scene is sampled to the end all the same.
             released=not held and getattr(self,'_drag_held',False)
-            if not (full or items or changed or settling or released):
+            if not (full or items or gone or seen or changed or settling or released):
                 if not held:self._fit_dragged=False
                 self._drag_count('nothing told');return
             self._drag_told(items)
@@ -4386,10 +4393,12 @@ class Panel(Tools, QtWidgets.QWidget):
                 self._drag_count('waited: a Render Boolean')
                 self.changes.put_back(full,items)
                 self.release_timer.start();return
-            reuse=not full and (not changed or render_alone) and bool(items or settling or released or render_alone) and self._geometry_cache is not None
+            reuse=not full and (not changed or render_alone) and bool(items or gone or seen or settling or released or render_alone) and self._geometry_cache is not None
             if reuse:
-                from .incremental import classify
-                reuse=classify(modo.Scene(),items,self._geometry_cache,self._drag_reshaped if held else None) if items else True
+                from .incremental import classify,grown
+                reuse=(grown(modo.Scene(),items,self._geometry_cache,new,gone,self._drag_reshaped if held else None,seen) if new or gone or seen else
+                       classify(modo.Scene(),items,self._geometry_cache,self._drag_reshaped if held else None) if items else True)
+                self.renderer.added=bool(reuse and not held and (new or gone or seen))
             # (Read whole once in a drag, as anything else is, below: its first move may give a new Render Boolean a place of its own.)
             if cutting and reuse not in (True,'transforms') and getattr(self,'_live_drag_read',False):
                 self._drag_count('waited: a Render Boolean')
@@ -4522,7 +4531,7 @@ class Panel(Tools, QtWidgets.QWidget):
                         scene=first if first is not None else self._capture()
             fast=None;camera_alone=False
             stepping=drag_timing.now()
-            if held and (ipr or xdrag) and reuse in (True,'transforms') and getattr(self,'_kept_capture',None) is not None:
+            if held and (ipr or xdrag) and reuse in (True,'transforms') and not (new or gone or seen) and getattr(self,'_kept_capture',None) is not None:
                 # Only where things stand made new in the scene sent last: the camera and meshes a drag moves.
                 from .incremental import move_only
                 others=[identity for identity in items if identity not in carried]
@@ -4562,7 +4571,7 @@ class Panel(Tools, QtWidgets.QWidget):
             # where the camera now stands (the user's dragon over an Ocean Plane, 2026-11-22: past a turn round it, the
             # sea in front of the view was the far rings, its waves "a batch of spikes around the dragon").
             ocean_plane=any(mesh.get('_ocean_plane') for mesh in ((getattr(self,'_kept_capture',None) or {}).get('meshes') or []))
-            if (fast is None and not held and xdrag and not blurred and not full and not changed and reuse in (True,'transforms') and items
+            if (fast is None and not held and xdrag and not blurred and not full and not changed and reuse in (True,'transforms') and items and not (new or gone or seen)
                     and not ocean_plane and getattr(self,'_drag_scene',None) is not None and getattr(self,'_kept_capture',None) is not None):
                 from .incremental import move_only
                 fast=move_only(modo.Scene(),self._kept_capture,list(items),loose=(self._geometry_cache or {}).get('_loose_items') or (),skies=True,
@@ -4583,7 +4592,7 @@ class Panel(Tools, QtWidgets.QWidget):
             # At rest under XPU2's realtime, the camera alone moved (a viewport navigated through it and let go, its place typed):
             # its place made new in the scene sent last, nothing else read, and sent as that alone (camera_text). Read and
             # written the usual way, a car's took 0.07 s of Modo's thread and 0.8 s more before XPU2 was told.
-            if (fast is None and not held and not blurred and not full and not changed and reuse is True and items and not ocean_plane
+            if (fast is None and not held and not blurred and not full and not changed and reuse is True and items and not (new or gone or seen) and not ocean_plane
                     and self._engine()=='moonray' and getattr(self,'_kept_followed',False) and getattr(self,'_kept_capture',None) is not None
                     and self._xpu2_previews()):
                 from .incremental import move_only

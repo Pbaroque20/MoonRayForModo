@@ -79,6 +79,18 @@ def wanted(materials):
     return any(_asks(material, seen) for material in (materials or {}).values())
 
 
+def tags(materials):
+    """The tags of the materials that ask for rest positions: the meshes they are on (on) are sent with them, and no others. Given to every
+    mesh of the scene, one projection in reference space on one part of a car had each of its meshes sent again, and made again by XPU2."""
+    return {tag for tag, material in (materials or {}).items() if _asks(material, set())}
+
+
+def on(mesh, tags, materials):
+    """Whether a mesh wears one of these materials. A tag without a material of its own wears the base material."""
+    from . import face_tags
+    return bool(tags) and any((tag if tag in materials else '') in tags for tag in face_tags.worn(mesh))
+
+
 def facing(materials):
     """The tags of the materials with a node in reference space: the meshes they are on are sent with rest normals. (Not for
     glitter alone, whose flakes keep the turn they had.)"""
