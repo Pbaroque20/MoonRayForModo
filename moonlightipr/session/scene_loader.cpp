@@ -660,6 +660,94 @@ static SceneLights readLights(Reader& in, const std::vector<uint32_t>& textures,
     return lights;
 }
 
+// A mesh's triangles as a scene's file has them (moonlightipr_scene.mesh_payload).
+struct Triangulated {
+    uint32_t vertexCount = 0, triangleCount = 0;
+    std::vector<float> positions, normals, closePositions, restPositions, cornerKeys;
+    std::vector<uint32_t> indices, materialIds;
+    std::vector<std::vector<float>> uvSets;
+
+    void read(Reader& in, uint32_t flags) {
+        vertexCount = in.value<uint32_t>();
+        triangleCount = in.value<uint32_t>();
+        positions = in.array<float>(size_t(vertexCount) * 3);
+        normals = in.array<float>(flags & MESH_HAS_NORMALS ? size_t(vertexCount) * 3 : 0);
+        indices = in.array<uint32_t>(size_t(triangleCount) * 3);
+        materialIds = in.array<uint32_t>(flags & MESH_HAS_MATERIAL_IDS ? triangleCount : 0);
+        uvSets.resize(flags & MESH_HAS_UVS ? in.value<uint32_t>() : 0);
+        if (uvSets.size() > UV_SLOT_COUNT) throw std::runtime_error("MoonLightIPR scene mesh has too many coordinate sets");
+        for (std::vector<float>& set : uvSets) set = in.array<float>(size_t(triangleCount) * 6);
+        closePositions = in.array<float>(flags & MESH_MOVES ? size_t(vertexCount) * 3 : 0);
+        // Its rest positions (form 'c'), for glitter in reference space.
+        restPositions = in.array<float>(flags & MESH_HAS_REST ? size_t(vertexCount) * 3 : 0);
+        // Its corners' normals as given (form 'e'): a displaced mesh's hard edges (hardEdgeVertices).
+        cornerKeys = in.array<float>(flags & MESH_HARD_EDGES ? size_t(triangleCount) * 9 : 0);
+    }
+
+    // As the renderer takes it, for as long as this lives.
+    MeshDesc described(uint32_t flags) {
+        if (normals.empty() && (flags & MESH_SMOOTH)) normals = smoothNormals(positions, indices);
+        sets.clear();
+        for (const std::vector<float>& set : uvSets) sets.push_back(set.data());
+        MeshDesc desc;
+        desc.positions = positions.data();
+        desc.normals = normals.empty() ? nullptr : normals.data();
+        desc.vertexCount = vertexCount;
+        desc.indices = indices.data();
+        desc.materialIds = materialIds.empty() ? nullptr : materialIds.data();
+        desc.triangleCount = triangleCount;
+        desc.uvSets = sets.data();
+        desc.uvSetCount = sets.size();
+        desc.restPositions = restPositions.empty() ? nullptr : restPositions.data();
+        return desc;
+    }
+
+private:
+    std::vector<const float*> sets;
+};
+
+// What a step of a drag of Render Booleans says of them (moonlightipr_steps._cuts), after its lights: this word; the cut faces that are
+// others than the scene's, each a mesh; where each is placed, over one of the scene's placements or past the last of them (or, of one that
+// the cutter has left, that nothing is there); and the cuts' description as a scene has it, its surfaces these placements. The kit looks for
+// the word in the program: one without it has such a drag's scenes packed whole.
+const char CUTS_WORD[] = "modo-cuts-v1";
+const uint32_t NOTHING_THERE = 0xffffffffu;
+
+struct StepCuts {
+    struct Face { uint32_t at, mesh, material, visibility; };
+    bool any = false;
+    std::vector<uint64_t> keys;
+    std::vector<uint32_t> flags;
+    std::vector<std::vector<int32_t>> slots;
+    std::vector<Triangulated> meshes;
+    std::vector<Face> faces;
+    std::string description;
+
+    void read(Reader& in) {
+        if (in.finished()) return;
+        any = true;
+        if (in.text(sizeof CUTS_WORD - 1) != CUTS_WORD) throw std::runtime_error("MoonLightIPR step says something of its cuts that is not modo-cuts-v1");
+        const uint32_t count = in.value<uint32_t>();
+        for (uint32_t m = 0; m < count; ++m) {
+            keys.push_back(in.value<uint64_t>());
+            flags.push_back(in.value<uint32_t>());
+            slots.push_back(in.array<int32_t>(UV_SLOT_COUNT));
+            if (!(flags.back() & MESH_HAS_DATA) || (flags.back() & (MESH_CURVES | MESH_SUBDIVIDE | MESH_DISPLACE | MESH_MOVES)))
+                throw std::runtime_error("MoonLightIPR step has a cut face of another kind than triangles");
+            meshes.emplace_back();
+            meshes.back().read(in, flags.back());
+            for (uint32_t index : meshes.back().indices)
+                if (index >= meshes.back().vertexCount) throw std::runtime_error("MoonLightIPR step has a cut face whose index is out of range");
+        }
+        faces.resize(in.value<uint32_t>());
+        for (Face& face : faces) {
+            face = in.value<Face>();
+            if (face.mesh != NOTHING_THERE && face.mesh >= count) throw std::runtime_error("MoonLightIPR step places a cut face that is not in it");
+        }
+        description = in.text(in.value<uint32_t>());
+    }
+};
+
 // The scene as it was last applied whole, for a drag's steps to be laid over (SceneLoader::step).
 struct SceneLoader::Whole {
     uint32_t flags = 0;
@@ -668,8 +756,10 @@ struct SceneLoader::Whole {
     std::vector<uint32_t> textures, grids;
     std::vector<Instance> instances;
     SceneLights lights;
+    std::string booleans;
+    uint32_t lightSets = 1;
     // What the step before put elsewhere, to be put back by one that does not.
-    bool moved = false, lit = false;
+    bool moved = false, lit = false, cut = false;
 };
 
 SceneLoader::SceneLoader(Renderer& renderer) : renderer(renderer) {}
@@ -720,8 +810,9 @@ void SceneLoader::finish(SceneHead& head) {
 
 // A step of a drag: the scene applied last (apply) with its camera, some of its objects or its lights elsewhere, everything else of it as it
 // is on the card. Its bytes: a head as a scene's; how many placements stand elsewhere than in that scene, each its number and where it
-// stands; whether the lights do, and then all of them. Read whole before anything of it is taken up. Throws where the scene is not one it can
-// be laid over: the host sends that whole then.
+// stands; whether the lights do, and then all of them; and where its Render Booleans cut elsewhere, their cut faces and their description
+// (StepCuts). Read whole before anything of it is taken up. Throws where the scene is not one it can be laid over: the host sends that whole
+// then.
 SceneSettings SceneLoader::step(const char* data, size_t size) {
     if (!whole || !whole->still) throw std::runtime_error("MoonLightIPR has no scene to lay this step over");
     Reader in(data, size);
@@ -730,15 +821,11 @@ SceneSettings SceneLoader::step(const char* data, size_t size) {
         !std::equal(head.workingSpace, head.workingSpace + 9, whole->workingSpace))
         throw std::runtime_error("MoonLightIPR cannot lay this step over the scene it has");
     const uint32_t moved = in.value<uint32_t>();
-    std::vector<Instance> instances;
-    if (moved || whole->moved) instances = whole->instances;
-    for (uint32_t i = 0; i < moved; ++i) {
-        const uint32_t at = in.value<uint32_t>();
-        if (at >= instances.size()) throw std::runtime_error("MoonLightIPR step moves a placement that is not there");
-        Instance& instance = instances[at];
-        in.floats(instance.transform, 12);
-        std::copy(instance.transform, instance.transform + 12, instance.closeTransform);
-        std::copy(instance.transform, instance.transform + 12, instance.frameTransform);
+    std::vector<std::pair<uint32_t, std::array<float, 12>>> places(moved);
+    for (auto& place : places) {
+        place.first = in.value<uint32_t>();
+        if (place.first >= whole->instances.size()) throw std::runtime_error("MoonLightIPR step moves a placement that is not there");
+        in.floats(place.second.data(), 12);
     }
     const bool lit = in.value<uint32_t>() != 0;
     SceneLights lights;
@@ -747,9 +834,43 @@ SceneSettings SceneLoader::step(const char* data, size_t size) {
         if (lights.distant.size() != whole->lights.distant.size() || lights.local.size() != whole->lights.local.size())
             throw std::runtime_error("MoonLightIPR step has other lights than its scene");
     }
+    StepCuts cuts;
+    cuts.read(in);
     if (!in.finished()) throw std::runtime_error("MoonLightIPR step has trailing data");
+    const bool placed = moved || whole->moved || cuts.any || whole->cut;
+    std::vector<Instance> instances;
+    if (placed) instances = whole->instances;
+    for (const auto& [at, place] : places)
+        for (float* to : {instances[at].transform, instances[at].closeTransform, instances[at].frameTransform}) std::copy(place.begin(), place.end(), to);
+    for (const StepCuts::Face& face : cuts.faces) {
+        if (face.at > instances.size()) throw std::runtime_error("MoonLightIPR step leaves a gap among its placements");
+        if (face.at == instances.size()) instances.emplace_back();
+        if ((face.visibility >> 8) >= whole->lightSets) throw std::runtime_error("MoonLightIPR step refers to a missing light set");
+    }
     begin(head);
     fitLens(head);
+    // The cut faces, each in the memory of one of the step before.
+    for (size_t m = 0; m < cuts.meshes.size(); ++m) {
+        if (m == passing.size()) passing.push_back({Renderer::NO_MESH, 0});
+        if (passing[m].index == Renderer::NO_MESH || passing[m].key != cuts.keys[m]) {
+            passing[m].key = 0;     // (not that one any more, should this fail)
+            passing[m].index = renderer.passingMesh(cuts.meshes[m].described(cuts.flags[m]), passing[m].index);
+            passing[m].key = cuts.keys[m];
+        }
+        renderer.setMeshUvSlots(passing[m].index, cuts.slots[m].data());
+    }
+    for (const StepCuts::Face& face : cuts.faces) {
+        Instance& instance = instances[face.at];
+        if (face.mesh == NOTHING_THERE) {
+            instance.visibility = 0;
+            continue;
+        }
+        instance = Instance();      // (it stands in the world as it is: Render Booleans are cut there)
+        instance.mesh = passing[face.mesh].index;
+        instance.material = face.material;
+        instance.light = -1;
+        instance.visibility = face.visibility;
+    }
     if (lit || whole->lit) {
         const SceneLights& now = lit ? lights : whole->lights;
         renderer.setDistantLights(now.distant.data(), now.distant.size());
@@ -757,10 +878,10 @@ SceneSettings SceneLoader::step(const char* data, size_t size) {
         whole->lit = lit;
     }
     renderer.setLightMotion(nullptr, 0, nullptr, 0);
-    if (!instances.empty()) {
-        renderer.setInstances(instances.data(), instances.size());
-        whole->moved = moved != 0;
-    }
+    if (cuts.any || whole->cut) renderer.setInstances(instances.data(), instances.size(), cuts.any ? cuts.description : whole->booleans);
+    else if (placed) renderer.setInstances(instances.data(), instances.size());
+    whole->moved = moved != 0;
+    whole->cut = cuts.any;
     finish(head);
     stepLog()("a step");
     return head.settings;
@@ -1244,10 +1365,12 @@ SceneSettings SceneLoader::apply(const std::string& path) {
                 cached = meshes.emplace(key, CachedMesh{renderer.addCurves(desc), 0}).first;
             }
         } else if (flags & MESH_HAS_DATA) {
-            uint32_t vertexCount = 0, triangleCount = 0;
-            std::vector<float> positions, normals, closePositions, restPositions, cornerKeys;
-            std::vector<uint32_t> indices, materialIds;
-            std::vector<std::vector<float>> uvSets;
+            Triangulated plain;
+            uint32_t &vertexCount = plain.vertexCount, &triangleCount = plain.triangleCount;
+            std::vector<float> &positions = plain.positions, &normals = plain.normals, &closePositions = plain.closePositions;
+            std::vector<float> &restPositions = plain.restPositions, &cornerKeys = plain.cornerKeys;
+            std::vector<uint32_t> &indices = plain.indices, &materialIds = plain.materialIds;
+            std::vector<std::vector<float>>& uvSets = plain.uvSets;
             if (flags & MESH_SUBDIVIDE) {
                 // A control cage: polygons as they were modelled, subdivided here as MoonRay does
                 // for a subdivision surface.
@@ -1274,20 +1397,7 @@ SceneSettings SceneLoader::apply(const std::string& path) {
                     triangleCount = uint32_t(indices.size() / 3);
                 }
             } else {
-                vertexCount = in.value<uint32_t>();
-                triangleCount = in.value<uint32_t>();
-                positions = in.array<float>(size_t(vertexCount) * 3);
-                normals = in.array<float>(flags & MESH_HAS_NORMALS ? size_t(vertexCount) * 3 : 0);
-                indices = in.array<uint32_t>(size_t(triangleCount) * 3);
-                materialIds = in.array<uint32_t>(flags & MESH_HAS_MATERIAL_IDS ? triangleCount : 0);
-                uvSets.resize(flags & MESH_HAS_UVS ? in.value<uint32_t>() : 0);
-                if (uvSets.size() > UV_SLOT_COUNT) throw std::runtime_error("MoonLightIPR scene mesh has too many coordinate sets");
-                for (std::vector<float>& set : uvSets) set = in.array<float>(size_t(triangleCount) * 6);
-                closePositions = in.array<float>(flags & MESH_MOVES ? size_t(vertexCount) * 3 : 0);
-                // Its rest positions (form 'c'), for glitter in reference space.
-                restPositions = in.array<float>(flags & MESH_HAS_REST ? size_t(vertexCount) * 3 : 0);
-                // Its corners' normals as given (form 'e'): a displaced mesh's hard edges (hardEdgeVertices).
-                cornerKeys = in.array<float>(flags & MESH_HARD_EDGES ? size_t(triangleCount) * 9 : 0);
+                plain.read(in, flags);
             }
             // A displaced mesh: how often to split it, the material its instances give it, and each displacing
             // material's program (form 'L').
@@ -1583,9 +1693,8 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     renderer.setLightMotion(closingDistant.data(), closingDistant.size(), closingLocal.data(), closingLocal.size());
     renderer.setLightSets(lightSets.data(), setWords, setCount);
     lap("lights");
-    renderer.setInstances(instances.data(), instances.size());
+    renderer.setInstances(instances.data(), instances.size(), booleans);
     lap("instances");
-    renderer.setBooleans(booleans);
     renderer.setRoundEdges(rounds);
     lap("cuts and edges");
     for (auto entry = meshes.begin(); entry != meshes.end();) {
@@ -1687,6 +1796,8 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     whole->grids = std::move(gridIndices);
     whole->instances = std::move(instances);
     whole->lights = std::move(sceneLights);
+    whole->booleans = booleans;
+    whole->lightSets = setCount;
     lap("environment, size and camera");
     return settings;
 }

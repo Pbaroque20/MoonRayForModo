@@ -2150,6 +2150,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime, p
     parts += [struct.pack('<I', len(rounds)), rounds]
     if placed is not None:
         placed.pack(compiler, named, own, local, boolean_names, lamps, standing)
+        placed.cut(instances, len(table[1]), material_index, compiler.slots, resting, displaces)
     # Drop cached triangulations of meshes that have left the scene.
     for identity in [k for k, v in _packed.items() if v[0] not in used]:
         del _packed[identity]

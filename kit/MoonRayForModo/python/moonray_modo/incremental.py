@@ -657,6 +657,8 @@ def placed_records(scene,snapshot,result,identities,camera):
 
 
 MOVES=('translation','rotation','scale','transform')
+# move_only's cuts, for a renderer whose steps may have cut faces that the scene it holds has not.
+COME_AND_GO='come and go'
 
 
 # Why move_only last declined a drag, for probes and the Render Log.
@@ -696,7 +698,8 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
     channel modifiers; transform_targets). watched: the camera navigated (the panel's _camera_moved), when it is a MoonRay
     camera item chosen to render through rather than the scene's camera (Modo's render camera). skies: an environment's picture
     turned is a move as well (environments_turned), for a renderer that takes it as one. cuts: a Render Boolean moved is one too, or
-    a part it cuts, the cut faces made again where they now stand (render_booleans.followed), for a renderer that takes those. Reading a heavy car again for
+    a part it cuts, the cut faces made again where they now stand (render_booleans.followed), for a renderer that takes those;
+    COME_AND_GO: for one that takes cut faces the scene sent has not. Reading a heavy car again for
     each step of a camera drag held Modo ~150 ms a step; this asks it only for matrices."""
     from .host import world_matrix
     camera=snapshot.get('camera') or {}
@@ -787,7 +790,7 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
         if cuts and snapshot.get('render_booleans') and (cutters or any((mesh.get('source_item') or mesh['identity'].split('|')[0]) in targets for mesh in meshes)):
             from .render_booleans import followed
             # (A part that is not cut and cannot be told so either goes as anything else does: cut once it is let go of.)
-            if not followed(result,{cutter:world_matrix(scene.item(cutter)) for cutter in cutters}) and (cutters or targets&cutting):
+            if not followed(result,{cutter:world_matrix(scene.item(cutter)) for cutter in cutters},cuts==COME_AND_GO) and (cutters or targets&cutting):
                 return _refused('a cut the scene has no place for')
         return result
     except (RuntimeError,LookupError,AttributeError,KeyError,TypeError) as exc:return _refused(type(exc).__name__+': '+str(exc))

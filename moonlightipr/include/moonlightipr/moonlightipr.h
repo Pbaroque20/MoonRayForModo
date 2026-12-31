@@ -558,8 +558,15 @@ public:
     uint32_t addCurves(const CurveDesc& curves);
     // Frees a mesh no instance uses; its index may be handed out again.
     void removeMesh(uint32_t mesh);
+    // A mesh that one step of a drag has, and the next another (a Render Boolean's cut face): made in the memory of the one before it
+    // (mesh; NO_MESH: a new one), its structure built quickly and not made smaller after, so that nothing waits for the graphics card.
+    // Returns its index. It is there for the setInstances after it.
+    static const uint32_t NO_MESH = 0xffffffffu;
+    uint32_t passingMesh(const MeshDesc& desc, uint32_t mesh = NO_MESH);
     // Rebuilds only the instance layer, which is all a transform edit costs.
     void setInstances(const Instance* instances, size_t count);
+    // That and setBooleans together, for a step of a drag: laid out for the card once, as the next picture begins.
+    void setInstances(const Instance* instances, size_t count, const std::string& booleans);
     // Says which of a mesh's coordinate sets serves each scene-wide slot (-1 for none).
     void setMeshUvSlots(uint32_t mesh, const int32_t slots[UV_SLOT_COUNT]);
     uint32_t addTexture(const TextureDesc& texture);

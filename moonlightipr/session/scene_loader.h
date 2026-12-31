@@ -54,6 +54,12 @@ private:
         uint64_t lastUsed;
     };
     Renderer& renderer;
+    // The cut faces of a drag's last step (Renderer::passingMesh), each made again by the next in the memory it has. key: which it is.
+    struct Passing {
+        uint32_t index;
+        uint64_t key;
+    };
+    std::vector<Passing> passing;
     std::unordered_map<uint64_t, CachedMesh> meshes;
     std::unordered_map<uint64_t, CachedMesh> textures;  // the same bookkeeping, for images
     std::unordered_map<uint64_t, CachedMesh> grids;     // and for the grids of densities fogs have

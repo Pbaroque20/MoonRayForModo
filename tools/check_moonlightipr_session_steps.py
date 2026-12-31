@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
 """A drag's step laid over the scene the MoonLightIPR session holds (moonlightipr_steps) gives the picture that scene gives packed whole with
-things elsewhere, bit for bit: the camera, objects, instances and lights moved, and put back. A step of another scene is refused and the session
-goes on. Run outside Modo; needs a graphics card. MOONLIGHTIPR_SESSION names another build's folder."""
+things elsewhere, bit for bit: the camera, objects, instances and lights moved, and put back; and Render Booleans, whose cut faces change with them
+and come and go. A step of another scene is refused and the session goes on. Run outside Modo; needs a graphics card. MOONLIGHTIPR_SESSION names
+another build's folder, SDF_BAKE a sdf_bake.exe where the kit here has none (without either, no booleans are tried)."""
 import os
 import pathlib
 import sys
@@ -17,14 +18,47 @@ from moonray_modo import moonlightipr_scene, moonlightipr_steps  # noqa: E402
 SIZE = fixture.WIDTH, fixture.HEIGHT
 
 
+def cutters(before):
+    """A scene with a ball cut out of what it reaches, and a drag of it: {what: a step's scene}. None without the program that cuts."""
+    from moonray_modo import render_booleans
+    if os.environ.get('SDF_BAKE'):
+        render_booleans.baker = lambda: pathlib.Path(os.environ['SDF_BAKE'])
+    try:
+        if not pathlib.Path(render_booleans.baker()).is_file():
+            return None
+    except ValueError:
+        return None
+    points, faces = fixture.ball()
+    solid = [mesh for mesh in before['meshes'] if mesh['identity'] != 'ground'] + [
+        {'name': 'Egg', 'identity': 'egg', 'vertices': points, 'faces': faces, 'material': 'red', 'matrix': fixture.placed(1.0, 1, 2.2, .7)}]
+    ground = [mesh for mesh in before['meshes'] if mesh['identity'] == 'ground']
+    held = [mesh for mesh in solid if 'instances' not in mesh]
+    where = [mesh['matrix'][12:15] for mesh in held]
+
+    def cut(x, y, z, moved=None):
+        scene = dict(before, meshes=[dict(mesh, **moved.get(mesh['identity'], {})) if moved else mesh for mesh in solid], render_booleans=[
+            {'identity': 'cutter', 'name': 'Cutter', 'shape': 0, 'radius': .8, 'height': 1.0, 'local_shader': False, 'hollow': False,
+             'matrix': fixture.placed(x, y, z)}])
+        render_booleans.place(scene, [])
+        # (The ground lets every part stand on it, and is no part itself.)
+        return dict(scene, meshes=ground + scene['meshes'])
+    (ax, ay, az), (bx, by, bz) = where
+    first = cut(ax + .3, ay + .6, az + .7)
+    shifted = {held[0]['identity']: {'matrix': held[0]['matrix'][:12] + [ax + .3, ay, az, 1]}}
+    return first, {'a cutter': cut(ax + .1, ay + .7, az + .7), 'a cutter in another part': cut(bx - .2, by + .5, bz + .5),
+                   'a part that is cut': cut(ax + .3, ay + .6, az + .7, shifted), 'a cutter that reaches nothing': cut(ax, ay + 40.0, az), 'the cutter put back': first}
+
+
 def main():
     own = os.environ.get('MOONLIGHTIPR_SESSION')
     if own:
         popen = fixture.subprocess.Popen
-        fixture.subprocess.Popen = lambda args, **more: popen([str(pathlib.Path(own) / pathlib.Path(a).name) for a in args], **more)
+        # (The session's alone: sdf_bake.exe is started here too.)
+        fixture.subprocess.Popen = lambda args, **more: popen(
+            [str(pathlib.Path(own) / pathlib.Path(a).name) for a in args] if pathlib.Path(args[0]).name.startswith('moonlightipr') else args, **more)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         session = fixture.Session(pathlib.Path(folder))
-        said = lambda line: (session.process.stdin.write((line + '\n').encode()), session.process.stdin.flush())
+        said = lambda line, beside=b'': (session.process.stdin.write((line + '\n').encode() + beside), session.process.stdin.flush())
         before = dict(fixture.snapshot(), lights=fixture.snapshot().get('lights') or [
             {'identity': 'key', 'name': 'Key', 'kind': 'RectLight', 'color': [1, .9, .8], 'intensity': 5.0, 'matrix': fixture.placed(2, 5, 2), 'width': 1.0, 'height': .5}])
         placed = moonlightipr_steps.Placed(before, 0, None)
@@ -55,14 +89,41 @@ def main():
         session.generation += 1
         said('step %d modo-step-v1 %d %s' % (session.generation, placed.id + 100, told.hex()))
         assert session.wait()['event'] == 'FAILED'
-        for name, scene in steps.items():
-            session.send(moonlightipr_scene.pack(dict(scene, _drag=True), *SIZE, environment=0, known=keys, samples=1)[0])
-            result = session.wait()
-            assert result['event'] == 'DONE', name
-            same = result['pixels'] == whole[name][0]
-            print('%-20s %s; the step\'s picture after %.1f ms' % (name, 'the same picture' if same else 'ANOTHER PICTURE', whole[name][1]), flush=True)
-            if not same:
-                raise SystemExit(1)
+        def compare(steps, keys):
+            for name, scene in steps.items():
+                session.send(moonlightipr_scene.pack(dict(scene, _drag=True), *SIZE, environment=0, known=keys, samples=1)[0])
+                result = session.wait()
+                assert result['event'] == 'DONE', name
+                same = result['pixels'] == whole[name][0]
+                print('%-30s %s; the step\'s picture after %.1f ms' % (name, 'the same picture' if same else 'ANOTHER PICTURE', whole[name][1]), flush=True)
+                if not same:
+                    if os.environ.get('KEEP_PICTURES'):
+                        for kind, pixels in (('step', whole[name][0]), ('whole', result['pixels'])):
+                            pathlib.Path(os.environ['KEEP_PICTURES'], '%s-%s.f32' % (name.replace(' ', '-'), kind)).write_bytes(bytes(pixels))
+                    raise SystemExit(1)
+        compare(steps, keys)
+        booleans = cutters(before)
+        if booleans is None:
+            print('Render Booleans not tried: no sdf_bake.exe here (SDF_BAKE)')
+        else:
+            first, steps = booleans
+            placed = moonlightipr_steps.Placed(first, 0, None)
+            payload, keys, _ = moonlightipr_scene.pack(first, *SIZE, environment=0, samples=16, placed=placed)
+            session.send(payload)
+            assert session.wait()['event'] == 'DONE'
+            placed.id = session.generation
+            for name, scene in steps.items():
+                told = moonlightipr_steps.step(placed, dict(scene, _drag=True), *SIZE, 0, 1, True, None, cuts=True)
+                assert told is not None, name + ' is no step'
+                assert (moonlightipr_steps.CUTS in told) == (name != 'the cutter put back'), name
+                session.generation += 1
+                began = time.perf_counter()
+                said('step %d modo-cuts-v1 %d %d' % (session.generation, placed.id, len(told)), told)
+                result = session.wait()
+                assert result['event'] == 'DONE', name
+                whole[name] = result['pixels'], 1000 * (result['first'] - began)
+            assert len({bytes(whole[name][0]) for name in steps}) == len(steps), 'a step shows what another does'
+            compare(steps, keys)
         session.process.kill()
         session.process.wait(10)
 

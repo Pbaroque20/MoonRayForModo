@@ -8,6 +8,8 @@
 //   step <generation> modo-step-v1 <whole> <bytes>   the scene last loaded whole (its generation) with its camera, some of its objects or
 //                               its lights elsewhere: SceneLoader::step's bytes in hexadecimal, so that a drag's steps need no file and
 //                               nothing else of the scene is told again. Answered as a scene is; FAILED asks for the scene whole.
+//   step <generation> modo-cuts-v1 <whole> <count>   the same, the bytes themselves after the line, so many: Render Booleans may be
+//                               among what is elsewhere, and their cut faces are long (StepCuts). For a host that found the word here.
 //   wake                        a drag may come (the mouse went down in Modo): the graphics card is kept awake for a moment (Renderer::stir)
 //   pause                       stop sampling but keep everything loaded
 //   continue <generation>       sample on from where a pause left that scene (a mouse pressed that moved nothing)
@@ -51,13 +53,19 @@
 
 namespace {
 
-// Standard input blocks, so a reader thread hands lines to the render loop.
+// What the host writes: a line, and after that of a step told in bytes (modo-cuts-v1), these.
+struct Command {
+    std::string line;
+    std::vector<char> bytes;
+};
+
+// Standard input blocks, so a reader thread hands commands to the render loop. It takes what has come by the block: by the library's getline,
+// a character at a time, a cut face of 10,000 triangles took a fifth of a second to read, ten times what it took to draw.
 class Commands {
 public:
     Commands() : reader([this] {
-        std::string line;
-        while (std::getline(std::cin, line)) push(line);
-        push("quit");   // the plugin closed the pipe or exited
+        read();
+        push({"quit", {}});     // the plugin closed the pipe or exited
     }) { reader.detach(); }
 
     bool waiting() {
@@ -67,31 +75,65 @@ public:
     // Whether another scene, or another step of a drag, waits behind the line taken last: that one is not worth rendering any more.
     bool overtaken() {
         std::lock_guard<std::mutex> lock(mutex);
-        for (const std::string& line : lines)
-            if (line.compare(0, 5, "step ") == 0 || line.compare(0, 6, "scene ") == 0) return true;
+        for (const Command& command : lines)
+            if (command.line.compare(0, 5, "step ") == 0 || command.line.compare(0, 6, "scene ") == 0) return true;
         return false;
     }
     // The line that next() would give, without taking it.
     std::string front() {
         std::lock_guard<std::mutex> lock(mutex);
-        return lines.empty() ? std::string() : lines.front();
+        return lines.empty() ? std::string() : lines.front().line;
     }
-    std::string next() {
+    Command next() {
         std::unique_lock<std::mutex> lock(mutex);
         ready.wait(lock, [this] { return !lines.empty(); });
-        std::string line = lines.front();
+        Command command = std::move(lines.front());
         lines.pop_front();
-        return line;
+        return command;
     }
 
 private:
-    void push(const std::string& line) {
-        { std::lock_guard<std::mutex> lock(mutex); lines.push_back(line); }
+    void push(Command command) {
+        { std::lock_guard<std::mutex> lock(mutex); lines.push_back(std::move(command)); }
         ready.notify_one();
+    }
+    // Until the host has closed its end.
+    void read() {
+        const HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+        std::vector<char> block(size_t(1) << 20), held;
+        size_t at = 0;      // what of held is handed on
+        const auto more = [&] {
+            DWORD got = 0;
+            if (!ReadFile(in, block.data(), DWORD(block.size()), &got, nullptr) || !got) return false;
+            if (at) held.erase(held.begin(), held.begin() + std::ptrdiff_t(at)), at = 0;
+            held.insert(held.end(), block.begin(), block.begin() + got);
+            return true;
+        };
+        for (;;) {
+            size_t looked = at;
+            const char* end = nullptr;
+            while (!(end = looked < held.size() ? static_cast<const char*>(std::memchr(held.data() + looked, '\n', held.size() - looked)) : nullptr)) {
+                const size_t seen = held.size() - at;
+                if (!more()) return;
+                looked = at + seen;
+            }
+            Command command;
+            command.line.assign(held.data() + at, size_t(end - held.data()) - at);
+            at = size_t(end - held.data()) + 1;
+            if (!command.line.empty() && command.line.back() == '\r') command.line.pop_back();
+            if (command.line.compare(0, 5, "step ") == 0 && command.line.find(" modo-cuts-v1 ") != std::string::npos) {
+                const size_t count = size_t(std::strtoull(command.line.c_str() + command.line.rfind(' ') + 1, nullptr, 10));
+                while (held.size() - at < count)
+                    if (!more()) return;
+                command.bytes.assign(held.begin() + std::ptrdiff_t(at), held.begin() + std::ptrdiff_t(at + count));
+                at += count;
+            }
+            push(std::move(command));
+        }
     }
     std::mutex mutex;
     std::condition_variable ready;
-    std::deque<std::string> lines;
+    std::deque<Command> lines;
     std::thread reader;
 };
 
@@ -129,12 +171,15 @@ void filmTold(ModoFilmImage& image, const std::string& word, const std::string& 
     else std::cerr << "MoonLightIPR ignored a film not told as modo-film-v1" << std::endl;
 }
 
-// The bytes of a step, as its command has them after the generation: "modo-step-v1 <whole> <hexadecimal>". The first word stands in this
-// program for the host to find (moonlightipr_steps.py), which tells a step to no other. whole: the scene loaded last.
-std::vector<char> stepBytes(const std::string& told, const std::string& whole) {
+// The bytes of a step, as its command has them after the generation: "modo-step-v1 <whole> <hexadecimal>", or "modo-cuts-v1 <whole> <count>"
+// and the bytes beside the line (raw). The first word stands in this program for the host to find (moonlightipr_steps.py), which tells a step
+// to no other. whole: the scene loaded last.
+std::vector<char> stepBytes(const std::string& told, std::vector<char>& raw, const std::string& whole) {
     const size_t first = told.find(' '), second = first == std::string::npos ? first : told.find(' ', first + 1);
-    if (second == std::string::npos || told.compare(0, first, "modo-step-v1") != 0) throw std::runtime_error("it is not told as modo-step-v1");
+    const bool plain = second != std::string::npos && told.compare(0, first, "modo-cuts-v1") == 0;
+    if (second == std::string::npos || !(plain || told.compare(0, first, "modo-step-v1") == 0)) throw std::runtime_error("it is not told as modo-step-v1");
     if (whole.empty() || told.compare(first + 1, second - first - 1, whole) != 0) throw std::runtime_error("the scene it belongs to is not the one loaded");
+    if (plain) return std::move(raw);
     const auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; };
     std::vector<char> bytes;
     bytes.reserve((told.size() - second) / 2);
@@ -306,7 +351,8 @@ int main(int argc, char** argv) {
         auto awake = std::chrono::steady_clock::now();
         for (;;) {
             while (wakes && !commands.waiting() && std::chrono::steady_clock::now() < awake) renderer.stir();
-            std::istringstream command(commands.next());
+            Command said = commands.next();
+            std::istringstream command(said.line);
             std::string verb, generation, path;
             command >> verb >> generation;
             std::getline(command >> std::ws, path);     // a path may contain spaces
@@ -403,7 +449,7 @@ int main(int argc, char** argv) {
                 compilingFor = generation;
                 moonlightipr::stepLog().begin();
                 if (verb == "step") {
-                    const std::vector<char> bytes = stepBytes(path, wholeGeneration);
+                    const std::vector<char> bytes = stepBytes(path, said.bytes, wholeGeneration);
                     settings = loader.step(bytes.data(), bytes.size());
                 } else {
                     wholeGeneration.clear();

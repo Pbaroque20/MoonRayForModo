@@ -408,6 +408,7 @@ struct Renderer::Impl {
         }
     }
     size_t materialCount = 0, layerCount = 0, lightCount = 0;
+    bool tableStale = false;    // a passing mesh is another than meshTable says (Renderer::passingMesh)
     // For solid: whether a material may let a ray by, and whether an instance is cut, or shows what a cut opened.
     std::vector<uint8_t> letsBy, cut;
     bool solidStale = false;
@@ -423,6 +424,7 @@ struct Renderer::Impl {
     Buffer roundBlendTable;                              // where rounding meshes meet (rnde::Blend)
     std::vector<std::unique_ptr<Buffer>> roundBlendFields;  // their fields' values
     std::string rounds;
+    std::unordered_map<std::string, unsigned> roundNames;   // the grid of each instance that rounds, by its name
     std::vector<std::unique_ptr<Buffer>> booleanGrids;
     std::string booleans;
     // MoonRay's glitter: each material's tables (glitter::tables), kept by its seed and randomness while materials use them.
@@ -776,8 +778,16 @@ struct Renderer::Impl {
         aovsSbt.raygenRecord = aovsRecord.ptr;
     }
 
-    // refit moves an existing structure to the vertices now in the mesh's buffer.
-    void buildMesh(Mesh& mesh, size_t vertexCount, size_t triangleCount, bool refit = false) {
+    // Where a mesh goes among them.
+    uint32_t keep(std::unique_ptr<Mesh> mesh) {
+        auto slot = std::find(meshes.begin(), meshes.end(), nullptr);
+        if (slot == meshes.end()) slot = meshes.emplace(slot);
+        *slot = std::move(mesh);
+        return uint32_t(slot - meshes.begin());
+    }
+
+    // refit moves an existing structure to the vertices now in the mesh's buffer. passing: it is there for one step of a drag.
+    void buildMesh(Mesh& mesh, size_t vertexCount, size_t triangleCount, bool refit = false, bool passing = false) {
         // Rays switch the any-hit test off themselves unless the scene has a partly absent material or a fog, whose
         // edges must each be counted once.
         const unsigned flags = OPTIX_GEOMETRY_FLAG_REQUIRE_SINGLE_ANYHIT_CALL;
@@ -830,12 +840,18 @@ struct Renderer::Impl {
                 mesh.accel.ptr, sizes.outputSizeInBytes, &mesh.handle, nullptr, 0));
             return;
         }
-        options.buildFlags = mesh.curves ? CURVE_BUILD_FLAGS : OPTIX_BUILD_FLAG_ALLOW_COMPACTION | OPTIX_BUILD_FLAG_PREFER_FAST_TRACE;
+        options.buildFlags = mesh.curves ? CURVE_BUILD_FLAGS : passing ? OPTIX_BUILD_FLAG_PREFER_FAST_BUILD
+                                         : OPTIX_BUILD_FLAG_ALLOW_COMPACTION | OPTIX_BUILD_FLAG_PREFER_FAST_TRACE;
         options.operation = OPTIX_BUILD_OPERATION_BUILD;
         OptixAccelBufferSizes sizes = {};
         ML_CHECK(optixAccelComputeMemoryUsage(context, &options, &input, 1, &sizes));
         accelTemp.reserve(sizes.tempSizeInBytes);
         mesh.accel.reserve(sizes.outputSizeInBytes);
+        if (passing) {
+            ML_CHECK(optixAccelBuild(context, nullptr, &options, &input, 1, accelTemp.ptr, sizes.tempSizeInBytes,
+                mesh.accel.ptr, sizes.outputSizeInBytes, &mesh.handle, nullptr, 0));
+            return;
+        }
         Buffer compactedSize;
         compactedSize.reserve(sizeof(uint64_t));
         OptixAccelEmitDesc emit = {};
@@ -877,6 +893,7 @@ struct Renderer::Impl {
         }
         meshTable.upload(table);
         params.meshes = meshTable.ptr;
+        tableStale = false;
     }
 
     // Which of an instance's own moments (Instance::steps) is the last one at or before a time, the closing's never.
@@ -905,6 +922,21 @@ struct Renderer::Impl {
         return all != 0;
     }
 
+    // What stands where from now on; not laid out for the card yet (buildInstances).
+    void place(const Instance* placed, size_t count) {
+        for (size_t i = 0; i < count; ++i)
+            if (placed[i].mesh >= meshes.size() || !meshes[placed[i].mesh]) throw std::runtime_error("MoonLightIPR instance refers to a missing mesh");
+        instances.assign(placed, placed + count);
+        instancesMove = meshesMove = false;
+        for (const Instance& instance : instances) {
+            instancesMove = instancesMove || instance.moves;
+            meshesMove = meshesMove || !meshes[instance.mesh]->close.empty();
+        }
+        if (tableStale) uploadMeshTable();
+        updateCameraMedium();  // the fogs' boxes may have moved
+        restart();
+    }
+
     // time runs from 0, the shutter opening, to 1, its closing.
     void buildInstances(float time = 0.0f) {
         std::vector<signed char> stopsAll(meshes.size(), -1);
@@ -929,7 +961,8 @@ struct Renderer::Impl {
             input[i].instanceId = unsigned(i);
             input[i].sbtOffset = meshes[instances[i].mesh]->curves ? (meshes[instances[i].mesh]->linear ? 2 : 1) : 0;
             input[i].visibilityMask = instances[i].visibility & 255u;
-            if ((instances[i].visibility & 31u) != 31u) mixed = true;
+            // (One that nothing sees, a cut face the cutter has left in this step of a drag, is no reason to ask of any other.)
+            if ((instances[i].visibility & 255u) && (instances[i].visibility & 31u) != 31u) mixed = true;
             input[i].flags = solid(i, stopsAll) ? OPTIX_INSTANCE_FLAG_DISABLE_ANYHIT : OPTIX_INSTANCE_FLAG_NONE;
             input[i].traversableHandle = meshes[instances[i].mesh]->handle;
             table[i] = {instances[i].mesh, instances[i].material, instances[i].light, instances[i].visibility >> 8, instances[i].value};
@@ -1604,7 +1637,8 @@ static bool openSurfaceOf(const float* positions, size_t vertexCount, const uint
     return area > 0 && std::fabs(volume) < 0.04 * area * std::sqrt(area);
 }
 
-uint32_t Renderer::addMesh(const MeshDesc& desc) {
+// A mesh's points, its triangles and all else it is described by, on the card. Throws where they do not hold together.
+static void fill(Mesh* mesh, const MeshDesc& desc) {
     if (!desc.positions || !desc.indices || !desc.vertexCount || !desc.triangleCount)
         throw std::runtime_error("MoonLightIPR mesh needs positions and triangle indices");
     if (desc.vertexCount > 0xffffffffu || desc.triangleCount > 0xffffffffu)
@@ -1612,7 +1646,6 @@ uint32_t Renderer::addMesh(const MeshDesc& desc) {
     for (size_t i = 0; i < desc.triangleCount * 3; ++i)
         if (desc.indices[i] >= desc.vertexCount) throw std::runtime_error("MoonLightIPR mesh index is out of range");
 
-    auto mesh = std::make_unique<Mesh>();
     mesh->centreOn(desc.positions, desc.vertexCount);
     mesh->positions.upload(desc.positions, desc.vertexCount * 3 * sizeof(float));
     if (desc.restPositions) mesh->rest.upload(desc.restPositions, desc.vertexCount * 3 * sizeof(float));
@@ -1653,13 +1686,37 @@ uint32_t Renderer::addMesh(const MeshDesc& desc) {
         mesh->uvs.upload(all);
         mesh->uvSetCount = uint32_t(desc.uvSetCount);
     }
+}
+
+uint32_t Renderer::addMesh(const MeshDesc& desc) {
+    auto mesh = std::make_unique<Mesh>();
+    fill(mesh.get(), desc);
     impl->buildMesh(*mesh, desc.vertexCount, desc.triangleCount);
-    auto slot = std::find(impl->meshes.begin(), impl->meshes.end(), nullptr);
-    if (slot == impl->meshes.end()) slot = impl->meshes.emplace(slot);
-    *slot = std::move(mesh);
+    const uint32_t index = impl->keep(std::move(mesh));
     impl->uploadMeshTable();
     impl->restart();
-    return uint32_t(slot - impl->meshes.begin());
+    return index;
+}
+
+uint32_t Renderer::passingMesh(const MeshDesc& desc, uint32_t index) {
+    if (desc.closePositions) throw std::runtime_error("MoonLightIPR mesh of a step changes its shape while the shutter is open");
+    if (index == NO_MESH) index = impl->keep(std::make_unique<Mesh>());
+    else if (index >= impl->meshes.size() || !impl->meshes[index]) throw std::runtime_error("MoonLightIPR mesh does not exist");
+    Mesh& mesh = *impl->meshes[index];
+    // What the one before it had and this one has not is not its own.
+    if (!desc.normals) mesh.normals.release();
+    if (!desc.restPositions) mesh.rest.release();
+    if (!desc.materialIds) mesh.materialIds.release();
+    if (!desc.uvSetCount) mesh.uvs.release();
+    mesh.ownsMaterials = false;
+    mesh.maxMaterial = 0;
+    mesh.worn.clear();
+    mesh.uvSetCount = 0;
+    fill(&mesh, desc);
+    impl->buildMesh(mesh, desc.vertexCount, desc.triangleCount, false, true);
+    impl->tableStale = true;
+    impl->restart();
+    return index;
 }
 
 uint32_t Renderer::addCurves(const CurveDesc& desc) {
@@ -1690,12 +1747,10 @@ uint32_t Renderer::addCurves(const CurveDesc& desc) {
     mesh->triangleCount = uint32_t(desc.segmentCount);
     mesh->vertexCount = desc.pointCount;
     impl->buildMesh(*mesh, desc.pointCount, desc.segmentCount);
-    auto slot = std::find(impl->meshes.begin(), impl->meshes.end(), nullptr);
-    if (slot == impl->meshes.end()) slot = impl->meshes.emplace(slot);
-    *slot = std::move(mesh);
+    const uint32_t index = impl->keep(std::move(mesh));
     impl->uploadMeshTable();
     impl->restart();
-    return uint32_t(slot - impl->meshes.begin());
+    return index;
 }
 
 void Renderer::removeMesh(uint32_t mesh) {
@@ -1708,18 +1763,14 @@ void Renderer::removeMesh(uint32_t mesh) {
 }
 
 void Renderer::setInstances(const Instance* instances, size_t count) {
-    for (size_t i = 0; i < count; ++i)
-        if (instances[i].mesh >= impl->meshes.size() || !impl->meshes[instances[i].mesh])
-            throw std::runtime_error("MoonLightIPR instance refers to a missing mesh");
-    impl->instances.assign(instances, instances + count);
-    impl->instancesMove = impl->meshesMove = false;
-    for (const Instance& instance : impl->instances) {
-        impl->instancesMove = impl->instancesMove || instance.moves;
-        impl->meshesMove = impl->meshesMove || !impl->meshes[instance.mesh]->close.empty();
-    }
+    impl->place(instances, count);
     impl->buildInstances();
-    impl->updateCameraMedium();  // the fogs' boxes may have moved
-    impl->restart();
+}
+
+void Renderer::setInstances(const Instance* instances, size_t count, const std::string& booleans) {
+    impl->place(instances, count);
+    setBooleans(booleans);
+    impl->solidStale = true;    // (laid out once they are looked through: Impl::validate)
 }
 
 void Renderer::setMeshUvSlots(uint32_t mesh, const int32_t slots[UV_SLOT_COUNT]) {
@@ -3020,7 +3071,22 @@ void Renderer::setBooleans(const std::string& description) {
 }
 
 void Renderer::setRoundEdges(const std::string& description) {
-    if (description == impl->rounds && (description.empty() || impl->params.roundInstanceCount == impl->instances.size())) return;
+    if (description == impl->rounds) {
+        if (description.empty() || impl->params.roundInstanceCount == impl->instances.size()) return;
+        // The same edges, on the card already, in a scene with placements more or fewer (a cut face come or gone): which of these round is
+        // all that is told anew.
+        if (impl->params.roundGrids && !impl->params.roundBlendCount) {
+            std::vector<int> grids(impl->instances.size(), -1);
+            for (size_t i = 0; i < grids.size(); ++i) {
+                const auto found = impl->roundNames.find("i" + std::to_string(i));
+                if (found != impl->roundNames.end()) grids[i] = int(found->second);
+            }
+            impl->roundInstanceTable.upload(grids);
+            impl->params.roundInstanceGrid = impl->roundInstanceTable.ptr;
+            impl->params.roundInstanceCount = unsigned(grids.size());
+            return;
+        }
+    }
     impl->rounds = description;
     impl->params.roundGrids = impl->params.roundInstanceGrid = impl->params.roundEdges = impl->params.roundCells = impl->params.roundList =
         impl->params.roundCorners = 0;
@@ -3111,6 +3177,7 @@ void Renderer::setRoundEdges(const std::string& description) {
     impl->params.roundList = impl->roundListTable.ptr;
     impl->params.roundInstanceCount = unsigned(grids.size());
     impl->params.roundGridCount = unsigned(scene.grids.size());
+    impl->roundNames = std::move(scene.byName);
     sendBlends(true);
 }
 

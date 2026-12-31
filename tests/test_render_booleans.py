@@ -492,7 +492,7 @@ class Engines(unittest.TestCase):
         self.assertIn('__anyhit__boolean', self.read('xpu2/interactive/async_gpu.h'))
         self.assertIn('OPTIX_RAY_FLAG_ENFORCE_ANYHIT', self.read('xpu2/interactive/async_gpu_device.h'))
         self.assertIn("'../../booleans/sdf_booleans.h'", self.read('xpu2/interactive/build_async.py'))
-        self.assertIn('setBooleans', self.read('moonlightipr/session/scene_loader.cpp'))
+        self.assertIn('renderer.setInstances(instances.data(), instances.size(), booleans);', self.read('moonlightipr/session/scene_loader.cpp'))
         self.assertIn('sdfb::kept', self.read('moonlightipr/src/device/kernel.cu'))
         self.assertIn("boolean_names", self.read('kit/MoonRayForModo/python/moonray_modo/moonlightipr_scene.py'))
 

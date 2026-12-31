@@ -22,6 +22,7 @@
 #include <functional>
 #include <io.h>
 #include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -563,6 +564,82 @@ struct Shading {
     double toLocal[16] = {};
 };
 
+// A cutter as it is cut with: its polygons, a point inside it, and how its cut faces are shaded.
+struct Shape {
+    std::vector<Polygon> polys;
+    V centre{0, 0, 0};
+    Shading how;
+    bool shaded = false;
+};
+
+// A primitive cutter by its numbers ("MPRM1": its shape (0 sphere, 1 cube, 2 cylinder, 3 cone) and segments (uint32 each), its radius and
+// height (doubles), its own-to-world matrix and the world-to-own one (16 doubles each, the kit's)), its polygons made here: those the kit's
+// cap_polygons makes, in their order, in single precision as the kit sends them. Making a ball's 4,608 point by point was most of what the
+// kit did for a step of a cutter dragged (0.05 to 0.2 s; the user, 2026-12-31).
+static bool parsePrimitive(const char*& p, const char* end, Shape& made) {
+    const size_t size = 5 + 8 + 16 + 256;
+    if (size_t(end - p) < size || std::memcmp(p, "MPRM1", 5)) return false;
+    uint32_t shape = 0, segments = 0;
+    double radius = 0, height = 0, m[16];
+    std::memcpy(&shape, p + 5, 4);
+    std::memcpy(&segments, p + 9, 4);
+    std::memcpy(&radius, p + 13, 8);
+    std::memcpy(&height, p + 21, 8);
+    std::memcpy(m, p + 29, 128);
+    std::memcpy(made.how.toLocal, p + 157, 128);
+    if (shape > 3 || segments < 3 || segments > 4096) return false;
+    p += size;
+    const double turn = 2 * 3.14159265358979323846;
+    // (Modo's cone stands centred; its base is at the foot here.)
+    const double down = shape == 3 ? 0.5 * height : 0.0;
+    const auto world = [&](double x, double y, double z) {
+        y -= down;
+        return V{float(x * m[0] + y * m[4] + z * m[8] + m[12]), float(x * m[1] + y * m[5] + z * m[9] + m[13]), float(x * m[2] + y * m[6] + z * m[10] + m[14])};
+    };
+    const auto polygon = [&](std::vector<V> corners, uint8_t kind) {
+        made.polys.push_back({std::move(corners)});
+        made.how.kind.push_back(kind);
+    };
+    if (shape == 1) {
+        static const int faces[6][4] = {{0, 1, 3, 2}, {4, 6, 7, 5}, {0, 4, 5, 1}, {2, 3, 7, 6}, {0, 2, 6, 4}, {1, 5, 7, 3}};
+        for (const auto& f : faces) {
+            std::vector<V> corners;
+            for (int i : f) corners.push_back(world(i & 4 ? radius : -radius, i & 2 ? radius : -radius, i & 1 ? radius : -radius));
+            polygon(std::move(corners), 0);
+        }
+    } else if (shape == 0) {
+        const uint32_t rings = segments / 2;
+        const auto at = [&](uint32_t i, uint32_t j) {
+            const double th = turn / 2 * i / rings, ph = turn * j / segments;
+            return world(radius * std::sin(th) * std::cos(ph), radius * std::cos(th), radius * std::sin(th) * std::sin(ph));
+        };
+        made.polys.reserve(size_t(rings) * segments);
+        for (uint32_t i = 0; i < rings; ++i)
+            for (uint32_t j = 0; j < segments; ++j) polygon({at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)}, 1);
+    } else {
+        const double bottom = shape == 2 ? -0.5 * height : 0.0, top = shape == 2 ? 0.5 * height : height;
+        std::vector<V> low, high;
+        for (uint32_t j = 0; j < segments; ++j) {
+            const double a = turn * j / segments, x = radius * std::cos(a), z = radius * std::sin(a);
+            low.push_back(world(x, bottom, z));
+            high.push_back(world(x, top, z));
+        }
+        for (uint32_t j = 0; j < segments; ++j) {
+            const uint32_t next = (j + 1) % segments;
+            if (shape == 2) polygon({low[j], low[next], high[next], high[j]}, 2);
+            else polygon({low[j], low[next], world(0.0, top, 0.0)}, 3);
+        }
+        if (shape == 2) polygon(high, 0);
+        polygon(low, 0);
+    }
+    made.centre = world(0.0, shape == 3 ? 0.25 * height : 0.0, 0.0);
+    made.how.radius = radius;
+    made.how.height = height;
+    made.how.segments = segments;
+    made.shaded = shape != 1;       // (a cube's faces are flat: no normals)
+    return true;
+}
+
 // A normal at each corner of the cut face's triangles, facing into the cutter: the curved surface's own where the
 // triangle is of a curved polygon, the triangle's own where it is of a flat one (3 floats a corner).
 static std::vector<float> normalsOf(const std::vector<float>& vertices, const std::vector<uint32_t>& triangles,
@@ -667,11 +744,9 @@ static std::string faceOf(const std::vector<Out>& outs, const Shading* how, bool
 
 // One cut face to be worked out: the part of the polygons inside meshes[0] and outside the others.
 struct Job {
-    std::vector<Polygon> polys;
-    V centre{0, 0, 0};
+    std::shared_ptr<const Shape> cutter;
     std::vector<Placed> meshes;
-    Shading how;
-    bool shaded = false, stats = false;
+    bool stats = false;
 };
 // Several at once, their polygons side by side: a cube has six, of which one or two cut a part, so that a part at a time left most of
 // the processor idle (24 parts of a tester's engine one after another, 0.2 s a step of a cutter dragged).
@@ -679,17 +754,19 @@ static std::vector<std::string> cut(const std::vector<Job>& jobs) {
     std::vector<std::vector<Out>> outs(jobs.size());
     std::vector<std::pair<int, int>> each;
     for (size_t j = 0; j < jobs.size(); ++j) {
-        outs[j].resize(jobs[j].polys.size());
-        for (size_t i = 0; i < jobs[j].polys.size(); ++i) each.push_back({int(j), int(i)});
+        outs[j].resize(jobs[j].cutter->polys.size());
+        for (size_t i = 0; i < jobs[j].cutter->polys.size(); ++i) each.push_back({int(j), int(i)});
     }
-#pragma omp parallel for schedule(dynamic)
+    // (A ball has thousands, most of them nowhere near the part: a few at a time then.)
+    const int some = std::max(1, std::min(16, int(each.size()) / 1024));
+#pragma omp parallel for schedule(dynamic, some)
     for (int k = 0; k < int(each.size()); ++k) {
         const Job& job = jobs[each[k].first];
-        cutPolygon(job.polys[each[k].second], job.centre, job.meshes, outs[each[k].first][each[k].second]);
+        cutPolygon(job.cutter->polys[each[k].second], job.cutter->centre, job.meshes, outs[each[k].first][each[k].second]);
     }
     std::vector<std::string> faces(jobs.size());
 #pragma omp parallel for schedule(dynamic)
-    for (int j = 0; j < int(jobs.size()); ++j) faces[j] = faceOf(outs[j], jobs[j].shaded ? &jobs[j].how : nullptr, jobs[j].stats);
+    for (int j = 0; j < int(jobs.size()); ++j) faces[j] = faceOf(outs[j], jobs[j].cutter->shaded ? &jobs[j].cutter->how : nullptr, jobs[j].stats);
     return faces;
 }
 
@@ -708,7 +785,9 @@ static int run(int argc, char** argv) {
     if (!readFile(argv[3], shape)) return 1;
     const char* p = shape.data();
     std::vector<Job> job(1);
-    if (!parsePolygons(p, shape.data() + shape.size(), job[0].centre, job[0].polys)) return 1;
+    const auto cutter = std::make_shared<Shape>();
+    if (!parsePolygons(p, shape.data() + shape.size(), cutter->centre, cutter->polys)) return 1;
+    job[0].cutter = cutter;
     job[0].meshes.resize(meshes.size());
     for (size_t i = 0; i < meshes.size(); ++i) prepare(meshes[i]), job[0].meshes[i].mesh = &meshes[i];
     const std::string bytes = cut(job)[0];
@@ -739,7 +818,8 @@ static int run(int argc, char** argv) {
 //         by rows, its own space to the world's): the mesh cut first, then those that win over it -> "MCAP" (MCAP1).
 //         Then, for a curved cutter, "NRM1", uint32 count and each polygon's kind (a byte), radius and height (doubles),
 //         segments (uint32) and the world-to-own matrix (16 doubles, the kit's) -> "MCPN": MCAP1 and its normals
-//         (Shading, normalsOf). Either answer ends with the face's area and bounds (7 doubles).
+//         (Shading, normalsOf). Or the cutter by its numbers ("MPRM1", parsePrimitive), and nothing after the meshes: shaded where
+//         it is curved. Either answer ends with the face's area and bounds (7 doubles).
 //   CAPS  uint32 count, then for each a length (uint64) and a CAP request of that many bytes, all worked out side by side -> "MCPS":
 //         uint32 count, then for each the code, the length (uint64) and the bytes CAP would answer it with.
 // Anything amiss -> "ERR " and a message.
@@ -753,10 +833,26 @@ static void answer(const char* code, const std::string& bytes) {
     std::fflush(stdout);
 }
 
+// The cutters made of their numbers, by those: the parts of one step are cut by the same one, or a few.
+using Shapes = std::map<std::string, std::shared_ptr<const Shape>>;
+
 // A CAP request read; what is amiss with it, or null.
-static const char* read(const char* p, const char* end, const std::map<uint32_t, MeshSet>& kept, Job& job) {
+static const char* read(const char* p, const char* end, const std::map<uint32_t, MeshSet>& kept, Shapes& shapes, Job& job) {
     uint32_t count = 0, handle = 0, kinds = 0;
-    if (!parsePolygons(p, end, job.centre, job.polys) || end - p < 4) return "not a cutter";
+    const char* const begins = p;
+    auto cutter = std::make_shared<Shape>();
+    bool byNumbers = end - p >= 285 && !std::memcmp(p, "MPRM1", 5);
+    if (byNumbers) {
+        std::shared_ptr<const Shape>& held = shapes[std::string(p, 285)];
+        if (held) p += 285;
+        else if (!parsePrimitive(p, end, *cutter)) return "not a cutter";
+        else held = cutter;
+        job.cutter = held;
+    } else {
+        if (!parsePolygons(p, end, cutter->centre, cutter->polys)) return "not a cutter";
+        job.cutter = cutter;
+    }
+    if (end - p < 4 || p == begins) return "not a cutter";
     std::memcpy(&count, p, 4);
     p += 4;
     if (!count || size_t(end - p) < size_t(count) * (4 + 96)) return "a mesh not sent";
@@ -771,17 +867,17 @@ static const char* read(const char* p, const char* end, const std::map<uint32_t,
         placed.mesh = &found->second;
     }
     if (p == end) return nullptr;
-    if (end - p < 8 || std::memcmp(p, "NRM1", 4)) return "not a shading";
+    if (byNumbers || end - p < 8 || std::memcmp(p, "NRM1", 4)) return "not a shading";
     std::memcpy(&kinds, p + 4, 4);
     p += 8;
-    if (kinds != job.polys.size() || size_t(end - p) != size_t(kinds) + 16 + 4 + 128) return "not a shading";
-    job.shaded = true;
-    job.how.kind.assign(reinterpret_cast<const uint8_t*>(p), reinterpret_cast<const uint8_t*>(p) + kinds);
+    if (kinds != cutter->polys.size() || size_t(end - p) != size_t(kinds) + 16 + 4 + 128) return "not a shading";
+    cutter->shaded = true;
+    cutter->how.kind.assign(reinterpret_cast<const uint8_t*>(p), reinterpret_cast<const uint8_t*>(p) + kinds);
     p += kinds;
-    std::memcpy(&job.how.radius, p, 8);
-    std::memcpy(&job.how.height, p + 8, 8);
-    std::memcpy(&job.how.segments, p + 16, 4);
-    std::memcpy(job.how.toLocal, p + 20, 128);
+    std::memcpy(&cutter->how.radius, p, 8);
+    std::memcpy(&cutter->how.height, p + 8, 8);
+    std::memcpy(&cutter->how.segments, p + 16, 4);
+    std::memcpy(cutter->how.toLocal, p + 20, 128);
     return nullptr;
 }
 
@@ -789,7 +885,9 @@ static int serve() {
     _setmode(_fileno(stdin), _O_BINARY);
     _setmode(_fileno(stdout), _O_BINARY);
     std::map<uint32_t, MeshSet> kept;
+    Shapes shapes;
     for (;;) {
+        if (shapes.size() > 64) shapes.clear();
         char code[4];
         uint64_t n = 0;
         if (!readAll(code, 4) || !readAll(&n, 8)) return 0;  // the kit has gone
@@ -820,8 +918,8 @@ static int serve() {
             answer("OK  ", "");
         } else if (!std::memcmp(code, "CAP ", 4)) {
             std::vector<Job> job(1);
-            if (const char* amiss = read(p, end, kept, job[0])) answer("ERR ", amiss);
-            else answer(job[0].shaded ? "MCPN" : "MCAP", cut(job)[0]);
+            if (const char* amiss = read(p, end, kept, shapes, job[0])) answer("ERR ", amiss);
+            else answer(job[0].cutter->shaded ? "MCPN" : "MCAP", cut(job)[0]);
         } else if (!std::memcmp(code, "CAPS", 4)) {
             uint32_t count = 0;
             if (payload.size() >= 4) std::memcpy(&count, p, 4), p += 4;
@@ -834,7 +932,7 @@ static int serve() {
                 if (whole) std::memcpy(&length, p, 8), p += 8, whole = length <= uint64_t(end - p);
                 if (!whole) break;
                 jobs.emplace_back();
-                amiss.push_back(read(p, p + length, kept, jobs.back()));
+                amiss.push_back(read(p, p + length, kept, shapes, jobs.back()));
                 if (amiss.back()) jobs.pop_back();
                 p += length;
             }
@@ -849,7 +947,7 @@ static int serve() {
                 const std::string words = wrong ? wrong : "";
                 const std::string& one = wrong ? words : faces[next];
                 const uint64_t length = one.size();
-                bytes.append(wrong ? "ERR " : jobs[next].shaded ? "MCPN" : "MCAP", 4);
+                bytes.append(wrong ? "ERR " : jobs[next].cutter->shaded ? "MCPN" : "MCAP", 4);
                 bytes.append(reinterpret_cast<const char*>(&length), 8);
                 bytes += one;
                 if (!wrong) ++next;

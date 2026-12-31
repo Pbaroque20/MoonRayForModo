@@ -5,11 +5,16 @@ SceneLoader::step). Packed whole, each step had every mesh, material and environ
 again and sent to the graphics card anew, which took far longer than the picture made of it.
 
 A step is laid over the scene last packed whole (Placed), which it says again only in what a drag moves; anything else that differs has that
-scene packed whole, as before (step: None)."""
+scene packed whole, as before (step: None). A Render Boolean, or a part it cuts, is moved as well: the holes are cut ray by ray, and the step has
+the few cut faces that are others than that scene's, and what cuts what (_cuts)."""
 import struct
 
 # What the session is told of a step by, and what it is known to take steps by: the word stands in its program (moonlightipr_session.cpp).
 WORD = b'modo-step-v1'
+# And the word before what a step says of its Render Booleans, by which one is known to take that (scene_loader.cpp, StepCuts), and to take
+# every step as the bytes it is, after its line, not in hexadecimal: a cut face is long (moonlightipr_session.cpp, Commands::read).
+CUTS = b'modo-cuts-v1'
+_NOTHING_THERE = 0xffffffff
 
 # What of a scene its head says (moonlightipr_scene._head), beside the camera: a step says all of it again. And how finely its meshes are to
 # be cut, which a step leaves as they are: they are cut anew once the drag is let go of.
@@ -34,11 +39,16 @@ class Placed:
         self.compiler = self.named = None
         self.own = 0                # how many of its local lights are lights; the mesh lights' records follow them
         self.emitters = []
+        self.records = None         # its placements as they were packed, and what a cut face is packed with (cut)
 
     def pack(self, compiler, named, own, local, instances, lamps, standing):
         self.compiler, self.own, self.emitters, self.standing = compiler, own, local[own:], set(standing)
         self.named = {kind: list(names) for kind, names in named.items()}
         self.instances, self.lamps = {held: [int(name[1:]) for name in names] for held, names in instances.items()}, set(lamps)
+
+    def cut(self, records, sets, materials, slots, resting, displaces):
+        """What its Render Booleans' cut faces are packed with, for the steps that have others (_cuts)."""
+        self.records, self.sets, self.materials, self.slots, self.resting, self.displaces = records, sets, materials, dict(slots), resting, displaces
 
 
 def _same(one, other):
@@ -95,8 +105,59 @@ def _entities(before, after):
     return not any((entity.get('parameters') or {}).get('projector') for entity in after)
 
 
-def step(placed, snapshot, width, height, environment, samples, denoise, runtime):
-    """The bytes of a scene that is placed's with things elsewhere (SceneLoader::step); None where it is more than that."""
+def _cut_faces(scene):
+    """A scene's cut faces by their identities, but for the empty ones, which hold a place in the scene's text alone."""
+    return {mesh['identity']: mesh for mesh in scene.get('meshes') or () if mesh.get('boolean_face') and not mesh.get('boolean_empty')}
+
+
+def _same_face(one, other):
+    # (Their lists are kept from step to step while neither the cutter nor the part has moved: render_booleans.)
+    return one is other or (one is not None and all(one.get(key) is other.get(key) for key in ('vertices', 'faces', 'normals'))
+                            and all(_same(one.get(key), other.get(key)) for key in ('material', 'face_materials', 'smooth', 'visibility')))
+
+
+def _cuts(placed, scene):
+    """What a step says of the scene's Render Booleans, after all else (the session's StepCuts): nothing where they cut as they do in the
+    scene packed whole; else the cut faces that are others than that scene's, where each goes among its placements or past them, those that
+    are gone, and what cuts what. None where a step cannot say it."""
+    from . import moonlightipr_scene as whole, render_booleans
+    before, now = _cut_faces(placed.snapshot), _cut_faces(scene)
+    others = [face for identity, face in now.items() if not _same_face(before.get(identity), face)]
+    gone = [identity for identity in before if identity not in now]
+    if not others and not gone and _same(placed.snapshot.get('render_booleans'), scene.get('render_booleans')):
+        return b''
+    # A cutter that uses a surface, or a part it could not be cut from exactly, is told by a grid of distances: a file made for each place.
+    if placed.records is None or any(cutter['shape'] == render_booleans.MESH_GRID for cutter in scene.get('render_booleans') or ()) or not all(
+            face.get('boolean_exact') for face in now.values()):
+        return None
+    names = {identity: ['i%d' % number for number in numbers] for identity, numbers in placed.instances.items()}
+    count, meshes, faces = len(placed.records), [], []
+    for face in others:
+        identity = face['identity']
+        if identity in placed.standing or identity in placed.lamps or placed.displaces(face):
+            return None
+        held = placed.instances.get(identity)
+        if held:
+            at, lit = held[0], struct.unpack_from('<I', placed.records[held[0]], 12)[0] >> 8
+        elif placed.sets > 1:
+            return None         # (which lights reach it is worked out with the whole scene)
+        else:
+            at, lit, count = count, 0, count + 1
+        key, flags, payload, slots = whole.mesh_payload(face, placed.materials, placed.slots, rest=placed.resting)
+        faces.append(struct.pack('<4I', at, len(meshes), placed.materials.get(face.get('material', ''), placed.materials['']), whole.seen_by(face) | lit << 8))
+        meshes.append(key + struct.pack('<I', flags | whole.MESH_HAS_DATA) + slots + payload)
+        names[identity] = ['i%d' % at]
+    for identity in gone:
+        for number in placed.instances.get(identity) or ():
+            faces.append(struct.pack('<4I', number, _NOTHING_THERE, 0, 0))
+        names.pop(identity, None)
+    text = (render_booleans.description(scene, names) or '').encode('utf-8')
+    return b''.join([CUTS, struct.pack('<I', len(meshes))] + meshes + [struct.pack('<I', len(faces))] + faces + [struct.pack('<I', len(text)), text])
+
+
+def step(placed, snapshot, width, height, environment, samples, denoise, runtime, cuts=False):
+    """The bytes of a scene that is placed's with things elsewhere (SceneLoader::step); None where it is more than that. cuts: the session
+    takes Render Booleans that cut elsewhere (CUTS)."""
     base = placed.snapshot
     if placed.refused or placed.compiler is None or environment != placed.environment or runtime != placed.runtime or snapshot.get('_draft') or base.get('_draft'):
         return None
@@ -113,20 +174,28 @@ def step(placed, snapshot, width, height, environment, samples, denoise, runtime
             if not _entities(base.get('entities'), snapshot.get('entities')):
                 return None
             relit = True
-        elif not _same(old, new):
+        elif not (_same(old, new) or (cuts and key == 'render_booleans')):
             return None
-    moved = _moved(base.get('meshes') or [], snapshot.get('meshes') or [])
+    before, meshes = base.get('meshes') or [], snapshot.get('meshes') or []
+    cut = b''
+    if cuts and (base.get('render_booleans') or snapshot.get('render_booleans')):
+        if before is not meshes or base.get('render_booleans') is not snapshot.get('render_booleans'):
+            cut = _cuts(placed, snapshot)
+            if cut is None:
+                return None
+            before, meshes = ([mesh for mesh in held if not mesh.get('boolean_face')] for held in (before, meshes))
+    moved = _moved(before, meshes)
     if moved is None:
         return None
     from . import moonlightipr_scene as whole
     from .entities import checked, preview, replaces_environment
-    meshes = snapshot.get('meshes') or []
     places = []
     for number in moved:
         mesh = meshes[number]
         held = placed.instances.get(mesh.get('identity'))
-        # A mesh that is a light, that is cut or whose edges are rounded, or a sea (instance_scale) is packed for where it stands.
-        if held is None or mesh.get('identity') in placed.lamps or snapshot.get('render_booleans') or mesh.get('identity') in placed.standing:
+        # A mesh that is a light or whose edges are rounded, or a sea (instance_scale), is packed for where it stands; and one that is cut,
+        # for a session that does not take the cuts of a step.
+        if held is None or mesh.get('identity') in placed.lamps or (snapshot.get('render_booleans') and not cuts) or mesh.get('identity') in placed.standing:
             return None
         now = mesh['instances'] if 'instances' in mesh else [mesh.get('matrix', whole.IDENTITY)]
         if len(now) != len(held):
@@ -148,7 +217,7 @@ def step(placed, snapshot, width, height, environment, samples, denoise, runtime
         parts += lights
     else:
         parts.append(struct.pack('<I', 0))
-    return b''.join(parts)
+    return b''.join(parts + [cut])
 
 
 def _lights(placed, whole, scene, environment):

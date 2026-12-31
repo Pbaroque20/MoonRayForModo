@@ -4166,7 +4166,12 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _cuts_followed(self):
         """Whether a Render Boolean dragged, or a part it cuts, is followed step by step: under XPU2 RT, by an XPU2 that takes their places
-        and the cut faces as a change (cut_steps; the user, 2026-12-30: "have the geometry update in realtime if possible")."""
+        and the cut faces as a change (cut_steps; the user, 2026-12-30: "have the geometry update in realtime if possible"); and by a
+        MoonLightIPR that takes them so (moonlightipr_steps._cuts; the user, 2026-12-31: "moonlightIPR has to also be optimized like
+        rhea"). One that does not has each step's scene read the usual way, and packed whole."""
+        if self._engine()=='moonlightipr':
+            from .incremental import COME_AND_GO
+            return COME_AND_GO if getattr(getattr(self.renderer,'moonlightipr',None),'takes_cuts',False) else False
         from .persistent import takes
         return self._xpu2_drags() and takes(getattr(self.renderer,'session',None),'cuts')
 
@@ -4399,7 +4404,8 @@ class Panel(Tools, QtWidgets.QWidget):
                     and not any(mesh.get('_ocean_plane') for mesh in (self._kept_capture.get('meshes') or []))):
                 if items:
                     from .incremental import move_only
-                    step=move_only(modo.Scene(),self._kept_capture,list(items),loose=(self._geometry_cache or {}).get('_loose_items') or ())
+                    step=move_only(modo.Scene(),self._kept_capture,list(items),loose=(self._geometry_cache or {}).get('_loose_items') or (),
+                                   cuts=self._cuts_followed())
                 else:step=self._drag_scene
                 if step is not None:
                     self._drag_count('released as a move alone')
@@ -4468,7 +4474,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 others=[identity for identity in items if identity not in carried]
                 fast=move_only(modo.Scene(),self._kept_capture,others,
                                camera_moved=bool(carried),camera_matrix=getattr(self,'_camera_place',None) if carried else None,loose=(self._geometry_cache or {}).get('_loose_items') or (),
-                               watched=next(iter(carried),None),skies=xdrag,cuts=xdrag and self._cuts_followed())
+                               watched=next(iter(carried),None),skies=xdrag,cuts=self._cuts_followed())
                 # The viewport's camera alone moved, nothing else Modo told of: XPU2 RT's step is the camera's place alone
                 # (rdla.camera_delta), the scene not written again.
                 camera_alone=fast is not None and not others and bool(carried)

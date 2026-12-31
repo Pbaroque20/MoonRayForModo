@@ -73,7 +73,7 @@ FILMS = b'modo-film-v1'
 @lru_cache(maxsize=4)
 def _words(path, changed, size):
     program = Path(path).read_bytes()
-    return frozenset(word for word in (FILMS, moonlightipr_steps.WORD) if word in program)
+    return frozenset(word for word in (FILMS, moonlightipr_steps.WORD, moonlightipr_steps.CUTS) if word in program)
 
 
 def _knows(directory, word):
@@ -99,6 +99,12 @@ def takes_steps(directory):
     """Whether it takes a drag's steps as where things now stand alone (moonlightipr_steps); each is packed whole for one built before it.
     MOONRAY_MODO_IPR_STEPS=0: so for any, to compare."""
     return os.environ.get('MOONRAY_MODO_IPR_STEPS') != '0' and _knows(directory, moonlightipr_steps.WORD)
+
+
+def takes_cuts(directory):
+    """Whether a drag of Render Booleans, or of a part they cut, goes to it as such steps too (moonlightipr_steps._cuts).
+    MOONRAY_MODO_IPR_CUTS=0: not, to compare."""
+    return takes_steps(directory) and os.environ.get('MOONRAY_MODO_IPR_CUTS') != '0' and _knows(directory, moonlightipr_steps.CUTS)
 
 
 def used_kernels_list():
@@ -230,7 +236,7 @@ class Session(QtCore.QObject):
         self.latest = None; self.sent = None; self.current = None; self.directory = None; self.toon = None; self.glass = None
         self.held_pack = None
         # The scene last sent whole, which a drag's steps are laid over (moonlightipr_steps.Placed), and whether the session takes them.
-        self.whole = None; self.takes_steps = False
+        self.whole = None; self.takes_steps = self.takes_cuts = False
         # The steps told and not yet answered, by their number: they are told as they are made, and the session takes the newest.
         self.steps = {}
         # Mesh keys the running process is known to hold; their data is not sent again.
@@ -283,7 +289,7 @@ class Session(QtCore.QObject):
         if not self.clear_to_start():
             self._launch_later(); return
         self.partial = ''; self.sent = None; self.known = set(); self._drop_held(True); self.directory = request['directory']
-        self.whole = None; self.takes_steps = takes_steps(self.directory); self.steps = {}
+        self.whole = None; self.takes_steps = takes_steps(self.directory); self.takes_cuts = takes_cuts(self.directory); self.steps = {}
         self.toon = native.toon_terminator()
         self.glass = native.glass_alpha()
         self.thin_glass = native.thin_glass_shadows()
@@ -358,7 +364,7 @@ class Session(QtCore.QObject):
         began = drag_timing.now()
         try:
             told = moonlightipr_steps.step(whole, request['snapshot'], request['width'], request['height'], request['environment'],
-                                           request['samples'], request['denoise'], request['runtime'])
+                                           request['samples'], request['denoise'], request['runtime'], cuts=self.takes_cuts)
         except (ValueError, KeyError, TypeError, RuntimeError, OSError):
             told = None     # packed whole, it says what is wrong with it
         if told is None: return False
@@ -367,7 +373,8 @@ class Session(QtCore.QObject):
         drag_timing.add('pack', drag_timing.now() - began)
         self.latest = None
         self.steps[request['id']] = dict(request, written=drag_timing.now())
-        self._tell(request, 'step %d %s %d %s' % (request['id'], moonlightipr_steps.WORD.decode('ascii'), whole.id, told.hex()))
+        if self.takes_cuts: self._tell(request, 'step %d %s %d %d' % (request['id'], moonlightipr_steps.CUTS.decode('ascii'), whole.id, len(told)), told)
+        else: self._tell(request, 'step %d %s %d %s' % (request['id'], moonlightipr_steps.WORD.decode('ascii'), whole.id, told.hex()))
         return True
 
     def _step_answered(self, generation, applied):
@@ -437,8 +444,8 @@ class Session(QtCore.QObject):
         self._tell(request, 'scene %d %s' % (request['id'], path))
         self.sent = dict(request, keys=keys, path=path, written=drag_timing.now())
 
-    def _tell(self, request, line):
-        """Tells the session of a scene, whole or as a step (line), and what is looked at of it."""
+    def _tell(self, request, line, beside=b''):
+        """Tells the session of a scene, whole or as a step (line, and the bytes after it), and what is looked at of it."""
         # The AOV looked at, said before every scene: a session newly started has not been told, and one told already
         # passes it over.
         self.process.write(('aov %d %s\n' % self.aov_now).encode('utf-8'))
@@ -450,7 +457,7 @@ class Session(QtCore.QObject):
         if table is not None: self.process.write(('display 0 %s\n' % table).encode('utf-8'))
         # And the film they go through (film).
         if getattr(self, 'film_now', ''): self._tell_film()
-        self.process.write((line + '\n').encode('utf-8'))
+        self.process.write((line + '\n').encode('utf-8') + beside)
         self.current = request['id']
         # A step of a drag (render.DRAG_SAMPLES): its one frame comes after the next step is sent, so it is shown even
         # though replaced (_read), never older than a frame shown already.

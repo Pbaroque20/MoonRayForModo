@@ -300,6 +300,77 @@ class Steps(unittest.TestCase):
         self.assertLess(walked.call_count, 10)
 
 
+    def test_cut_faces_come_and_go_where_the_renderer_takes_them_so(self):
+        # XPU2's scene has a place for each: a cut past them is no step of its. MoonLightIPR's steps may have more, or fewer.
+        scene = scene_of([box('a', -1.2), box('b', 0.0), box('c', 1.2)], knife(-1.2, 0))
+        with mock.patch.object(render_booleans, 'AHEAD', 0):
+            render_booleans._SLOTS.clear()
+            scene = scene_of([box('a', -1.2), box('b', 0.0), box('c', 1.2)], knife(-1.2, 0))
+            faces = lambda held: [mesh['identity'] for mesh in held['meshes'] if mesh.get('boolean_face') and not mesh.get('boolean_empty')]
+            self.assertEqual(len(faces(scene)), 1)
+            step = dict(scene)
+            self.assertFalse(render_booleans.followed(step, {'knife': at(1.2, 0.5)}))
+            step = dict(scene)
+            self.assertTrue(render_booleans.followed(step, {'knife': at(1.2, 0.5)}, True))
+            self.assertEqual(len(faces(step)), 1)
+            self.assertNotEqual(faces(step), faces(scene))
+
+    # The running sdf_bake.exe makes a primitive cutter's surface itself, by its numbers: made here, a ball's 9,000 points were most of what a
+    # step of its drag cost the kit (the user, 2026-12-31: "any python script that can be made into native c++ do it").
+    def drawn(self, value):
+        held = render_booleans._SERVER['drawn']
+        render_booleans._SERVER['drawn'] = value
+        self.addCleanup(render_booleans._SERVER.__setitem__, 'drawn', held)
+
+    def cut(self, shape, matrix, drawn):
+        render_booleans.stop_server()
+        render_booleans._KEPT.clear()
+        cutter = {'identity': 'knife', 'name': 'Boolean', 'shape': shape, 'radius': 0.55, 'height': 1.1, 'matrix': matrix}
+        self.drawn(str(BAKER) if drawn else None)
+        answer = render_booleans._served_cap(box('a', 0.0, 1.0), cutter)
+        self.assertIsNotNone(answer)
+        return answer
+
+    def test_the_very_faces_of_the_polygons_made_here(self):
+        turned = [0.8, 0.36, -0.48, 0, 0.0, 0.96, 0.72, 0, 0.6, -0.48, 0.64, 0, 0.35, 0.3, 0.25, 1]
+        for shape in (0, 1, 2, 3):
+            for matrix in (at(0.35, 0.3), turned):
+                with self.subTest(shape=shape, matrix=matrix[0]):
+                    self.assertEqual(self.cut(shape, matrix, False), self.cut(shape, matrix, True))
+
+    def test_a_program_from_before_it_is_sent_the_polygons(self):
+        asked, ask = [], render_booleans._ask
+
+        def before(code, payload):
+            asked.append((code, b'MPRM1' in payload))
+            if code == b'CAP ' and b'MPRM1' in payload:
+                return b'ERR ', b'not a cutter'
+            if code == b'CAPS' and b'MPRM1' in payload:
+                count = payload[:4]
+                return b'MCPS', count + (b'ERR ' + (12).to_bytes(8, 'little') + b'not a cutter') * int.from_bytes(count, 'little')
+            return ask(code, payload)
+        self.drawn(None)
+        with mock.patch.object(render_booleans, '_ask', before):
+            scene = scene_of([box('a', -0.4), box('b', 0.4)], knife(0.0, 0))
+            self.assertEqual(sum(1 for mesh in scene['meshes'] if mesh.get('boolean_exact')), 2)
+            refused = [entry for entry in asked if entry[1]]
+            self.assertEqual(len(refused), 1)
+            render_booleans.followed(dict(scene), {'knife': at(0.1, 0.5)})
+            self.assertEqual([entry for entry in asked if entry[1]], refused)       # (not tried again)
+
+    def test_the_box_it_fills_goes_by_its_numbers(self):
+        turned = [0.8, 0.36, -0.48, 0, 0.0, 0.96, 0.72, 0, 0.6, -0.48, 0.64, 0, 0.35, 0.3, 0.25, 1]
+        for shape in (0, 1, 2, 3):
+            for matrix in (at(0.35, 0.3), turned):
+                cutter = {'shape': shape, 'radius': 0.55, 'height': 1.1, 'matrix': matrix}
+                local, _ = render_booleans.primitive(shape, 0.55, 1.1)
+                low, high = render_booleans.bounds([render_booleans.transform((x, y - (0.55 if shape == 3 else 0), z), matrix) for x, y, z in local])
+                lo, hi = render_booleans.reach_of(cutter)
+                for k in range(3):
+                    # Never within its points, and no more than its flat sides stand off the curve.
+                    self.assertTrue(-1e-9 < low[k] - lo[k] < 1e-3 and -1e-9 < hi[k] - high[k] < 1e-3, (shape, k, low, lo, high, hi))
+
+
 class Sent(unittest.TestCase):
     def test_a_mesh_as_modo_hands_it_over_is_sent_as_its_lists_are(self):
         from array import array
@@ -323,9 +394,11 @@ class Wired(unittest.TestCase):
     def test_a_drag_of_a_cutter_goes_on_from_there(self):
         tick = self.PANEL[self.PANEL.index('    def _live_tick(self):'):]
         asked = tick.index('cutting=held and')
-        self.assertLess(asked, tick.index('cuts=xdrag and self._cuts_followed()'))
+        # At each step, and at the release, of XPU2 RT and of MoonLightIPR (the user, 2026-12-31).
+        self.assertEqual(tick[asked:].count('cuts=self._cuts_followed())'), 3)
         self.assertIn('if cutting and not self._cuts_followed():', tick)
-        self.assertIn('cuts=self._cuts_followed())', tick)
+        followed = self.PANEL[self.PANEL.index('    def _cuts_followed(self):'):]
+        self.assertIn("return COME_AND_GO if getattr(getattr(self.renderer,'moonlightipr',None),'takes_cuts',False) else False", followed[:1400])
 
     def test_the_light_stands_and_the_card_takes_the_cut_alone(self):
         # Rhea learned all its light anew for each cut, three of the four or five seconds until one was seen (rhea/DESIGN.md 66).

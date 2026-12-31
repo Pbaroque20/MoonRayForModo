@@ -14,6 +14,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
 from moonray_modo import moonlightipr_scene as whole  # noqa: E402
 from moonray_modo import moonlightipr_steps as steps  # noqa: E402
+from moonray_modo import render_booleans  # noqa: E402
+from moonray_modo.moonlightipr_materials import UV_SLOTS  # noqa: E402
 
 RECORD = struct.calcsize(whole.INSTANCE)
 
@@ -123,7 +125,7 @@ class Steps(unittest.TestCase):
                 'a light gone': dict(moved(before), lights=before['lights'][:1]),
                 'an environment': moved(before, environments=[dict(before['environments'][0], intensity=2.0)]),
                 'a draft': moved(before, _draft=2),
-                'a cutter': moved(before, meshes={'ball': {'matrix': at(1)}}, render_booleans=[{'identity': 'cut'}]),
+                'a cutter, to a session that does not take them': moved(before, meshes={'ball': {'matrix': at(1)}}, render_booleans=[{'identity': 'cut'}]),
                 'something this kit does not know of': moved(before, another={'thing': 1})}.items():
             with self.subTest(what):
                 self.assertIsNone(told(placed, after))
@@ -149,6 +151,124 @@ class Steps(unittest.TestCase):
         self.assertEqual(flags & (whole.SCENE_MOTION | whole.SCENE_DRAG), whole.SCENE_DRAG)
 
 
+def face(owner, x, cutter='knife', **more):
+    """A cut face as render_booleans.place makes one: its points where it stands in the world."""
+    return dict({'name': 'Boolean cut of ' + owner, 'identity': 'boolean:%s:%s' % (cutter, owner), 'matrix': at(0), 'material': '', 'face_materials': [''], 'uvs': [], 'uv_sets': {},
+                 'vertices': [(x, 0.0, 0.0), (x + 1.0, 0.0, 0.0), (x, 1.0, 0.0)], 'faces': [[0, 1, 2]], 'normals': [(0.0, 0.0, 1.0)] * 3, 'smooth': True,
+                 'visibility': [True] * 6, 'boolean_face': True, 'boolean_exact': True, 'boolean_owner': owner, 'boolean_cutter': cutter}, **more)
+
+
+def cutter(x, cuts, identity='knife', **more):
+    return dict({'identity': identity, 'name': identity, 'shape': 0, 'radius': .4, 'height': 1.0, 'matrix': at(x), 'reach': ([x - .4] * 3, [x + .4] * 3), 'cuts': list(cuts),
+                 'faces': [('boolean:%s:%s' % (identity, owner), owner) for owner in cuts]}, **more)
+
+
+class Cuts(unittest.TestCase):
+    """Render Booleans in a drag's step (the user, 2026-12-31: "moonlightIPR has to also be optimized like rhea"): the cut faces that are others
+    than the scene's, where they go among its placements, and what cuts what, by those placements."""
+    BALL, FLOOR, LEAF = 'ball|a|0', 'floor|a|0', 'leaf|a|0'
+
+    def before(self, **more):
+        held = scene()
+        return dict(held, meshes=held['meshes'] + [face(self.BALL, 0.0), face(self.FLOOR, 0.0)], render_booleans=[cutter(0.0, [self.BALL, self.FLOOR])], **more)
+
+    def cut(self, before, x, owners, kept=(), **more):
+        """The cutter at x, cutting these: their faces new, those of kept as they were."""
+        solid = [mesh for mesh in before['meshes'] if not mesh.get('boolean_face')]
+        faces = [mesh for mesh in before['meshes'] if mesh.get('boolean_owner') in kept] + [face(owner, x) for owner in owners]
+        return moved(dict(before, meshes=solid + faces, render_booleans=[cutter(x, list(kept) + list(owners))]), **more)
+
+    def told(self, placed, held):
+        with patch('moonray_modo.render_booleans.on', return_value=True):
+            return steps.step(placed, held, 320, 180, .15, 1, True, None, cuts=True)
+
+    def packed(self, held):
+        with patch('moonray_modo.render_booleans.on', return_value=True):
+            return packed(held)
+
+    def read(self, made):
+        """(places moved, [(key, flags, points)], [(placement, mesh, material, seen)], the description's lines) of a step without lights."""
+        start = made.index(steps.CUTS)
+        size = start - 4
+        self.assertEqual(struct.unpack_from('<I', made, size)[0], 0)
+        at_ = start + len(steps.CUTS)
+
+        def take(form):
+            nonlocal at_
+            values = struct.unpack_from('<' + form, made, at_)
+            at_ += struct.calcsize('<' + form)
+            return values if len(values) > 1 else values[0]
+        meshes = []
+        for _ in range(take('I')):
+            key, flags = take('8s'), take('I')
+            at_ += 4 * UV_SLOTS
+            points, triangles = take('II')
+            meshes.append((key, flags, take('%df' % (3 * points))))
+            at_ += (12 * points if flags & whole.MESH_HAS_NORMALS else 0) + 12 * triangles + (4 * triangles if flags & whole.MESH_HAS_MATERIAL_IDS else 0)
+        faces = [take('IIII') for _ in range(take('I'))]
+        text = made[at_ + 4:].decode('utf-8')
+        self.assertEqual(len(text), take('I'))
+        return meshes, faces, text.split('\n')
+
+    def test_a_cutter_moved_on_in_what_it_cuts(self):
+        before = self.before()
+        _, _, placed = self.packed(before)
+        numbers = placed.instances
+        meshes, faces, lines = self.read(self.told(placed, self.cut(before, .5, [self.BALL, self.FLOOR])))
+        self.assertEqual([m[2][0] for m in meshes], [.5, .5])
+        self.assertEqual([f[:2] for f in faces], [(numbers['boolean:knife:' + owner][0], n) for n, owner in enumerate((self.BALL, self.FLOOR))])
+        self.assertTrue(all(flags & whole.MESH_HAS_DATA for _, flags, _ in meshes))
+        self.assertIn('cut\tc0\ti%d' % numbers[self.BALL][0], lines)
+        self.assertIn('0.5', lines[0].replace('-', ''))
+
+    def test_faces_that_come_and_go(self):
+        # Into a part it had not cut, out of one it had: a placement past the scene's, and one where nothing is any more.
+        before = self.before()
+        _, _, placed = self.packed(before)
+        meshes, faces, lines = self.read(self.told(placed, self.cut(before, 2.0, [self.LEAF], kept=[self.BALL])))
+        self.assertEqual(len(meshes), 1)
+        self.assertEqual([f[:2] for f in faces], [(len(placed.records), 0), (placed.instances['boolean:knife:' + self.FLOOR][0], 0xffffffff)])
+        self.assertIn('made\ti%d' % len(placed.records), lines)
+        self.assertNotIn('made\ti%d' % placed.instances['boolean:knife:' + self.FLOOR][0], lines)
+        # And each step says it of the scene packed whole, not of the step before it.
+        _, again, _ = self.read(self.told(placed, self.cut(before, 2.1, [self.LEAF], kept=[self.BALL])))
+        self.assertEqual([f[:2] for f in again], [f[:2] for f in faces])
+
+    def test_put_back_or_nothing_moved_says_nothing_of_them(self):
+        before = self.before()
+        _, _, placed = self.packed(before)
+        for held in (moved(before, camera=at(1)), dict(moved(before), meshes=list(before['meshes']), render_booleans=copy.deepcopy(before['render_booleans']))):
+            self.assertNotIn(steps.CUTS, self.told(placed, held))
+
+    def test_a_part_that_is_cut_is_moved_with_its_faces(self):
+        before = self.before()
+        _, _, placed = self.packed(before)
+        after = self.cut(before, 0.0, [self.BALL], kept=[self.FLOOR])
+        after['meshes'] = [dict(mesh, matrix=at(3)) if mesh['name'] == 'ball' else mesh for mesh in after['meshes']]
+        made = self.told(placed, after)
+        meshes, faces, _ = self.read(made)
+        self.assertEqual((len(meshes), [f[0] for f in faces]), (1, [placed.instances['boolean:knife:' + self.BALL][0]]))
+        size = made.index(steps.CUTS) - 4 - 52 - 4
+        self.assertEqual(struct.unpack_from('<2I', made, size), (1, placed.instances[self.BALL][0]))
+
+    def test_what_takes_the_scene_packed_whole(self):
+        before = self.before()
+        _, _, placed = self.packed(before)
+        step = self.cut(before, .5, [self.BALL, self.FLOOR])
+        self.assertIsNotNone(self.told(placed, step))
+        surface = dict(step, render_booleans=[dict(step['render_booleans'][0], shape=render_booleans.MESH_GRID)])
+        fields = dict(step, meshes=[dict(mesh, boolean_exact=False) if mesh.get('boolean_face') else mesh for mesh in step['meshes']])
+        painted = dict(step, materials={'': dict(step['materials'][''], color=[1, 0, 0])})
+        for what, held in {'a cutter that uses a surface': surface, 'a cut that is not exact': fields, 'a colour with it': painted}.items():
+            with self.subTest(what):
+                self.assertIsNone(self.told(placed, held))
+        # A new face where lights are linked: which reach it is worked out with the whole scene.
+        placed.sets = 2
+        self.assertIsNone(self.told(placed, self.cut(before, 2.0, [self.LEAF], kept=[self.BALL])))
+        self.assertIsNotNone(self.told(placed, step))
+        self.assertIsNone(steps.step(placed, step, 320, 180, .15, 1, True, None))        # (and to a session that does not take them)
+
+
 class Session(unittest.TestCase):
     LOADER = (ROOT / 'moonlightipr/session/scene_loader.cpp').read_text(encoding='utf-8')
     PROGRAM = (ROOT / 'moonlightipr/session/moonlightipr_session.cpp').read_text(encoding='utf-8')
@@ -157,6 +277,26 @@ class Session(unittest.TestCase):
     def test_the_word_it_is_told_by(self):
         self.assertIn('"%s"' % steps.WORD.decode('ascii'), self.PROGRAM)
         self.assertIn("'step %d %s %d %s' % (request['id'], moonlightipr_steps.WORD.decode('ascii'), whole.id, told.hex())", self.KIT)
+        # To one that takes cuts, the bytes themselves after the line; read by the block, not a character at a time.
+        self.assertIn("'step %d %s %d %d' % (request['id'], moonlightipr_steps.CUTS.decode('ascii'), whole.id, len(told)), told)", self.KIT)
+        self.assertIn('command.line.find(" %s ")' % steps.CUTS.decode('ascii'), self.PROGRAM)
+        self.assertNotIn('std::getline(std::cin', self.PROGRAM)
+
+    def test_the_word_its_cuts_are_told_by(self):
+        word = steps.CUTS.decode('ascii')
+        self.assertIn('const char CUTS_WORD[] = "%s";' % word, self.LOADER)
+        self.assertIn('that is not %s");' % word, self.LOADER)          # (in the program as it stands here: the kit reads it off the file)
+        self.assertIn('cuts=self.takes_cuts)', self.KIT)
+        self.assertIn("return takes_steps(directory) and os.environ.get('MOONRAY_MODO_IPR_CUTS') != '0' and _knows(directory, moonlightipr_steps.CUTS)", self.KIT)
+
+    def test_a_steps_cuts_are_laid_over_the_whole_scene_and_put_back(self):
+        step = self.LOADER[self.LOADER.index('SceneSettings SceneLoader::step('):self.LOADER.index('SceneSettings SceneLoader::apply(')]
+        self.assertIn('if (placed) instances = whole->instances;', step)
+        self.assertIn('cuts.any ? cuts.description : whole->booleans);', step)
+        self.assertLess(step.index('cuts.read(in);'), step.index('trailing data'))
+        # Its cut faces in the memory of the step before, and nothing waited for.
+        self.assertIn('renderer.passingMesh(', step)
+        self.assertNotIn('removeMesh', step)
 
     def test_a_step_is_read_whole_before_any_of_it_is_taken_up(self):
         step = self.LOADER[self.LOADER.index('SceneSettings SceneLoader::step('):self.LOADER.index('SceneSettings SceneLoader::apply(')]
