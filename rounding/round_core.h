@@ -35,6 +35,7 @@
 #define RNDE_HD
 #define RNDE_NOINLINE
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -314,6 +315,29 @@ struct BlendLine {
     float width = 0.0f;
 };
 
+// The kit's text word by word: a scene's edges are millions of characters, and through a stream an engine's 9,382 took a second at each
+// reading (the user's CAD scene, 2026-12-31).
+struct Words {
+    const char *at, *end;
+    explicit Words(const std::string& text) : at(text.data()), end(text.data() + text.size()) {}
+    bool operator()(std::string& word) {
+        while (at < end && (*at == ' ' || *at == '\n' || *at == '\r' || *at == '\t')) ++at;
+        const char* const from = at;
+        while (at < end && !(*at == ' ' || *at == '\n' || *at == '\r' || *at == '\t')) ++at;
+        word.assign(from, at);
+        return from != at;
+    }
+    template <class T>
+    bool operator()(T& number) {
+        while (at < end && (*at == ' ' || *at == '\n' || *at == '\r' || *at == '\t')) ++at;
+        if (at < end && *at == '+') ++at;
+        const auto found = std::from_chars(at, end, number);
+        if (found.ec != std::errc() || (found.ptr < end && !(*found.ptr == ' ' || *found.ptr == '\n' || *found.ptr == '\r' || *found.ptr == '\t'))) return false;
+        at = found.ptr;
+        return std::isfinite(double(number));
+    }
+};
+
 struct Scene {
     std::vector<BlendLine> blends;
     std::vector<Edge> edges;
@@ -333,7 +357,7 @@ struct Scene {
     // rows (row major, 3x4, the 4th column the offset): world -> the engine's space, applied to points; the normals by
     // its 3x3 (no shear or uneven scale expected), the widths by its mean scale.
     bool read(const std::string& text, const float* rows = nullptr) {
-        std::istringstream in(text);
+        Words in(text);
         std::string word, name;
         unsigned left = 0;
         std::vector<Edge> mine;
@@ -345,16 +369,16 @@ struct Scene {
             mineCorners.clear();
             name.clear();
         };
-        while (in >> word) {
+        while (in(word)) {
             if (word == "mesh") {
                 finish();
-                if (!(in >> name >> left)) return fail("bad mesh line");
+                if (!in(name) || !in(left)) return fail("bad mesh line");
             } else if (word == "e") {
                 if (name.empty() || !left) return fail("edge outside a mesh");
                 Edge e;
                 float v[18];
                 for (float& f : v)
-                    if (!(in >> f)) return fail("bad edge in " + name);
+                    if (!in(f)) return fail("bad edge in " + name);
                 float scale = 1.0f;
                 if (rows) {
                     place(rows, v, e.a);
@@ -390,7 +414,7 @@ struct Scene {
                 if (mine.empty()) return fail("end planes with no edge in " + name);
                 float v[6];
                 for (float& f : v)
-                    if (!(in >> f)) return fail("bad end planes in " + name);
+                    if (!in(f)) return fail("bad end planes in " + name);
                 Edge& e = mine.back();
                 if (rows) turnBy(rows, v, e.ma), turnBy(rows, v + 3, e.mb);
                 else for (int k = 0; k < 3; ++k) e.ma[k] = v[k], e.mb[k] = v[3 + k];
@@ -404,7 +428,7 @@ struct Scene {
                 Corner k;
                 float v[17];
                 for (float& f : v)
-                    if (!(in >> f)) return fail("bad corner in " + name);
+                    if (!in(f)) return fail("bad corner in " + name);
                 float scale = 1.0f;
                 if (rows) {
                     place(rows, v, k.v);
@@ -424,7 +448,7 @@ struct Scene {
             } else if (word == "blend") {
                 finish();
                 BlendLine b;
-                if (!(in >> b.first >> b.second >> b.width >> b.fieldFirst >> b.fieldSecond) || !(b.width > 0.0f)) return fail("bad blend line");
+                if (!in(b.first) || !in(b.second) || !in(b.width) || !in(b.fieldFirst) || !in(b.fieldSecond) || !(b.width > 0.0f)) return fail("bad blend line");
                 for (std::string* path : {&b.fieldFirst, &b.fieldSecond})
                     for (size_t at; (at = path->find("%20")) != std::string::npos;) path->replace(at, 3, " ");
                 blends.push_back(b);
