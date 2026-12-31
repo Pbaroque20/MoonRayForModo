@@ -162,6 +162,128 @@ inline void saveGeometry(const std::string& key, std::shared_ptr<const MeshData>
     });
 }
 
+// The small files of a scene's meshes once more, in one: a scene of hundreds of them had a hard disk go to as many places after a restart, 14 ms for
+// each. Written beside what is noted of the scene's files (xpu2_session.cc noteFiles, in XPU2_SESSION_FILES_NOTE's folder), read whole as the first
+// mesh is asked for, and let go of once the session rests. After its magic number how many there are and how long the list of them is; the list, a
+// line for each: its key and its length; then the files, one after another, as they are. A key says what the file holds, so that one is never out of
+// date.
+class KeptBundle {
+    std::mutex lock;
+    bool opened = false;
+    std::vector<char> held;
+    std::map<std::string, std::pair<size_t, size_t>> parts;  // where each begins in held, and how long it is
+
+public:
+    static constexpr uint32_t Magic = 0x42324758u;
+    // The files that go into it, by their length; no fewer than Few, no more than Most of them all.
+    static constexpr uint64_t Small = uint64_t(1) << 20, Most = uint64_t(256) << 20;
+    static constexpr size_t Few = 24;
+    static std::filesystem::path place() {
+        const wchar_t* note = _wgetenv(L"XPU2_SESSION_FILES_NOTE");
+        return note && *note ? std::filesystem::path(std::wstring(note) + L".meshes") : std::filesystem::path();
+    }
+    // The list at the head of one; false where it is not whole.
+    static bool list(std::istream& f, uint64_t size, std::vector<std::pair<std::string, uint64_t>>& to) {
+        uint32_t head[3] = {0, 0, 0};
+        f.read(reinterpret_cast<char*>(head), sizeof head);
+        if (!f || head[0] != Magic || head[2] > size || head[1] > head[2]) return false;
+        std::string text(head[2], '\0');
+        f.read(text.data(), std::streamsize(text.size()));
+        if (!f) return false;
+        uint64_t all = sizeof head + text.size();
+        std::istringstream lines(text);
+        std::string key;
+        for (uint64_t length; lines >> key >> length;) all += length, to.emplace_back(key, length);
+        return to.size() == head[1] && all == size;
+    }
+    // A mesh's file in it, as (its bytes, how many); null: not there.
+    std::pair<const char*, size_t> find(const std::string& key) {
+        std::lock_guard<std::mutex> g(lock);
+        if (!opened) {
+            opened = true;
+            const auto path = place();
+            std::ifstream f;
+            if (!path.empty()) f.open(path, std::ios::binary | std::ios::ate);
+            const uint64_t size = f ? uint64_t(f.tellg()) : 0;
+            if (size > 12 && size <= 2 * Most) {
+                std::vector<std::pair<std::string, uint64_t>> in;
+                f.seekg(0);
+                if (list(f, size, in)) {
+                    size_t all = 0;
+                    for (const auto& one : in) all += size_t(one.second);
+                    held.resize(all);
+                    f.read(held.data(), std::streamsize(all));
+                    size_t at = 0;
+                    if (f)
+                        for (const auto& one : in) parts[one.first] = {at, size_t(one.second)}, at += size_t(one.second);
+                }
+            }
+        }
+        const auto found = parts.find(key);
+        return found == parts.end() ? std::pair<const char*, size_t>{nullptr, 0} : std::pair<const char*, size_t>{held.data() + found->second.first, found->second.second};
+    }
+    // One that does not hold what it should: read from its own file from now on, and the bundle made anew (noteFiles).
+    void drop(const std::string& key) {
+        std::error_code ec;
+        std::filesystem::remove(place(), ec);
+        std::lock_guard<std::mutex> g(lock);
+        parts.erase(key);
+    }
+    // Its memory given back; a mesh asked for later has its own file.
+    void letGo() {
+        std::lock_guard<std::mutex> g(lock);
+        opened = true, parts.clear(), std::vector<char>().swap(held);
+    }
+    // Made of these files (keys, each with its length), where it is not already; by the cache's writer.
+    static void write(const std::vector<std::pair<std::string, uint64_t>>& of) {
+        namespace sf = std::filesystem;
+        const sf::path path = place(), part(path.wstring() + L".part"), folder = geometryCacheFolder();
+        std::error_code ec;
+        if (path.empty()) return;
+        if (of.size() < Few) {
+            sf::remove(path, ec);
+            return;
+        }
+        {
+            std::ifstream f(path, std::ios::binary | std::ios::ate);
+            std::vector<std::pair<std::string, uint64_t>> in;
+            const uint64_t size = f ? uint64_t(f.tellg()) : 0;
+            f.seekg(0);
+            if (f && list(f, size, in) && in == of) return;
+        }
+        std::string text;
+        for (const auto& one : of) text += one.first + " " + std::to_string(one.second) + "\n";
+        const uint32_t head[3] = {Magic, uint32_t(of.size()), uint32_t(text.size())};
+        bool whole = true;
+        {
+            std::ofstream out(part, std::ios::binary | std::ios::trunc);
+            out.write(reinterpret_cast<const char*>(head), sizeof head);
+            out << text;
+            std::vector<char> bytes;
+            for (const auto& one : of) {
+                std::ifstream in(folder / (one.first + ".x2g"), std::ios::binary | std::ios::ate);
+                if (!in || uint64_t(in.tellg()) != one.second || cacheEnding()) {  // (gone, or written anew since)
+                    whole = false;
+                    break;
+                }
+                bytes.resize(size_t(one.second));
+                in.seekg(0);
+                in.read(bytes.data(), std::streamsize(bytes.size()));
+                out.write(bytes.data(), std::streamsize(bytes.size()));
+                whole = whole && in && out;
+            }
+            out.close();
+            whole = whole && out;
+        }
+        if (whole) sf::rename(part, path, ec);
+        if (!whole || ec) sf::remove(part, ec);
+    }
+};
+inline KeptBundle& keptBundle() {
+    static KeptBundle b;
+    return b;
+}
+
 // The meshes read from plain files. None is kept alive for being packed: one that the scene has let go of stays as it is on the disk.
 struct PlainMeshes {
     std::mutex lock;
@@ -178,6 +300,7 @@ inline PlainMeshes& plainMeshes() {
 inline void atRest(bool rest) {
     PlainMeshes& p = plainMeshes();
     if (p.rest.exchange(rest) == rest || !rest) return;
+    keptBundle().letGo();
     {
         std::lock_guard<std::mutex> g(p.lock);
         if (p.left.empty()) return;
@@ -202,11 +325,30 @@ inline void atRest(bool rest) {
     });
 }
 
+// Bytes in memory read as a file is.
+class BytesIn : std::streambuf, public std::istream {
+    std::streampos seekpos(std::streampos to, std::ios_base::openmode) override {
+        if (std::streamoff(to) < 0 || std::streamoff(to) > egptr() - eback()) return std::streampos(std::streamoff(-1));
+        setg(eback(), eback() + std::streamoff(to), egptr());
+        return to;
+    }
+    std::streampos seekoff(std::streamoff by, std::ios_base::seekdir from, std::ios_base::openmode way) override {
+        return seekpos((from == std::ios_base::beg ? 0 : from == std::ios_base::cur ? gptr() - eback() : egptr() - eback()) + by, way);
+    }
+
+public:
+    BytesIn(const char* bytes, size_t count) : std::istream(static_cast<std::streambuf*>(this)) {
+        char* p = const_cast<char*>(bytes);
+        setg(p, p, p + count);
+    }
+};
+
 // A kept mesh whose arrays are still to be read.
 struct KeptMesh {
     std::shared_ptr<MeshData> mesh;
     std::filesystem::path path;
     std::string key;
+    std::pair<const char*, size_t> bytes{nullptr, 0};  // the file, where the scene's bundle has it
     std::vector<char> displacement;  // (its displacement's key as written: the caller's is taken)
     bool plain = false;
     std::atomic<int> left{1};  // the runs not unpacked yet, and one for the file while it is read
@@ -243,8 +385,14 @@ class KeptReads {
     // A file's arrays, in the form it has now: another session may have written it anew since its head was read (loadGeometry). False for
     // one that does not hold them (cut short); a packed one's runs say so for themselves as they are unpacked.
     bool file(const Kept& k) {
+        if (k->bytes.first) {
+            BytesIn f(k->bytes.first, k->bytes.second);
+            return from(f, uint64_t(k->bytes.second), k);
+        }
         std::ifstream f(k->path, std::ios::binary | std::ios::ate);
-        const uint64_t size = f ? uint64_t(f.tellg()) : 0;
+        return from(f, f ? uint64_t(f.tellg()) : 0, k);
+    }
+    bool from(std::istream& f, const uint64_t size, const Kept& k) {
         uint32_t head[2] = {0, 0}, end = 0;
         f.seekg(0);
         f.read(reinterpret_cast<char*>(head), sizeof head);
@@ -278,10 +426,17 @@ class KeptReads {
                 }
         std::error_code ec;
         if (k->sound) {
-            std::filesystem::last_write_time(k->path, std::filesystem::file_time_type::clock::now(), ec);
+            // (One of the bundle: with the others, once the scene is there: noteFiles.)
+            if (!k->bytes.first) std::filesystem::last_write_time(k->path, std::filesystem::file_time_type::clock::now(), ec);
             if (!k->plain) return;
             std::lock_guard<std::mutex> g(lock);
             plain.push_back(k);
+            return;
+        }
+        if (k->bytes.first) {
+            keptBundle().drop(k->key);
+            std::lock_guard<std::mutex> g(lock);
+            broken = k->path.filename().string();
             return;
         }
         {
@@ -377,29 +532,37 @@ public:
 inline std::shared_ptr<MeshData> loadGeometry(const std::string& key, const std::string& mesh, KeptReads& reads) {
     namespace sf = std::filesystem;
     const sf::path path = geometryCacheFolder() / (key + ".x2g");
-    std::error_code ec;
-    if (!sf::exists(path, ec)) return nullptr;
-    const uint64_t size = uint64_t(sf::file_size(path, ec));
-    if (ec || size < uint64_t(KeptHead)) return nullptr;
     auto& c = geometryCacheCounts();
     {
         std::lock_guard<std::mutex> g(c.lock);
         if (c.broken.count(path)) return nullptr;
     }
-    std::ifstream f(path, std::ios::binary);
-    uint32_t head[2] = {0, 0}, rates[3] = {0, 0, 0};
-    f.read(reinterpret_cast<char*>(head), sizeof head);
-    if (!f || head[0] != GeometryCacheMagic || (head[1] != GeometryFilePlain && head[1] != GeometryFilePacked)) return nullptr;
+    const std::pair<const char*, size_t> bytes = keptBundle().find(key);
+    std::error_code ec;
+    if (!bytes.first && !sf::exists(path, ec)) return nullptr;
+    const uint64_t size = bytes.first ? uint64_t(bytes.second) : uint64_t(sf::file_size(path, ec));
+    if (ec || size < uint64_t(KeptHead)) return nullptr;
     auto m = std::make_shared<MeshData>();
-    f.read(reinterpret_cast<char*>(rates), sizeof rates);
-    f.read(reinterpret_cast<char*>(m->worldToObject), sizeof m->worldToObject);
-    if (!f) return nullptr;
-    f.close();
+    uint32_t head[2] = {0, 0}, rates[3] = {0, 0, 0};
+    const auto begun = [&](std::istream& f) {
+        f.read(reinterpret_cast<char*>(head), sizeof head);
+        if (!f || head[0] != GeometryCacheMagic || (head[1] != GeometryFilePlain && head[1] != GeometryFilePacked)) return false;
+        f.read(reinterpret_cast<char*>(rates), sizeof rates);
+        f.read(reinterpret_cast<char*>(m->worldToObject), sizeof m->worldToObject);
+        return bool(f);
+    };
+    if (bytes.first) {
+        BytesIn f(bytes.first, bytes.second);
+        if (!begun(f)) return nullptr;
+    } else {
+        std::ifstream f(path, std::ios::binary);
+        if (!begun(f)) return nullptr;
+    }
     m->normalRate = rates[0], m->uvRate = rates[1], m->instanced = rates[2] != 0;
     c.reused++, c.reusedBytes += size_t(size);
     meshShapes().now(mesh, path, false);
     auto kept = std::make_shared<KeptMesh>();
-    kept->mesh = m, kept->path = path, kept->key = key;
+    kept->mesh = m, kept->path = path, kept->key = key, kept->bytes = bytes;
     reads.add(std::move(kept));
     return m;
 }

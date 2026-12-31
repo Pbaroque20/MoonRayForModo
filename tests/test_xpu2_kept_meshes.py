@@ -28,6 +28,7 @@ PROGRAM = r'''
 #include <mutex>
 #include <random>
 #include <set>
+#include <sstream>
 #include <thread>
 namespace xpu2::interactive::cpu {
 struct V3 { float x, y, z; };
@@ -109,9 +110,39 @@ static std::shared_ptr<MeshData> load(const std::string& key, bool* broken = nul
 static void settle() { for (int k = 0; k < 2; ++k) { std::promise<void> done; cacheWrite([&] { done.set_value(); }); done.get_future().wait(); } }
 static bool halves() { for (const auto& e : fs::directory_iterator(folder)) if (e.path().extension() == ".part") return true; return false; }
 
+// The small ones of a scene in one file (KeptBundle): read from there where their own files are gone, each as it was.
+static void bundle() {
+    _wputenv_s(L"XPU2_SESSION_FILES_NOTE", (folder / "scene.files").c_str());
+    std::vector<std::shared_ptr<MeshData>> meshes; std::vector<std::pair<std::string, uint64_t>> small; const auto name = [](unsigned k) { return "part" + std::to_string(k); };
+    for (unsigned k = 0; k < 30; ++k) { meshes.push_back(sheet("p", 2 + k * 3, 500 + k)); if (k % 4) saveGeometry(name(k), meshes.back()); else put(at(name(k)), before(*meshes.back())); }
+    settle(); const fs::path place = KeptBundle::place(), aside = folder / "aside";
+    for (unsigned k = 0; k < 30; ++k) small.emplace_back(name(k), fs::file_size(at(name(k))));
+    KeptBundle::write({small.begin(), small.begin() + 5}); need(!fs::exists(place), "none for five of them");
+    KeptBundle::write(small); need(fs::exists(place), "one file for thirty");
+    const std::string whole = bytes(place); fs::last_write_time(place, fs::file_time_type::clock::now() - std::chrono::hours(5)); const auto when = fs::last_write_time(place);
+    KeptBundle::write(small); need(fs::last_write_time(place) == when, "not written where it is there");
+    // One of them spoiled in it: known, the bundle let go of, and that mesh read from its own file.
+    { std::string v = whole; const size_t at7 = v.size() - 3000; v[at7] = char(v[at7] ^ 64); put(place, v); }
+    fs::create_directories(aside); for (unsigned k = 0; k < 29; ++k) fs::rename(at(name(k)), aside / name(k));   // (the last mesh, the largest, is where the byte is)
+    bool broken = false; need(!load(name(29), &broken) && broken && !fs::exists(place) && fs::exists(at(name(29))), "a spoiled one is known, its own file left");
+    { const auto r = load(name(29)); need(r && same(*r, *meshes[29]), "and read from its own file"); }
+    for (int turn = 0; turn < 3; ++turn) { KeptReads reads; std::vector<std::shared_ptr<MeshData>> r; for (unsigned k = 0; k < 29; ++k) r.push_back(loadGeometry(name(k), "p", reads));
+        reads.finish(); for (unsigned k = 0; k < 29; ++k) need(r[k] && same(*r[k], *meshes[k]), "from the bundle " + std::to_string(k)); }
+    keptBundle().letGo(); need(!load(name(3)), "let go of: its own file, which is gone");
+    for (unsigned k = 0; k < 29; ++k) fs::rename(aside / name(k), at(name(k)));
+    { const auto r = load(name(3)); need(r && same(*r, *meshes[3]), "and there again"); }
+    // Lists that are not whole say so.
+    for (size_t n : {size_t(0), size_t(11), size_t(40), whole.size() - 1}) { put(place, whole.substr(0, n)); std::ifstream f(place, std::ios::binary); std::vector<std::pair<std::string, uint64_t>> in;
+        need(!KeptBundle::list(f, n, in), "cut short at " + std::to_string(n)); }
+    put(place, "x"), KeptBundle::write(small); need(bytes(place) == whole, "made anew");
+    fs::remove(at(name(4))), fs::remove(place), KeptBundle::write(small); need(!fs::exists(place) && !halves(), "not made where one of them is gone");
+    _wputenv_s(L"XPU2_SESSION_FILES_NOTE", L"");
+}
+
 int main(int, char** argv) {
     folder = fs::u8path(argv[1]);
     fs::create_directories(folder);
+    bundle();
     // Kept: packed, a good deal smaller, and read back as it was.
     for (unsigned side : {1u, 9u, 300u}) {
         const std::string key = "new" + std::to_string(side); const auto m = sheet(key, side, side);

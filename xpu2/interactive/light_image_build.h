@@ -105,6 +105,43 @@ inline void bringIn(const std::string& file) {
     if (std::chrono::steady_clock::now() - began < std::chrono::milliseconds(4)) return;
     while (in) in.read(block.data(), std::streamsize(block.size()));
 }
+// A level of a tiled picture as floats, by several threads, each with the file opened for itself and the next row of tiles: OpenImageIO unpacks one
+// after another whatever the threads (an HDRI of 8192 x 4096 in full floats, 290 MB: 1.9 s of a scene's start, and nothing else of it could go on
+// before). False: it is not of that kind, or could not be read so, and the one reader there is reads it.
+inline bool readTiled(const std::string& file, int level, const OIIO::ImageSpec& spec, float* to) {
+    if (spec.tile_width <= 0 || spec.tile_height <= 0 || spec.depth > 1 || spec.deep || size_t(spec.width) * size_t(spec.height) < (size_t(1) << 19)) return false;
+    const unsigned rows = unsigned((spec.height + spec.tile_height - 1) / spec.tile_height),
+                   threads = std::min(rows, std::max(1u, std::min(16u, std::thread::hardware_concurrency())));
+    if (threads < 2) return false;
+    std::atomic<unsigned> next{0};
+    std::atomic<bool> fine{true};
+    const auto work = [&] {
+        try {
+            auto in = OIIO::ImageInput::open(file);
+            if (!in || !in->seek_subimage(0, level)) {
+                fine = false;
+                return;
+            }
+            in->threads(1);
+            for (unsigned r; fine && (r = next.fetch_add(1)) < rows;) {
+                const int from = int(r) * spec.tile_height, end = std::min(spec.height, from + spec.tile_height);
+                if (!in->read_tiles(0, level, spec.x, spec.x + spec.width, spec.y + from, spec.y + end, spec.z, spec.z + 1, 0, spec.nchannels, OIIO::TypeDesc::FLOAT,
+                                    to + size_t(from) * size_t(spec.width) * size_t(spec.nchannels)))
+                    in->geterror(), fine = false;
+            }
+        } catch (...) {
+            fine = false;
+        }
+    };
+    std::vector<std::thread> pool;
+    try {
+        for (unsigned t = 1; t < threads; ++t) pool.emplace_back(work);
+    } catch (const std::system_error&) {  // fewer threads then
+    }
+    work();
+    for (std::thread& t : pool) t.join();
+    return fine;
+}
 // GuideDistribution1D::tabulateCdf over cdf[offset, offset + size) holding the weights.
 inline float tabulate(std::vector<float>& cdfs, std::vector<U32>& guides, Dist1D& d) {
     float* cdf = cdfs.data() + d.offset;
@@ -151,6 +188,8 @@ inline std::shared_ptr<ImageData> buildImage(const ImageSettings& s) {
     auto in = xpu2::remote::open(s.file, proxy);
     if (!in) throw std::runtime_error("Image file \"" + s.file + "\" does not exist.");
     OIIO::ImageSpec spec = in->spec();
+    // (From a hard disk after a restart, in one go before several threads ask for parts of it.)
+    if (!proxy) build::bringIn(s.file);
     const Room room(build::pictureRoom(), size_t(std::max(spec.width, 1)) * size_t(std::max(spec.height, 1)));
     auto out = std::make_shared<ImageData>();
     out->key = s.key();
@@ -175,7 +214,7 @@ inline std::shared_ptr<ImageData> buildImage(const ImageSettings& s) {
         heightAbove = h;
         const int nc = spec.nchannels;
         input.assign(size_t(w) * h * nc, 0.0f);
-        if (!in->read_image(0, level, 0, -1, OIIO::TypeDesc::FLOAT, input.data()))
+        if ((proxy || !build::readTiled(s.file, level, spec, input.data())) && !in->read_image(0, level, 0, -1, OIIO::TypeDesc::FLOAT, input.data()))
             throw std::runtime_error("Cannot read image file: \"" + s.file + "\" (" + in->geterror() + ")");
         // Flipped (MoonRay's frame buffers run from the bottom), three channels.
         const size_t base = out->pixels.size();

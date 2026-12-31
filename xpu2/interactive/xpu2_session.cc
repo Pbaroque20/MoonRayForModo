@@ -824,12 +824,28 @@ void noteFiles(const cpu::Plan& plan) {
     std::error_code none;
     for (const auto& file : programFiles(fs::path(self).parent_path()))
         if (fs::exists(file, none)) line(file);
-    for (const auto& file : noted) line(file);
+    // The small ones of the meshes' in one file of their own (cpu::KeptBundle), named in their place.
+    std::vector<std::pair<std::string, std::uint64_t>> small;
+    std::uint64_t together = 0;
+    for (const auto& file : noted) {
+        const std::uint64_t size = file.extension() == ".x2g" ? std::uint64_t(fs::file_size(file, none)) : 0;
+        if (size && size != std::uint64_t(-1) && size <= cpu::KeptBundle::Small && together + size <= cpu::KeptBundle::Most) small.emplace_back(file.stem().string(), size), together += size;
+    }
+    const bool bundled = small.size() >= cpu::KeptBundle::Few && !cpu::KeptBundle::place().empty();
+    std::set<std::string> within;
+    if (bundled)
+        for (const auto& one : small) within.insert(one.first);
+    if (bundled) line(cpu::KeptBundle::place());
+    for (const auto& file : noted)
+        if (file.extension() != ".x2g" || !within.count(file.stem().string())) line(file);
     if (const fs::path cache = fs::path(async::optixCacheFolder()) / "optix7cache.db"; fs::exists(cache, none)) line(cache);
-    cpu::cacheWrite([text = std::move(text)] {
+    if (!bundled) small.clear();
+    cpu::cacheWrite([text = std::move(text), small = std::move(small)] {
         const fs::path path(to), part(to + L".part");
         std::error_code ignored;
         fs::create_directories(path.parent_path(), ignored);
+        cpu::KeptBundle::write(small);
+        for (const auto& one : small) fs::last_write_time(cpu::geometryCacheFolder() / (one.first + ".x2g"), fs::file_time_type::clock::now(), ignored);
         {
             std::ofstream out(part, std::ios::binary | std::ios::trunc);
             out << text;

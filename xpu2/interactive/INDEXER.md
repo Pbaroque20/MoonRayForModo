@@ -667,6 +667,18 @@ the file `XPU2_SESSION_FILES_NOTE` names (`noteFiles`): its program and librarie
 the lights' pictures, OptiX's cache. The kit reads those through the next time Modo opens the scene, while Modo is at it
 (`opening.py`).
 
+**Small files in one** (2026-12-31). Most prepared meshes of a scene of many parts are small files, and a hard disk takes 14 ms to
+come to each, whatever is in it. So the ones that list names of up to 1 MB (24 of them at least, 256 MB together at most) are written
+once more into one file beside the list, `<the list>.meshes` (`KeptBundle`): each one's key and length, then the files as they are. The
+kit reads it through in one go, and the session looks for a mesh there before it goes to its own file. One that is spoiled in it is known
+as it would be in its own (every run has its checksum): it is read from its own file, and the bundle is let go of and made anew. Its
+memory is given back once the session rests.
+
+**A picture by every thread** (2026-12-31, `light_image_build.h`, `readTiled`). OpenImageIO unpacks a file's tiles one after another
+whatever number of threads it is given, so a scene's one HDRI of 8192 x 4096 took 1.4 s beside eleven idle cores. As many readers of the
+same file, each with its own rows of tiles, take 0.23 s for the same numbers. Not before the file is in memory (`bringIn`): twelve
+readers at once have a hard disk run from one to the other, and three files read so from the disk itself came later than before.
+
 Nothing in it changes a value. The edits and the replica have the same digests as before on this car and on the AC Cobra;
 the lights' tables are the same bytes in 18 cases (three pictures, each in the four ways a light lays it out, turned, and
 colour corrected); and both cars rendered to the end on the graphics card, as finals (`XPU2_SESSION_MODE=1`, no path
