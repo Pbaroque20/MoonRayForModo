@@ -74,7 +74,12 @@ struct Config {path::Epoch epoch;surface::Camera camera;surface::V3 sky;U32 widt
     const float* frameCache=nullptr;float cacheToCamera[12]={};float cacheRaster[8]={};float cacheContinue=1.0f,cacheDepthTolerance=0.02f;
     // Path guiding (guide_core.h): its table (cells none: off), the device's own (GpuLane::uploadConfig) or the plan's
     // (cpu::Plan::guide).
-    guide::Table guide{};};
+    guide::Table guide{};
+    // The boxes round the volumes' meshes where they stand (cpu::volumeBoxes), least and most of each axis, a little larger than they
+    // are: a ray whose line ahead goes through none of them meets no volume and starts in none (async_integrator.h's volumesAhead).
+    // More than VolumeBoxes: not known, any ray may.
+    static constexpr U32 VolumeBoxes=8;
+    U32 volumeBoxes=~0u;float volumeBox[VolumeBoxes][6]={};};
 struct Job {path::Epoch epoch{};U64 sequence=0;U32 count=0,first=0,samples=0,fault=0;U64 delay=0;U32 pixels[Capacity]{};};
 struct Pixel {double sum[4]{};U32 count=0,status=0,pixel=0,pad=0;};
 struct Result {path::Epoch epoch{};U64 sequence=0;U32 count=0,pad=0;Pixel pixels[Capacity]{};};

@@ -67,6 +67,7 @@ inline bool gpuTextures(Domain d){return d==Domain::PlanarTextures||d==Domain::S
 // variable is 0. The kit sets each to 1 or 0 from its preference, on by default; a session started by hand (moonray_xpu2
 // render, a farm's) has none set, and renders as Modo does, as its MoonRay fallback does.
 inline bool modoSourceOverride(const char* name){const char* v=std::getenv(name);return !v||v[0]!='0';}
+struct PartBox{std::array<float,6> box;unsigned first=0;};  // a box round a part of a mesh (partBoxes)
 struct MeshData {std::string name;std::vector<V3> positions;std::vector<Tri> triangles;std::vector<std::shared_ptr<const ix::Buffer>> signature;
  // A plain polygon mesh (its own, still, not displaced): its signature without its node_xform (shape) and the node_xform
  // it was made at (placedBy, row vectors): a later preparation where only its node_xform changed takes it over, placed
@@ -118,7 +119,9 @@ struct MeshData {std::string name;std::vector<V3> positions;std::vector<Tri> tri
  // How long MoonRay's tessellation of it took, in seconds (0: a plain mesh): what the cache keeps of it goes by that (MeshShapes).
  double madeSeconds=0;
  // Whether the surface is open (an edge with one triangle on it), worked out once (openSurface): -1 not yet.
- mutable signed char openCached=-1;};
+ mutable signed char openCached=-1;
+ // The boxes round parts of it (partBoxes), once they were asked for.
+ mutable std::vector<PartBox> parts;};
 // Whether a mesh is an open surface: an edge that borders one triangle alone, its vertices told apart by place (so a
 // vertex split at a UV seam or a hard edge does not open it). Such a mesh has no inside: its refraction is the same from
 // either side, as thin geometry's (shade_material.h hitState; MoonRay's Source Override in IntersectionInit.cc), where a
@@ -387,6 +390,85 @@ struct Plan {
     bool fishtum=false;float fishtumData[9]={0,0,0,0,0,0,0,0,0};
 };
 using PlanView=std::shared_ptr<const Plan>;
+// The boxes round parts of a mesh that lie together, at every time step: all of it first, then each part's two halves, as long as halving it
+// leaves less for a ray to go through (least and most of each axis; first: the first of its two halves, 0 none). Worked out once.
+inline float boxArea(const std::array<float,6>& b){const float x=std::max(b[3]-b[0],0.0f),y=std::max(b[4]-b[1],0.0f),z=std::max(b[5]-b[2],0.0f);return x*y+y*z+z*x;}
+inline const std::vector<PartBox>& partBoxes(const MeshData& m){
+ static std::mutex held;std::lock_guard<std::mutex> lock(held);
+ if(!m.parts.empty())return m.parts;
+ const std::array<float,6> none={INFINITY,INFINITY,INFINITY,-INFINITY,-INFINITY,-INFINITY};
+ const auto join=[](std::array<float,6>& a,const std::array<float,6>& b){for(int i=0;i<3;++i)a[i]=std::min(a[i],b[i]),a[i+3]=std::max(a[i+3],b[i+3]);};
+ std::vector<std::array<float,6>> each(m.triangles.size(),none);std::vector<unsigned> order(each.size());
+ for(size_t k=0;k<each.size();++k){order[k]=unsigned(k);
+  const auto take=[&](const std::vector<V3>& at){for(const unsigned v:{m.triangles[k].a,m.triangles[k].b,m.triangles[k].c}){const float c[3]={at[v].x,at[v].y,at[v].z};
+   for(int i=0;i<3;++i)each[k][i]=std::min(each[k][i],c[i]),each[k][i+3]=std::max(each[k][i+3],c[i]);}};
+  take(m.positions);for(const auto& step:m.steps)take(step);}
+ std::vector<std::pair<size_t,size_t>> runs{{0,order.size()}};
+ PartBox all;all.box=none;for(const auto& b:each)join(all.box,b);m.parts.push_back(all);
+ // The largest that can still be halved, by where its triangles' middles lie along each axis: the halves with the least face between them.
+ enum{Bins=16,Most=15};std::vector<char> whole(1,0);
+ while(m.parts.size()+2<=Most){
+  size_t at=m.parts.size();for(size_t k=0;k<m.parts.size();++k)if(!m.parts[k].first&&!whole[k]&&(at==m.parts.size()||boxArea(m.parts[k].box)>boxArea(m.parts[at].box)))at=k;
+  if(at==m.parts.size())break;
+  const auto run=runs[at];const auto box=m.parts[at].box;float best=0.98f*boxArea(box);int axis=-1;unsigned cut=0;
+  const auto bin=[&](unsigned k,int i){const float side=box[i+3]-box[i],middle=0.5f*(each[k][i]+each[k][i+3])-box[i];return side>0?std::min(unsigned(std::max(middle/side*float(Bins),0.0f)),unsigned(Bins-1)):0u;};
+  for(int i=0;i<3&&run.second-run.first>1;++i){
+   std::array<std::array<float,6>,Bins> bins;bins.fill(none);std::array<size_t,Bins> many{};
+   for(size_t k=run.first;k<run.second;++k){const unsigned b=bin(order[k],i);join(bins[b],each[order[k]]);++many[b];}
+   for(unsigned c=1;c<Bins;++c){auto left=none,right=none;size_t some=0;
+    for(unsigned b=0;b<Bins;++b){join(b<c?left:right,bins[b]);if(b<c)some+=many[b];}
+    if(!some||some==run.second-run.first)continue;
+    const float area=boxArea(left)+boxArea(right);if(area<best)best=area,axis=i,cut=c;}}
+  if(axis<0){whole[at]=1;continue;}
+  const auto middle=std::partition(order.begin()+std::ptrdiff_t(run.first),order.begin()+std::ptrdiff_t(run.second),[&](unsigned k){return bin(k,axis)<cut;});
+  const size_t from=size_t(middle-order.begin());m.parts[at].first=unsigned(m.parts.size());
+  for(const auto& half:{std::pair<size_t,size_t>{run.first,from},std::pair<size_t,size_t>{from,run.second}}){PartBox part;part.box=none;
+   for(size_t k=half.first;k<half.second;++k)join(part.box,each[order[k]]);
+   m.parts.push_back(part);runs.push_back(half);whole.push_back(0);}}
+ return m.parts;}
+// The boxes round the volumes' meshes where they stand, a little larger than they are, for rays that go past them all
+// (mixed::Config::volumeBox). A ray that meets a mesh goes through the box round the part it meets, so with room for more boxes than there
+// are meshes they lie round parts of them: one round a car's lamp, a strip that follows its corner, was met by three times the rays that met
+// the lamp. With more meshes than room, one goes round those that lie together. How many; ~0u where that cannot be told (a mesh whose
+// placing moves in the shutter).
+inline unsigned volumeBoxes(const Plan& p,float (*out)[6],unsigned room){
+ struct Piece{const Mesh* mesh;unsigned part;std::array<float,6> box;};
+ const auto placed=[](const Mesh& m,unsigned part){const auto& own=partBoxes(*m.data)[part].box;std::array<float,6> box=own;
+  if(m.instance){box={INFINITY,INFINITY,INFINITY,-INFINITY,-INFINITY,-INFINITY};const float* t=m.objectToWorld;
+   for(int k=0;k<8;++k){const float x=own[k&1?3:0],y=own[k&2?4:1],z=own[k&4?5:2];
+    for(int i=0;i<3;++i){const float at=x*t[i]+y*t[3+i]+z*t[6+i]+t[9+i];box[i]=std::min(box[i],at);box[i+3]=std::max(box[i+3],at);}}}
+  return box;};
+ std::vector<Piece> all;
+ for(const Mesh& m:p.meshes){
+  if(m.volume<0||!(m.visibility&0xffu)||!m.data||m.data->triangles.empty())continue;
+  if(m.instance&&p.motion.on)return ~0u;
+  all.push_back({&m,0,placed(m,0)});}
+ // Parted while there is room: always the piece whose two halves leave the least to go through.
+ while(!all.empty()&&all.size()<room){
+  size_t at=all.size();float most=0;Piece halves[2];
+  for(size_t k=0;k<all.size();++k){const unsigned first=partBoxes(*all[k].mesh->data)[all[k].part].first;if(!first)continue;
+   const Piece a{all[k].mesh,first,placed(*all[k].mesh,first)},b{all[k].mesh,first+1,placed(*all[k].mesh,first+1)};
+   const float less=boxArea(all[k].box)-boxArea(a.box)-boxArea(b.box);
+   if(at==all.size()||less>most)at=k,most=less,halves[0]=a,halves[1]=b;}
+  if(at==all.size())break;
+  all[at]=halves[0];all.push_back(halves[1]);}
+ // Past what a ray's hit on them may be off by.
+ for(Piece& piece:all){auto& box=piece.box;float side=0,away=0;for(int i=0;i<3;++i)side=std::max(side,box[i+3]-box[i]),away=std::max({away,std::fabs(box[i]),std::fabs(box[i+3])});
+  if(!std::isfinite(side)||!std::isfinite(away))return ~0u;
+  const float more=1e-4f*side+1e-5f*away+1e-6f;for(int i=0;i<3;++i)box[i]-=more,box[i+3]+=more;}
+ // Lots of them, each a run of all: the largest parted in two at the middle of its longest side, until there are as many as there is room for.
+ std::vector<std::pair<size_t,size_t>> lots;if(!all.empty())lots.push_back({0,all.size()});
+ const auto roundAll=[&](std::pair<size_t,size_t> lot){auto b=all[lot.first].box;for(size_t k=lot.first+1;k<lot.second;++k)for(int i=0;i<3;++i)b[i]=std::min(b[i],all[k].box[i]),b[i+3]=std::max(b[i+3],all[k].box[i+3]);return b;};
+ while(lots.size()<room){
+  const auto most=std::max_element(lots.begin(),lots.end(),[](const auto& a,const auto& b){return a.second-a.first<b.second-b.first;});
+  if(most==lots.end()||most->second-most->first<2)break;
+  const auto lot=*most;const auto b=roundAll(lot);int axis=0;for(int i=1;i<3;++i)if(b[i+3]-b[i]>b[axis+3]-b[axis])axis=i;
+  const size_t middle=(lot.first+lot.second)/2;
+  std::nth_element(all.begin()+std::ptrdiff_t(lot.first),all.begin()+std::ptrdiff_t(middle),all.begin()+std::ptrdiff_t(lot.second),
+                   [axis](const auto& x,const auto& y){return x.box[axis]+x.box[axis+3]<y.box[axis]+y.box[axis+3];});
+  *most={lot.first,middle};lots.push_back({middle,lot.second});}
+ for(size_t k=0;k<lots.size();++k){const auto b=roundAll(lots[k]);std::copy(b.begin(),b.end(),out[k]);}
+ return unsigned(lots.size());}
 // What a scene may hold: room for scenes from Modo (an RTX 3090 holds this much several times over).
 // bytes: the prepared geometry the machine's RAM holds (past it the scene falls back); gpuBytes: what the card holds (past
 // it the largest meshes are left to the CPU lane, Mesh::cpuOnly).

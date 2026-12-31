@@ -497,6 +497,23 @@ X2_CALL U32 volumeIntervals(Backend& backend, V3 org, V3 dir, float tnear, volum
     regions = volume::interiority(x, n);
     return n;
 }
+// Whether a ray may meet a volume ahead of tnear, or start in one: its line goes through a box round one (Config::volumeBox). Where it may
+// not, the volumes' programs have nothing to say of it (no crossing, no region it starts in) and are not called. Called for every stretch
+// of a path and every light's ray, they and what comes of them took more than half of the card's time in a car, for the glass of one lamp.
+X2_HD inline bool volumesAhead(const mixed::Config& c, V3 o, V3 d, float tnear) {
+    if (!c.volumeCount || c.volumeBoxes > mixed::Config::VolumeBoxes) return c.volumeCount != 0;
+    const float at[3] = {o.x, o.y, o.z}, way[3] = {1.0f / d.x, 1.0f / d.y, 1.0f / d.z};
+    for (U32 k = 0; k < c.volumeBoxes; ++k) {
+        float from = tnear, to = 3.402823466e38f;
+        for (int i = 0; i < 3; ++i) {
+            const float a = (c.volumeBox[k][i] - at[i]) * way[i], b = (c.volumeBox[k][i + 3] - at[i]) * way[i];
+            from = fmaxf(from, fminf(a, b));
+            to = fminf(to, fmaxf(a, b));
+        }
+        if (!(from > to)) return true;
+    }
+    return false;
+}
 }  // namespace paths
 
 // transmittance(): Beer's law over each homogeneous stretch of [tnear, tfar], the extinction scaled; nothing once it
@@ -2316,10 +2333,12 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
         if (c.volumeCount && !pv.noLobe) {
             const VolumeLpe volumeLpe{&at, aovs, aovDepths};
             const V3 overlayT = pv.T;  // the path's throughput before the volumes dim it, as MoonRay adds the curtains'
-            volumeLight = volumeRadianceCall(c, root, backend, pv, ray.origin, ray.direction, ray.nearT, hit.geom == ~0u ? ray.farT : hit.t, &volumeAlphaT,
-                                         &volumeMinT, cryptoVolumes ? &volumeShares : nullptr, lpeOn && pv.lpe >= 0 ? &volumeLpe : nullptr,
-                                         pv.depth == 0 ? &volumeSurfaceT : nullptr, stack, &top);
-            if (backend.deferred()) return SampleStatus::Defer;
+            if (volumesAhead(c, ray.origin, ray.direction, ray.nearT)) {
+                volumeLight = volumeRadianceCall(c, root, backend, pv, ray.origin, ray.direction, ray.nearT, hit.geom == ~0u ? ray.farT : hit.t, &volumeAlphaT,
+                                             &volumeMinT, cryptoVolumes ? &volumeShares : nullptr, lpeOn && pv.lpe >= 0 ? &volumeLpe : nullptr,
+                                             pv.depth == 0 ? &volumeSurfaceT : nullptr, stack, &top);
+                if (backend.deferred()) return SampleStatus::Defer;
+            }
             {
                 // Rain curtains drawn as overlays (Infinite Depth, Hide Drops: rainbow/rain_overlay.h; MoonRay's in
                 // computeRadianceVolume, tools/port_rainbow.py): the bow each adds to this ray before what it meets,
@@ -3114,7 +3133,7 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
                 Color tr{1, 1, 1};
                 if (kept > 0.0f) {
                     if (kept < 1.0f) t = t * kept;
-                    if (c.volumeCount) {
+                    if (volumesAhead(c, shadowOrigin, wi, shadowNear)) {
                         // The volumes on the shadow ray's way (transmittance()).
                         sample::Identity tid = lid;
                         tid.branch = childBranch(lightAddress, s, 0xfffb);
@@ -3369,13 +3388,14 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
                 }
                 const bool bounces = lobeIndirect && !shade::isExactlyZero(indirect) && shade::finite3(indirect) && opaqueEnough;
                 // Bounce-ray reuse: the light reached is settled when the bounce is traced, which stands for its shadow ray.
-                bool held = false;
+                bool held = false, dims = false;  // dims: a volume may lie on the way to the light
                 if (lightHit && !shade::isBlack(direct) && shade::finite3(direct)) {
                     const lights::Light& L = backend.light(lightIndex);
                     lightShadowSpan(L, lightDistance, shadowNear, shadowFar);
+                    dims = volumesAhead(c, shadowFrom, wi, shadowNear);
                     backend.shadowFor(lightIndex, hit.geom);
                     held = bounces && thinning >= 1.0f && top + PendingReserve < MaxPending && !forceUnoccluded && c.shadows && !L.presenceShadows && lobeMask && (c.shadowReuse & lobeMask) == lobeMask &&
-                           !c.volumeCount && shadowNear == start && shadowFrom.x == origin.x && shadowFrom.y == origin.y && shadowFrom.z == origin.z;
+                           !dims && shadowNear == start && shadowFrom.x == origin.x && shadowFrom.y == origin.y && shadowFrom.z == origin.z;
                     if (held) {
                         backend.countRay(RayCountHeld);
                     } else if (forceUnoccluded || !c.shadows) {
@@ -3395,7 +3415,7 @@ X2_HD inline SampleStatus integratePaths(const mixed::Config& c, U32 pixel, U32 
                 Color tr{1, 1, 1};
                 if (kept > 0.0f && !held) {
                     if (kept < 1.0f) direct = direct * kept;
-                    if (c.volumeCount) {
+                    if (dims) {
                         sample::Identity tid = bid;
                         tid.branch = childBranch(sampleBranch, 0xfffb, 0);
                         Stream vs(tid, pv.depth, 0);
