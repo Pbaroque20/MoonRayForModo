@@ -3,6 +3,7 @@
 """The preview window's takes (takes): which finished renders are kept and which are let go of, what two of them differ in, a take's
 render settings put back into the scene, and their pictures on the drive and in memory. The strip itself, over stand-ins for
 Modo's window: tools/check_takes.py, with Modo's own Qt."""
+import ast
 import copy
 import os
 import subprocess
@@ -339,6 +340,34 @@ class BroughtBack(unittest.TestCase):
         for one, other in ((smart, safe), (safe, smart)):
             changes, _ = takes.taken_back(other, scene_settings.complete(one), scene_settings.complete(other))
             self.assertEqual(scene_settings.complete(dict(other, **changes)), scene_settings.complete(one))
+
+
+class UnderTheMouse(unittest.TestCase):
+    """What a click or the mouse coming in has made anew is there until Qt is done with that event (the user, 2026-12-30: "modo just
+    crashed", in the Diagnostics; tools/check_takes.py tries it with real mouse events in Modo's own Qt)."""
+    package = ROOT / 'kit/MoonRayForModo/python/moonray_modo'
+
+    def test_no_scroll_area_deletes_what_it_shows(self):
+        # QScrollArea.setWidget deletes what the area had, at once. Once, as the area is made, there is nothing: anywhere else that is taken out
+        # first, and deleted later.
+        made, taken = set(), set()
+        for path in sorted(self.package.glob('*.py')):
+            source = path.read_text(encoding='utf-8')
+            for function in (node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.FunctionDef)):
+                calls = [node for node in ast.walk(function) if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)]
+                if any(call.func.attr == 'setWidget' and len(call.args) == 1 for call in calls):
+                    named = {call.func.attr for call in calls}
+                    (taken if {'takeWidget', 'deleteLater'} <= named else made).add((path.stem, function.name))
+        self.assertEqual({module for module, _ in taken}, {'material_editor'})
+        self.assertEqual({where for where in made if where[1] != '__init__'}, {('editor_style', 'page')})
+
+    def test_a_pane_of_the_diagnostics_goes_later(self):
+        source = (self.package / 'takes_view.py').read_text(encoding='utf-8')
+        put = source.split('    def _put(self, whole):')[1].split('\n    def ')[0]
+        self.assertIn('before.deleteLater()', put)
+        self.assertIn('held.removeWidget(before)', put)
+        self.assertEqual(source.count('self.area.setWidget('), 1)
+        self.assertIn('self.area.setWidget(self.inside)', source)
 
 
 if __name__ == '__main__':

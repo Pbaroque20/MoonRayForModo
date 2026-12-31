@@ -42,6 +42,7 @@ sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
 for name in ('lx', 'lxu', 'lxu.command', 'lxu.object', 'lxu.select', 'lxifc', 'modo', 'modo.constants'):
     sys.modules.setdefault(name, mock.MagicMock())
 
+import shiboken2  # noqa: E402
 from PySide2 import QtCore, QtGui, QtWidgets  # noqa: E402
 
 app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
@@ -982,6 +983,45 @@ check('a small picture for each light', [(held.image.key[0], held.image.beside) 
 click(small('light lamp1'))
 check('a light in the window', (large(), window.preview.compare.told(10, 10)), ('Render %d: light from Window' % take.number, 'Window: 38 % of the light that falls here'))
 long_picture('measured-scene.png')
+
+
+# What is clicked in a pane, and what is under the mouse as it comes in, is there until Qt is done with it (Differences._put; the user,
+# 2026-12-30: "modo just crashed"). Deleted sooner, this ended here, or wrote where another thing stood.
+def outlives(button):
+    """Whether a button is there still once its click has made the pane anew, and once Qt has gone back to its own."""
+    held, refresh = [], board.refresh
+
+    def then():
+        refresh()
+        held.append(shiboken2.isValid(button))
+    with mock.patch.object(board, 'refresh', then):
+        click(button)
+    app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+    return held + [shiboken2.isValid(button)]
+
+
+for _ in range(2):
+    check('a heading outlives its click', outlives(section('geometry').head), [True, False])
+    check('Set outlives its click', outlives(sets()[0]), [True, False])
+pane('samples')
+check('the choice of a denoiser outlives its click', [outlives(board.differences.advised.aims[place]) for place in (1, 0)], [[True, False]] * 2)
+pane('scene')
+came = board.differences.listed
+for turn in range(6):
+    QtGui.QCursor.setPos(window.mapToGlobal(QtCore.QPoint(3, 3)))
+    app.processEvents()
+    named = name_of('Window', 'lights')
+    board.differences.area.ensureWidgetVisible(named)
+    take.chosen = take.chosen ^ {advice.mark(advice.of('scene', board.advised()[2])[0])}
+    QtGui.QCursor.setPos(named.mapToGlobal(named.rect().center()))
+    app.processEvents()
+    there = shiboken2.isValid(named)
+    app.sendPostedEvents(None, QtCore.QEvent.DeferredDelete)
+    check('the mouse coming in makes the pane anew', (board.differences.listed is not came, there, shiboken2.isValid(named)), (True, True, False))
+    came = board.differences.listed
+check('and nothing is set by that', take.chosen, set())
+QtGui.QCursor.setPos(window.mapToGlobal(QtCore.QPoint(3, 3)))
+app.processEvents()
 # All of it set, in both panes, and none.
 window.stores.clear()
 every = board.differences.all

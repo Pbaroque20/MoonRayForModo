@@ -444,6 +444,11 @@ class Differences(QtWidgets.QWidget):
         self.area = QtWidgets.QScrollArea()
         self.area.setWidgetResizable(True)
         self.area.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarAlwaysOff)
+        # (What a pane holds stands in this, which stays: _put.)
+        self.inside, self.whole = QtWidgets.QWidget(), None
+        held = QtWidgets.QVBoxLayout(self.inside)
+        held.setContentsMargins(0, 0, 0, 0)
+        self.area.setWidget(self.inside)
         layout.addWidget(self.area, 1)
         self.foot = QtWidgets.QWidget()
         foot = QtWidgets.QHBoxLayout(self.foot)
@@ -529,8 +534,26 @@ class Differences(QtWidgets.QWidget):
             parts.addWidget(part)
         parts.addStretch(1)
         self.thumbnails = whole.findChildren(diagnostic_images.Thumbnail)
-        self.area.setWidget(whole)
+        self._put(whole)
         bar.setValue(self.places.get(pane, 0))
+
+    def _put(self, whole):
+        """What the pane holds from now on. What it held goes once the event that is being handled is over, not before: that is often a
+        click on something in it (Set, a section's heading, Measure Light), or the mouse coming in over it. Qt 5.15.2 goes on with both
+        without asking whether they are there still. A QToolButton takes back its pressed state after its click: written where another
+        thing stood by then, that ended Modo some clicks later. The mouse is told to each of the widgets under it, from the panel in:
+        that ended it at once (the user, 2026-12-30: "modo just crashed", "this isn't the first time"). QScrollArea.setWidget
+        deletes what it had."""
+        before, self.whole = self.whole, whole
+        held = self.inside.layout()
+        if before is not None:
+            held.removeWidget(before)
+            before.hide()
+            before.deleteLater()
+        held.addWidget(whole)
+        # Shown, and the scroll bar as long as it is, now: a place in it is gone back to.
+        whole.show()
+        QtCore.QCoreApplication.sendEvent(self.area, QtCore.QEvent(QtCore.QEvent.LayoutRequest))
 
     def picture(self, key):
         """The picture of the pane that has this key (diagnostic_images.Image), None for none."""
