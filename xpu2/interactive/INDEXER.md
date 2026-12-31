@@ -849,6 +849,53 @@ before, each with its material (`sameMeshes`), it is a `cutEdit`:
 That it can be sent such steps in a drag XPU2 says as it starts: `@@MODO_XPU2 TAKES lists cuts` (22). `XPU2_SESSION_CUTS_ALONE=0` makes the card's
 scene again for each; `XPU2_SESSION_RHEA_KEEP_CUTS=0` has the light learned anew.
 
+## 26. Renders at large sizes, and what a volume costs (2026-12-30)
+
+The user: "we need to account for xpu2 performance on larger resolutions. textures stream in at first and at high resolutions, both cpu/gpu
+stalls for more than 30 seconds to a minute", to be tried on their Lamborghini (335 meshes, 20 million triangles, 74 materials, 18 textures of up
+to 6144 pixels). At 3840 x 2160 the processor and the card did stand idle, for 52 s with the files cold, but before the first sample: the kit
+read Modo's scene whole for the new size (15 s: geometry_cache.PICTURE now), and 318 small files of kept meshes came one by one from a hard disk
+(23 s; under half a second where the kit has read them ahead). The bus had little to do with it, 506 MB of texture tiles in all. After that it
+was slow throughout, 0.43 million samples a second on the card (an RTX 3090) from the first second to the last.
+
+**A volume anywhere made every ray pay** (`paths::volumesAhead`). The car has one, the absorbing glass of a lamp. Each stretch of every path and
+each light's ray called a volume program of its own (a continuation callable, which puts away all that the path tracer holds and traces the
+volumes' meshes), and a bounce no longer stood for its shadow ray (10): 10.6 shadow rays a sample for 3.8. Without that glass the same view ran
+at 0.91 million samples a second. Now each ray is first held against boxes round the volumes' meshes (`cpu::volumeBoxes`, eight at the most, in
+the frame's settings): one whose line goes past them all crosses no volume and starts in none, so that nothing is called for it and its bounce
+stands for it again. The picture is the same: what is left out had nothing to say. A ray that meets a mesh goes through the box round the part of
+it that it meets, so with fewer meshes than boxes they lie round parts of them (`cpu::partBoxes`: the triangles halved where that leaves the
+least to go through, worked out once for a mesh). At 1920 x 1080 the card alone went from 0.50 to about 0.8 million samples a second, the volume
+programs from three tenths of its time to one, the shadow rays from 10.7 a sample to 4.9. With exactly the same samples
+(`XPU2_SESSION_UNIFORM_BUDGET=0`, `XPU2_SESSION_TILES_BESIDE=0`) the picture is the same to the last bit, and on the AC Cobra, which has two
+volumes, to a float's rounding. A mesh whose placing moves in the shutter leaves the boxes unknown, and every ray asks, as before. This one is in
+the path tracer's card program, which has to be compiled once.
+
+**The first seconds of a large render:**
+
+- *Texture tiles beside the frame* (`GpuLane::landHeld`, as realtime has them: rhea/DESIGN.md 54). Each launch waited for every tile asked for so
+  far, 2.5 s of the first 14 with the files in memory, 3 s for the first launch alone from the disk. The card goes on now with a level coarser,
+  and those samples are rendered again as their tiles come. They are read a part at a time, the oldest asked for first, as many as a quarter of a
+  second brings. The picture is the one with every tile waited for, to the last bit (210,032 samples made again on that car).
+- *A launch is counted in samples.* It was sized in chunks as though each held 256, where one of the first pass holds 64: half a sample for each
+  of the card's threads, a fifth of that pass's time lost.
+- *Coarse first* (`RenderOptions::coarseFirst`, as realtime's frames begin): from two million pixels on, a render shows the whole view in pixels
+  of 4 x 4 after its first launches, then of 2 x 2, then each. The samples are the same, in another order. Not where the state is saved to be
+  taken up again, whose passes are counted from the first. A render puts its passes out together, so that no launch waits for one before it, and
+  each worker finishes its cell before it goes on: the grid has to keep the passes in order (`Grid::passesInOrder`), all of one before any of the
+  next, in whatever cell a device may take it. Without that the coarse start was one inside each cell alone, and this car stood in flat blocks
+  for more than half a minute, as it had cell by cell before.
+
+**After:** in Modo's window, that car at 3840 x 2160: the whole of it in the first picture, 4.3 s after the render starts. From pressing Render
+to that start it is 20 s with the files in memory, 11 to 12 of them the kit's reading of the scene.
+
+`XPU2_SESSION_TILES_BESIDE` 2 (1: beside realtime's frames alone; 0: every tile waited for), `XPU2_SESSION_RENDER_COARSE=0`,
+`XPU2_SESSION_LAUNCH_SAMPLES` (2 for each thread). `XPU2_SESSION_TILE_LOG=1` says each batch of tiles, and what each second of a frame went to.
+
+**Tried and not kept:** larger launches (4, 8 and 16 samples a thread: the same rate or a little less, and every picture and stop later); the
+volumes' tree over the volumes' meshes alone, every other mesh left out of it and not only masked (30.0 % of the card's time for 29.4: the calls
+are the cost, not the walk).
+
 ## Order
 
 As of 2026-10-30, where it could be checked against the code:
