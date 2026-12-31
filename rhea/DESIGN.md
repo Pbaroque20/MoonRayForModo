@@ -2862,3 +2862,83 @@ its end, took what it found for a volume and the card gave up (CUDA error 700). 
 there.
 
 `XPU2_SESSION_RHEA_KEEP_OBJECTS=0`: the light learned anew. `XPU2_SESSION_OBJECTS_ALONE=0`: the card's scene made whole.
+
+## 69. The processor and the card at work together (2026-12-31)
+
+The user's tally of what stands between a drag and 60 pictures a second had one row for Rhea: 440,000 detail pixels of the AC Cobra at 1920 x
+1080, each with its light worked out on the card (52). A step there was two launches with the processor's work around them, one behind the other.
+After the second launch 56 MB of answers came down (5 ms), were made into pixels (8 ms), the outlines were smoothed (7) and the picture copied
+and handed over (6), all while the card had nothing to do; and for 25 of the launch's 38 ms the processor waited.
+
+**Now the answers come while the launch runs.** The card writes them one after another as they are done, with the number of the point beside each
+(`Launch::which`), and counts how many of each block of 8,192 are written. A stream of its own looks at the counts and fetches the blocks that
+are whole; whichever thread waits for one does the fetching, one at a time (landing.h, tried in tests/test_rhea_landing.py with a card made up).
+The first 90,000 are there when the processor has done the smooth part of the picture, and the last pixel is laid 1.4 ms after the launch.
+
+**Three things had to be found out for that.**
+
+- *Nothing may stand behind the launch in its own stream.* The two counters and the readback of texture tiles that a launch ends with were copied
+  right behind it. Under Windows' driver one copy that waits there for a launch holds up every other copy, whatever its stream: with 64 bytes
+  behind a kernel of 65 ms not one small copy of another stream came before its end, and without them 2,129. An event is all that may stand
+  there; the rest is asked for once it is over. (`CUDA_DEVICE_MAX_CONNECTIONS` changes nothing.)
+- *Each answer in its point's place is of no use.* Nearly every block then holds a point that takes ten rays through three textured materials,
+  and the first was whole 31 ms into the launch.
+- *The counts go on from launch to launch* (`RheaLight::blocksWere`). Set to nought at each, they would have to be waited for in the launch's own
+  stream before the other could look at them.
+
+**The picture is painted while it is drawn.** Each pixel goes through the kit's view transform as soon as its colour stands
+(`ObjectWarp::paint`), an outline's again once it is smoothed. All of them after everything else was 7 ms at that size, at a time when the card
+had nothing to do. (A lens that spreads light needs the whole picture first: there it stays the last thing, 63.) And the drawing is no longer
+laid out by fours for whoever might read it later, 33 MB more: that is done when somebody does (`Realtime::layDepths`, `coloursDue`), which is at
+the release.
+
+**After**, in Modo's window, milliseconds of a step of the car's camera drag at 1920 x 1080:
+
+| | Before | Now |
+|---|---|---|
+| The grid's light | 15.0 | 14.0 |
+| Its smoothing, and which pixels need more | 12.0 | 11.6 |
+| The details' light | 56.6 | 48.2 |
+| The details laid | 8.5 | 0 |
+| The outlines | 7.9 | 8.2 |
+| The last copy | 3.2 | 0.2 |
+| Handed over | 10.6 | 3.3 |
+| All of it | 121.2 | 91.0 |
+
+**The next drag starts without a pause.** A drag that began while XPU2 was still refining the view had its first picture, and then nothing for
+0.6 s: the session learned light from the film of the frame it had just stopped (`rheaHarvest`), and the steps that had come meanwhile waited.
+That film stays on the card for as long as no frame begins, and none does during a drag. So it is learned from once the hand has rested for 0.12
+s, or at the release, there beside the refining, on threads of its own (`BesideWork`: a pool does one job at a time, and learned by the pictures'
+own threads it held them up by 1.5 s). It gives way to a command all through. Of a view the store knows well it is not learned at all: one sample
+more tells nothing there. In a corner of Sponza seen for the first time, for three seconds, it left a tenth less noise in the next drag's
+pictures. What a drag's own bursts saw (`rheaLearnDrag`) is learned at the next step as before, now on all threads.
+
+Three drags one after another in the car's scene, 3 s between them, new pictures a second:
+
+| | First | Second | Third |
+|---|---|---|---|
+| Before | 6.9 | 6.8 | 7.1 |
+| Now | 8.4 | 10.5 | 10.5 |
+
+The first is slower for a reason of Modo's: after a scene is opened its own view builds the meshes as it draws them, 5 to 9 cores for a tenth of
+a second at a time, for some three seconds of camera moves. Measure the second.
+
+**How to measure it.** The probe took photographs of the preview's window during the drag, to say how bright it was, and each held the card up
+for 40 ms: three of the seven slowest steps were its own. `MOONRAY_PROBE_GRABS=0 MOONRAY_PROBE_DRAGS=3` for a drag that is timed.
+
+**Proven**: every answer fetched a second time after the launch and held against what had come during it, 12 million of them in the car, the
+coffee maker and Sponza: none was another, none came twice.
+
+**Tried and dropped.**
+
+- A step's picture drawn at half its size each way and enlarged by OptiX's model for that, as MoonLightIPR does: 72 ms for the 93, and the far
+  edge of a fender became a twisted rope, the reflections on a door speckles. MoonLightIPR hands that model a picture with a ray at another place
+  in each pixel and what it hits; Rhea's has one straight through every pixel's middle, and its steps are taken for the picture's own.
+- The card's answers written straight into the computer's memory, which needs no copy at all and is documented: each small write goes over the
+  bus by itself. The launch took 80 ms for 38, the outlines' 70 for 0.7.
+- More than one launch for the details, so that the first ones' answers come early: a thread is with a point for 5 ms, and each launch ends with
+  the card half empty for as long.
+
+`XPU2_SESSION_RHEA_LANDING=0`: the answers after the launch, each in its point's place. `XPU2_SESSION_RHEA_COLOURS_LATER=0`: the picture laid out
+at each step. `XPU2_SESSION_RHEA_PAINT=0`: painted once it is whole. `XPU2_SESSION_RHEA_HARVEST_LATER=0`: the stopped frame's film learned from
+at a drag's first step.

@@ -3674,17 +3674,43 @@ int session(const Args& args, const fs::path& directory) {
     // next command's phase one is out and the launches are drained (rheaHarvest): on the user's car a launch outlasted a
     // drag's step, and every fill step's samples were thrown away.
     cpu::PlanView rheaHarvestPlan;
+    bool rheaHarvestBurst = false;  // it is a drag's burst's (rheaLearnDrag): of what the drag has just come to see, and wanted for its next picture
     size_t rheaHarvested = 0;  // pixels learned from harvests, since the session began
     const bool rheaHarvestNew = envOn("XPU2_SESSION_RHEA_HARVEST_NEW", true);
     // What a learning pass asks as it goes: the kit's next command waits, and the pass makes way for its picture
     // (Realtime::learn). XPU2_SESSION_RHEA_LEARN_STOPS=0: each pass to its end first, as before 2026-12-23.
     const std::function<bool()> rheaStops = envOn("XPU2_SESSION_RHEA_LEARN_STOPS", true) ? std::function<bool()>(waiting) : std::function<bool()>();
-    auto rheaHarvest = [&]() -> size_t {
-        const cpu::PlanView hp = std::move(rheaHarvestPlan);
-        rheaHarvestPlan.reset();
+    // A drag's steps do not wait for it: the film stays on the card, where no frame begins while they are drawn, and is harvested once the hand
+    // has rested so many seconds, or has let go. (The second drag of a view still being refined had 0.6 s between its first picture and the
+    // next: 1.8 million pixels learned meanwhile.) XPU2_SESSION_RHEA_HARVEST_LATER=0: at the first step, as before.
+    const bool rheaHarvestLater = envOn("XPU2_SESSION_RHEA_HARVEST_LATER", true);
+    constexpr double rheaHarvestRest = 0.12;
+    // The film of a stopped frame off the card. Learned from at once (rheaHarvest), or beside the next frame (rheaAside, rheaLearnOld): at the
+    // release its refining waited 0.7 s for that. plan: its frame's; null: there is nothing to be learned. had: what was learned of it as that
+    // frame went. Its memory is kept for the next one, up to half a gigabyte.
+    struct OldFilm {
+        cpu::PlanView plan;
+        async::RenderResult film;
+        rhea::Realtime::Learned had;
+        void done() {
+            plan.reset();
+            if (film.aov.capacity() * sizeof(float) > size_t(512) << 20) film = {};
+        }
+    } rheaOld;
+    enum class Film { None, Left, There };
+    // Taken off the card into rheaOld.film. It gives way to the next command all through, the film left for another time (rheaHarvestPlan stands).
+    auto rheaTakeFilm = [&]() -> Film {
+        const cpu::PlanView hp = rheaHarvestPlan;
+        const auto left = [&] { return !rheaHarvestBurst && rheaStops && rheaStops(); };
+        // (The release has its outputs' files named anew, and they are the same outputs: where the camera alone has moved, for another scene's
+        // may be the same too.)
+        const auto sameOutputs = [&] {
+            return hp->aovs == scene.plan->aovs || (scene.cameraFrom && hp->aovs && scene.plan->aovs && Scene::sameButFiles(*hp->aovs, *scene.plan->aovs, true));
+        };
         if (!hp || !gpu || !gpuUsable || !gpu->followers().empty() || gpu->inFlight() || !rheaView.op.learnRaw || !scene.plan ||
-            !scene.cpuScene || hp->aovs != scene.plan->aovs || hp->width != scene.plan->width || hp->height != scene.plan->height)
-            return 0;
+            !scene.cpuScene || !sameOutputs() || hp->width != scene.plan->width || hp->height != scene.plan->height)
+            return Film::None;
+        if (left()) return Film::Left;
         const aov::Tables& t = scene.cpuScene->aovTables;
         const size_t n = size_t(hp->width) * hp->height;
         gpu->use();
@@ -3693,40 +3719,114 @@ int session(const Args& args, const fs::path& directory) {
         const double* sums = gpu->sums();
         const U32* counts = gpu->counts();
         const float* aovs = gpu->aovs();
-        if (!sums || !counts || !aovs || !t.channels) return 0;
-        // The film resolved as XPU2's frames resolve it (Renderer::resolveAovValues): the beauty and each output's
-        // average over the pixel's samples, the min and max as they are.
-        async::RenderResult h;
-        h.rgba.assign(n * 4, 0.0f), h.counts.assign(counts, counts + n), h.aov.assign(n * t.channels, 0.0f);
+        if (!sums || !counts || !aovs || !t.channels) return Film::None;
+        // Resolved as XPU2's frames resolve it (Renderer::resolveAovValues): the beauty and each output's average over the pixel's samples, the
+        // min and max as they are. Its memory asked for in pieces: 240 MB at 1920 x 1080 are 0.1 s that a step would wait for.
+        async::RenderResult& h = rheaOld.film;
+        const auto room = [&](std::vector<float>& v, size_t size) {
+            if (v.size() > size) v.resize(size);
+            v.reserve(size);
+            while (v.size() < size && !left()) v.resize(std::min(size, v.size() + (size_t(2) << 20)));
+            return v.size() == size;
+        };
+        if (!room(h.rgba, n * 4) || !room(h.aov, n * t.channels)) return Film::Left;
+        h.counts.assign(counts, counts + n);
         const unsigned consistent = hp->adaptive ? std::max(2u, hp->minSamples) : hp->spp;
-        size_t any = 0;
-        for (size_t i = 0; i < n; ++i) {
-            const double w = double(counts[i]);
-            if (!(w > 0)) continue;
-            ++any;
-            for (int c = 0; c < 4; ++c) h.rgba[i * 4 + c] = float(sums[i * 4 + c] / w);
-            const float* a = aovs + i * t.channels;
-            float* o = h.aov.data() + i * t.channels;
-            for (U32 k = 0; k < t.count; ++k) {
-                const aov::Entry& e = t.entries[k];
-                for (U32 c = 0; c < e.channels; ++c) {
-                    const double v = a[e.offset + c];
-                    double r = v;
-                    if (e.type != aov::TypeVisibility && std::isfinite(v)) {
-                        if (e.filter == aov::FilterAvg) r = v / w;
-                        else if (e.filter == aov::FilterConsistent) r = v / double(consistent);
+        std::atomic<size_t> any{0};
+        std::atomic<bool> leave{false};
+        rhea::parallel(std::max(1u, std::thread::hardware_concurrency()), hp->height, [&](size_t y) {
+            if (y % 8 == 0 && left()) leave.store(true, std::memory_order_relaxed);
+            if (leave.load(std::memory_order_relaxed)) return;
+            size_t here = 0;
+            for (size_t i = y * hp->width; i < (y + 1) * hp->width; ++i) {
+                float* const rgba = &h.rgba[i * 4];
+                float* const o = &h.aov[i * t.channels];
+                const double w = double(counts[i]);
+                if (!(w > 0)) {
+                    std::fill_n(rgba, 4, 0.0f), std::fill_n(o, t.channels, 0.0f);
+                    continue;
+                }
+                ++here;
+                for (int c = 0; c < 4; ++c) rgba[c] = float(sums[i * 4 + c] / w);
+                const float* a = aovs + i * t.channels;
+                for (U32 k = 0; k < t.count; ++k) {
+                    const aov::Entry& e = t.entries[k];
+                    for (U32 c = 0; c < e.channels; ++c) {
+                        const double v = a[e.offset + c];
+                        double r = v;
+                        if (e.type != aov::TypeVisibility && std::isfinite(v)) {
+                            if (e.filter == aov::FilterAvg) r = v / w;
+                            else if (e.filter == aov::FilterConsistent) r = v / double(consistent);
+                        }
+                        o[e.offset + c] = float(r);
                     }
-                    o[e.offset + c] = float(r);
                 }
             }
+            any.fetch_add(here, std::memory_order_relaxed);
+        });
+        return leave ? Film::Left : any ? Film::There : Film::None;
+    };
+    // The film taken beside this frame's start learned from, before anything of the frame itself: called where that learns, on its thread.
+    auto rheaLearnOld = [&]() -> size_t {
+        if (!rheaOld.plan) return 0;
+        if (!scene.cpuScene) {
+            rheaOld.done();
+            return 0;
         }
-        if (!any) return 0;
+        const auto began = std::chrono::steady_clock::now();
+        const size_t learned = rheaView.learnBeside(*rheaOld.plan, rheaOld.film, rheaOld.had, scene.cpuScene.get(), rheaStops);
+        if (!learned && rheaStops && rheaStops()) return 0;  // (left off: at the next learning)
+        rheaOld.done();
+        rheaHarvested += learned;
+        std::printf("MoonRay XPU2: Rhea: the stopped frame's samples from the graphics card learned beside this one: %zu pixels in %.1f ms (%zu since the session "
+                    "began)\n", learned, std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() * 1000.0, rheaHarvested);
+        return learned;
+    };
+    auto rheaHarvest = [&]() -> size_t {
+        if (rheaOld.plan && (rheaLearnOld(), rheaOld.plan)) return 0;  // (an older film first)
+        const cpu::PlanView hp = rheaHarvestPlan;
+        const Film film = rheaTakeFilm();
+        if (film == Film::None) rheaHarvestPlan.reset();
+        if (film != Film::There) return 0;
         // What its pictures had not taught the store already (learn counts each pixel's samples since the frame began): begun
         // anew, every sample of the frame went in twice. XPU2_SESSION_RHEA_HARVEST_NEW=0: so, as before 2026-12-23.
         if (!rheaHarvestNew) rheaView.learnBegin();
-        const size_t learned = rheaView.learn(*hp, h, scene.cpuScene.get(), 0, 0, rheaStops, false);
+        const size_t learned = rheaView.learn(*hp, rheaOld.film, scene.cpuScene.get(), 0, 0, rheaStops, !rheaHarvestBurst);
+        if (!learned && !rheaHarvestBurst && rheaStops && rheaStops()) return 0;
+        rheaHarvestPlan.reset();
+        rheaOld.done();
         rheaHarvested += learned;
         return learned;
+    };
+    // And said, with how long it took.
+    auto rheaHarvestSaid = [&] {
+        const auto began = std::chrono::steady_clock::now();
+        const size_t harvested = rheaHarvest();
+        if (harvested || rheaHarvestPlan)
+            std::printf("MoonRay XPU2: Rhea: the stopped frame's samples from the graphics card %s: %zu pixels in %.1f ms (%zu since the session began)\n",
+                        rheaHarvestPlan ? "left for later" : "learned", harvested, std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() * 1000.0,
+                        rheaHarvested);
+    };
+    // The film taken aside, for the frame that begins now to learn from (rheaLearnOld). Not of a view the store knows well, where a sample
+    // more of each pixel tells nothing: in a corner of Sponza seen for the first time, for three seconds, they left a tenth less noise in the
+    // next drag's pictures.
+    constexpr double rheaKnowsWell = 0.1;
+    auto rheaAside = [&] {
+        const auto began = std::chrono::steady_clock::now();
+        rheaOld.done();
+        if (const double doubted = rheaView.doubted(); doubted < rheaKnowsWell) {
+            std::printf("MoonRay XPU2: Rhea: the stopped frame's last samples not needed (%.0f%% of the view in doubt)\n", doubted * 100.0);
+            rheaHarvestPlan.reset();
+            return;
+        }
+        const cpu::PlanView hp = rheaHarvestPlan;
+        const Film film = rheaTakeFilm();
+        if (film == Film::Left) return;
+        rheaHarvestPlan.reset();
+        if (film == Film::None) return;
+        rheaOld.plan = hp, rheaOld.had = rheaView.learnedOf();
+        std::printf("MoonRay XPU2: Rhea: the stopped frame's samples taken off the graphics card in %.1f ms, to be learned beside the next one (%.0f%% of the view in "
+                    "doubt)\n", std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() * 1000.0, rheaView.doubted() * 100.0);
     };
     double rheaKnown = 0;      // the share of the last phase one's rays the store knew
     // Rhea's state for the kit's status line (native.execution_status, in place of XPU2's): how much of the view the store
@@ -4137,6 +4237,7 @@ int session(const Args& args, const fs::path& directory) {
                 if (x.cancelled && card) {
                     rheaAheadRenderer = std::move(r);    // its launches finish behind it (drained after the next phase one)
                     rheaHarvestPlan = p;                 // and their samples harvested
+                    rheaHarvestBurst = false;
                 }
             }
             // A frame of its own: its samples all new (learn counts what it learned of each pixel since learnBegin).
@@ -4190,6 +4291,9 @@ int session(const Args& args, const fs::path& directory) {
         size_t unknown = 0;
         std::vector<unsigned> map = rheaView.unknownSamples(scene.plan->width, scene.plan->height, rheaAheadSpp, unknown);
         if (map.empty() || !unknown) return;
+        // (A frame of its own begins the card's film anew: what the stopped one left there goes, or for a few pixels this waits.)
+        if (rheaHarvestPlan && !rheaHarvestBurst && unknown * 100 < size_t(scene.plan->width) * scene.plan->height) return;
+        rheaHarvestPlan.reset();
         auto p = std::make_shared<cpu::Plan>(*scene.plan);
         p->spp = rheaAheadSpp, p->adaptive = false, p->sampleBudget = 0;
         p->pixelSamples = std::move(map);
@@ -4218,6 +4322,7 @@ int session(const Args& args, const fs::path& directory) {
             x = r->render(o);
             if (x.cancelled && card) {
                 rheaHarvestPlan = p;  // the launches' samples, into the store
+                rheaHarvestBurst = true;
                 if (byCommand) rheaAheadRenderer = std::move(r), rheaAheadCard = true;  // drained after the next phase one
                 else drainGpu();                                                       // finished now (r let go below)
             }
@@ -5007,13 +5112,12 @@ int session(const Args& args, const fs::path& directory) {
                 // Sponza's sun pulled learned 42,000 to 114,000 pixels of the step before it, in 0.2 to 0.3 s.
                 // XPU2_SESSION_RHEA_HARVEST_MOVED=1: so, as before.)
                 if ((scene.placementEdit || rheaCuts || scene.objectEdit || scene.lampsEdit) && !envOn("XPU2_SESSION_RHEA_HARVEST_MOVED", false)) rheaHarvestPlan.reset();
-                if (rheaHarvestPlan) {
-                    const auto harvestBegan = Clock::now();
-                    const size_t harvested = rheaHarvest();
-                    if (harvested)
-                        std::printf("MoonRay XPU2: Rhea: the stopped frame's samples from the graphics card learned: %zu pixels in %.1f ms "
-                                    "(%zu since the session began)\n",
-                                    harvested, std::chrono::duration<double>(Clock::now() - harvestBegan).count() * 1000.0, rheaHarvested);
+                // (A step that is held until the next one, below, leaves them for when the hand rests: rheaHarvestLater.)
+                const bool rheaHeldStep = rheaEarlyDone && rheaDragStep && rheaDragAlone && rheaView.objectDrawn && rheaView.objectWarp.unknown <= rheaFillUnknown;
+                if (!scene.cameraFrom) rheaOld.done();  // (what was seen before anything but the camera changed)
+                if (rheaHarvestPlan && !(rheaHeldStep && rheaHarvestLater && !rheaHarvestBurst)) {
+                    if (scene.cameraFrom && rheaHarvestLater && !rheaHarvestBurst) rheaAside();
+                    else rheaHarvestSaid();
                 }
                 // The light of the materials edited: 35 ms on a car, that its first picture used to wait for. What the stopped
                 // frame had seen of them (just learned) goes with it.
@@ -5068,7 +5172,10 @@ int session(const Args& args, const fs::path& directory) {
                         if (!pulled && !rheaMoveHeld) rheaLearnDrag();  // the card's idle time: XPU2's samples of this view into the store (once a step)
                         rhea::stepLaps()("after it");
                         for (double since = 0; !waiting() && (since = std::chrono::duration<double>(Clock::now() - held).count()) < rheaHeldFor;)
-                            if (!(wakes && since < stirsFor && gpu && gpuUsable && gpu->stir())) pause(2);
+                            if ((rheaHarvestPlan || rheaOld.plan) && since > rheaHarvestRest) {
+                                rheaHarvestSaid();
+                                if (!rheaHarvestPlan && !pulled && !rheaMoveHeld) rheaLearnDrag();
+                            } else if (!(wakes && since < stirsFor && gpu && gpuUsable && gpu->stir())) pause(2);
                             else {
                                 turnCores();
                                 if (stirRest) pause(stirRest);
@@ -6543,6 +6650,8 @@ int session(const Args& args, const fs::path& directory) {
                     unsigned twoShown = 0;    // pictures shown of it
                     std::mutex storeLock;
                     std::atomic<bool> storeDue{false};
+                    std::future<void> older;  // the stopped frame's film being learned beside this one (rheaLearnOld)
+                    const auto olderAtWork = [&] { return older.valid() && older.wait_for(std::chrono::seconds(0)) != std::future_status::ready; };
                     auto showTwo = [&](double now) {
                         // The view the kit shows is read from a file: at a picture's coming, and four times a second between.
                         if (viewLooked < 0 || now - viewLooked > 0.25) wanted = watch.previewAov && watch.previewAov(), viewLooked = now;
@@ -6559,7 +6668,8 @@ int session(const Args& args, const fs::path& directory) {
                         rheaView.completeWarp(sofar, reachedPixels, twoPicture);
                         viewLooked = -1;
                         showTwo(now);
-                        if (!rheaView.op.learnRaw || !learnDuring || waiting() || fadeNow() - learnedAt < 0.5) return;
+                        // (This frame's samples are learned after the older ones: none is lost, each time all that are new go in.)
+                        if (!rheaView.op.learnRaw || !learnDuring || waiting() || fadeNow() - learnedAt < 0.5 || olderAtWork()) return;
                         // Beside the fades: 0.1 to 0.3 s on the user's Cobra, most of a fade gone by in one step of the picture.
                         std::future<size_t> learning = std::async(std::launch::async, [&] {
                             std::lock_guard<std::mutex> lock(storeLock);
@@ -6579,6 +6689,7 @@ int session(const Args& args, const fs::path& directory) {
                             const U32 retired = renderer->retiredPasses();
                             if (retired > learnedPasses || std::chrono::duration<double>(Clock::now() - lastLearn).count() > 0.5) {
                                 learnedPasses = retired, lastLearn = Clock::now();
+                                rheaLearnOld();
                                 learnedPixels += rheaView.learn(*scene.plan, sofar, scene.cpuScene.get(), 0, 0, rheaStops);
                                 if (!waiting()) rheaStoreAhead();
                             }
@@ -6701,7 +6812,15 @@ int session(const Args& args, const fs::path& directory) {
                     // And cut short, for the card to trace that phase one's rays at once (XPU2_SESSION_RHEA_CUT=0: they run on).
                     o.cutOnAbandon = envOn("XPU2_SESSION_RHEA_CUT", true);
                     rheaStatus(rheaKnown, true);  // XPU2 teaching the store
+                    rheaHarvestPlan.reset();      // (left for later till now: the card's film begins anew)
+                    if (rheaOld.plan && inPasses)
+                        older = std::async(std::launch::async, [&] {
+                            const rhea::BesideWork own;  // (its pictures are made by the others' threads meanwhile)
+                            std::lock_guard<std::mutex> lock(storeLock);
+                            if (rheaLearnOld()) storeDue = true;
+                        });
                     async::RenderResult x = renderer->render(o);
+                    if (older.valid()) older.wait();  // (it gives way to a command)
                     rhea::stepLaps()("frame stopped");
                     // Asked to finish with what it had (realtime turned off), and the next command is there by now: nobody takes its picture any
                     // more, and all that would be made of it held a render back by two seconds at 3840 x 2160.
@@ -6710,11 +6829,12 @@ int session(const Args& args, const fs::path& directory) {
                     };
                     const size_t pixels = size_t(width) * height;
                     // Stopped with its GPU launches left out: their samples harvested by the next command (rheaHarvest).
-                    if (x.cancelled && o.abandonOnCancel && lane && envOn("XPU2_SESSION_RHEA_HARVEST", true)) rheaHarvestPlan = scene.plan;
+                    if (x.cancelled && o.abandonOnCancel && lane && envOn("XPU2_SESSION_RHEA_HARVEST", true)) rheaHarvestBurst = false, rheaHarvestPlan = scene.plan;
                     unwanted();
                     // What XPU2 rendered, to its end or its stop (a drag's next step: whatever its samples reached): learned now, or
                     // with the harvest, behind the next command's first picture.
                     if (rheaView.op.learnRaw && !x.failed && !(rheaHarvestPlan && rheaHarvestNew)) {
+                        rheaLearnOld();
                         learnedPixels += rheaView.learn(*scene.plan, x, scene.cpuScene.get(), 0, 0, rheaStops, false);
                         if (!waiting()) rheaStoreAhead(true, true);
                     }

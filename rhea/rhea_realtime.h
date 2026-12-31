@@ -930,6 +930,33 @@ public:
     // never do; phase one's own colours went in with it (now never: an unsampled pixel adds nothing). learnBegin at each
     // frame's start. Returns the pixels learned from.
     void learnBegin() { learned.clear(), lightMatter.clear(); }
+    // What was learned of a frame: how many samples of each pixel, and their mean light then. Handed over, its film is learned from later.
+    struct Learned {
+        std::vector<std::uint32_t> samples;
+        std::vector<float> light;
+    };
+    Learned learnedOf() { return {std::exchange(learned, {}), std::exchange(lightHad, {})}; }
+    // An older frame's film learned from while another is under way, whose own learning goes on where it was. had: the older one's learnedOf,
+    // brought up to date.
+    size_t learnBeside(const cpu::Plan& b, const async::RenderResult& film, Learned& had, const async::CpuScene* scene, const std::function<bool()>& stop) {
+        std::vector<LightMatter> matter;
+        const auto trade = [&] { learned.swap(had.samples), lightHad.swap(had.light), lightMatter.swap(matter); };
+        trade();
+        const size_t fresh = learn(b, film, scene, 0, 0, stop);
+        trade();
+        return fresh;
+    }
+    // How little the store knows of the view it drew last, from 0 (as much as full samples tell) to 1.
+    double doubted() const {
+        const size_t n = warped.doubt.size();
+        if (!n || warped.state.size() != n) return 1.0;
+        const size_t rows = 64, each = (n + rows - 1) / rows;
+        std::vector<double> sums(rows, 0.0);
+        parallel(std::max(1u, op.threads), rows, [&](size_t r) {
+            for (size_t i = r * each; i < std::min(n, (r + 1) * each); ++i) sums[r] += warped.state[i] == 1 ? double(warped.doubt[i]) : warped.depth[i] > 0 ? 1.0 : 0.0;
+        });
+        return std::accumulate(sums.begin(), sums.end(), 0.0) / double(n);
+    }
     // Whether the store keeps the light alone (op.light), which the plan's outputs must allow.
     bool lightAlone(const RealtimeOutputs& o) const { return op.light && o.diffuse >= 0; }
     // The store's options as learning sets them (the radiance cache reads a kept store only where they agree).

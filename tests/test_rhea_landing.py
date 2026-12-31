@@ -193,6 +193,46 @@ class Taken(unittest.TestCase):
         self.assertIn('painted = paint && (op.edgeRays > 0 || !op.antialias);', warp)
         self.assertIn('colours && rheaView.objectWarp.painted ? rheaPainted.data() : nullptr', session)
 
+    def test_what_a_stopped_picture_saw_is_learned_when_the_hand_rests(self):
+        """The second drag of a view still being refined had 0.6 s between its first picture and the next one."""
+        session = source('xpu2/interactive/xpu2_session.cc')
+        point = session[session.index('const bool rheaHeldStep = '):]
+        self.assertIn('if (rheaHarvestPlan && !(rheaHeldStep && rheaHarvestLater && !rheaHarvestBurst)) {', point)
+        # What a drag's own burst saw is of what the drag has just come to see: at the next step, all of it.
+        self.assertIn('const auto left = [&] { return !rheaHarvestBurst && rheaStops && rheaStops(); };', session)
+        self.assertEqual(session.count('rheaHarvestBurst = true;'), 1)
+        held = session[session.index("a drag's step: %.1f ms after its picture"):]
+        self.assertIn('if ((rheaHarvestPlan || rheaOld.plan) && since > rheaHarvestRest) {', held[:held.index('goto frameEnd;')])
+        # Nothing begins the card's film anew under it.
+        begins = session.index('async::RenderResult x = renderer->render(o);')
+        self.assertIn('rheaHarvestPlan.reset();', session[begins - 900:begins])
+        learns = session[session.index('auto rheaLearnDrag = [&]() {'):]
+        self.assertLess(learns.index('rheaHarvestPlan.reset();'), learns.index('x = r->render(o);'))
+        taken = session[session.index('auto rheaTakeFilm = [&]() -> Film {'):session.index('auto rheaLearnOld')]
+        self.assertGreaterEqual(taken.count('left()'), 3)
+
+    def test_at_the_release_it_is_learned_beside_the_refining(self):
+        """Learned from first, 1.8 million pixels held XPU2's pictures back by 0.7 s."""
+        session = source('xpu2/interactive/xpu2_session.cc')
+        frames = session[session.index('std::future<void> older;'):]
+        # On threads of its own, begun with the frame and waited for as it ends or is stopped; the frame's own samples come after.
+        older = frames[frames.index('older = std::async('):]
+        self.assertLess(older.index('const rhea::BesideWork own;'), older.index('std::lock_guard<std::mutex> lock(storeLock);'))
+        self.assertLess(older.index('rheaLearnOld()'), older.index('renderer->render(o)'))
+        self.assertLess(older.index('renderer->render(o)'), older.index('if (older.valid()) older.wait();'))
+        self.assertIn('fadeNow() - learnedAt < 0.5 || olderAtWork()) return;', frames)
+        self.assertIn('(backgroundWork ? 1u : 0u) | (besideWork ? 2u : 0u)', source('rhea/virtual_surface.h'))
+        # Another frame's learning keeps its place: the samples counted, their mean light, and what each pixel shows.
+        self.assertIn('const auto trade = [&] { learned.swap(had.samples), lightHad.swap(had.light), lightMatter.swap(matter); };', source('rhea/rhea_realtime.h'))
+
+    def test_a_film_of_another_scene_teaches_nothing(self):
+        session = source('xpu2/interactive/xpu2_session.cc')
+        # Two scenes may have the same outputs: files named anew are taken for the same where the camera alone has moved.
+        self.assertIn('return hp->aovs == scene.plan->aovs || (scene.cameraFrom && hp->aovs && scene.plan->aovs && Scene::sameButFiles(*hp->aovs, *scene.plan->aovs, true));', session)
+        point = session[:session.index('const bool rheaHeldStep = ') + 400]
+        self.assertIn('if (!scene.cameraFrom) rheaOld.done();', session[session.index('const bool rheaHeldStep = '):][:500])
+        self.assertIn('scene.objectEdit || scene.lampsEdit) && !envOn("XPU2_SESSION_RHEA_HARVEST_MOVED", false)) rheaHarvestPlan.reset();', point)
+
 
 if __name__ == '__main__':
     unittest.main()

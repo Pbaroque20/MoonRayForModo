@@ -203,7 +203,7 @@ class Session(unittest.TestCase):
         placed = text.index('const auto placedOnCard = [&] {')
         self.assertLess(text.index('drainGpu();\n                    placedOnCard();', placed), text.index('rheaEarlyDone = rheaEarlyPhaseOne(rheaAtOnce);', placed))
         dropped = text.index('if ((scene.placementEdit || rheaCuts || scene.objectEdit || scene.lampsEdit) && !envOn("XPU2_SESSION_RHEA_HARVEST_MOVED", false)) rheaHarvestPlan.reset();')
-        self.assertLess(dropped, text.index('const size_t harvested = rheaHarvest();'))
+        self.assertLess(dropped, text.index('if (rheaHarvestPlan && !(rheaHeldStep && rheaHarvestLater && !rheaHarvestBurst)) {'))
         self.assertIn('rheaPassing = rheaDragStep && scene.placementEdit;', text)
         self.assertIn('if (!rheaPassing && rheaCache.on() &&', text)
         self.assertIn('if (rheaPassing || rheaKeyLater) rheaView.storeOptions();', text)

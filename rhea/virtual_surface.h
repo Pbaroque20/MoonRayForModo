@@ -176,14 +176,23 @@ struct LowPriorityWork {
     ~LowPriorityWork() { backgroundWork = was; }
 };
 
+// Work that goes on for a second beside other work of the same priority: threads of its own, for a pool does one job at a time, and whoever
+// comes meanwhile waits for it.
+inline thread_local bool besideWork = false;
+struct BesideWork {
+    bool was = besideWork;
+    BesideWork() { besideWork = true; }
+    ~BesideWork() { besideWork = was; }
+};
+
 template <class F>
 void parallel(unsigned threads, size_t n, F f) {
     static std::mutex m;
-    static std::map<std::pair<unsigned, bool>, std::unique_ptr<Pool>> pools;
+    static std::map<std::pair<unsigned, unsigned>, std::unique_ptr<Pool>> pools;
     Pool* pool;
     {
         std::lock_guard<std::mutex> l(m);
-        auto& slot = pools[{threads, backgroundWork}];
+        auto& slot = pools[{threads, (backgroundWork ? 1u : 0u) | (besideWork ? 2u : 0u)}];
         if (!slot) slot = std::make_unique<Pool>(std::max(1u, threads) - 1, backgroundWork);
         pool = slot.get();
     }
