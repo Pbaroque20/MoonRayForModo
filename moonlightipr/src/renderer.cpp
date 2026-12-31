@@ -1345,14 +1345,18 @@ struct Renderer::Impl {
         return result;
     }
 
-    // How the denoiser is used. Textures survive it best when it is given the light alone: the picture is
-    // divided by the surface colour first, denoised, and multiplied by it again, so that what is in the
-    // colour (a wood grain, a printed pattern) is never the denoiser's to smooth. As a picture gathers
-    // samples its own detail is trusted more, and a growing share of it is kept beside the denoised one.
-    // MOONLIGHTIPR_DENOISE chooses for experiments: "plain" is the denoiser alone, as it was.
+    // How the denoiser is used. Once a picture has gathered its samples, textures survive it best when it is given the light alone: the
+    // picture is divided by the surface colour first, denoised, and multiplied by it again, so that what is in the colour (a wood grain, a
+    // printed pattern) is never the denoiser's to smooth. A picture of few samples is given to it as it is: at an edge a pixel then has the
+    // colour of the one surface or of the other, the light laid over it is of both, and multiplied they stood there as a row of bright and
+    // dark dots (a tyre, a wiper arm: every picture of a drag). From LIGHT_ALONE_FROM samples on the two are as near to a finished picture as
+    // each other, and a wallpaper's pattern keeps more of itself divided; at 16 it was the other way round. As a picture gathers samples
+    // its own detail is trusted more, and a growing share of it is kept beside the denoised one.
+    // MOONLIGHTIPR_DENOISE chooses for experiments: "plain" is the denoiser alone, "light" the light alone, at any samples.
+    static constexpr uint32_t LIGHT_ALONE_FROM = 64;
     bool lightAlone() const {
         const char* mode = std::getenv("MOONLIGHTIPR_DENOISE");
-        return !mode || std::string(mode) != "plain";
+        return mode ? std::string(mode) != "plain" : samples >= LIGHT_ALONE_FROM;
     }
     float keptShare() const {
         const char* mode = std::getenv("MOONLIGHTIPR_DENOISE_KEEP");

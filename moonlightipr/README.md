@@ -82,9 +82,12 @@ build to an installed kit during development.
   depth of field, 10% on glass and 3% on a random walk, for up to 10% more time a sample (15% in a VDB fog,
   none on some scenes). The converged pictures match the old stream's to within 0.01% in brightness. OpenQMC's blue-noise variants were tried
   and left out: about 5% less noise once blurred, for 20% more time.
-- The denoiser is given the light without the surface colour: the picture is divided by
-  the albedo, denoised and multiplied back, so that a printed pattern is not smoothed away,
-  and from 32 samples on a growing share of the picture's own detail is kept beside the
+- From 64 samples on the denoiser is given the light without the surface colour: the picture is
+  divided by the albedo, denoised and multiplied back, so that a printed pattern is not smoothed
+  away. A picture of fewer samples is given to it as it is: divided, its edges came back as rows of
+  bright and dark dots, for a pixel there has the colour of one surface and light of both (a drag's
+  picture of the coffee maker is off by 4.4 of 255 from a finished one now, 6.5 before, its edges by
+  18 and 29). From 32 samples on a growing share of the picture's own detail is kept beside the
   denoised one (half at 256 samples, four fifths from 1024). `tools/check_moonlightipr_denoise.py`
   measures what it keeps. The divide, the multiply and a drag's picture as it is shown are
   worked out on the card (`src/picture/picture.cu`, `src/card_picture.h`); where a driver

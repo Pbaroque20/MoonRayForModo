@@ -19,10 +19,10 @@ import render_materialx
 from moonray_modo import coordinates, materialx, moonlightipr_scene, native, nodes
 
 WIDTH, HEIGHT = compare.WIDTH, compare.HEIGHT
-MODES = (('as it was', {'MOONLIGHTIPR_DENOISE': 'plain', 'MOONLIGHTIPR_DENOISE_KEEP': '0'}),
-         ('light alone', {'MOONLIGHTIPR_DENOISE_KEEP': '0'}),
-         ('light alone, kept share', {}))
-SAMPLES = (16, 64, 256, 1024)
+MODES = (('denoiser alone', {'MOONLIGHTIPR_DENOISE': 'plain', 'MOONLIGHTIPR_DENOISE_KEEP': '0'}),
+         ('light alone', {'MOONLIGHTIPR_DENOISE': 'light', 'MOONLIGHTIPR_DENOISE_KEEP': '0'}),
+         ('as it is used', {}))
+SAMPLES = (1, 16, 64, 256, 1024)
 
 
 def scene_of(source, repeat, distance):
