@@ -18,6 +18,7 @@ struct HaloRows {
     int base,stamp;             // the picture's row that is row 0 here, and this pass
     int made[HALO_ROWS];        // the pass a row was summed in
     float sums[HALO_ROWS*8];
+    float about[HALO_ROWS+16];  // one row's highlights, from as far before the tile as the film reaches to as far after it
 };
 static void haloClear(uniform HaloRows * uniform rows) {
     rows->stamp=0;
@@ -60,14 +61,24 @@ static uniform bool haloFromRows(const uniform VintageFilter * uniform p,const u
         uniform float * uniform sums=rows->sums+8*kept;
         if(rows->made[kept]!=rows->stamp) {
             rows->made[kept]=rows->stamp;
-            foreach(c=0 ... 8) {
-                float across=0.f;
-                for(uniform int i=-taps;i<=taps;++i) {
-                    int xx=clamp(x0+c+reach(p,i),0,width-1);
-                    across+=p->weights[abs(i)]*highlight(p,pixel(input,(unsigned int)xx,(varying unsigned int)row));
-                }
-                sums[c]=across;
+            // What the backing returns of each pixel about the tile, once: its eight columns share nearly all of them, and each was worked out
+            // for each of them, some 400 a row, 0.31 of the 0.38 s a Full HD picture took (2026-12-31).
+            uniform float * uniform about=rows->about;
+            float most=0.f;
+            foreach(k=0 ... 8+2*radius) {
+                int xx=clamp(x0-radius+k,0,width-1);
+                float v=highlight(p,pixel(input,(unsigned int)xx,(varying unsigned int)row));
+                about[k]=v;
+                most=max(most,v);
             }
+            for(uniform int c=0;c<8;++c)sums[c]=0.f;
+            // (A row with no highlight in reach adds nothing; most have none. Column by column in the order of the taps, as it was summed before.)
+            if(reduce_max(most)>0.f)
+                for(uniform int i=-taps;i<=taps;++i) {
+                    uniform float weight=p->weights[abs(i)];
+                    const uniform float * uniform there=about+radius+reach(p,i);
+                    for(uniform int c=0;c<8;++c)sums[c]+=weight*there[c];
+                }
         }
         #pragma ignore warning(perf)
         sum+=p->weights[abs(j)]*sums[column];
