@@ -3084,7 +3084,7 @@ class Panel(Tools, QtWidgets.QWidget):
         else:self.start.setText('Stopping');self.start.setToolTip('The render is stopping, keeping what is rendered.')
 
     def _step_on(self,scene):
-        """A drag's next step (XPU2 RT), of the camera alone or of the lights and objects the one before it moved, handed over as
+        """A drag's next step (XPU2 RT, MoonLightIPR), of the camera alone or of the lights and objects the one before it moved, handed over as
         that was (render.Renderer.step). Nothing _submit looks up changes while they are dragged: an edit, a setting or the time
         that does is seen by _live_tick, whose reading goes to _submit. False where no such step went before it, or it cannot be
         gone on from."""
@@ -4182,10 +4182,10 @@ class Panel(Tools, QtWidgets.QWidget):
         if self._following and not self.disposed:self.renderer.hold_work(True);self._look_soon()
 
     def _look_soon(self):
-        """A drag that XPU2 RT follows, looked at as soon as Modo has told of a move and is done with it, not at the timer's next turn
-        (up to 30 ms on, and 60 at a drag's first move); the looks stay as far apart (DRAG_LOOK_MS)."""
+        """A drag that XPU2 RT or MoonLightIPR follows, looked at as soon as Modo has told of a move and is done with it, not at the timer's
+        next turn (up to 30 ms on, and 60 at a drag's first move); the looks stay as far apart (DRAG_LOOK_MS)."""
         from .interaction import dragging
-        if getattr(self,'_look_asked',False) or not dragging() or not self._xpu2_drags():return
+        if getattr(self,'_look_asked',False) or not dragging() or not (self._ipr_drags() if self._engine()=='moonlightipr' else self._xpu2_drags()):return
         import time
         self._look_asked=True
         QtCore.QTimer.singleShot(max(0,int(1000*(getattr(self,'_looked_at',0.0)-time.perf_counter())+DRAG_LOOK_MS)),self._look_now)
@@ -4306,7 +4306,7 @@ class Panel(Tools, QtWidgets.QWidget):
             full=full or asset_changed
             # A drag whose steps go one from another (an object, a light or the camera pulled) has the mouse: no setting is changed
             # with it, and one that is all the same is seen at the release. Read at every look, they were 3 of its 8 ms.
-            chained=held and xdrag and self._live_settings is not None and (getattr(self,'_drag_steps',None) or {}).get('went on from the step before')
+            chained=held and (xdrag or ipr) and self._live_settings is not None and (getattr(self,'_drag_steps',None) or {}).get('went on from the step before')
             settings=self._live_settings if chained else {k:v for k,v in self._settings_values().items()
                                                           if k not in ('display','preview_buffer','aovs','moonlightipr_aovs','recovery','denoising','compositor')}
             changed=settings!=self._live_settings or time!=self._last_time or self._scene_mark()!=self._scene_id
@@ -4618,7 +4618,11 @@ class Panel(Tools, QtWidgets.QWidget):
                 # car's materials and settings, ~16 ms a step). The last of the drag is hashed once it is let go. A step
                 # is rendered to its first sample alone and held there (render.DRAG_SAMPLES).
                 self._drag_scene=fast;self._drag_held=True;self._drag_followed=True
-                self._submit(dict(scene,_drag=True),digest=('live-drag',object()))
+                step=dict(scene,_drag=True)
+                if self._step_on(step):self._drag_count('went on from the step before')
+                else:
+                    self._submit(step,digest=('live-drag',object()))
+                    self._step_before=step
             elif held and vdrag and reuse=='materials':
                 # A step as a camera's drag has them (above): Rhea's first phase alone, XPU2 and the light cache's letting go
                 # left to the release. That is read the usual way (moved) and sent though it finds the last step's scene.

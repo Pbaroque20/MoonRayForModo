@@ -246,7 +246,7 @@ class Looked(unittest.TestCase):
         soon = function('panel.py', '_look_soon', QtCore=qt, DRAG_LOOK_MS=30)
         now = function('panel.py', '_look_at_once')
         panel = SimpleNamespace(disposed=False, _following=True, _xpu2_drags=lambda: True, _look_now='the look', timer=SimpleNamespace(isActive=lambda: True, start=lambda: ticks.append('timer')),
-                                _live_tick=lambda: ticks.append('look'))
+                                _live_tick=lambda: ticks.append('look'), _engine=lambda: 'moonray', _ipr_drags=lambda: False)
         with mock.patch('time.perf_counter', lambda: clock[0]), mock.patch.object(interaction, 'dragging', lambda: True):
             soon(panel), soon(panel)
             self.assertEqual(asked, [(0, 'the look')])
@@ -261,6 +261,13 @@ class Looked(unittest.TestCase):
             with mock.patch.object(interaction, 'dragging', lambda: held):
                 soon(panel)
         self.assertEqual(len(asked), 2)
+        # MoonLightIPR's drags as well, where they are followed (2026-12-31).
+        panel._engine = lambda: 'moonlightipr'
+        for ipr, looks in ((False, 2), (True, 3)):
+            panel._ipr_drags, panel._xpu2_drags = (lambda ipr=ipr: ipr), (lambda ipr=ipr: not ipr)
+            with mock.patch.object(interaction, 'dragging', lambda: True):
+                soon(panel)
+            self.assertEqual(len(asked), looks)
         self.assertIn('self.renderer.hold_work(True);self._look_soon()', source('kit/MoonRayForModo/python/moonray_modo/panel.py'))
 
     def test_its_pictures_are_painted_as_they_come(self):
@@ -304,7 +311,7 @@ class ModosThread(unittest.TestCase):
 
     def test_no_setting_is_read_while_steps_go_one_from_another(self):
         panel = source('kit/MoonRayForModo/python/moonray_modo/panel.py')
-        self.assertIn("chained=held and xdrag and self._live_settings is not None and (getattr(self,'_drag_steps',None) or {}).get('went on from the step before')", panel)
+        self.assertIn("chained=held and (xdrag or ipr) and self._live_settings is not None and (getattr(self,'_drag_steps',None) or {}).get('went on from the step before')", panel)
         self.assertIn('settings=self._live_settings if chained else {k:v for k,v in self._settings_values().items()', panel)
 
     def picture(self, followed, size=(800, 1000), whole=object(), draft=False):

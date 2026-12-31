@@ -270,7 +270,7 @@ class Session(QtCore.QObject):
         self.idle.cancel()
         request = dict(snapshot=snapshot, directory=Path(directory), width=width, height=height, environment=environment,
                        id=generation, samples=samples, denoise=denoise, runtime=runtime)
-        self.latest = request
+        self.latest = self.asked = request
         # The toon and glass-in-alpha switches are read by MoonLightIPR only as it starts: it starts again.
         if self.running() and (request['directory'] != self.directory or native.toon_terminator() != self.toon
                                or native.glass_alpha() != self.glass or native.thin_glass_shadows() != self.thin_glass
@@ -281,6 +281,16 @@ class Session(QtCore.QObject):
         if self.stopping: return
         if not self.running(): self._launch()
         elif self.sent is None: self._dispatch()
+
+    def step(self, snapshot, generation):
+        """A drag's next step, asked for as the one before it was (submit): as large, with its samples, by its runtime (render.Renderer.step).
+        False where that was no step, or this process takes none: it is submitted, as any scene is."""
+        before = getattr(self, 'asked', None)
+        if (before is None or not before['snapshot'].get('_drag') or self.closed or self.stopping or not self.running()
+                or not getattr(self, 'takes_steps', False)): return False
+        self.latest = self.asked = dict(before, snapshot=snapshot, id=generation)
+        if self.sent is None: self._dispatch()
+        return True
 
     def _launch(self):
         request = self.latest
@@ -652,7 +662,7 @@ class Session(QtCore.QObject):
 
     def stop(self):
         """Stop sampling but keep the process and its loaded meshes, so the next preview starts at once."""
-        self.latest = None; self.current = None; self._abandon()
+        self.latest = self.asked = None; self.current = None; self._abandon()
         if self.running() and not self.stopping:
             self.process.write(b'pause\n')
             self.idle.arm()
@@ -666,7 +676,7 @@ class Session(QtCore.QObject):
         current in Modo (render.Renderer._scene_switched), or another process of its renderer is to start
         (Renderer._clear_to_start)."""
         self.idle.cancel()
-        self.latest = None; self.sent = None; self.current = None; self._drop_held(False); self._abandon()
+        self.latest = self.asked = None; self.sent = None; self.current = None; self._drop_held(False); self._abandon()
         if self.running(): self.stopping = True; self.process.kill()
 
     def _launch_later(self):
@@ -680,7 +690,7 @@ class Session(QtCore.QObject):
         """End the process and free the GPU, for when another renderer takes over or its scene closes: told to quit,
         and ended outright if it has not within grace milliseconds."""
         self.idle.cancel()
-        self.latest = None; self.sent = None; self.current = None; self._drop_held(False); self._abandon()
+        self.latest = self.asked = None; self.sent = None; self.current = None; self._drop_held(False); self._abandon()
         if not self.running(): return
         self.stopping = True
         if self.process.write(b'quit\n') < 0:

@@ -441,6 +441,7 @@ class Renderer(QtCore.QObject):
         Submitted, each had all that a render is begun with worked out anew (the settings five times over, the runtime's files,
         the buffers, a process's environment): 20 ms of Modo's own thread, which the panel leaves to Modo for twice as long
         after it (LIVE_REST), so that a step went at every second look alone, eight a second (the user's Cobra, 2026-12-23)."""
+        if getattr(self,'using_moonlightipr',False):return self._moonlightipr_step(snapshot,before)
         active,session=self.active,self.session
         last=(self.__dict__.get('drag_steps') or {}).get(self.session_serial)
         applied=getattr(session,'applied',None)
@@ -473,6 +474,23 @@ class Renderer(QtCore.QObject):
         steps=self.drag_steps;steps[self.session_serial]=scene
         for old in sorted(steps)[:-16]:del steps[old]
         self._started()
+        return True
+
+    def _moonlightipr_step(self,snapshot,before):
+        """The next step of a drag that MoonLightIPR follows, handed over as the one before it was (step): the scene that one was submitted
+        with, and in it what has moved since; its size, its samples, the buffer looked at and how it is shown stay. Submitted, each took
+        15 ms of Modo's thread, 12 of them for what had not changed: with the rest after it, fifteen steps a second (2026-12-31)."""
+        active,session=self.active,self.moonlightipr
+        if (self.closed or self.canceled or self.pending or session is None or not active or active.get('output') or not snapshot.get('_drag')
+                or not active['snapshot'].get('_drag') or getattr(self,'moonlightipr_compile',None) is not None
+                or self.process.state()!=QtCore.QProcess.NotRunning):return False
+        held=active['snapshot'];moved={key:value for key,value in snapshot.items() if before.get(key) is not value}
+        # What was made over for the render (one object alone: solo) and moves would have to be again.
+        if any(held.get(key) is not before.get(key) for key in moved):return False
+        scene=dict(held,**moved)
+        if not session.step(dict(scene,_flat_out=True),self.moonlightipr_serial+1):return False
+        self.moonlightipr_serial+=1;self.generation+=1
+        self.active=dict(active,snapshot=scene,generation=self.generation)
         return True
 
     def resume_denoise(self,output,runtime,settings,alpha=False):

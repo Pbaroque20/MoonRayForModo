@@ -706,12 +706,14 @@ The camera pulled in Modo's window with *Follow drags* on, a car of 36 million t
 
 ### Render Booleans in a drag, and pictures at half their size, 2026-12-31
 
-A sphere that cuts 14 parts of a CAD assembly, dragged in Modo's window at 1920 x 1598 on the same card:
+Dragged in Modo's window on the same card, three seconds each; the time is from the look at Modo to the
+picture. The CAD assembly is of 14 parts, a sphere cutting them.
 
-| | Before | Steps with cuts | And at half size |
-|---|---|---|---|
-| Pictures a second | 1.6 | 5.0 | 13.9 |
-| From the look at Modo to the picture | 1607 ms | 256 ms | 106 ms |
+| | Before | Now |
+|---|---|---|
+| The assembly's cutter, 1920 x 1598 | 1.6 pictures a second, 1607 ms | 13.7, 116 ms |
+| The AC Cobra's camera, 1920 x 1080 | 10.7, 126 ms | 16.9, 73 ms |
+| The coffee maker's camera through a hazy vintage lens, 800 x 1000 | 13.0, 77 ms | 27.9, 48 ms |
 
 - *A step says what a cut changed.* After the lights a step may name the cut faces made for it: their
   meshes, which placement each belongs to, and the cuts themselves (`moonlightipr_steps.Placed.cut`,
@@ -734,6 +736,10 @@ A sphere that cuts 14 parts of a CAD assembly, dragged in Modo's window at 1920 
   `rhea/lens_glow.h`): the picture's cells are added up there, the few hundred sums sent to each other
   on the processor, and laid over it as it is drawn. The picture went to the processor and back for it,
   25 ms of the coffee maker's 49; now 2, and the same picture to the last byte.
+- *The kit hands a drag's further steps on by a short way* (`render.Renderer._moonlightipr_step`), as it
+  does under XPU2 RT: what has not changed is not worked out again. 15 ms of Modo's thread a step
+  became 5, and the kit leaves Modo twice as long as it took, so a step goes at every look at Modo
+  and no longer at every second one. Modo is looked at as soon as it tells of a move.
 - `tools/check_moonlightipr_session_steps.py` holds each kind of step against the scene packed whole
   with things there: nine of nine the same to the last bit.
 

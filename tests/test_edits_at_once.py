@@ -813,7 +813,69 @@ class StepsHandedOn(unittest.TestCase):
         # Submitting begins by forgetting it; the drag's step submitted is what the next goes on from.
         source = (PACKAGE / 'panel.py').read_text(encoding='utf-8')
         self.assertIn("digest=None):\n        self._step_before=None", source)
-        self.assertIn("self._submit(step,digest=('live-drag',object()))\n                    self._step_before=step", source)
+        self.assertEqual(source.count("self._submit(step,digest=('live-drag',object()))\n                    self._step_before=step"), 2)      # XPU2 RT's, and MoonLightIPR's
+
+    def test_moonlightiprs_steps_go_by_it_too(self):
+        """Submitted, each took 15 ms of Modo's thread and the kit rested 30 after it: fifteen steps a second, whatever the card could do (2026-12-31)."""
+        camera, meshes, lights = {'at': 1}, [quad('a')], [{'identity': 'lamp'}]
+        before = {'camera': camera, 'meshes': meshes, 'lights': lights, '_drag': True}
+        given = dict(before, preview_buffer='beauty', _following=True, _geometry_detail='coarse')      # (as _submit handed it over)
+        step = _function('render.py', '_moonlightipr_step', QtCore=SimpleNamespace(QProcess=SimpleNamespace(NotRunning=0)))
+
+        def renderer(**more):
+            handed = []
+            r = SimpleNamespace(closed=False, canceled=False, pending=None, active={'snapshot': given, 'width': 640, 'output': None, 'generation': 20}, generation=20,
+                                moonlightipr_serial=7, moonlightipr_compile=None, process=SimpleNamespace(state=lambda: 0), handed=handed,
+                                moonlightipr=SimpleNamespace(step=lambda scene, serial: handed.append((scene, serial)) or True))
+            r.__dict__.update(more)
+            return r
+        r = renderer()
+        scene, elsewhere = dict(before, camera={'at': 2}), [quad('b')]
+        self.assertTrue(step(r, scene, before))
+        self.assertTrue(step(r, dict(scene, camera={'at': 3}, meshes=elsewhere), scene))
+        (first, one), (second, two) = r.handed
+        self.assertEqual((one, two, r.moonlightipr_serial, r.generation, r.active['generation']), (8, 9, 9, 22, 22))
+        self.assertEqual((first['camera'], first['_geometry_detail'], first['_flat_out'], first['_drag']), ({'at': 2}, 'coarse', True, True))
+        self.assertIs(first['meshes'], meshes)
+        self.assertEqual((second['camera'], r.active['snapshot']['preview_buffer']), ({'at': 3}, 'beauty'))
+        self.assertIs(second['meshes'], elsewhere)
+        self.assertIs(second['lights'], lights)
+        # Submitted, as any scene is, where there is no such step to go on from.
+        for name, value in (('closed', True), ('canceled', True), ('pending', {'another': 1}), ('active', None), ('active', {'snapshot': before, 'output': 'a file'}),
+                            ('active', {'snapshot': dict(given, _drag=False)}), ('moonlightipr_compile', object()), ('process', SimpleNamespace(state=lambda: 2)),
+                            ('moonlightipr', None), ('moonlightipr', SimpleNamespace(step=lambda scene, serial: False)),
+                            # What moves was made over for the render: an object looked at alone (solo).
+                            ('active', {'snapshot': dict(given, camera=dict(camera))})):
+            r = renderer(**{name: value})
+            self.assertFalse(step(r, scene, before), (name, value))
+            self.assertEqual((r.moonlightipr_serial, r.generation, r.handed), (7, 20, []))
+        self.assertFalse(step(renderer(), dict(scene, _drag=False), before))
+        # XPU2's own way begins by leaving MoonLightIPR's to this one.
+        self.assertIn("if getattr(self,'using_moonlightipr',False):return self._moonlightipr_step(snapshot,before)", (PACKAGE / 'render.py').read_text(encoding='utf-8'))
+
+    def test_moonlightiprs_session_is_asked_as_for_the_step_before(self):
+        step = _function('moonlightipr_session.py', 'step')
+        asked = {'snapshot': {'_drag': True, 'camera': 1}, 'width': 640, 'height': 360, 'samples': 1, 'denoise': True, 'id': 7}
+
+        def session(**more):
+            s = SimpleNamespace(asked=asked, latest=None, sent=None, closed=False, stopping=False, takes_steps=True, running=lambda: True, dispatched=[])
+            s._dispatch = lambda: s.dispatched.append(s.latest['id'])
+            s.__dict__.update(more)
+            return s
+        s = session()
+        self.assertTrue(step(s, {'_drag': True, 'camera': 2}, 8))
+        self.assertEqual((s.latest, s.dispatched), (dict(asked, snapshot={'_drag': True, 'camera': 2}, id=8), [8]))
+        self.assertIs(s.asked, s.latest)
+        s = session(sent={'id': 6})     # a scene still being taken up: it waits, the newest alone
+        self.assertTrue(step(s, {'_drag': True}, 8) and step(s, {'_drag': True}, 9))
+        self.assertEqual((s.latest['id'], s.dispatched), (9, []))
+        for name, value in (('asked', None), ('asked', dict(asked, snapshot={})), ('closed', True), ('stopping', True), ('takes_steps', False), ('running', lambda: False)):
+            s = session(**{name: value})
+            self.assertFalse(step(s, {'_drag': True}, 8), name)
+            self.assertIsNone(s.latest)
+        source = (PACKAGE / 'moonlightipr_session.py').read_text(encoding='utf-8')
+        self.assertIn('self.latest = self.asked = request\n', source)
+        self.assertEqual(source.count('self.latest = self.asked = None;'), 3)       # stopped, ended, released: none to go on from
 
 
 class NewestCamera(unittest.TestCase):
