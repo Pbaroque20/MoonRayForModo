@@ -4,7 +4,9 @@
 Rhea"): the mouse going down in Modo is told to the renderer, which wakes its graphics card; a followed drag is looked at twice as
 often; its pictures are painted as they come; and what a step has no need of is not made again at each."""
 import ast
+import contextlib
 import ctypes
+import functools
 import os
 import subprocess
 import sys
@@ -47,10 +49,19 @@ int main() {
 '''
 
 
+@functools.lru_cache(maxsize=None)
+def functions(path):
+    """A module's functions by their names, the first of each."""
+    found = {}
+    for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+        if isinstance(node, ast.FunctionDef):
+            found.setdefault(node.name, node)
+    return found
+
+
 def function(name, of, **names):
     """One function of a module that needs Modo's Qt, by itself, with these names in its module."""
-    tree = ast.parse((PACKAGE / name).read_text(encoding='utf-8'))
-    node = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == of)
+    node = functions(PACKAGE / name)[of]
     names.update(__name__='moonray_modo.' + name[:-3], __package__='moonray_modo')
     exec(compile(ast.Module(body=[node], type_ignores=[]), name, 'exec'), names)
     return names[of]
@@ -319,9 +330,22 @@ class ModosThread(unittest.TestCase):
             self.assertIn('settings', self.picture(**case), case)
 
 
+class Picture:
+    """One of the window's pictures, with its samples."""
+    size = staticmethod(lambda: (1080, 1080))
+    width = height = staticmethod(lambda: 1080)
+
+    def __init__(self, count):
+        self.count = count
+
+    def copy(self):
+        return Picture(self.count)
+
+
 class OnceLetGo(unittest.TestCase):
     """A drag's pictures are shown and no more; those after it have their words beside them. (The user, 2026-12-30: MoonLightIPR's count
-    "stays at 1/256, or 1/[whatever thats set] but continues rendering": a click left the kit thinking of a drag for good.)"""
+    "stays at 1/256, or 1/[whatever thats set] but continues rendering". Their drag log had two drags of 658 and 303 s just then: each
+    began with the press that switched realtime off, and was over when it was switched on again. A click left it so as well.)"""
     def setUp(self):
         from moonray_modo import drag_timing
         self.timing, self.said, self.clock = drag_timing, [], [100.0]
@@ -329,13 +353,47 @@ class OnceLetGo(unittest.TestCase):
         self.addCleanup(drag_timing.end)
         self.panel = SimpleNamespace(renderer=SimpleNamespace(frames_shown=3), _following=True)
 
+    @contextlib.contextmanager
+    def modo(self, held=False):
+        """Modo with the mouse held or not, where what is said of a drag is kept here."""
+        import moonray_modo
+        from moonray_modo import interaction
+        terminal = SimpleNamespace(note=lambda *said: self.said.append(said))
+        with mock.patch('time.monotonic', lambda: self.clock[0]), mock.patch.object(self.timing, 'log', lambda text: None), \
+                mock.patch.object(interaction, 'dragging', lambda: held), \
+                mock.patch.dict(sys.modules, {'moonray_modo.terminal': terminal}), mock.patch.object(moonray_modo, 'terminal', terminal, create=True):
+            yield
+
     def note(self, held, after=0.0):
         self.clock[0] += after
-        terminal = SimpleNamespace(note=lambda *said: self.said.append(said))
-        import moonray_modo
-        with mock.patch('time.monotonic', lambda: self.clock[0]), mock.patch.object(self.timing, 'log', lambda text: None), \
-                mock.patch.dict(sys.modules, {'moonray_modo.terminal': terminal}), mock.patch.object(moonray_modo, 'terminal', terminal, create=True):
+        with self.modo(held):
             function('panel.py', '_drag_note')(self.panel, held)
+
+    def window(self):
+        """The preview window with realtime on, as far as these functions go: what else they ask of it answers to anything."""
+        panel = mock.MagicMock()
+        panel.configure_mock(disposed=False, sequence=None, last_digest='x', _following=True, _rendering=False, _drag_steps=None, _held=False, _draft_fine=(0, 0),
+                             _whole=None, _part=None)
+        for asked in (panel.draft.isChecked, panel.preview_lock.isChecked, panel._output_busy, panel._draft_region):
+            asked.return_value = None
+        panel._view_words.return_value = ''
+        panel.preferences.get.return_value = 256
+        panel.preview.image = Picture(0)
+        panel.preview.set_image.side_effect = lambda image: setattr(panel.preview, 'image', image)
+        panel.renderer.configure_mock(active={'moonlightipr': True}, frames_shown=0, moonlightipr_serial=7, moonlightipr_gathering=256)
+        panel.renderer.buffers.displayed = {}
+        for name in ('_drag_note', '_dragged_now', '_follow', '_lock_changed', '_live_tick', 'stop', '_failed', '_image_shown', '_sampling_words'):
+            setattr(panel, name, types.MethodType(function('panel.py', name, QtGui=SimpleNamespace(QImage=Picture)), panel))
+        return panel
+
+    def counted(self, panel, held=False):
+        """What is written beside each picture of 256 samples as it refines."""
+        panel.image_info.setText.reset_mock()
+        for count in (1, 5, 17, 60, 256):
+            panel.renderer.moonlightipr.samples_now = (7, count)
+            with self.modo(held):
+                panel._image_shown(Picture(count))
+        return [call.args[0] for call in panel.image_info.setText.call_args_list]
 
     def now(self, held):
         from moonray_modo import interaction
@@ -365,14 +423,36 @@ class OnceLetGo(unittest.TestCase):
         self.panel._following = False
         self.assertFalse(self.now(True))        # a Render
 
-    def test_realtime_switched_off_with_a_press(self):
-        follow = source('kit/MoonRayForModo/python/moonray_modo/panel.py').split('    def _follow(self,following):')[1].split('    def _output_busy')[0]
-        self.assertIn('if not self._following:self._drag_note(False)', follow)
+    def test_it_is_over_however_the_following_ends(self):
+        for way, what in (('_follow', (False,)), ('stop', ()), ('_failed', ('no room',)), ('_lock_changed', (True,)), ('_live_tick', ())):
+            with self.subTest(way):
+                self.panel = panel = self.window()
+                self.note(True)
+                self.assertTrue(self.timing.logging())
+                panel._output_busy.return_value = way == '_live_tick'       # (a render to files)
+                with self.modo(held=True):
+                    getattr(panel, way)(*what)
+                self.assertFalse(self.timing.logging())
+                self.assertIsNone(panel._drag_steps)
+
+    def test_a_render_after_realtime_counts_on(self):
+        counts = ['1080 x 1080 | %d / 256 ps' % count for count in (1, 5, 17, 60, 256)]
+        for held in (False, True):
+            self.panel = panel = self.window()
+            self.note(True)                 # the press that switches realtime off, seen by a look
+            with self.modo(held=True):
+                panel._follow(False)
+            self.assertEqual(self.counted(panel, held), counts)
+            self.assertEqual(panel._whole.count, 256)       # what Region and Draft put back
+        # And in realtime after a click.
+        self.panel = panel = self.window()
         self.note(True)
-        self.panel._following = False
-        self.note(False, .1)
-        self.assertFalse(self.timing.logging())
-        self.assertIsNone(self.panel._drag_steps)
+        self.note(False, .08)
+        self.assertEqual(self.counted(panel), counts)
+        # While a drag is followed its pictures are shown, and no more.
+        self.note(True, 1.0)
+        self.assertEqual(self.counted(panel, held=True), [])
+        self.assertEqual((panel.preview.image.count, panel._whole.count), (256, 256))
 
     def test_the_window_goes_by_that(self):
         panel = source('kit/MoonRayForModo/python/moonray_modo/panel.py')

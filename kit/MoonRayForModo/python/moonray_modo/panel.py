@@ -2563,7 +2563,7 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _lock_changed(self,locked):
         if locked:
-            self.timer.stop();self.preview_timer.stop()
+            self.timer.stop();self.preview_timer.stop();self._drag_note(False)
             self.status.setText('Preview locked.')
         else:
             self.status.setText('Preview unlocked.')
@@ -3974,9 +3974,10 @@ class Panel(Tools, QtWidgets.QWidget):
             return
         if report is None:return
         self._drag_steps=None
-        # Where that work went, part by part, and each picture's way to the screen (drag_timing): over with a click as well. Left on by
-        # one, every picture after it was taken for a step of a drag's (_image_shown), and MoonLightIPR's count beside it stayed at the
-        # first sample however far the picture had come (the user, 2026-12-30: "it stays at 1/256 ... but continues rendering").
+        # Where that work went, part by part, and each picture's way to the screen (drag_timing): over with a click as well, and with a
+        # press that ends the following itself (RT Off, Stop, Draft, Lock), after which no look finds the mouse let go. Left on, a whole
+        # Render was taken for the steps of a drag (_image_shown), and MoonLightIPR's count beside it stayed at the first sample (the
+        # user, 2026-12-30: "it stays at 1/256 ... but continues rendering"; their drag log had drags of 658 and 303 s just then).
         from . import drag_timing
         parts=drag_timing.end()
         seconds=clock.monotonic()-report.pop('began');frames=getattr(self.renderer,'frames_shown',0)-report.pop('frames')
@@ -4195,8 +4196,9 @@ class Panel(Tools, QtWidgets.QWidget):
         if self.disposed or not self._following:return
         from .interaction import dragging
         held=dragging()
-        if self.disposed or self.preview_lock.isChecked() or self._output_busy():
-            return
+        if self.disposed:return
+        if self.preview_lock.isChecked() or self._output_busy():
+            self._drag_note(False);return
         # An animation playing in Modo is not followed frame by frame: the frame it stops on is rendered. A time
         # dragged by hand is another matter, and is followed as any drag is.
         if not self._time_settled() and not held:return
@@ -4638,7 +4640,7 @@ class Panel(Tools, QtWidgets.QWidget):
         self.preview_timer.stop()
         if self.sequence is not None:
             self.sequence.stop()
-        self._following=False;self.timer.stop()
+        self._following=False;self.timer.stop();self._drag_note(False)
         # The live render cache let go: Modo no longer keeps it up to date for a preview that does not follow the scene.
         try:
             from . import evaluated
@@ -4765,7 +4767,7 @@ class Panel(Tools, QtWidgets.QWidget):
         except Exception:pass
         self._draft_quiet=False
         self.refine_timer.stop()
-        self._following=False;self.timer.stop()
+        self._following=False;self.timer.stop();self._drag_note(False)
         self.renderer.stop()
         self._set_rendering(False)
         self.status.setText('Render unavailable: ' + message)
