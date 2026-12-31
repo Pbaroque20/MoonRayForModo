@@ -85,11 +85,13 @@ extern "C" __global__ void pictureThrees(const float4* picture, float* out, unsi
     out[3 * size_t(i)] = p.x, out[3 * size_t(i) + 1] = p.y, out[3 * size_t(i) + 2] = p.z;
 }
 
-// Ready to draw: through the display's table (session/display_lut.h's apply), RGBA bytes, rows top to bottom.
-extern "C" __global__ void pictureDrawn(const float4* picture, const uchar4* lattice, unsigned n, float k, float scale, unsigned width, unsigned height, uchar4* out) {
+// Ready to draw: through the display's table (session/display_lut.h's apply), RGBA bytes, rows top to bottom. wide: how long the picture's own
+// rows are, of which width are shown.
+extern "C" __global__ void pictureDrawn(const float4* picture, const uchar4* lattice, unsigned n, float k, float scale, unsigned width, unsigned height, unsigned wide,
+                                        uchar4* out) {
     const unsigned i = thread();
     if (i >= width * height) return;
-    const float4 p = picture[i];
+    const float4 p = picture[size_t(i / width) * wide + i % width];
     const float value[3] = {p.x, p.y, p.z};
     unsigned at[3];
     float part[3];

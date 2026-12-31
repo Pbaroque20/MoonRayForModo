@@ -191,6 +191,31 @@ std::vector<char> stepBytes(const std::string& told, std::vector<char>& raw, con
     return bytes;
 }
 
+// How large a drag's pictures are drawn: whole, or at half their width and height and enlarged as they are denoised (Renderer::setQuarter), where a
+// whole one would take longer than MOST, by how long the last ones took. In a window of three million pixels a CAD scene took 163 ms a picture
+// and takes 53, the AC Cobra at Full HD 53 and 21, each as near to the clean picture as before (the user, 2026-12-31: "turning MoonRay into a
+// next-gen rendering ecosystem"). Once so, the next drags are too until a whole one takes well under MOST: two drags alike look alike.
+// MOONLIGHTIPR_QUARTER: 0, always whole; 1, always so.
+class DragSize {
+    // In nanoseconds a pixel of the picture: what denoising one takes, and one enlarged; and what tracing it takes, about a car's at first.
+    static constexpr double CLEANED = 6.0, ENLARGED = 4.5, MOST = 30e6, FEWEST = 5e5;
+    double traced = 18.0;
+    bool last = false;
+    const char* const chosen = std::getenv("MOONLIGHTIPR_QUARTER");
+
+public:
+    bool quarter(uint32_t width, uint32_t height) {
+        if (chosen && chosen[0]) return chosen[0] != '0';
+        const double pixels = double(width) * height;
+        return last = pixels >= FEWEST && pixels * (traced + CLEANED) > (last ? 0.7 : 1.0) * MOST;
+    }
+    void took(double seconds, uint32_t width, uint32_t height, bool quartered) {
+        const double each = 1e9 * seconds / std::max(1.0, double(width) * height);
+        const double now = quartered ? 4.0 * (each - ENLARGED) : each - CLEANED;
+        if (now > 0.0) traced += 0.25 * (std::min(now, 1000.0) - traced);
+    }
+};
+
 }
 
 // moonlightipr_session --warm <kernel.ptx> [features ...]: compiles kernels into OptiX's disk cache and exits, so that a
@@ -259,6 +284,9 @@ int main(int argc, char** argv) {
         // A followed drag's pictures sent ready to draw (display_lut.h), in a mapping of their own (another size).
         ModoSharedImage displayImage;
         DisplayTable displayTable;
+        // And whether they are drawn at a quarter (DragSize): settled as a drag begins, for all of it.
+        DragSize dragSize;
+        bool dragQuartered = false;
 
         // How long a render is spread over at least (see the render loop). MOONLIGHTIPR_PACE, in seconds, chooses for
         // experiments; 0 renders as fast as the graphics card can.
@@ -335,8 +363,15 @@ int main(int argc, char** argv) {
             }
             return false;
         };
+        // Whether a drag's picture goes out ready to draw: its beauty looked at, and no film before it.
+        const auto drawsItself = [&] { return displayTable.ready() && aovShown < 0 && !passShown && !sharedImage.films(); };
+        // The last picture there drawn whole, where it is a drag's at a quarter: before anything else is made of it.
+        const auto whole = [&] {
+            if (renderer.quartered()) renderer.setQuarter(false), renderer.render();
+        };
         auto send = [&](const moonlightipr::SceneSettings& settings, const std::string& generation) {
             if (!sharedImage.ready(generation)) return false;
+            whole();
             // Said before the frame, so that the frame is shown with its own count.
             samplesSent(generation, renderer.sampleCount());
             // Read straight to where the kit takes it from.
@@ -399,6 +434,8 @@ int main(int argc, char** argv) {
             }
             if (verb == "wake") {
                 awake = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
+                // (The drag's first picture need not wait for the denoiser that enlarges it.)
+                if (!lastGeneration.empty() && !lastSettings.drag && dragSize.quarter(lastSettings.width, lastSettings.height)) renderer.readyQuarter();
                 continue;
             }
             if (verb == "pause") continue;      // stop sampling; the loaded scene stays for the next one
@@ -463,6 +500,8 @@ int main(int argc, char** argv) {
                 continue;
             }
             event("APPLIED", generation);
+            if (settings.drag && !lastSettings.drag) dragQuartered = dragSize.quarter(settings.width, settings.height);
+            renderer.setQuarter(settings.drag && dragQuartered && showDenoised && drawsItself() && !settings.glow);
             afterDrag = lastSettings.drag && !settings.drag;
             lastSettings = settings;
             lastGeneration = generation;
@@ -481,6 +520,7 @@ int main(int argc, char** argv) {
             afterDrag = false;
             auto lastFrame = began;
             uint32_t published = 0;
+            auto rendered = began;      // when the last sample was asked for
             // The Texture Manager's On demand: what the camera read each image at, once 16 samples are in (or at the end).
             bool demandSent = false;
             auto sendDemand = [&]() {
@@ -495,8 +535,9 @@ int main(int argc, char** argv) {
             auto publish = [&]() {
                 // A drag's step, its beauty looked at, the display table loaded: sent ready to draw. (Through a film, that
                 // is made of its numbers and draws it.)
-                if (settings.drag && displayTable.ready() && aovShown < 0 && !passShown && !sharedImage.films()) {
+                if (settings.drag && drawsItself()) {
                     if (!displayImage.ready()) return false;
+                    if (!showDenoised) whole();     // (looked at as it is rendered since)
                     samplesSent(generation, renderer.sampleCount());
                     const bool sent = displayImage.publishBytes(generation, "display8_beauty", settings.width, settings.height, 4, [&](void* target) {
                         uint8_t* rgba = static_cast<uint8_t*>(target);
@@ -509,6 +550,7 @@ int main(int argc, char** argv) {
                         displayTable.apply(pixels.data(), settings.width, settings.height, rgba);
                     });
                     if (sent) published = renderer.sampleCount();
+                    if (sent) dragSize.took(std::chrono::duration<double>(std::chrono::steady_clock::now() - rendered).count(), settings.width, settings.height, renderer.quartered());
                     moonlightipr::stepLog()("made ready to draw");
                     moonlightipr::stepLog().say(generation + " drawn");
                     return sent;
@@ -523,6 +565,7 @@ int main(int argc, char** argv) {
             while (renderer.sampleCount() < settings.targetSamples && !renderer.converged() && !interrupted()) {
                 // (A drag's picture is drawn alone: its geometry AOVs are gathered again once it is let go.)
                 renderer.setGeometryAovs(!settings.drag || aovShown >= 0);
+                rendered = std::chrono::steady_clock::now();
                 renderer.render();
                 if (renderer.sampleCount() >= 16) sendDemand();
                 // A step of a drag is shown though the next is there already: given way to, a quick drag showed none of its pictures.

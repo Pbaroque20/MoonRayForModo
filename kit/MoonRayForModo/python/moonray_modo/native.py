@@ -538,6 +538,15 @@ def toon_terminator():
     return _switch('toon_terminator', 'MOONRAY_MODO_TOON_TERMINATOR')
 
 
+def ipr_drag_size():
+    """How large MoonLightIPR draws a followed drag's pictures, as its session is told (MOONLIGHTIPR_QUARTER): '1' at half their width and
+    height, enlarged as they are denoised, '0' whole, '' as the session finds each drag (the preferences' Drag pictures)."""
+    told = os.environ.get('MOONLIGHTIPR_QUARTER')
+    if told is not None:
+        return told
+    return {'full': '0', 'half': '1'}.get(str(_setting('moonlightipr/drag_size', 'auto')), '')
+
+
 def rotation_keys():
     """Whether MoonRay XPU places a part turning while the shutter is open at the render camera's Rotation Motion Keys
     along its arc (patches/native-windows/features/rotation-keys.patch; camera_motion), as XPU2 does. Off is MoonRay as its source has it: 64

@@ -59,7 +59,8 @@ class Program(unittest.TestCase):
         self.assertEqual(read.count('renderer.'), 2)
         # Handed over as numbers in one place, for the film to take; a drag's picture drawn on the card is handed over only where there is none.
         self.assertEqual(self.SOURCE.count('sharedImage.publishBytes(generation, pictureName(), settings.width, settings.height, 3 * sizeof(float),'), 1)
-        self.assertIn('aovShown < 0 && !passShown && !sharedImage.films()) {', self.SOURCE)
+        self.assertIn('const auto drawsItself = [&] { return displayTable.ready() && aovShown < 0 && !passShown && !sharedImage.films(); };', self.SOURCE)
+        self.assertIn('if (settings.drag && drawsItself()) {', self.SOURCE)
         # Another film is heard in the middle of a render, which goes on, and between two.
         self.assertIn('if (line.rfind("film ", 0) == 0) {', self.SOURCE)
         self.assertIn('if (verb == "film") {', self.SOURCE)
@@ -282,8 +283,10 @@ class Preview(unittest.TestCase):
         r = self.renderer
         if key:
             r.buffers.key = key
+        r._told_with_the_scene = True
         if r.using_moonlightipr:
             r._select_view(r.buffers.key)
+        r._told_with_the_scene = False
         r.active = dict(snapshot=snapshot, runtime='the runtime', width=4, height=2, environment=1.0, output=None)
         r._moonlightipr_display_table(snapshot, r.buffers.display)
         r.canceled, r.film_late, r.using_moonlightipr = False, False, True
@@ -332,6 +335,24 @@ class Looked(Preview):
         self.assertEqual(self.choose('beauty'), [101])
         self.assertEqual((self.told('film'), self.told('scene')), (['film modo-film-v1 '], []), 'nothing was rendered for it')
         self.assertEqual(self.renderer.live_filters.taken, [], 'and no program of its own was run')
+
+    def test_a_drags_steps_ask_for_the_picture_looked_at_alone(self):
+        # The denoised beauty comes under the beauty's name. Each step asked for the beauty first and for the denoised one after it: the
+        # session sent the undenoised picture in between, and could not tell how the step's own was looked at (2026-12-31).
+        self.renderer.moonlightipr_wanted = True
+        self.render(scene(), 'beauty')
+        self.told('view')
+        for _ in range(3):
+            self.render(dict(scene(), _drag=True), 'beauty')
+        said = [line.split(' ')[2] for line in self.told('view')]
+        self.assertEqual(said, ['denoised'] * len(said))
+        self.assertGreaterEqual(len(said), 3)
+        # And chosen in the list, the beauty is what is asked for.
+        self.choose('beauty')
+        self.assertEqual([line.split(' ')[2] for line in self.told('view')], ['beauty'])
+        source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/render.py').read_text(encoding='utf-8')
+        self.assertIn('self._told_with_the_scene=moonlightipr\n', source)
+        self.assertIn('finally:self._told_with_the_scene=False\n', source)
 
     def test_over_the_denoised_beauty(self):
         self.render(scene(FILM), OVER)

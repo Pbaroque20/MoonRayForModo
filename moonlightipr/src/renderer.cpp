@@ -476,6 +476,12 @@ struct Renderer::Impl {
     // its many small copies would each lose a moment waking up.
     cudaEvent_t launched = nullptr;
 
+    // How large the picture is; params has what is drawn of it: half its width and height while it is quartered (Renderer::setQuarter).
+    uint32_t shownWidth = 0, shownHeight = 0;
+    bool quarter = false, enlargerRefused = false;
+    OptixDenoiser enlarger = nullptr;
+    OptixDenoiserSizes enlargerSizes = {};
+    Buffer enlargerState, enlargerScratch, enlargerColour;
     OptixDenoiser denoiser = nullptr;
     OptixDenoiserSizes denoiserSizes = {};
     size_t denoiserScratchBytes = 0;
@@ -509,6 +515,7 @@ struct Renderer::Impl {
         if (launched) cudaEventDestroy(launched);
         if (stirDone) cudaEventDestroy(stirDone);
         if (denoiser) optixDenoiserDestroy(denoiser);
+        if (enlarger) optixDenoiserDestroy(enlarger);
         destroyPipeline();
         if (context) optixDeviceContextDestroy(context);
     }
@@ -1301,6 +1308,17 @@ struct Renderer::Impl {
     }
 
     void download(const Buffer& source, float* rgb) {
+        if (quarter) {
+            // Each pixel of a quartered picture four times; or, of one denoised and enlarged, that one, whose rows are even in length.
+            const bool larger = &source == &denoised;
+            const size_t across = larger ? size_t(params.width) * 2 : params.width, down = larger ? size_t(params.height) * 2 : params.height;
+            std::vector<float> pixels(across * down * 4);
+            ML_CHECK(cudaMemcpy(pixels.data(), reinterpret_cast<void*>(source.ptr), pixels.size() * sizeof(float), cudaMemcpyDeviceToHost));
+            for (size_t y = 0; y < shownHeight; ++y)
+                for (size_t x = 0; x < shownWidth; ++x)
+                    std::copy_n(&pixels[((larger ? y : y / 2) * across + (larger ? x : x / 2)) * 4], 3, rgb + (y * shownWidth + x) * 3);
+            return;
+        }
         const size_t count = size_t(params.width) * params.height;
         if (pictures.ready()) {
             leaving.reserve(count * 3 * sizeof(float));
@@ -1341,7 +1359,54 @@ struct Renderer::Impl {
         return std::clamp((std::log2(float(std::max(samples, 1u))) - 5.0f) / 6.0f, 0.0f, 0.8f);
     }
 
+    // The denoiser that gives back a picture of twice the width and height of the one it is given, made for the size there is.
+    size_t enlargerRoom() const { return std::max(enlargerSizes.withoutOverlapScratchSizeInBytes, enlargerSizes.computeAverageColorSizeInBytes); }
+    bool enlargerReady() {
+        if (enlarger) return true;
+        if (enlargerRefused || !pictures.ready() || shownWidth < 64 || shownHeight < 64) return false;
+        const uint32_t width = (shownWidth + 1) / 2, height = (shownHeight + 1) / 2;
+        try {
+            OptixDenoiserOptions options = {};
+            options.guideAlbedo = 1;
+            options.guideNormal = 1;
+            ML_CHECK(optixDenoiserCreate(context, OPTIX_DENOISER_MODEL_KIND_UPSCALE2X, &options, &enlarger));
+            ML_CHECK(optixDenoiserComputeMemoryResources(enlarger, width, height, &enlargerSizes));
+            enlargerState.reserve(enlargerSizes.stateSizeInBytes);
+            enlargerScratch.reserve(enlargerRoom());
+            enlargerColour.reserve(3 * sizeof(float));
+            ML_CHECK(optixDenoiserSetup(enlarger, nullptr, width, height, enlargerState.ptr, enlargerSizes.stateSizeInBytes, enlargerScratch.ptr, enlargerRoom()));
+        } catch (const std::exception& error) {
+            // (A driver without that model, or no room for it.)
+            std::cerr << "MoonLightIPR draws a drag's pictures whole: " << error.what() << std::endl;
+            if (enlarger) optixDenoiserDestroy(enlarger);
+            enlarger = nullptr;
+            enlargerRefused = true;
+            enlargerState.release();
+            enlargerScratch.release();
+        }
+        return enlarger != nullptr;
+    }
+
+    // A quartered picture denoised and enlarged, into denoised, in rows of twice the quarter's. Its colour with it: divided by its surfaces'
+    // first, as a whole one is (denoise), it took the quarter's coarse edges back with them.
+    void enlarge() {
+        OptixDenoiserGuideLayer guides = {};
+        guides.albedo = image(albedo);
+        guides.normal = image(normal);
+        OptixDenoiserLayer layer = {};
+        layer.input = image(beauty);
+        layer.output = image(denoised);
+        layer.output.width *= 2, layer.output.height *= 2, layer.output.rowStrideInBytes *= 2;
+        ML_CHECK(optixDenoiserComputeAverageColor(enlarger, nullptr, &layer.input, enlargerColour.ptr, enlargerScratch.ptr, enlargerRoom()));
+        OptixDenoiserParams asked = {};
+        asked.denoiseAlpha = OPTIX_DENOISER_ALPHA_MODE_COPY;
+        asked.hdrAverageColor = enlargerColour.ptr;
+        ML_CHECK(optixDenoiserInvoke(enlarger, nullptr, &asked, enlargerState.ptr, enlargerSizes.stateSizeInBytes, &guides, &layer, 1, 0, 0, enlargerScratch.ptr, enlargerRoom()));
+        if (stepLog().on) ML_CHECK(cudaDeviceSynchronize()), stepLog()("denoised and enlarged");
+    }
+
     void denoise() {
+        if (quarter) return enlarge();
         const bool alone = lightAlone();   // read once: it asks the environment
         const size_t count = size_t(params.width) * params.height;
         // The surface colour is never quite nothing, so that dividing by it is safe; the same is multiplied back.
@@ -2893,7 +2958,8 @@ void Renderer::setCamera(const Camera& camera) {
 void Renderer::resize(uint32_t width, uint32_t height) {
     if (!width || !height || width > 16384 || height > 16384) throw std::runtime_error("MoonLightIPR image size is invalid");
     const size_t bytes = size_t(width) * height * 4 * sizeof(float);
-    for (Buffer* buffer : {&impl->beauty, &impl->albedo, &impl->normal, &impl->denoised, &impl->half}) buffer->reserve(bytes);
+    for (Buffer* buffer : {&impl->beauty, &impl->albedo, &impl->normal, &impl->half}) buffer->reserve(bytes);
+    impl->denoised.reserve(size_t(width + (width & 1)) * (height + (height & 1)) * 4 * sizeof(float));      // (enlarge gives an even number of each)
     impl->params.beauty = impl->beauty.ptr;
     impl->params.albedo = impl->albedo.ptr;
     impl->params.normal = impl->normal.ptr;
@@ -2903,11 +2969,16 @@ void Renderer::resize(uint32_t width, uint32_t height) {
         impl->passes.reserve(bytes * PASS_SLOTS);
         impl->params.passes = impl->passes.ptr;
     }
+    impl->shownWidth = width;
+    impl->shownHeight = height;
+    impl->quarter = false;
     impl->params.width = width;
     impl->params.height = height;
-    // The denoiser is sized for one resolution; it is recreated on the next request.
+    // A denoiser is sized for one resolution; it is recreated on the next request.
     if (impl->denoiser) ML_CHECK(optixDenoiserDestroy(impl->denoiser));
     impl->denoiser = nullptr;
+    if (impl->enlarger) ML_CHECK(optixDenoiserDestroy(impl->enlarger));
+    impl->enlarger = nullptr;
     impl->updateCamera();
     impl->restart();
 }
@@ -3248,8 +3319,22 @@ void Renderer::setConvergence(float noise) {
 bool Renderer::converged() const { return impl->clean; }
 
 uint32_t Renderer::sampleCount() const { return impl->samples; }
-uint32_t Renderer::width() const { return impl->params.width; }
-uint32_t Renderer::height() const { return impl->params.height; }
+uint32_t Renderer::width() const { return impl->shownWidth; }
+uint32_t Renderer::height() const { return impl->shownHeight; }
+
+bool Renderer::readyQuarter() { return impl->enlargerReady(); }
+bool Renderer::quartered() const { return impl->quarter; }
+
+bool Renderer::setQuarter(bool on) {
+    on = on && impl->enlargerReady();
+    if (on == impl->quarter) return on;
+    impl->quarter = on;
+    impl->params.width = on ? (impl->shownWidth + 1) / 2 : impl->shownWidth;
+    impl->params.height = on ? (impl->shownHeight + 1) / 2 : impl->shownHeight;
+    impl->updateCamera();
+    impl->restart();
+    return on;
+}
 
 void Renderer::readBeauty(float* rgb) {
     if (!impl->samples) throw std::runtime_error("MoonLightIPR has no samples to read");
@@ -3271,15 +3356,17 @@ void Renderer::readDenoised(float* rgb) {
 bool Renderer::readDrawn(const DisplayLattice& table, bool clean, uint8_t* rgba) {
     if (!impl->samples) throw std::runtime_error("MoonLightIPR has no samples to read");
     if (!impl->pictures.ready() || table.size < 2 || !table.colours) return false;
+    clean = clean || impl->quarter;
     if (clean) impl->denoise();
-    const size_t count = size_t(impl->params.width) * impl->params.height;
+    const size_t count = size_t(impl->shownWidth) * impl->shownHeight;
     if (impl->drawnTable != table.number || !impl->drawnThrough.ptr) {
         impl->drawnThrough.upload(table.colours, size_t(table.size) * table.size * table.size * 4);
         impl->drawnTable = table.number;
     }
     impl->leaving.reserve(count * 4);
     ML_CHECK(impl->pictures.run(CardPicture::Drawn, count, (clean ? impl->denoised : impl->beauty).ptr, impl->drawnThrough.ptr, unsigned(table.size), table.shaper,
-                                table.scale, unsigned(impl->params.width), unsigned(impl->params.height), impl->leaving.ptr));
+                                table.scale, unsigned(impl->shownWidth), unsigned(impl->shownHeight),
+                                unsigned(impl->quarter ? impl->params.width * 2 : impl->params.width), impl->leaving.ptr));
     ML_CHECK(cudaMemcpy(rgba, reinterpret_cast<void*>(impl->leaving.ptr), count * 4, cudaMemcpyDeviceToHost));
     return true;
 }

@@ -635,6 +635,12 @@ public:
     // max_mirror_depth).
     // A step of a followed drag shaded as a material preview: one light a sample (the session also cuts the bounces).
     void setDragShading(bool on);
+    // The pictures drawn at half their width and height, a quarter of the rays, and enlarged as they are denoised: for the steps of a drag
+    // (readDrawn). resize still says how large they are, and every read gives them so. False where the card cannot: they are drawn whole.
+    // Made ready for it (readyQuarter) ahead of time, the first of them does not wait for the denoiser to be made.
+    bool setQuarter(bool on);
+    bool readyQuarter();
+    bool quartered() const;
     void setMaxDepth(uint32_t bounces, uint32_t diffuseBounces = 2, uint32_t glossyBounces = 2, uint32_t volumeBounces = 1, bool presenceShadows = true,
                      uint32_t mirrorBounces = 4);
     // What the camera's rays read each image at, as rendered so far: the most texels across each image (by its index),

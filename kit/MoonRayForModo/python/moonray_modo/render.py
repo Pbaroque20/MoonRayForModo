@@ -393,9 +393,14 @@ class Renderer(QtCore.QObject):
             # of a followed drag is a render: its pictures waited 100 to 1200 ms to be shown, converted again two to six
             # times (the user's drags, 2026-12-16; it was done for drafts alone before).
             # The renderer is still told which buffer is looked at (a session started anew knows none).
-            if not (chosen==self.buffers.key and dict(shown)==self.buffers.display):
-                self.buffers.select(chosen,shown)
-            else:self._select_view(chosen)
+            # But MoonLightIPR, with the scene itself (_begin_moonlightipr): its denoised picture comes under the beauty's name, and asked
+            # for the beauty here, it sent that, undenoised, before every step of a drag, and was asked for the denoised one after it.
+            self._told_with_the_scene=moonlightipr
+            try:
+                if not (chosen==self.buffers.key and dict(shown)==self.buffers.display):
+                    self.buffers.select(chosen,shown)
+                else:self._select_view(chosen)
+            finally:self._told_with_the_scene=False
             self.buffers.expect(runtime,snapshot)
             if moonlightipr:self._moonlightipr_display_table(snapshot,shown)
             elif snapshot.get('_realtime') and native.xpu2_renders(snapshot.get('execution_mode','auto')):self._moonlightipr_display_table(snapshot,shown,runtime)
@@ -1753,6 +1758,7 @@ class Renderer(QtCore.QObject):
 
     def _select_view(self,key):
         if getattr(self,'using_moonlightipr',False):
+            if getattr(self,'_told_with_the_scene',False):return
             # MoonLightIPR has its beauty and its denoised picture both: it sends the one now chosen. An AOV of its own
             # it gathers from then on, rendering again from the start (moonlightipr_aovs).
             if self._moonlightipr_look(key,again=True):return

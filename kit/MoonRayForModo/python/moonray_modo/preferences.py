@@ -155,6 +155,9 @@ KEYS = {
     # MoonLightIPR follows a drag step by step, each step at its first sample, the picture still from the mouse pressed to
     # the release (opt-in); off, a drag is rendered once the mouse is let go.
     'moonlightipr/follow_drags': (False, bool),
+    # How large a followed drag's pictures are drawn (native.ipr_drag_size): whole; at half their width and height, enlarged as they are
+    # denoised; or so where a whole one takes long.
+    'moonlightipr/drag_size': ('auto', str),
     # Realtime (RT on) held at its first samples after each change, Alt-click on the picture to refine it (the user,
     # 2026-12-15); off, it refines by itself.
     'moonlightipr/hold_first': (False, bool),
@@ -171,6 +174,7 @@ KEYS = {
     # then; another style chosen before is kept (native.rhea_style_stored).
     'xpu2/rhea_style': ('live', str),
 }
+DRAG_SIZE_CHOICES = [('Automatic', 'auto'), ('Full size', 'full'), ('Half size, enlarged', 'half')]
 RHEA_STYLE_CHOICES = [('Live materials', 'live'), ('Hybrid', 'blend'), ('Radiance projection', 'vanilla'), ('Vector gradient', 'vector')]
 XPU_SCHEDULING_CHOICES = (('windows', 'Windows'), ('linux', 'Linux'))
 LINUX_XPU_PREVIEWS = (('periodic', 'Scene FPS'), ('limited', 'Progressive (2 fps, default)'),
@@ -483,6 +487,10 @@ class Dialog(QtWidgets.QDialog):
                           "Realtime (RT on) follows a drag of the camera, of items or of a material's value as it happens: the picture stops sampling "
                           'when the mouse is pressed, shows each step of the drag at one sample a pixel, and samples to the end '
                           'once the mouse is let go. Off, the picture is rendered once the mouse is let go'))
+        form.addRow('Drag pictures', combo('moonlightipr/drag_size', DRAG_SIZE_CHOICES,
+                                           'How large the pictures of a followed drag are drawn. Half size draws a quarter of the pixels and has the '
+                                           "graphics card's denoiser enlarge them: two to three times as many pictures a second, a little softer until the mouse "
+                                           'is let go. Automatic does so where a full picture would take longer than a thirtieth of a second'))
         form.addRow('', check('moonlightipr/hold_first', 'Hold at first samples',
                           'Realtime (RT on) shows each change at its first samples and holds the picture there. Alt-click '
                           'the picture to refine it to its RT pixel samples. Off, the picture refines by itself'))

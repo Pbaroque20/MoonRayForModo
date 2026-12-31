@@ -704,6 +704,36 @@ The camera pulled in Modo's window with *Follow drags* on, a car of 36 million t
 
 `MOONLIGHTIPR_STEP_LOG=1` says of each step what its picture waited for.
 
+### Render Booleans in a drag, and pictures at half their size, 2026-12-31
+
+A sphere that cuts 14 parts of a CAD assembly, dragged in Modo's window at 1920 x 1598 on the same card:
+
+| | Before | Steps with cuts | And at half size |
+|---|---|---|---|
+| Pictures a second | 1.6 | 5.0 | 13.9 |
+| From the look at Modo to the picture | 1607 ms | 256 ms | 106 ms |
+
+- *A step says what a cut changed.* After the lights a step may name the cut faces made for it: their
+  meshes, which placement each belongs to, and the cuts themselves (`moonlightipr_steps.Placed.cut`,
+  `StepCuts` in `scene_loader.h`). Before, any drag of a cutter, or of a part one cuts, packed the
+  scene whole at every step. `MOONRAY_MODO_IPR_CUTS=0` does that still, to compare.
+- *Raw bytes.* Such a step is `step <n> modo-cuts-v1 <whole> <count>` and `<count>` bytes after the
+  line. A session looks for no other form where its program does not hold the word: an older one gets
+  `modo-step-v1`, in hexadecimal, and the scene whole where something is cut.
+- *`sdf_bake.exe` makes a cutter's own shape* from its numbers, 285 bytes in place of its polygons.
+- *Rounded edges are read by `std::from_chars`*, 50 ms in place of a second, and kept where a step
+  leaves the parts as they were.
+- *Pictures at half their width and height* (`Renderer::setQuarter`, `DragSize`): a drag's picture of a
+  quarter of the pixels, enlarged by OptiX's own denoiser as it cleans it (`UPSCALE2X`, with the
+  surfaces' colours and normals at the small size). The CAD scene took 163 ms a picture and takes 53,
+  the AC Cobra at Full HD 53 and 21. Against 64 samples a pixel both are as far off (0.032 and 0.030,
+  root mean square); fine seams are softer and a car paint's flakes rest until the release, whose
+  first picture is a whole one. Chosen at a drag's first step where a whole picture would take over
+  30 ms; the preferences' *Drag pictures* says always or never. Not beneath a lens's glow, for an AOV,
+  or through a film.
+- `tools/check_moonlightipr_session_steps.py` holds each kind of step against the scene packed whole
+  with things there: nine of nine the same to the last bit.
+
 ## Known gaps in the hookup
 
 - MoonLightIPR makes the beauty, Denoised Beauty and the AOVs listed above; Cryptomatte and the other
