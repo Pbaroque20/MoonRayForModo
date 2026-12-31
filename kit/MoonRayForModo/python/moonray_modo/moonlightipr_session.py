@@ -482,6 +482,17 @@ class Session(QtCore.QObject):
         # The picture looked at is said again with every scene: a session newly started has not been told.
         self.process.write(b'view 0 denoised\n' if getattr(self, 'denoised_view', True) else b'view 0 beauty\n')
 
+    def _room(self, line):
+        """Where a picture ready to draw is copied to (picture_room), let go of as one comes that is not."""
+        room = self.__dict__.get('room')
+        if ' display8_' not in line:
+            if room is not None: room.let_go()
+            return None
+        if room is None:
+            from .picture_room import Room
+            room = self.room = Room()
+        return room
+
     def _read(self):
         """The session's output: frames, events, and what it says of a scene."""
         text = self.process.readAllStandardOutput().data().decode('utf-8', errors='replace')
@@ -492,7 +503,10 @@ class Session(QtCore.QObject):
             if line.startswith('@@MODO_SHARED '):
                 try:
                     from .shared_image import receive
-                    packet = receive(line, self.process.processId())
+                    from . import drag_timing
+                    reading = drag_timing.now()
+                    packet = receive(line, self.process.processId(), self._room(line))
+                    drag_timing.add('read', drag_timing.now() - reading)
                     # A frame of a scene that has since been replaced is acknowledged but not shown, but for a step of a
                     # drag's, its only frame, sent once the next step is on its way (drag_steps): shown unless a newer
                     # frame has been. And the one shown last comes again through another film, or without one, as the next

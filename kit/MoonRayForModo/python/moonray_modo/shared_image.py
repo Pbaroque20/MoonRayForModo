@@ -25,7 +25,9 @@ def _api():
   _API=api
  return _API
 
-def receive(line,pid):
+def receive(line,pid,room=None):
+ """A picture a renderer handed over: (generation, key, width, height, its bytes). room: where one that is ready to draw goes instead
+ (picture_room.Room): the image that holds it is given in place of its bytes."""
  parts=line.split()
  if len(parts)!=6 or parts[0]!='@@MODO_SHARED':raise ValueError('Malformed image publication')
  _,generation,key,width,height,name=parts
@@ -42,6 +44,10 @@ def receive(line,pid):
   if not mapping:raise Withdrawn('Image mapping unavailable')
   view=api.MapViewOfFile(mapping,4,0,0,size)
   if not view:raise OSError('Cannot map image pixels')
+  if room is not None and key.startswith('display8_'):
+   place,image=room(width,height)
+   ctypes.memmove(place,view,size)
+   return generation,key,width,height,image
   return generation,key,width,height,ctypes.string_at(view,size)
  finally:
   if view:api.UnmapViewOfFile(view)

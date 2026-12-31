@@ -187,7 +187,9 @@ class _PreviewBody:
         # Beauty includes camera-visible environment RGB even where coverage
         # alpha is zero. Display RGB without compositing over the widget; keep
         # the renderer output and its alpha channel untouched on disk.
-        self.image = image.convertToFormat(QtGui.QImage.Format_ARGB32 if self.paper else QtGui.QImage.Format_RGB32)
+        # (One that came ready to draw has no alpha, and is drawn from where it is: picture_room.)
+        self.image = image if not self.paper and image.format() == QtGui.QImage.Format_RGBX8888 else image.convertToFormat(
+            QtGui.QImage.Format_ARGB32 if self.paper else QtGui.QImage.Format_RGB32)
         self._single = None
         self._curved = None
         self.update()

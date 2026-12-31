@@ -39,8 +39,9 @@ def curved(image, gamma):
 
 def single(image, channel):
     """One of a picture's red, green and blue as greys, likewise."""
-    # A pixel is held as blue, green, red and a spare byte: every fourth byte from the channel's place.
-    data = bytes_of(image)['bgr'.index(channel)::4]
+    # A pixel is held as blue, green, red and a spare byte, or as red, green and blue where it came ready to draw (picture_room): every
+    # fourth byte from the channel's place.
+    data = bytes_of(image)[('rgb' if image.format() == QtGui.QImage.Format_RGBX8888 else 'bgr').index(channel)::4]
     return data, QtGui.QImage(data, image.width(), image.height(), image.width(), QtGui.QImage.Format_Grayscale8)
 
 

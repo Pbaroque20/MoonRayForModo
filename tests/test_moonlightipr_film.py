@@ -189,12 +189,13 @@ class Preview(unittest.TestCase):
         self.makes = True               # the session's program makes films
         idle = SimpleNamespace(IdleRelease=lambda *asked: SimpleNamespace(arm=lambda: None, cancel=lambda: None))
 
-        def receive(line, pid):
+        def receive(line, pid, room=None):
             _, generation, key, width, height, number = line.split()
             count = int(width) * int(height) * (1 if key.startswith('display8_') else 3)
             return int(generation), key, int(width), int(height), struct.pack('<%df' % count, *[float(number)] * count)
         for held in (patch('moonray_modo.display_table.table', lambda display, runtime, folder: Path('C:/tables/%s.mlt' % display['view'])),
-                     patch.dict(sys.modules, {'moonray_modo.idle_release': idle}), patch('moonray_modo.shared_image.receive', receive),
+                     patch.dict(sys.modules, {'moonray_modo.idle_release': idle,
+                                              'moonray_modo.picture_room': SimpleNamespace(Room=lambda: SimpleNamespace(let_go=lambda: None))}), patch('moonray_modo.shared_image.receive', receive),
                      patch.object(native, '_gpu', lambda: 'a card')):
             held.start()
             self.addCleanup(held.stop)

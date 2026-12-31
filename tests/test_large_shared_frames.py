@@ -19,7 +19,7 @@ from moonray_modo import shared_image  # noqa: E402
 
 @unittest.skipUnless(sys.platform == 'win32', 'Windows shared memory')
 class LargeFrames(unittest.TestCase):
-    def publish(self, width, height, serial):
+    def publish(self, width, height, serial, key='beauty', each=12):
         """A picture as modo_shared_image.h publishes it: its mapping and event, and the protocol line."""
         api = ctypes.WinDLL('kernel32', use_last_error=True)
         api.CreateFileMappingW.argtypes = [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.DWORD, wintypes.LPCWSTR]
@@ -31,7 +31,7 @@ class LargeFrames(unittest.TestCase):
         api.UnmapViewOfFile.argtypes = [ctypes.c_void_p]
         api.CloseHandle.argtypes = [wintypes.HANDLE]
         api.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-        size = width * height * 12
+        size = width * height * each
         name = 'Local\\MoonRayForModo_%d_%d' % (os.getpid(), serial)
         ack = api.CreateEventW(None, True, False, name + '_ack')
         mapping = api.CreateFileMappingW(wintypes.HANDLE(-1), None, 0x04, size >> 32, size & 0xffffffff, name)
@@ -44,7 +44,7 @@ class LargeFrames(unittest.TestCase):
         api.UnmapViewOfFile(view)
         self.addCleanup(api.CloseHandle, mapping)
         self.addCleanup(api.CloseHandle, ack)
-        return '@@MODO_SHARED 7 beauty %d %d %s' % (width, height, name), ack, api
+        return '@@MODO_SHARED 7 %s %d %d %s' % (key, width, height, name), ack, api
 
     def test_a_4k_picture_is_taken_whole(self):
         line, ack, api = self.publish(3840, 2160, 1)
@@ -54,6 +54,22 @@ class LargeFrames(unittest.TestCase):
         self.assertEqual(struct.unpack('<3f', pixels[:12]), (1.0, 2.0, 3.0))
         self.assertEqual(struct.unpack('<3f', pixels[-12:]), (4.0, 5.0, 6.0))
         self.assertEqual(api.WaitForSingleObject(ack, 0), 0, 'the picture is acknowledged')
+
+    def test_one_ready_to_draw_goes_straight_to_where_it_is_drawn_from(self):
+        asked, memory = [], ctypes.create_string_buffer(64 * 32 * 4 + 1)
+
+        def room(width, height):
+            asked.append((width, height))
+            return ctypes.addressof(memory), 'the image'
+        line, ack, api = self.publish(64, 32, 2, 'display8_beauty', 4)
+        self.assertEqual(shared_image.receive(line, os.getpid(), room), (7, 'display8_beauty', 64, 32, 'the image'))
+        self.assertEqual((asked, memory.raw[:12], memory.raw[-13:-1], memory.raw[-1:]),
+                         ([(64, 32)], struct.pack('<3f', 1.0, 2.0, 3.0), struct.pack('<3f', 4.0, 5.0, 6.0), b'\0'))
+        self.assertEqual(api.WaitForSingleObject(ack, 0), 0)
+        # Its bytes where there is no such room, and always those of a picture that is to be converted.
+        self.assertEqual(len(shared_image.receive(self.publish(64, 32, 3, 'display8_beauty', 4)[0], os.getpid())[4]), 64 * 32 * 4)
+        self.assertEqual(len(shared_image.receive(self.publish(64, 32, 4)[0], os.getpid(), room)[4]), 64 * 32 * 12)
+        self.assertEqual(len(asked), 1)
 
     def test_its_sides_are_still_those_of_a_render(self):
         line = '@@MODO_SHARED 1 beauty 16385 16 Local\\MoonRayForModo_%d_9' % os.getpid()
