@@ -169,12 +169,14 @@ def begun(stood, step, text, left=None):
     if any(len(names.get(face['identity']) or ()) != 1 for face in faces):
         return None
     entries = []
+    from .text_numbers import of_meshes
+    numbers = of_meshes(step[0], now.get('meshes') or ())
     for index, (was, mesh) in enumerate(zip(before.get('meshes') or (), now.get('meshes') or ())):
         if was is mesh or was.get('boolean_face') or _same(was, mesh):
             continue
         # (A mesh light's own copy of its mesh goes by the light: written whole. And each piece of a mesh in pieces has its place.)
         called = names.get(mesh.get('identity'))
-        if not called or '("/modo/meshLight/geometry/%d")' % index in text:
+        if not called or '("/modo/meshLight/geometry/%d")' % numbers[index] in text:
             return None
         entries += [('RdlMeshGeometry("%s")' % name, 'meshes', index) for name in called]
     if before.get('camera') is not now.get('camera') and before.get('camera') != now.get('camera'):

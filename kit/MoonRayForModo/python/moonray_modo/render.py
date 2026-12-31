@@ -12,7 +12,7 @@ from .threads import forgotten
 from . import native, rdla, options, denoising, outputs
 from .progress import Progress, duration
 from .buffer_cache import BufferCache
-from .persistent import Session, supported as persistent_supported, saves as persistent_saves, refusal as xpu2_refusal, takes, takes_lists, tell_not_kept
+from .persistent import Session, supported as persistent_supported, saves as persistent_saves, refusal as xpu2_refusal, takes, takes_lists, taken_away, tell_not_kept
 from .moonlightipr_session import Session as MoonLightIPRSession, supported as moonlightipr_supported, directory as moonlightipr_directory, shows_film as moonlightipr_shows_film
 
 MOONLIGHTIPR_STATUS = 'MoonLightIPR (GPU preview, approximate)'
@@ -100,14 +100,15 @@ class SceneWriter(QtCore.QThread):
     """A snapshot written as MoonRay's scene text away from Modo's own thread, for a scene that is being followed.
     The snapshot is plain data and writing it asks Modo nothing, so Modo is free to move its view meanwhile."""
 
-    def __init__(self, arguments, path, context, generation, parent=None, applied=None, moved=False, check=False, beside=False):
+    def __init__(self, arguments, path, context, generation, parent=None, applied=None, moved=False, check=False, beside=False, grown=None):
         super().__init__(parent)
         self.arguments, self.path, self.context, self.generation = arguments, path, context, generation
         # moved: the camera alone may have moved since the scene applied (camera_text tells). check: the text alone, to compare
         # with the one a move was sent as (Renderer._check_moved).
         self.moved, self.check = moved, check
-        # beside: the session takes a change's long lists beside its text (persistent.takes_lists).
-        self.beside = beside
+        # beside: the session takes a change's long lists beside its text (persistent.takes_lists). grown: and what is new or gone object by
+        # object, those it had gone before (persistent.taken_away).
+        self.beside, self.grown = beside, grown
         self.outcome = None
         # How long it took to write, in seconds (Renderer._begin_pass).
         self.took = None
@@ -147,11 +148,16 @@ class SceneWriter(QtCore.QThread):
             # The loaded MoonRay takes a scene as its text and a binary file of its geometry's lists (rdlb.py),
             # when it is started and when it reloads: the text in the binary file's place holds each list's
             # fingerprint, so a changed list is a change to the text, and the change carries the list as text.
-            from . import rdlb
-            with rdlb.collecting() as sink:
-                text = rdla.scene_text(*self.arguments)
-            # Render Booleans' changes let through, marked (scene_delta.LIVE): the session decides (persistent._dispatch).
-            delta, lists = change(self.applied['text'], text, sink, self.beside, booleans=True) if self.applied else (None, None)
+            from . import rdlb, text_numbers
+            for named_anew in (False, True):
+                with rdlb.collecting() as sink:
+                    text = rdla.scene_text(*self.arguments)
+                # Render Booleans' changes let through, marked (scene_delta.LIVE): the session decides (persistent._dispatch).
+                clashing = []
+                delta, lists = change(self.applied['text'], text, sink, self.beside, booleans=True, grown=self.grown, clashing=clashing) if self.applied else (None, None)
+                # (A material that is made otherwise now, written again under other names.)
+                if named_anew or not clashing or not text_numbers.anew(self.arguments[0], clashing):
+                    break
             delta = settled(delta, self.applied, self.arguments[0])
             binary = sink.pieces() if sink.objects else None
             # The lists as text (the binary file's), kept with the delta: a delta made again against a newer scene
@@ -1304,6 +1310,11 @@ class Renderer(QtCore.QObject):
         # XPU2 RT (Rhea): realtime that XPU2 renders with Rhea chosen takes Rhea's outputs (rdla.rhea_lines) in a file
         # of their own beside the preview's; anything else has none.
         snapshot.pop('_rhea_outputs',None)
+        # Its text's meshes and materials keep their numbers while the scene is open, for the session to be told of what is new alone
+        # (text_numbers, scene_delta.grown).
+        if snapshot['_xpu2']:
+            from . import scene_watch
+            snapshot['_numbers']='scene %s'%scene_watch.identity()
         if snapshot['_xpu2'] and snapshot.get('_realtime') and not request['output'] and native.xpu2_rt_engine()=='rhea':
             snapshot['_rhea_outputs']=str(self.current_base.with_suffix('.rhea.exr'))
         native.told(snapshot,request['runtime'])
@@ -1436,7 +1447,7 @@ class Renderer(QtCore.QObject):
                             again=arguments,moved=True,absolute=self._after_steps()))
                         return
                 self.writer = SceneWriter(arguments, scene, (request, snapshot, scene, mode), generation, self, applied=self.session.applied, moved=moved,
-                                          beside=takes_lists(self.session))
+                                          beside=takes_lists(self.session), grown=taken_away(self.session))
                 self.writer.finished.connect(self._written)
                 self.writer.start()
                 # An edit written in a moment (as the one before it was) goes on from here: the word that the thread is done waits

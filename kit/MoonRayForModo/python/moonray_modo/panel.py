@@ -2761,6 +2761,9 @@ class Panel(Tools, QtWidgets.QWidget):
                 if key in held:self._geometry_cache[key]=held[key]
             if full_capture or isinstance(reuse,dict):
                 # What shapes each mesh beside itself (a rig's joints, a falloff, an operation's source), for the moves after
+            # What it is kept under on the disk, for a render of the scene as it is saved (_reading_as_saved). An edit's reading has none.
+            if held_key is not None:self._geometry_cache['_held_key']=held_key
+            if '_shown_items' in held:self._geometry_cache['_shown_items']=held['_shown_items']
                 # this reading (incremental.classify). What ties them holds till the scene is read whole.
                 from . import shapes
                 self._geometry_cache['_shapes']=shapes.note(modo.Scene(),None if full_capture else noted)
@@ -3716,7 +3719,7 @@ class Panel(Tools, QtWidgets.QWidget):
             if scene is None:
                 # Realtime switched on again: what was edited meanwhile read alone where the reading kept still holds
                 # (_followed_reading); the scene read whole for it held Modo 3 s on the AC Cobra each time (2026-12-15).
-                scene=self._capture_preview(self._followed_reading())
+                scene=self._capture_preview(self._followed_reading() or self._reading_as_saved())
                 # What Modo has told of up to now is in this reading of the scene.
                 self.changes.consume()
                 # And the moment and settings it was read at: following, the first tick found none, took the time for
@@ -3839,6 +3842,20 @@ class Panel(Tools, QtWidgets.QWidget):
         from .incremental import classify
         items=set(self.changes.items)|set(getattr(self,'_drag_moved',None) or ())
         try:reuse=classify(modo.Scene(),items,self._geometry_cache) if items else True
+    def _reading_as_saved(self):
+        """The scene read with the meshes and the materials of the last reading, where that is the one the Scene cache has for the scene as it
+        stands: made of its file, nothing changed in it since (scene_reading.key, stands), by what a reading kept on the disk is taken for. A render
+        after realtime took it from there once more, a second of Modo's thread with a car of 20 million triangles; and as other lists than those
+        its text had been written of, which took another second to write again. None where the scene must be read."""
+        cache=self._geometry_cache;held_key=(cache or {}).get('_held_key')
+        changes=self.changes
+        if held_key is None or not changes.registered or changes.full or changes.items:return None
+        try:
+            from . import scene_reading
+            if self._scene_mark()!=self._scene_id or scene_reading.key(self._settings_values()['surface']==2)!=held_key or not scene_reading.stands(held_key):return None
+        except Exception:return None
+        return self._capture(True)
+
         except Exception:return None
         if not reuse:return None
         return self._capture(reuse,items if reuse in ('transforms','materials') else None)

@@ -388,7 +388,7 @@ class Wired(unittest.TestCase):
     SESSION = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
 
     def test_the_renderer_says_that_it_takes_them(self):
-        self.assertIn('@@MODO_XPU2 TAKES lists cuts', self.SESSION)
+        self.assertIn('@@MODO_XPU2 TAKES lists cuts objects', self.SESSION)
         self.assertIn("takes(getattr(self.renderer,'session',None),'cuts')", self.PANEL)
 
     def test_a_drag_of_a_cutter_goes_on_from_there(self):
@@ -404,7 +404,7 @@ class Wired(unittest.TestCase):
         # Rhea learned all its light anew for each cut, three of the four or five seconds until one was seen (rhea/DESIGN.md 66).
         cuts = self.SESSION[self.SESSION.index('if (rheaCuts) {'):]
         self.assertIn('rheaView.cutsEdited(*scene.plan, rheaDragStep);', cuts[:900])
-        self.assertIn('if (rheaWanted && fresh && !scene.cameraFrom && !rheaKeeps && !rheaCuts) {', self.SESSION)      # (where it is let go of)
+        self.assertIn('if (rheaWanted && fresh && !scene.cameraFrom && !rheaKeeps && !rheaCuts && !rheaObjects) {', self.SESSION)      # (where it is let go of)
         self.assertIn('gpu->updateCuts(scene.plan)', self.SESSION)
         realtime = (ROOT / 'rhea/rhea_realtime.h').read_text(encoding='utf-8')
         edited = realtime[realtime.index('void cutsEdited('):]

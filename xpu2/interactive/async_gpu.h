@@ -594,11 +594,12 @@ public:
     // Whether the materials of another plan of the scene prepared ask for nothing the card has not: the same textures, room
     // in each thread's scratch for the deepest of them, and the pool of their values beginning with the one prepared, as an
     // edited plan's does (cpu::prepare), so that whatever else points into it (a light's maps, a filter's) finds its own there.
-    // Null where they do; else what does not fit.
-    const char* materialsMisfit(const cpu::Plan& plan) const {
+    // Null where they do; else what does not fit. others: its meshes may be others, or more or fewer (updateObjects).
+    const char* materialsMisfit(const cpu::Plan& plan, bool others = false) const {
         if (!plan_ || plan_->materialPool.empty()) return "no materials on the card";
-        if (plan.meshes.size() != plan_->meshes.size()) return "other meshes";
+        if (!others && plan.meshes.size() != plan_->meshes.size()) return "other meshes";
         if (plan.textures != plan_->textures) return "other textures";
+        if (plan.subsurface && !plan_->subsurface) return "the first material with light under its surface";
         if (plan.dwaSlots > plan_->dwaSlots || plan.mapRegisters > plan_->mapRegisters) return "a deeper material than the card has room for";
         if (plan.glitter != plan_->glitter) return "glitter";
         if (!sameBytes(plan.materialPool, plan_->materialPool, plan_->materialPool.size())) return "every material's values made anew";
@@ -652,13 +653,14 @@ public:
             scene_.walkSequences = upload(plan.walkSequences->data(), plan.walkSequences->size() * sizeof(float));
     }
     // What of another plan of the scene prepared the card's records were made for, and an edit of a part of it leaves: null where all of
-    // it is as it was.
-    const char* otherFrame(const cpu::Plan& plan) const {
+    // it is as it was. others: its lights may be more or fewer.
+    const char* otherFrame(const cpu::Plan& plan, bool others = false) const {
         const cpu::Plan& was = *plan_;
         if (plan.volumes.size() != was.volumes.size() || mapsVolumes(plan) != volumeMaps_) return "other volumes";
         if (plan.adaptive != was.adaptive || plan.realtime != was.realtime) return "another frame";
         if (plan.maxPresenceDepth != was.maxPresenceDepth || plan.aovPrimKeys != was.aovPrimKeys) return "other attributes or presence";
-        if (plan.lights.size() != was.lights.size() || plan.lightMotion.size() != was.lightMotion.size() || plan.filterLists.size() != was.filterLists.size())
+        if ((!others && plan.lights.size() != was.lights.size()) || plan.lightMotion.size() != was.lightMotion.size() ||
+            plan.filterLists.size() != was.filterLists.size())
             return "other lights";
         return nullptr;
     }
@@ -734,6 +736,119 @@ public:
         return nullptr;
     }
     size_t cutsMade_ = 0;  // the meshes the last such edit made on the card
+    // An edit after which the scene has other meshes, lights or materials than the one prepared, most of them the same ones (something added to
+    // it, something gone, another material worn): what the card has of those stays, each in its place among them now, what is new is made, and
+    // the trees over them all, the lights' records and the materials' go again. Its textures stay with every tile read so far, and its films.
+    // Null once done; else what the card has not or cannot take so, the lane as it was: prepare the plan then. Called with nothing of a frame's
+    // out.
+    const char* updateObjects(const cpu::PlanView& plan) {
+        if (!followers_.empty()) {  // a follower that cannot is prepared again with the rest (the caller's prepare)
+            const char* any = nullptr;
+            forwardOrDrop([&](GpuLane& f) {
+                if (const char* why = f.updateObjects(plan)) any = why;
+            });
+            if (any) return any;
+        }
+        if (!plan_ || !scene_.traversable || !scene_.meshMaterials || !scene_.geometry) return "no scene on the card";
+        if (const char* why = materialsMisfit(*plan, true)) return why;
+        if (const char* why = otherFrame(*plan, true)) return why;
+        const size_t were = plan_->meshes.size(), meshes = plan->meshes.size();
+        if (!meshes || instances_.size() != were || meshAttributesHost_.size() != were || geometryHost_.size() != were) return "other meshes";
+        if (scene_.meshMotion || scene_.standInTraversable) return "meshes in motion, or the processor's";
+        if (!plan->filterLists.empty()) return "light filters";
+        if (!plan->diffuseMaps.empty() || !plan->emissionMaps.empty()) return "a mesh's own maps";
+        std::multimap<const cpu::MeshData*, unsigned> held;
+        for (unsigned i = 0; i < were; ++i) held.emplace(plan_->meshes[i].data.get(), i);
+        std::vector<int> from(meshes, -1);  // where curves and points were, whose records are taken as they are
+        std::vector<unsigned> made;
+        for (unsigned i = 0; i < meshes; ++i) {
+            const auto& e = plan->meshes[i];
+            if (standIn(e) || !e.data->steps.empty()) return "a mesh the card holds otherwise";
+            if (e.data->points || e.data->curveBasis) {
+                const auto range = held.equal_range(e.data.get());
+                for (auto k = range.first; k != range.second && from[i] < 0; ++k) {
+                    const auto& x = plan_->meshes[k->second];
+                    if (x.visibility == e.visibility && x.volume == e.volume && x.instance == e.instance && !e.instance) from[i] = int(k->second);
+                }
+                if (from[i] < 0) return "curves or points the card has not";
+            } else if (meshCache_.find(e.data.get()) == meshCache_.end()) {
+                if (e.volume >= 0 || e.material == ~0u || e.data->gate) return "a mesh the card holds otherwise";
+                made.push_back(i);
+            }
+        }
+        std::vector<lights::Light> deviceLights;
+        if (!lightsHere(*plan, deviceLights)) return "a light's tables";
+        std::vector<shade::MaterialRecord> records;
+        std::vector<surface::Lambert> lambert;
+        wornMaterials(*plan, records, lambert);
+        const bool resized = otherSize(*plan);
+        plan_ = plan;
+        for (unsigned i : made) {
+            const auto& data = plan->meshes[i].data;
+            if (meshCache_.find(data.get()) == meshCache_.end()) meshCache_.emplace(data.get(), meshOnCard(data));
+        }
+        std::vector<OptixInstance> instances(meshes);
+        std::vector<shade::MeshAttributes> attributes(meshes);
+        std::vector<mixed::Geometry> geometry(meshes);
+        for (unsigned i = 0; i < meshes; ++i) {
+            const auto& e = plan->meshes[i];
+            OptixInstance& inst = instances[i];
+            if (from[i] >= 0) {
+                inst = instances_[size_t(from[i])], attributes[i] = meshAttributesHost_[size_t(from[i])], geometry[i] = geometryHost_[size_t(from[i])];
+            } else {
+                const MeshEntry& entry = meshCache_.at(e.data.get());
+                inst.traversableHandle = entry.handle;
+                inst.visibilityMask = e.material != ~0u ? (e.visibility & 0xffu) : 0u;
+                inst.flags = e.singleSided ? OPTIX_INSTANCE_FLAG_NONE : OPTIX_INSTANCE_FLAG_DISABLE_TRIANGLE_FACE_CULLING;
+                geometry[i] = entry.geometry;
+            }
+            inst.instanceId = i;
+        }
+        instances_.swap(instances), meshAttributesHost_.swap(attributes), geometryHost_.swap(geometry);
+        auto placedBefore = std::move(placedKeep_);  // (what the instances before carried: held until the new ones are there)
+        placedKeep_.clear();
+        for (unsigned i = 0; i < meshes; ++i)
+            if (from[i] < 0) placeOnCard(i, plan->meshes[i]);
+        // The meshes that went leave the cache, and what an edit like this one had made of them the card.
+        std::set<const cpu::MeshData*> used;
+        for (const auto& e : plan->meshes) used.insert(e.data.get());
+        for (auto k = meshCache_.begin(); k != meshCache_.end();) k = used.count(k->first) ? std::next(k) : meshCache_.erase(k);
+        scene_.geometry = upload(geometryHost_.data(), geometryHost_.size() * sizeof(mixed::Geometry));
+        scene_.meshAttributes = upload(meshAttributesHost_.data(), meshAttributesHost_.size() * sizeof(shade::MeshAttributes));
+        sendMaterials(*plan, records, lambert);
+        buildTops(*plan);
+        uploadLights(*plan, deviceLights);
+        // (Each mesh's part in Render Booleans and in rounding goes by its place, and so do all these: which volume it bounds, its label for the
+        // outputs, its maps. A list left as long as it was had a car's paths read past its end, and the card gave up.)
+        sendMeshLists(*plan);
+        if (plan->booleans || booleansSent_) uploadBooleans(*plan);
+        if (plan->rounds || roundsSent_) uploadRounds(*plan);
+        updateVolumes(*plan);
+        uploadConfig(plan);
+        if (resized) resizeFilms(*plan);
+        driver.drain();
+        uploads_.clear();
+        objectsMade_ = made.size();
+        return nullptr;
+    }
+    size_t objectsMade_ = 0;  // the meshes the last such edit made on the card
+    // What the card is told of each mesh by its place among them, beside its geometry, its attributes, its material and its lights.
+    void sendMeshLists(const cpu::Plan& plan) {
+        if (!plan.volumes.empty()) {
+            std::vector<int> meshVolumes;
+            for (const auto& mesh : plan.meshes) meshVolumes.push_back(mesh.volume);
+            scene_.meshVolumes = upload(meshVolumes.data(), meshVolumes.size() * sizeof(int));
+        }
+        if (plan.aovs) {
+            std::vector<int> labels;
+            for (const auto& mesh : plan.meshes) labels.push_back(mesh.geomLabel);
+            if (!labels.empty()) scene_.geomLabels = upload(labels.data(), labels.size() * sizeof(int));
+        }
+        if (scene_.maps) {
+            const std::vector<tex::Maps> none(plan.meshes.size());
+            scene_.maps = upload(none.data(), none.size() * sizeof(tex::Maps));
+        }
+    }
     // The GPU's rate in samples a second, as its launches have found it across frames (realtime's launch sizes).
     double rateHint() const { return rateHint_; }
     // The lane's pinned host and device memory now and at its peak, in MB (gpu::Driver's counts).
@@ -1009,18 +1124,12 @@ public:
         cpu::need(plan && cpu::isSpatial(plan->domain), "Asynchronous GPU lane requires a spatial plan");
         cpu::need(plan->paths, "The GPU programs carry the path tracer only");
         {const std::string why = cpuOnly(plan); if (!why.empty()) throw cpu::Unsupported("the GPU leaves " + why + " to the CPU");}
-        plan_ = plan;
-        scene_ = {};
-        rheaMatter_.on = false;
-        placedKeep_.clear();
-        tops_.clear();
-        // Its stacks before anything of it is on the card, so that what is measured as free there (fineBudget) is; and after its
-        // program is made (stacksReady).
-        Program& program = programFor(mapsVolumes(*plan), surface::tracesLens(plan->camera));
-        program.fitStack(!plan->volumes.empty(), plan->subsurface);
-        holdStacks(program);
-        // Where the prepare's time goes (prepareLaps_, the session prints them): meshes, the rest of the records,
-        // textures, films.
+        struct FilmsGone {
+            std::vector<gpu::B>& held;
+            ~FilmsGone() { held.clear(); }
+        } filmsGone{hostFilms_};
+        // Where the prepare's time goes (prepareLaps_, the session prints them): the scene before let go, meshes, the rest of the
+        // records, textures, films.
         prepareLaps_.clear();
         auto prepareBegan = std::chrono::steady_clock::now();
         auto lap = [&](const char* what) {
@@ -1028,6 +1137,20 @@ public:
             prepareLaps_.push_back({what, std::chrono::duration<double>(now - prepareBegan).count()});
             prepareBegan = now;
         };
+        if (plan_ && !otherSize(*plan)) holdHostFilms();
+        gpu::B scratchBefore = std::move(scene_.scratch);
+        plan_ = plan;
+        scene_ = {};
+        rheaMatter_.on = false;
+        placedKeep_.clear();
+        tops_.clear();
+        lap("the scene before let go");
+        // Its stacks before anything of it is on the card, so that what is measured as free there (fineBudget) is; and after its
+        // program is made (stacksReady).
+        Program& program = programFor(mapsVolumes(*plan), surface::tracesLens(plan->camera));
+        program.fitStack(!plan->volumes.empty(), plan->subsurface);
+        holdStacks(program);
+        lap("its program");
         std::vector<OptixInstance> instances(plan->meshes.size());
         std::vector<mixed::Geometry> geometry;
         std::vector<surface::Lambert> materials;
@@ -1390,6 +1513,32 @@ public:
             // device pointers, which the light then points to.
             std::vector<lights::Light> deviceLights = plan->lights;
             lightTables_.clear();
+            // The pictures of lights and of their filters that the card has already stay on it (the plan goes on with the same ones): an HDRI's
+            // 384 MB went to it again with every scene made ready.
+            std::map<const lights::ImageData*, CardPicture> picturesBefore;
+            picturesBefore.swap(cardPictures_);
+            const auto pictureOnCard = [&](const std::shared_ptr<lights::ImageData>& data) {
+                CardPicture& at = cardPictures_[data.get()];
+                if (!at.data) {
+                    if (const auto had = picturesBefore.find(data.get()); had != picturesBefore.end()) at = std::move(had->second);
+                    else {
+                        at.data = data;
+                        const auto keep = [&](const void* host, size_t bytes) {
+                            at.keep.push_back(upload(host, bytes));
+                            return at.keep.back()->pointer;
+                        };
+                        lights::Image view = data->view;
+                        view.pixels = reinterpret_cast<const float*>(keep(data->pixels.data(), data->pixels.size() * sizeof(float)));
+                        view.cdf = reinterpret_cast<const float*>(keep(data->cdf.data(), data->cdf.size() * sizeof(float)));
+                        view.guide = reinterpret_cast<const U32*>(keep(data->guide.data(), data->guide.size() * sizeof(U32)));
+                        view.dists = reinterpret_cast<const lights::Dist1D*>(keep(data->dists.data(), data->dists.size() * sizeof(lights::Dist1D)));
+                        view.levels = reinterpret_cast<const lights::ImageLevel*>(keep(data->levels.data(), data->levels.size() * sizeof(lights::ImageLevel)));
+                        at.image = reinterpret_cast<const lights::Image*>(keep(&view, sizeof(view)));
+                    }
+                }
+                scene_.keep.insert(scene_.keep.end(), at.keep.begin(), at.keep.end());
+                return at.image;
+            };
             for (auto& l : deviceLights) {
                 auto keep = [&](const void* host, size_t bytes) {
                     B b = upload(host, bytes);
@@ -1411,18 +1560,12 @@ public:
                     lightTables_[host] = l.mesh;
                 }
                 if (!l.image) continue;
-                const lights::ImageData* data = nullptr;
+                std::shared_ptr<lights::ImageData> data;
                 for (const auto& d : plan->lightImages)
-                    if (&d->view == l.image) data = d.get();
+                    if (&d->view == l.image) data = d;
                 cpu::need(data != nullptr, "A light's texture is not the plan's");
-                lights::Image view = data->view;
-                view.pixels = reinterpret_cast<const float*>(keep(data->pixels.data(), data->pixels.size() * sizeof(float)));
-                view.cdf = reinterpret_cast<const float*>(keep(data->cdf.data(), data->cdf.size() * sizeof(float)));
-                view.guide = reinterpret_cast<const U32*>(keep(data->guide.data(), data->guide.size() * sizeof(U32)));
-                view.dists = reinterpret_cast<const lights::Dist1D*>(keep(data->dists.data(), data->dists.size() * sizeof(lights::Dist1D)));
-                view.levels = reinterpret_cast<const lights::ImageLevel*>(keep(data->levels.data(), data->levels.size() * sizeof(lights::ImageLevel)));
                 const void* host = l.image;
-                l.image = reinterpret_cast<const lights::Image*>(keep(&view, sizeof(view)));
+                l.image = pictureOnCard(data);
                 lightTables_[host] = l.image;
             }
             uploadLights(*plan, deviceLights);
@@ -1438,25 +1581,14 @@ public:
                         f.image = static_cast<const lights::Image*>(known->second);
                         continue;
                     }
-                    auto keep = [&](const void* host, size_t bytes) {
-                        B b = upload(host, bytes);
-                        scene_.keep.push_back(b);
-                        return b->pointer;
-                    };
-                    const lights::ImageData* data = nullptr;
+                    std::shared_ptr<lights::ImageData> data;
                     for (const auto& d : plan->filterImages)
-                        if (&d->view == f.image) data = d.get();
+                        if (&d->view == f.image) data = d;
                     for (const auto& d : plan->lightImages)
-                        if (!data && &d->view == f.image) data = d.get();
+                        if (!data && &d->view == f.image) data = d;
                     cpu::need(data != nullptr, "A light filter's texture is not the plan's");
-                    lights::Image view = data->view;
-                    view.pixels = reinterpret_cast<const float*>(keep(data->pixels.data(), data->pixels.size() * sizeof(float)));
-                    view.cdf = reinterpret_cast<const float*>(keep(data->cdf.data(), data->cdf.size() * sizeof(float)));
-                    view.guide = reinterpret_cast<const U32*>(keep(data->guide.data(), data->guide.size() * sizeof(U32)));
-                    view.dists = reinterpret_cast<const lights::Dist1D*>(keep(data->dists.data(), data->dists.size() * sizeof(lights::Dist1D)));
-                    view.levels = reinterpret_cast<const lights::ImageLevel*>(keep(data->levels.data(), data->levels.size() * sizeof(lights::ImageLevel)));
                     const void* host = f.image;
-                    f.image = reinterpret_cast<const lights::Image*>(keep(&view, sizeof(view)));
+                    f.image = pictureOnCard(data);
                     lightTables_[host] = f.image;
                 }
                 scene_.filters = upload(deviceFilters.data(), deviceFilters.size() * sizeof(lights::Filter));
@@ -1541,16 +1673,27 @@ public:
             options_.launchThreads = cardThreads_;
             {
                 size_t freeNow = 0, totalNow = 0;
-                if (memoryInfo(freeNow, totalNow))
+                picturesBefore.clear();  // (those no light has any more)
+                if (memoryInfo(freeNow, totalNow)) {
+                    if (scratchBefore) freeNow += scratchBefore->bytes;
                     while (options_.launchThreads > MinLaunchThreads && size_t(options_.launchThreads) * threadScratch > freeNow / 4)
                         options_.launchThreads /= 2;
+                }
             }
             if (std::getenv("XPU2_ASYNC_STACKS"))
                 std::fprintf(stderr, "scratch: threads %u (card %u) of %zu bytes: %zu MB\n", options_.launchThreads, cardThreads_, threadScratch,
                              (size_t(options_.launchThreads) * threadScratch) >> 20);
-            gpu::Allocating what("each launch thread's scratch (materials, outputs, Cryptomatte)");
-            scene_.scratch = device(size_t(options_.launchThreads) * threadScratch);
+            // (The one of the scene before, where it is large enough and not by much too large: realtime needs a little less than a render.)
+            const size_t scratchBytes = size_t(options_.launchThreads) * threadScratch;
+            if (scratchBefore && scratchBefore->bytes >= scratchBytes && scratchBefore->bytes - scratchBytes <= scratchBytes / 4)
+                scene_.scratch = std::move(scratchBefore);
+            else {
+                scratchBefore.reset();
+                gpu::Allocating what("each launch thread's scratch (materials, outputs, Cryptomatte)");
+                scene_.scratch = device(scratchBytes);
+            }
         }
+        scratchBefore.reset();
         lap("lights, volumes, materials, outputs");
         uploadConfig(plan);
         if (cpu::gpuTextures(plan->domain)) prepareTextures(*plan);
@@ -1587,16 +1730,16 @@ public:
         // map's seconds.
         if (aovChannels_) {
             scene_.aovs = device(pixels * aovChannels_ * sizeof(float));
-            scene_.hostAovs = pinned(pixels * aovChannels_ * sizeof(float));
+            scene_.hostAovs = hostFilm(pixels * aovChannels_ * sizeof(float));
             if (aovClosestChannels_) {
                 scene_.aovClosest = device(pixels * aovClosestChannels_ * sizeof(U64L));
-                scene_.hostAovClosest = pinned(pixels * aovClosestChannels_ * sizeof(U64L));
-                scene_.hostAovDepths = pinned(pixels * aovClosest_ * sizeof(float));
+                scene_.hostAovClosest = hostFilm(pixels * aovClosestChannels_ * sizeof(U64L));
+                scene_.hostAovDepths = hostFilm(pixels * aovClosest_ * sizeof(float));
             }
         }
         if (plan->aovs && plan->aovs->heatMap) {
             scene_.heat = device(pixels * sizeof(double));
-            scene_.hostHeat = pinned(pixels * sizeof(double));
+            scene_.hostHeat = hostFilm(pixels * sizeof(double));
             CUdevice dev;
             gpu::Driver::check(driver.cuDeviceGet_p(&dev, driver.ordinal));
             int kilohertz = 0;
@@ -1635,11 +1778,11 @@ public:
             scene_.deepNodes = device(size_t(deepNodeCapacity_) * aov::DeepWords * sizeof(U32));
             scene_.deepNodeCount = device(sizeof(U32));
         }
-        scene_.hostSums = pinned(pixels * 4 * sizeof(double));
-        scene_.hostOdd = pinned(pixels * 4 * sizeof(double));
-        scene_.hostCounts = pinned(pixels * sizeof(U32));
-        scene_.hostProvSums = pinned(pixels * 4 * sizeof(double));
-        scene_.hostProvCounts = pinned(pixels * sizeof(U32));
+        scene_.hostSums = hostFilm(pixels * 4 * sizeof(double));
+        scene_.hostOdd = hostFilm(pixels * 4 * sizeof(double));
+        scene_.hostCounts = hostFilm(pixels * sizeof(U32));
+        scene_.hostProvSums = hostFilm(pixels * 4 * sizeof(double));
+        scene_.hostProvCounts = hostFilm(pixels * sizeof(U32));
         scene_.filmDone = std::make_shared<gpu::Event>(driver);
         scene_.previewDone = std::make_shared<gpu::Event>(driver);
         const U32 tiles = ((plan->width + TileSize - 1) / TileSize) * ((plan->height + TileSize - 1) / TileSize);
@@ -1650,10 +1793,26 @@ public:
         }
         if (plan->adaptive) {
             scene_.errors = device(pixels * sizeof(float));
-            scene_.hostErrors = pinned(pixels * sizeof(float));
+            scene_.hostErrors = hostFilm(pixels * sizeof(float));
             scene_.errorsDone = std::make_shared<gpu::Event>(driver);
         }
         passDone_.assign(MaxPasses, 0u);
+    }
+    // The host's films of the scene before, for the next one's picture where that is as large (prepareOwn holds them so long): over a gigabyte of
+    // locked pages at 3840 x 2160, a quarter of a second to be had. What stands in them is an older picture's, as it is from one frame of a scene to
+    // the next. (The card's own are given back before the next scene is made: what is free there is what its textures may take.)
+    std::vector<gpu::B> hostFilms_;
+    void holdHostFilms() {
+        for (gpu::B* b : {&scene_.hostAovs, &scene_.hostAovClosest, &scene_.hostAovDepths, &scene_.hostHeat, &scene_.hostSums, &scene_.hostOdd, &scene_.hostCounts,
+                     &scene_.hostProvSums, &scene_.hostProvCounts, &scene_.hostErrors})
+            if (*b) hostFilms_.push_back(std::move(*b));
+    }
+    gpu::B hostFilm(size_t bytes) {
+        const auto k = std::find_if(hostFilms_.begin(), hostFilms_.end(), [&](const gpu::B& b) { return b->bytes == bytes; });
+        if (k == hostFilms_.end()) return pinned(bytes);
+        gpu::B held = std::move(*k);
+        hostFilms_.erase(k);
+        return held;
     }
 
     // The film's rows a frame writes (a share of a frame, Rhizome: its region's rows): cleared as it begins and downloaded
@@ -3539,6 +3698,7 @@ public:
         scene_ = {};
         fine_ = {};
         meshCache_.clear();
+        cardPictures_.clear();
         placedKeep_.clear();
         tops_.clear();
         freeAfterPrepare_ = 0;
@@ -4247,6 +4407,13 @@ private:
     std::vector<mixed::Geometry> geometryHost_;
     std::vector<B> tops_;
     std::map<const void*, const void*> lightTables_;
+    // A light's picture, or its filter's, on the card: its arrays, then the Image with their places there.
+    struct CardPicture {
+        std::shared_ptr<const lights::ImageData> data;
+        std::vector<gpu::B> keep;
+        const lights::Image* image = nullptr;
+    };
+    std::map<const lights::ImageData*, CardPicture> cardPictures_;
     std::map<unsigned, std::vector<B>> placedKeep_;
     // The surfaces' tree over the instances, and the volumes' bounds' (the same geometry, each bounding mesh with its
     // visibility, both sides).

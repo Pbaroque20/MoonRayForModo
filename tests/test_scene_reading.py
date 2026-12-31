@@ -61,6 +61,28 @@ class SceneReading(unittest.TestCase):
                 return
             time.sleep(0.01)
 
+    def test_whether_it_still_stands(self):
+        # Asked of a reading that is still in memory (panel._reading_as_saved): the same as taking it back from the disk would look at.
+        picture = pathlib.Path(self.folder.name) / 'paint.png'
+        picture.write_bytes(b'paint')
+        scene, stored = {'materials': {'paint': {'textures': {'diffCol': str(picture)}}}}, {}
+        with stand_in_settings(stored):
+            scene_reading.keep(('scene', 1, 'x'), scene_reading.freeze(scene), scene, {'working_space': native.setting_stored('working_space')})
+            self.assertTrue(scene_reading.stands(('scene', 1, 'x')))
+            self.assertFalse(scene_reading.stands(('scene', 1, 'y')))
+            self.assertFalse(scene_reading.stands(None))
+            self.wait()
+            scene_reading._LAST[:] = None, None, {}
+            self.assertEqual(scene_reading.load(('scene', 1, 'x')), scene)
+            self.assertTrue(scene_reading.stands(('scene', 1, 'x')))
+        with stand_in_settings({'working_space': 'other'}):
+            self.assertFalse(scene_reading.stands(('scene', 1, 'x')))
+        with stand_in_settings(stored):
+            picture.write_bytes(b'painted anew')
+            self.assertFalse(scene_reading.stands(('scene', 1, 'x')))
+            picture.unlink()
+            self.assertFalse(scene_reading.stands(('scene', 1, 'x')))
+
     def test_a_kept_reading_comes_back_while_its_files_stand(self):
         scene = {'meshes': [{'name': 'car', 'vertices': [[0, 0, 0]]}], 'camera': {'focal_mm': 50}}
         with patch.object(scene_reading, 'files', return_value=[('a.png', [(0, 10, 1)])]):

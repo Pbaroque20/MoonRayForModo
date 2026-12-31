@@ -36,13 +36,13 @@ class Bake(unittest.TestCase):
     def test_the_mesh_is_named_in_the_text_once_the_meshes_are_known(self):
         meshes=self.scene()['meshes']
         lines=['local camera = BakeCamera("/modo/camera") {','  ["geometry"] = %s,'%bake.placeholder('floor'),'}']
-        bake.resolve(lines,meshes)
+        bake.resolve(lines,meshes,range(len(meshes)))
         self.assertEqual(lines[1],'  ["geometry"] = RdlMeshGeometry("/modo/mesh/0"),')
 
     def test_what_cannot_be_baked_is_refused_in_plain_words(self):
         meshes=self.scene()['meshes']
         for name,word in (('bare','no UV map'),('nothing','needs a Modo mesh')):
-            with self.assertRaises(ValueError) as raised:bake.resolve(['  ["geometry"] = %s,'%bake.placeholder(name)],meshes)
+            with self.assertRaises(ValueError) as raised:bake.resolve(['  ["geometry"] = %s,'%bake.placeholder(name)],meshes,range(len(meshes)))
             self.assertIn(word,str(raised.exception))
         with self.assertRaises(ValueError):bake.scene(self.scene(),'Floor',500)
         with self.assertRaises(ValueError):bake.scene(self.scene(),'Floor',512,900)

@@ -32,7 +32,9 @@ class GpuLightFilters(unittest.TestCase):
             self.assertIn('p.%s = scene_.%s' % (field, field), gpu)
         self.assertIn('p.meshFilterCount', gpu)
         # A cookie's texture is the device's copy, not the host's pointer.
-        self.assertIn('f.image = reinterpret_cast<const lights::Image*>(keep(&view, sizeof(view)));', gpu)
+        self.assertIn('f.image = pictureOnCard(data);', gpu)
+        made = gpu[gpu.index('const auto pictureOnCard = '):][:2200]
+        self.assertIn('at.image = reinterpret_cast<const lights::Image*>(keep(&view, sizeof(view)));', made)
         abi = text('async_gpu_abi.h')
         for field in ('const lights::Filter* filters;', 'const lights::FilterList* filterLists;', 'const U32* filterTables;',
                       'const U32* meshFilterTable;', 'U32 meshFilterCount'):

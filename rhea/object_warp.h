@@ -405,6 +405,38 @@ public:
         generation = freshGeneration();
         if (op.lightOnly) publish();
     }
+    // Something added to the scene or taken from it: each object's cells under the number it has now, by its number before plus one: its number
+    // now plus one, or 0 for one that is gone, or is another there, whose cells go. shaded: the objects (as now is) whose material is another,
+    // whose colour as it was seen goes (SeenAs).
+    void renumber(const std::vector<std::uint32_t>& now, const std::vector<std::uint8_t>& shaded) {
+        if (!op.byObject) return;
+        const auto number = [&](std::uint32_t obj) -> std::uint32_t {
+            const std::uint32_t k = obj & ~SeenAs, seen = obj & SeenAs;
+            return k < now.size() && now[k] && !(seen && k < shaded.size() && shaded[k]) ? now[k] | seen : 0u;
+        };
+        for (Table* t : {&light, &fine}) {
+            if (t->slots.empty()) continue;
+            for (Table::Entry& e : t->slots) {
+                if (!e.full) continue;
+                const std::uint32_t to = number(e.obj);
+                if (to) e.obj = to;
+                else e.full = 0, --t->used;
+            }
+            t->grow(t->slots.size());  // every cell where a search finds it again
+        }
+        std::unordered_map<std::uint32_t, Facing> kept;
+        for (auto& [obj, one] : facings)
+            if (const std::uint32_t to = number(obj)) kept.emplace(to, std::move(one));
+        facings.swap(kept);
+        for (Coming& c : coming)
+            for (auto& row : c.rows) {
+                for (Add& e : row) e.obj = number(e.obj);
+                row.erase(std::remove_if(row.begin(), row.end(), [](const Add& e) { return !e.obj; }), row.end());
+            }
+        shown.clear(), noise.clear();
+        generation = freshGeneration();
+        if (op.lightOnly) publish();
+    }
     size_t cells() const { return light.used + fine.used; }
     // A place's own number, all 64 bits of it mixed (guessAt).
     static std::uint64_t placeKey(long long x, long long y, long long z, int level, int bin, std::uint32_t obj) {
@@ -1946,7 +1978,7 @@ public:
     struct Standing {
         const ObjectStore* store = nullptr;  // none: no light stands
         std::vector<xpu2::interactive::lights::Light> gone;
-        std::vector<unsigned> changed;       // those lamps' numbers among the scene's lights
+        std::vector<unsigned> goneAs, fresh;  // which of the scene's lights each of those is now (what it lights), and which are others now, or new
         std::uint64_t made = 0, told = 0;
         bool seen = true;  // no material was edited since: the colours some objects were seen in are still theirs
     } standing;
@@ -4668,15 +4700,15 @@ private:
         }
         // The light that stands, looked up as the store's own is, and what lamps have changed of it since asked for by rays.
         job_.stoodMade = job_.goneMade = 0;
-        if (standing.store && asksAhead() && !standing.store->cardSlots().empty() && standing.changed.size() <= rl::ChangedMost) {
+        if (standing.store && asksAhead() && !standing.store->cardSlots().empty() && std::max(standing.gone.size(), standing.fresh.size()) <= rl::ChangedMost) {
             const auto& cells = standing.store->cardSlots();
             const auto& slopes = standing.store->cardGrads();
             s.stood = v;
             standing.store->cardView(s.stood);
             s.stood.slots = cells.data(), s.stood.mask = cells.size() - 1, s.stood.extras = nullptr;
             s.stood.grads = slopes.size() == cells.size() ? slopes.data() : nullptr;
-            s.gone = standing.gone.data(), s.goneLamps = s.freshLamps = unsigned(standing.changed.size());
-            for (unsigned k = 0; k < s.goneLamps; ++k) s.goneAs[k] = s.fresh[k] = standing.changed[k];
+            s.gone = standing.gone.data(), s.goneLamps = unsigned(standing.gone.size()), s.freshLamps = unsigned(standing.fresh.size());
+            std::copy(standing.goneAs.begin(), standing.goneAs.end(), s.goneAs), std::copy(standing.fresh.begin(), standing.fresh.end(), s.fresh);
             s.stoodSeen = standing.seen ? 1 : 0;
             job_.stoodMade = standing.made, job_.goneMade = standing.told;
         }

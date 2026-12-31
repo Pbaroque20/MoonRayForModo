@@ -130,7 +130,7 @@ class MoveOnly(unittest.TestCase):
         scene = self.snapshot(render_booleans=[knife], meshes=self.snapshot()['meshes'][:1])
         asked = []
 
-        def followed(result, places, works=True):
+        def followed(result, places, come_and_go=False, works=True):
             asked.append(({mesh['identity']: mesh['matrix'] for mesh in result['meshes']}, places))
             return works
         with patch('moonray_modo.render_booleans.followed', followed):
@@ -151,7 +151,7 @@ class MoveOnly(unittest.TestCase):
             self.assertIsNotNone(move_only(self.scene(owner='light'), scene, ['move'], cuts=True))
             self.assertEqual(asked, [])
         # A cut that cannot be told so: refused for the cutter and what it cuts; a part that is not cut moves as any other does.
-        with patch('moonray_modo.render_booleans.followed', lambda result, places: False):
+        with patch('moonray_modo.render_booleans.followed', lambda result, places, come_and_go=False: False):
             self.assertIsNone(move_only(self.scene(owner='other'), scene, ['move'], cuts=True))
             self.assertIsNone(move_only(self.scene(owner='mesh'), scene, ['move'], cuts=True))
             whole = dict(scene, render_booleans=[dict(knife, cuts=[])])

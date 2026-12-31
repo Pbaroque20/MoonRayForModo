@@ -152,7 +152,7 @@ class Measuring(unittest.TestCase):
     def test_a_whole_scene_needs_no_putting_back(self):
         self.measure()
         self.says('@@MODO_SESSION APPLIED -1', '@@MODO_SESSION DONE -1')
-        with patch.dict(type(self.session)._dispatch.__globals__, _change=lambda *a: (None, None), _Rediff=Mock()):
+        with patch.dict(type(self.session)._dispatch.__globals__, _change=lambda *a, **k: (None, None), _Rediff=Mock()):
             self.edit(8, base={'id': 1}, delta=None)
         self.assertEqual(self.sent(), (8, 'full', 'the scene, changed'))
 

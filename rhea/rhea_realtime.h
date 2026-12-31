@@ -14,7 +14,9 @@
 #include "phase_two.h"
 #include "object_warp.h"
 #include "async_render.h"
+#include <algorithm>
 #include <atomic>
+#include <map>
 #include <cstdio>
 #include <thread>
 #include <numeric>
@@ -206,6 +208,7 @@ public:
     // that phase one tells by rays. So a lamp pulled is laid over the light there is: no cold cache at each step, nor after it.
     // light: the store as it was set aside (StoreCache::park), and the scene it learned in; none: what stood already stays. False
     // where rays cannot tell the change (the environment's, a portal's, more lamps than ChangedMost): let go, as at any edit.
+    // A lamp added is told as one that was dark, one taken away as one that is dark now: each is known by its name.
     std::shared_ptr<const ObjectStore> stood;
     double taught = 0;  // the samples a pixel the store has learned from since it was empty, over the view
     bool lampsChanged(const std::shared_ptr<const ObjectStore>& light, const std::shared_ptr<const cpu::Plan>& before, const cpu::Plan& now) {
@@ -213,23 +216,53 @@ public:
         ObjectWarp::Standing& st = objectWarp.standing;
         if (light) stood = light, stoodPlan = before, st.store = light.get(), st.made = ++standings, st.seen = true;
         const auto alone = [](const L::Light& l) { return l.type != L::Env && l.type != L::Portal && !l.ref && !l.hasPortal && !l.rayTerminator; };
-        bool told = stood && stoodPlan && stoodPlan->lights.size() == now.lights.size() && now.lightMotion.empty();
+        bool told = stood && stoodPlan && now.lightMotion.empty() && namedLights(*stoodPlan) && namedLights(now);
         std::vector<L::Light> gone;
-        std::vector<unsigned> changed;
-        for (unsigned i = 0; told && i < now.lights.size(); ++i) {
-            const L::Light &a = stoodPlan->lights[i], &b = now.lights[i];
-            if (std::memcmp(&a, &b, sizeof a) == 0) continue;
-            told = alone(a) && alone(b) && changed.size() < xpu2::interactive::rhealight::ChangedMost;
-            gone.push_back(a), changed.push_back(i);
+        std::vector<unsigned> goneAs, fresh;
+        std::map<std::string, unsigned> are;
+        for (unsigned i = 0; told && i < now.lights.size(); ++i) are.emplace(now.lightNames[i], i);
+        for (unsigned i = 0; told && i < stoodPlan->lights.size(); ++i) {
+            const L::Light& a = stoodPlan->lights[i];
+            const auto it = are.find(stoodPlan->lightNames[i]);
+            if (it == are.end()) {  // (it lit what every light lights: which objects a lamp that is no more lit cannot be asked)
+                const int as = everywhere(now);
+                told = alone(a) && inEverySet(*stoodPlan, i) && as >= 0;
+                gone.push_back(a), goneAs.push_back(unsigned(std::max(as, 0)));
+                continue;
+            }
+            const unsigned j = it->second;
+            are.erase(it);
+            if (sameLamp(a, now.lights[j])) continue;
+            told = alone(a) && alone(now.lights[j]);
+            gone.push_back(a), goneAs.push_back(j), fresh.push_back(j);
         }
-        if (!told) {
+        for (const auto& [name, i] : are) told = told && alone(now.lights[i]), fresh.push_back(i);
+        if (!told || std::max(gone.size(), fresh.size()) > xpu2::interactive::rhealight::ChangedMost) {
             standsNot();
             return false;
         }
         // (What is told of the lamps as they were stays from step to step, as long as they are the same ones.)
-        if (light || changed != st.changed) st.told = ++standings;
-        st.gone = std::move(gone), st.changed = std::move(changed);
+        if (light || goneAs != st.goneAs) st.told = ++standings;
+        st.gone = std::move(gone), st.goneAs = std::move(goneAs), st.fresh = std::move(fresh);
         return true;
+    }
+    static bool namedLights(const cpu::Plan& p) { return p.lightNames.size() == p.lights.size(); }
+    // The same lamp, whatever its number among the lights.
+    static bool sameLamp(xpu2::interactive::lights::Light a, const xpu2::interactive::lights::Light& b) {
+        a.index = b.index;
+        return std::memcmp(&a, &b, sizeof a) == 0;
+    }
+    // Whether every set of lights has this one; the first that every set has (-1: none).
+    static bool inEverySet(const cpu::Plan& p, unsigned i) {
+        const size_t words = p.lightSetWords;
+        bool all = words && !p.lightSetBits.empty();
+        for (size_t at = 0; all && at + words <= p.lightSetBits.size(); at += words) all = p.lightSetBits[at + (i >> 5)] >> (i & 31) & 1u;
+        return all;
+    }
+    static int everywhere(const cpu::Plan& p) {
+        for (unsigned i = 0; i < p.lights.size(); ++i)
+            if (inEverySet(p, i)) return int(i);
+        return -1;
     }
     void standsNot() { stood.reset(), stoodPlan.reset(), objectWarp.standing = ObjectWarp::Standing{}; }
     std::shared_ptr<const cpu::Plan> stoodPlan;  // the scene that light was learned in: its lamps as they were
@@ -265,6 +298,15 @@ public:
         mesh.clear();
         forgetSeen();
         if (!step) objectWarp.guessStale = objectWarp.plainStale = objectWarp.lampsStale = true, objectWarp.standing.seen = false;
+    }
+    // Something added to the scene or taken from it, its lights as they were (DESIGN.md 68): the light of every other place stands, each object's
+    // under the number it has now (ObjectStore::renumber). What is new has none, and is lit by rays, as all is that the store does not know.
+    void objectsEdited(const cpu::Plan& b, const std::vector<std::uint32_t>& now, const std::vector<std::uint8_t>& shaded) {
+        bool same = std::none_of(shaded.begin(), shaded.end(), [](std::uint8_t s) { return s != 0; });
+        for (size_t k = 1; same && k < now.size(); ++k) same = now[k] == k;
+        if (!same) store.renumber(now, shaded);
+        cutsEdited(b);
+        objectWarp.keepsAnswers = 0;
     }
     // XPU2 at rest (DESIGN.md 24): Rhea draws the camera's moves, XPU2 the camera at rest. Whether the plan's camera, or
     // the picture's size, is another than the one last seen (see): a camera move.

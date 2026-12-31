@@ -45,7 +45,9 @@ def _record(scene, name):
     """The list and the place in it of the record an object of the text is written from, by its name; None for any other object."""
     found = re.fullmatch(r'/modo/(mesh|meshLight/geometry)/(\d+)', name)
     if found:
-        return ('meshes', int(found.group(2))) if int(found.group(2)) < len(scene.get('meshes') or ()) else None
+        from .text_numbers import of_meshes
+        numbers = of_meshes(scene, scene.get('meshes') or ())
+        return ('meshes', numbers.index(int(found.group(2)))) if int(found.group(2)) in numbers else None
     found = re.fullmatch(r'/modo/environment/scene/(\d+)', name)
     if found:
         return ('environments', int(found.group(1))) if int(found.group(1)) < len(scene.get('environments') or ()) else None
@@ -170,11 +172,11 @@ def _stands(text, name, place):
     return text[start:at] + mark[:-2] if text[there + len(line):text.find(',\n', there)] == place else False
 
 
-def _names(kind, record, index, scene):
+def _names(kind, record, index, scene, numbers):
     """The names the scene's text has a record under, all that goes by its place where nothing is named after them; none for a record
-    that something else may go by."""
+    that something else may go by. numbers: the scene's meshes' (text_numbers)."""
     if kind == 'meshes':
-        return ['/modo/mesh/%d' % index, '/modo/meshLight/geometry/%d' % index]
+        return ['/modo/mesh/%d' % numbers[index], '/modo/meshLight/geometry/%d' % numbers[index]]
     from .entities import catalog, replaces_environment
     if kind == 'environments':
         # (With a MoonRay light in their place, those left are numbered anew.)
@@ -195,6 +197,8 @@ def supposed(stood, step, text):
     if not stood or tuple(stood[1:]) != tuple(step[1:]):
         return None
     before, now, entries = _bare(stood[0]), _bare(step[0]), []
+    from .text_numbers import of_meshes
+    numbers = of_meshes(step[0], now.get('meshes') or ())
     for kind in LISTS:
         held, records = before.get(kind) or (), now.get(kind) or ()
         if len(held) != len(records):
@@ -202,7 +206,7 @@ def supposed(stood, step, text):
         for index, (was, record) in enumerate(zip(held, records)):
             if was is record or _same(was, record):
                 continue
-            owners = [_stands(text, name, written(kind, was)) for name in _names(kind, record, index, now)]
+            owners = [_stands(text, name, written(kind, was)) for name in _names(kind, record, index, now, numbers)]
             if not any(owners) or False in owners:
                 return None
             entries += [(owner, kind, index) for owner in owners if owner]

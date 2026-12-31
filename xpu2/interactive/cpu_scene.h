@@ -3239,6 +3239,9 @@ inline void admitPoints(const rdl::SceneObject& o,const MotionParams& mp,MeshDat
 }
 inline std::vector<Piece> meshPieces(const rdl::SceneObject& o,const rdl::Geometry& geom,const rdl::Layer& layer){
  const int whole=layer.getAssignmentId(&geom,"");
+ // A piece goes by its part, not by its row in the layer: a row taken out (a mesh deleted, a material made anew) numbers every one after
+ // it again, and with the row in their names 75 of a car's 135 meshes were made anew for one layer switched off (2026-12-31).
+ const auto named=[&layer](int row){return "#"+layer.lookupGeomAndPart(row).second;};
  // Points (createPerPointAssignmentId): each point the assignment of its part_indices' part, the whole's otherwise.
  if(o.getSceneClass().getName()=="RdlPointGeometry"&&!get<rdl::StringVector>(o,"part_list").empty()){
   const auto& parts=get<rdl::StringVector>(o,"part_list");const auto& partIndices=get<rdl::IntVector>(o,"part_indices");
@@ -3247,7 +3250,7 @@ inline std::vector<Piece> meshPieces(const rdl::SceneObject& o,const rdl::Geomet
   for(size_t i=0;i<partIndices.size()&&i<points;++i){const int p=partIndices[i];if(p>=0&&size_t(p)<parts.size())id[i]=layer.getAssignmentId(&geom,parts[size_t(p)]);}
   std::vector<Piece> out;std::map<int,size_t> slot;
   for(size_t i=0;i<points;++i){const int a=id[i];if(a<0)continue;auto it=slot.find(a);
-   if(it==slot.end()){it=slot.emplace(a,out.size()).first;out.push_back({a,"#"+std::to_string(a),std::vector<unsigned char>(points,0)});}
+   if(it==slot.end()){it=slot.emplace(a,out.size()).first;out.push_back({a,named(a),std::vector<unsigned char>(points,0)});}
    out[it->second].faces[i]=1;}
   if(out.size()==1&&out[0].id==whole&&std::find(id.begin(),id.end(),-1)==id.end())out[0]={whole,"",{}};
   return out;}
@@ -3261,7 +3264,7 @@ inline std::vector<Piece> meshPieces(const rdl::SceneObject& o,const rdl::Geomet
   for(int k=0;k<counts[i];++k,++at){const int f=indices[at];X2_NEED(f>=0&&size_t(f)<faces,o.getName()+": part face index out of bounds");faceId[size_t(f)]=id;}}
  std::vector<Piece> out;std::map<int,size_t> slot;
  for(size_t f=0;f<faces;++f){const int a=faceId[f];if(a<0)continue;auto it=slot.find(a);
-  if(it==slot.end()){it=slot.emplace(a,out.size()).first;out.push_back({a,"#"+std::to_string(a),std::vector<unsigned char>(faces,0)});}
+  if(it==slot.end()){it=slot.emplace(a,out.size()).first;out.push_back({a,named(a),std::vector<unsigned char>(faces,0)});}
   out[it->second].faces[f]=1;}
  // Every face the mesh's own: the mesh as it is.
  if(out.size()==1&&out[0].id==whole&&std::find(faceId.begin(),faceId.end(),-1)==faceId.end())out[0]={whole,"",{}};
@@ -4440,7 +4443,7 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
   std::string displacementKey;
   if(objectDisplaced&&(subdGeometry||polyGeometry||displacementShader)){
    for(const auto& p:pieces)if(const rdl::SceneObject* ds=layer.lookupDisplacement(p.id)){
-    displacementKey+=std::to_string(p.id)+":"+ds->getName()+";";
+    displacementKey+=p.suffix+":"+ds->getName()+";";
     for(auto& b:deepSignature(*ds,frame))sig.push_back(b);}
    const bool polys=(plan->aovs&&plan->aovs->wireframe)||(mat&&(plan->materialRecords.at(materialIds.at(mat->getName())).flags&shade::MatPolyVertices));
    displacementKey+=polys?"polyvertices":"";
@@ -4463,6 +4466,17 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
     old.data->displacementKey==displacementKey&&old.data->polyVertices.empty()==!(polysWanted&&paths)){
     data=old.data;++plan->reusedMeshes;reusedData=true;placedAnew=true;
     for(int i=0;i<4;++i)for(int j=0;j<4;++j)placedFrom[i][j]=old.data->placedBy[4*i+j];break;}}
+  // XPU2_SESSION_MESH_LOG=1: why a mesh that the plan before had is made again.
+  static const bool meshLog=[]{const char* v=std::getenv("XPU2_SESSION_MESH_LOG");return v&&v[0]=='1';}();
+  if(meshLog&&!data&&previous)for(auto& old:previous->meshes)if(old.data->name==meshName){
+   std::string other;const auto entity=frame->routing->scene->entities.at(ri::objectId(o.getName()));size_t at=0;
+   for(auto& id:entity->dependencies)for(auto& pair:frame->routing->scene->entities.at(id)->buffers){
+    if(at>=old.data->signature.size()||old.data->signature[at]!=pair.second)other+=" "+id;++at;}
+   std::printf("MoonRay XPU2: %s made again: signature %zu then, %zu now, other:%s; displacement %s then, %s now; coarse %d, polygon corners %zu then, %d now, domain %d, "
+               "adaptive %d with a dicing camera %d, instanced %d then, %d now\n",meshName.c_str(),old.data->signature.size(),sig.size(),other.empty()?" none of its own":other.c_str(),
+               old.data->displacementKey.c_str(),displacementKey.c_str(),int(old.data->coarse),old.data->polyVertices.size(),int(polysWanted),int(previous->domain==domain),
+               int(adaptiveMesh),int(dicingCamera!=nullptr),int(old.data->instanced),int(shareInstance));
+   break;}
   prepLaps().add("meshes' signatures and lookups",double(nowNs()-lookupBegan)*1e-9);
   if(!data&&vdbBox){
    // A VDB volume's boundary box (admitVdbVolume), named as the mesh.

@@ -203,11 +203,11 @@ inline bool cpuTwoLevels(const cpu::Plan& plan) {
     static const int two = [] { const char* v = std::getenv("XPU2_SESSION_EMBREE_DYNAMIC"); return v ? (v[0] == '1' ? 1 : 0) : -1; }();
     return two == 1 || (two < 0 && plan.realtime);
 }
-// top: the scene of a plan's meshes (dynamic in two levels: its instances' tree made fast), not a mesh's own.
-inline RTCSceneFlags cpuSceneFlags(const cpu::Plan& plan, bool top = false) {
+// instances: the scene of a plan's meshes in two levels (dynamic: its instances' tree made fast), not a mesh's own.
+inline RTCSceneFlags cpuSceneFlags(const cpu::Plan& plan, bool instances = false) {
     static const bool compact = [] { const char* v = std::getenv("XPU2_SESSION_EMBREE_COMPACT"); return !(v && v[0] == '0'); }();
     int f = RTC_SCENE_FLAG_ROBUST | (compact ? RTC_SCENE_FLAG_COMPACT : 0);
-    if (top && cpuTwoLevels(plan)) f |= RTC_SCENE_FLAG_DYNAMIC;
+    if (instances) f |= RTC_SCENE_FLAG_DYNAMIC;
     if (!plan.shadowLinks.empty()) f |= RTC_SCENE_FLAG_FILTER_FUNCTION_IN_ARGUMENTS;
     return RTCSceneFlags(f);
 }
@@ -236,6 +236,9 @@ struct CpuScene {
     cpu::PlanView before;
     // How many meshes the replacing constructor moved by their transforms alone, and how many it made again.
     unsigned moved = 0, remade = 0;
+    // Whether it is in two levels, as it was made (cpuTwoLevels). Realtime needs them, and a render is traced faster without.
+    bool two = false;
+    bool serves(const cpu::Plan& p) const { return plan && two == cpuTwoLevels(p); }
     explicit CpuScene(cpu::PlanView p) : device(std::make_shared<cpu::Device>()), plan(std::move(p)) {
         if (plan && plan->aovs) {
             aovTables = plan->aovs->tables();
@@ -243,10 +246,15 @@ struct CpuScene {
             aovTables.primCount = unsigned(plan->aovPrimKeys.size());
         }
         cpu::need(plan && cpu::isSpatial(plan->domain), "Asynchronous renderer requires a spatial plan");
+        two = cpuTwoLevels(*plan);
+        make();
+    }
+    // The scene of the plan's meshes, each one's own where it is there already (own).
+    void make() {
         scene = rtcNewScene(device->handle);
         cpu::need(scene, "Embree scene failure");
-        rtcSetSceneFlags(scene, cpuSceneFlags(*plan, true));
-        rtcSetSceneBuildQuality(scene, cpuTwoLevels(*plan) ? RTC_BUILD_QUALITY_LOW : RTC_BUILD_QUALITY_HIGH);
+        rtcSetSceneFlags(scene, cpuSceneFlags(*plan, two));
+        rtcSetSceneBuildQuality(scene, two ? RTC_BUILD_QUALITY_LOW : RTC_BUILD_QUALITY_HIGH);
         curveSets.resize(plan->meshes.size());
         makeOwn();
         for (unsigned i = 0; i < plan->meshes.size(); ++i) add(i);
@@ -335,7 +343,7 @@ struct CpuScene {
     // Whether mesh i is an instance of its own scene (two levels): a still triangle mesh that is a surface.
     bool ownScene(unsigned i) const {
         const auto& m = *plan->meshes[i].data;
-        return cpuTwoLevels(*plan) && !m.points && !m.curveBasis && m.steps.empty() && plan->meshes[i].material != ~0u;
+        return two && !m.points && !m.curveBasis && m.steps.empty() && plan->meshes[i].material != ~0u;
     }
     void add(unsigned i) {
         const auto& m = *plan->meshes[i].data;
@@ -528,7 +536,7 @@ struct CpuScene {
     // held it, is gone): its curve sets move with the scenes, whose user geometries point into them.
     CpuScene(cpu::PlanView p, CpuScene&& previous)
         : device(std::move(previous.device)), scene(previous.scene), volumes(previous.volumes), plan(std::move(p)),
-          curveSets(std::move(previous.curveSets)) {
+          curveSets(std::move(previous.curveSets)), two(previous.two) {
         previous.scene = previous.volumes = nullptr;
         shared = std::move(previous.shared);
         previous.shared.clear();
@@ -572,7 +580,7 @@ struct CpuScene {
                 ++moved;
                 continue;
             }
-            if (ownScene(i) && cpuTwoLevels(*before) && x.data == y.data && x.singleSided == y.singleSided && x.material != ~0u) {
+            if (ownScene(i) && x.data == y.data && x.singleSided == y.singleSided && x.material != ~0u) {
                 RTCGeometry g = rtcGetGeometry(scene, i);
                 rtcSetGeometryTransform(g, 0, RTC_FORMAT_FLOAT3X4_COLUMN_MAJOR, placement(i));
                 rtcSetGeometryMask(g, y.visibility);
@@ -588,6 +596,24 @@ struct CpuScene {
         rtcCommitScene(scene);
         if (volumesChanged) rtcCommitScene(volumes);
         device->check();
+    }
+    // The previous frame's scenes of single meshes taken over, and the one of them all made again: the plan has other meshes than it had, or
+    // more or fewer of them (something added to the scene, something gone). In two levels: what is new alone is built, and the instances sorted
+    // again; made whole, a cube added to a car waited 0.67 s for it. remade: how many scenes of single meshes were made.
+    struct Others {};
+    bool takesOthers(const cpu::Plan& p) const { return two && plan && cpuSceneFlags(*plan) == cpuSceneFlags(p); }
+    CpuScene(cpu::PlanView p, CpuScene&& previous, Others) : device(previous.device), plan(std::move(p)), two(previous.two) {
+        if (plan && plan->aovs) {
+            aovTables = plan->aovs->tables();
+            aovTables.primKeys = plan->aovPrimKeys.data();
+            aovTables.primCount = unsigned(plan->aovPrimKeys.size());
+        }
+        own.swap(previous.own), ownData.swap(previous.ownData);
+        shared.swap(previous.shared), sharedData.swap(previous.sharedData);
+        volumeOwn.swap(previous.volumeOwn);
+        const size_t held = own.size();
+        make();
+        remade = unsigned(own.size() - held);
     }
     // The meshes' own scenes no mesh of the plan instances any more (an edited mesh's data before its edit) let go.
     void prune() {
@@ -631,7 +657,7 @@ struct CpuScene {
     // their count) and none of them bounds a volume (the volumes' scene is made whole): false otherwise.
     static bool replacedMeshes(const cpu::Plan& a, const cpu::Plan& b, std::vector<unsigned>& replaced) {
         replaced.clear();
-        if (a.meshes.size() != b.meshes.size() || cpuSceneFlags(a, true) != cpuSceneFlags(b, true)) return false;
+        if (a.meshes.size() != b.meshes.size() || cpuSceneFlags(a) != cpuSceneFlags(b)) return false;
         for (unsigned i = 0; i < a.meshes.size(); ++i) {
             const auto &x = a.meshes[i], &y = b.meshes[i];
             if (x.data == y.data && x.visibility == y.visibility && x.volume == y.volume && x.singleSided == y.singleSided &&

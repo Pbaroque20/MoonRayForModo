@@ -21,6 +21,8 @@ LAST_REFINABLE = False
 LAST_CUT_BY_VIEW = False
 
 IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+# How many names a material's native shaders' maps have to themselves (scene_text's native_index).
+NATIVE_SPAN = 1000000
 # The environment seen from the camera directly, past cut-outs (straight <Ts>) or through glass alone (mirror or glossy
 # transmission), the part of a render's colour that its alpha leaves out where glass is see-through
 # (tools/port_glass_alpha.py).
@@ -758,6 +760,10 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
     from .clay import material as clay_material
     clay=clay_material(scene.get('_clay_preview'))
     media = {tag:None if clay else absorption.medium(material) for tag,material in materials.items()}
+    # Each material's number (text_numbers), and the running one its native shaders' maps are named by: each material's its own, so that
+    # one more material renames none of the others'.
+    from . import text_numbers
+    number_of = dict(zip(sorted(materials), text_numbers.of_materials(scene, sorted(materials))))
     native_index = [1000000000]
     # Each material's Shader Tree displacement, (height, distance), for its NormalDisplacement below.
     shader_displacement = {}
@@ -772,8 +778,10 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         nonlocal written
         lines[written:] = constant_maps.folded(lines[written:], [height for height, _ in noted[1]] if noted else ())
         written = len(lines)
-    for index, (tag, material) in enumerate(sorted(materials.items())):
+    for tag, material in sorted(materials.items()):
         fold()
+        index = number_of[tag]
+        native_index[0] = 1000000000 + index * NATIVE_SPAN
         # What the Shader Tree's displacement layers make, noted by graph.bindings as each material is written (the
         # loop goes on early in places, so the last material's is taken at the start of the next, and after it).
         if noted and noted[1]:shader_displacement[noted[0]] = noted[1][-1]
@@ -850,7 +858,9 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
     graph_module.DISPLACEMENT = None
     displacement_tags=set()
     lines.append('local displacements = {}')
-    for index,(tag,material) in enumerate(sorted(materials.items())):
+    for tag,material in sorted(materials.items()):
+        index=number_of[tag]
+        native_index[0]=1000000000+index*NATIVE_SPAN+NATIVE_SPAN//2
         # The topmost explicit displacement assignment wins across material layers.
         source=next((m for m in reversed(material.get('material_stack',[material])) if m.get('node_graph',{} ) and m['node_graph'].get('displacement')),None)
         if source:
@@ -866,7 +876,8 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
             displacement_tags.add(tag)
     lines.append('local volumes = {}')
     written = len(lines)
-    for index,(tag,material) in enumerate(sorted(media.items())):
+    for tag,material in sorted(media.items()):
+        index=number_of[tag]
         if material is not None:
             if material.get('stack_medium'):
                 from .material_groups import merged
@@ -937,14 +948,14 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
     # The number each is written by.
     mesh_numbers = text_numbers.of_meshes(scene, render_meshes)
     # The objects an object casts no shadow onto, as MoonRay's shadow receiver set: the meshes of those objects, which
-    # are known by their place among the meshes about to be written.
+    # are known by their numbers among the meshes about to be written.
     receiver_records = [('object', identity, settings) for identity, settings in sorted(scene.get('production', {}).get('objects', {}).items())]
     receiver_records += [('material', tag, value.get('rdl_layer_links', {})) for tag, value in sorted(scene.get('materials', {}).items())]
     for prefix, identity, settings in receiver_records:
         spared = set(settings.get('shadow_receivers') or [])
         if not spared:
             continue
-        found = [place for place, held in enumerate(render_meshes) if held.get('faces') and 'instances' not in held
+        found = [place for place, held in zip(mesh_numbers, render_meshes) if held.get('faces') and 'instances' not in held
                  and (held.get('source_item') or str(held.get('identity', '')).split('|')[0]) in spared]
         receivers = ['RdlMeshGeometry("/modo/mesh/%d")' % place for place in found]
         receivers += entities.shadow_receiver_references(scene, spared)
@@ -958,7 +969,7 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         joined = set(material.get('sss_trace_set') or []) if isinstance(material, dict) else set()
         if not joined or 'sss_trace_set' not in shader_catalog().get(material.get('native_shader') or '', {}).get('attributes', {}):
             continue
-        found = [place for place, held in enumerate(render_meshes) if held.get('faces') and 'instances' not in held
+        found = [place for place, held in zip(mesh_numbers, render_meshes) if held.get('faces') and 'instances' not in held
                  and (held.get('source_item') or str(held.get('identity', '')).split('|')[0]) in joined]
         if found:
             lines.append('materials[%s] { ["sss_trace_set"] = TraceSet(%s)(%s) }' % (string(tag), string('/modo/traceSet/' + tag),
@@ -1335,7 +1346,7 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         # mesh may be split into several, each its own name).
         from . import render_booleans
         boolean_names = {}
-        for place, mesh in enumerate(render_meshes):
+        for place, mesh in zip(mesh_numbers, render_meshes):
             identity = str(mesh.get('identity', ''))
             for key in {identity, identity.split('|')[0]}:
                 boolean_names.setdefault(key, []).append('/modo/mesh/%d' % place)
@@ -1343,7 +1354,7 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
     # Rounded edges (round_edges.py): the rounding meshes' sharp edges, by their names here.
     from . import round_edges
     round_names = {}
-    for place, mesh in enumerate(render_meshes):
+    for place, mesh in zip(mesh_numbers, render_meshes):
         identity = str(mesh.get('identity', ''))
         for key in {identity, identity.split('|')[0]}:
             round_names.setdefault(key, []).append('/modo/mesh/%d' % place)
@@ -1611,7 +1622,7 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
         lines += dots_lines(scene['_dots'])
     if entity_camera and entity_camera['class'] == 'BakeCamera':
         from .bake import resolve
-        resolve(lines, render_meshes)
+        resolve(lines, render_meshes, mesh_numbers)
     # How many texels across each texture its meshes can show on screen: XPU2's texture overflow mode steps each down
     # to that before it compresses or shrinks anything (texture_density, host_texture.h).
     # Only where XPU2 renders it (its sampling settings written above): MoonRay has no use for them. Not for realtime,

@@ -344,7 +344,7 @@ class LensView(unittest.TestCase):
         early = session[session.index('auto rheaEarlyPhaseOne = [&](bool atOnce) -> bool {'):]
         self.assertLess(early.index('shared.through(scene.plan.get());'), early.index('rheaView.warpTo(*scene.plan)'))
         self.assertIn('liveId = id;\n                    shared.through(scene.plan.get());', session)
-        self.assertLess(session.index('shared.finish(result.rgba, width, height);'), session.index('aov::writeOutputs(*scene.plan->aovs, result, width, height, warnings)'))
+        self.assertLess(session.index('shared.finish(result.rgba, width, height);'), session.index('aov::writeOutputs(*scene.plan->aovs, result, width, height, warnings,'))
         # No picture goes round it.
         self.assertEqual(session.count('shared.publish('), 0)
 

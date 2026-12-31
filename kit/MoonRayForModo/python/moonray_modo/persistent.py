@@ -145,12 +145,12 @@ def _put(payload,out):
     else:out.write(payload)
 
 
-def _change(applied,request,beside,why=None,booleans=True):
+def _change(applied,request,beside,why=None,booleans=True,grown=None):
     """scene_delta.change from the scene a session has applied to a request's, whose lists are its sink's, or as text where it
     has none (prepared's heavy)."""
     prepared=request.get('prepared') or {}
     if beside and prepared.get('sink') is not None:
-        delta,lists=change(applied['text'],request['text'],prepared['sink'],True,why=why,booleans=booleans)
+        delta,lists=change(applied['text'],request['text'],prepared['sink'],True,why=why,booleans=booleans,grown=grown)
     else:delta,lists=difference(applied['text'],request['text'],prepared.get('heavy'),why=why,booleans=booleans),None
     if applied.get('places') is not None and request.get('again'):
         # Right after a drag's steps: what they moved is not where the text has it.
@@ -165,12 +165,12 @@ class _Rediff(QtCore.QThread):
     difference, or None where there is none to make (the structure changed: a reload), and why there is none.
     report: made only for why (the Render Log's line when the whole scene goes). beside, lists: the long lists beside the
     text (scene_delta.change)."""
-    def __init__(self,applied,request,parent=None,report=False,booleans=True,beside=False):
+    def __init__(self,applied,request,parent=None,report=False,booleans=True,beside=False,grown=None):
         super().__init__(parent)
         self.applied,self.request,self.delta,self.why,self.report,self.booleans=applied,request,None,[],report,booleans
-        self.beside,self.lists=beside,None
+        self.beside,self.lists,self.grown=beside,None,grown
     def run(self):
-        try:self.delta,self.lists=_change(self.applied,self.request,self.beside,why=self.why,booleans=self.booleans)
+        try:self.delta,self.lists=_change(self.applied,self.request,self.beside,why=self.why,booleans=self.booleans,grown=self.grown)
         except Exception as error:self.delta=self.lists=None;self.why.append(str(error) or type(error).__name__)
 
 
@@ -240,6 +240,13 @@ def takes(session,what):
 def takes_lists(session):
     """Whether the renderer a session runs takes a change's long lists as a binary scene beside its text (scene_delta.change)."""
     return takes(session,'lists')
+
+
+def taken_away(session):
+    """What the changes told object by object took away of the scene a session has loaded (scene_objects.grown), for the next one; None where its
+    renderer takes none told so. MOONRAY_MODO_OBJECTS=0: none, to compare."""
+    if os.environ.get('MOONRAY_MODO_OBJECTS')=='0' or not takes_lists(session) or not takes(session,'objects'):return None
+    return session.__dict__.setdefault('gone',{})
 
 
 def xpu2_chosen(session):
@@ -595,7 +602,7 @@ class Session(QtCore.QObject):
         _none_written(self.root);self._view_written=None
         say_choices(self.root,request.get('important'))
         self.select_view(self.view)
-        self.partial='';self.applied=None;self.sent=request;self._takes=frozenset();self.undo='';self.finished=None;self.counted=''
+        self.partial='';self.applied=None;self.sent=request;self._takes=frozenset();self.undo='';self.finished=None;self.counted='';self.__dict__.pop('gone',None)
         self.steps=[request['id']] if request.get('drag') else []  # (none of the process before it: submit)
         self.signature=(str(request['runtime']),request['threads'],request['mode'],request['bucket_size'],request.get('moonray_mode'))+native.source_switches()+(xpu2_chosen(self),)
         metadata=json.loads((request['runtime']/'modo-session.json').read_text(encoding='utf-8'))
@@ -684,30 +691,34 @@ class Session(QtCore.QObject):
                 rediff=getattr(self,'_rediff',None)
                 if rediff is not None and rediff.isRunning():return  # its end dispatches the latest request
                 if rediff is None or rediff.request is not request or rediff.applied is not self.applied:
-                    rediff=self._rediff=_Rediff(self.applied,request,self,beside=takes_lists(self))
+                    rediff=self._rediff=_Rediff(self.applied,request,self,beside=takes_lists(self),grown=taken_away(self))
                     rediff.finished.connect(lambda:None if self.closed else self._dispatch())
                     rediff.start()
                     return
                 delta,lists=rediff.delta,rediff.lists
-            else:delta,lists=_change(self.applied,request,takes_lists(self)) if small else (None,None)
+            else:delta,lists=_change(self.applied,request,takes_lists(self),grown=taken_away(self)) if small else (None,None)
             delta_bytes=None
         # A delta that changes Render Booleans (a move of one, or of a part it cuts) goes to XPU2's session alone, which
         # reads them again at each edit; MoonRay reads them only as its structures are built, and is sent the whole scene
         # (scene_delta.LIVE).
         if delta is not None and not absolute and live(delta) and not getattr(self,'xpu2_active',False):
             delta=delta_bytes=None
+        # One told object by object, to a renderer that takes it; and where it could not make the last change of the kind, the whole scene.
+        from .scene_objects import told
+        if request.get('whole') or delta is not None and told(delta) and taken_away(self) is None:delta=delta_bytes=lists=None
         if delta is None and self.applied and request.get('again') and not _complete(request):
             # The whole scene must go, and the request was made for a move of the camera alone.
             self._write_again(request);return
         if delta is None and self.applied:
             # The whole scene goes: why, in the Render Log, found on a thread of its own (a drag of the camera should
             # only ever update the scene; one that reloads says what changed besides).
-            told=_Rediff(self.applied,request,self,report=True,booleans=getattr(self,'xpu2_active',False))
-            told.finished.connect(lambda told=told:None if self.closed else self.output.emit(
+            teller=_Rediff(self.applied,request,self,report=True,booleans=getattr(self,'xpu2_active',False),beside=takes_lists(self),
+                           grown=None if taken_away(self) is None else dict(taken_away(self)))
+            teller.finished.connect(lambda told=teller:None if self.closed else self.output.emit(
                 'MoonRay session: the whole scene is loaded again: %s\n'%(told.why[0] if told.why else 'its text is the one loaded')))
             # Every one kept until it ends (an earlier one may still run when the next reload comes): close() sees them all.
-            telling=self.__dict__.setdefault('_telling',[]);telling[:]=[t for t in telling if t.isRunning()];telling.append(told)
-            self._told=told;told.start()
+            telling=self.__dict__.setdefault('_telling',[]);telling[:]=[t for t in telling if t.isRunning()];telling.append(teller)
+            self._told=teller;teller.start()
         # No whole scene is written beside a change for XPU2's session, which reads it only for a 'full' command (a car's 122 MB
         # were copied into shared memory, on Modo's thread, at every edit). MoonRay's does where it could not prepare a change.
         alone=absolute or (delta is not None and bool(getattr(self,'xpu2_active',False)))
@@ -723,6 +734,7 @@ class Session(QtCore.QObject):
         # The change's long lists beside its text, as the numbers they are (takes_lists).
         if delta is not None and lists:path='%s|%s'%(path,self._write_binary(request,lists,True))
         mode='delta' if delta is not None else 'full'
+        if mode=='full':self.__dict__.pop('gone',None)      # (nothing is gone of a scene loaded anew)
         staged=self.root/'command.tmp'
         command='%d\n%s\n%s\n%s\n'%(request['id'],mode,str(path).replace('\\','/') if not self.scene_memory else str(path),str(full).replace('\\','/') if not self.scene_memory else str(full))
         # A drag's step XPU2 follows: a fifth line XPU2's session reads (MoonRay's reads four lines; it is never sent there).
@@ -841,6 +853,14 @@ class Session(QtCore.QObject):
                 # Keep current/queued source files only; the native loader has closed older ones.
                 from . import disk_work
                 disk_work.later(_clear_scenes,self.root,min(v['id'] for v in (self.applied,self.sent,self.latest) if v))
+            elif parts[1]=='WHOLE' and self.sent and generation==self.sent['id']:
+                # XPU2 could not make a change told object by object: the newest scene goes whole. (Its picture is of the scene as it was.)
+                request=self.latest or self.sent
+                self.sent=None;request['whole']=True
+                self.output.emit('MoonRay session: XPU2 could not make a change: the whole scene goes\n')
+                try:self._dispatch()
+                except (OSError,ValueError) as exc:
+                    self.failed.emit('Cannot send scene update: '+str(exc));return
             elif parts[1]=='FRAME' or parts[1].startswith('FRAME_'):
                 key=parts[1][6:] if parts[1].startswith('FRAME_') else 'beauty'
                 if not key or not all(c.isalnum() or c=='_' for c in key):continue

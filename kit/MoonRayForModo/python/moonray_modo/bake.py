@@ -60,8 +60,8 @@ def placeholder(name):
     return '@@MODO_MESH(%s)@@' % name
 
 
-def resolve(text_lines, meshes):
-    """Put the mesh each placeholder names in its place: meshes are the scene's as written, in order."""
+def resolve(text_lines, meshes, numbers):
+    """Put the mesh each placeholder names in its place: meshes are the scene's as written, in order, by these numbers."""
     for at, line in enumerate(text_lines):
         if '@@MODO_MESH(' not in line:
             continue
@@ -75,4 +75,4 @@ def resolve(text_lines, meshes):
         if not meshes[found[0]].get('uvs') and not meshes[found[0]].get('uv_sets'):
             # MoonRay stops dead on a mesh with nowhere to bake to.
             raise ValueError('%s has no UV map to bake into; give it one first' % (meshes[found[0]].get('name') or name))
-        text_lines[at] = line.replace(placeholder(name), 'RdlMeshGeometry("/modo/mesh/%d")' % found[0])
+        text_lines[at] = line.replace(placeholder(name), 'RdlMeshGeometry("/modo/mesh/%d")' % numbers[found[0]])

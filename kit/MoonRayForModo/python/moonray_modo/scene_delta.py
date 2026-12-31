@@ -164,11 +164,13 @@ def difference(previous, current, heavy=None, why=None, booleans=False):
     return (LIVE if changed else '')+'\n'.join(owner+' {\n'+'\n'.join(values)+'\n}' for owner,values in changes.items())+'\n'
 
 
-def change(previous, current, sink=None, beside=False, why=None, booleans=False):
+def change(previous, current, sink=None, beside=False, why=None, booleans=False, grown=None, clashing=None):
     """(what changed from one scene text to the next, as difference has it; the long lists that go beside it, or None). sink:
     the rdlb.Sink the next one was written with. beside: whether the session takes a change's lists as a binary scene beside
     its text (persistent.takes_lists), the numbers as they lie in memory: a character's two meshes, posed, took
-    0.14 s to write as text and XPU2 0.4 s to read (2026-12-27), of the 2 s until they were seen."""
+    0.14 s to write as text and XPU2 0.4 s to read (2026-12-27), of the 2 s until they were seen.
+    grown: for a session that takes a change told object by object (scene_objects: something new in the scene, or gone), what earlier ones took
+    away; clashing: the names that stand for another kind of object now are added to it, for a text that names them anew."""
     if not beside or sink is None:
         return difference(previous,current,sink.text_of if sink is not None else None,why,booleans),None
     lists=[]
@@ -176,4 +178,10 @@ def change(previous, current, sink=None, beside=False, why=None, booleans=False)
         if (owner,attribute) not in sink.lists:return sink.text_of(owner,attribute)
         lists.append((owner,attribute));return BESIDE
     delta=difference(previous,current,heavy,why,booleans)
+    if delta is None and grown is not None:
+        from . import scene_objects
+        try:return scene_objects.grown(previous,current,sink,grown)
+        except scene_objects.Unclear as unclear:
+            if why is not None:why[:]=[str(unclear.args[0])[:200]]
+            if clashing is not None and len(unclear.args)>1:clashing.extend(unclear.args[1])
     return delta,(sink.only(lists) if delta is not None and lists else None)

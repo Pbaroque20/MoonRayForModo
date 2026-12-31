@@ -206,9 +206,10 @@ inline std::string writeDots(const Plan& plan, const async::RenderResult& r, uns
 // is left out). written (or none): each file's name once it is written. Returns the first error ("" when all were).
 // The files are written side by side, one a thread: a preview's dozen files one after another took 5 to 11 s at a
 // stop, beside the full geometry being prepared.
+// unwanted (or none), asked by every thread as it goes: nobody takes the files any more, which are left as far as they are.
 inline std::string writeOutputs(const Plan& plan, const async::RenderResult& r, unsigned width, unsigned height,
                                 std::vector<std::string>& warnings, bool checkpoint = false,
-                                const std::function<void(const std::string&)>& written = {}) {
+                                const std::function<void(const std::string&)>& written = {}, const std::function<bool()>& unwanted = {}) {
     static const char* const compressions[] = {"none", "zip", "rle", "zips", "piz", "pxr24", "b44", "b44a", "dwaa", "dwab"};
     std::vector<const File*> files;
     const bool dots = plan.dotsFine > 0 && !checkpoint;
@@ -273,7 +274,8 @@ inline std::string writeOutputs(const Plan& plan, const async::RenderResult& r, 
             std::vector<float> data(size_t(width) * height * size_t(channels));
             std::vector<float> values(size_t(channels) + 16);
             float* v = values.data();
-            for (size_t y = 0; y < height; ++y)
+            for (size_t y = 0; y < height; ++y) {
+                if (unwanted && y % 64 == 0 && unwanted()) return "";
                 for (size_t x = 0; x < width; ++x) {
                     const size_t pixel = (height - 1 - y) * width + x;  // the film's rows from the bottom
                     float* dst = data.data() + (y * width + x) * size_t(channels);
@@ -282,8 +284,13 @@ inline std::string writeOutputs(const Plan& plan, const async::RenderResult& r, 
                         for (size_t c = 0; c < out.channels.size(); ++c) *dst++ = v[c];
                     }
                 }
-            if (!io->write_image(OIIO::TypeDesc::FLOAT, data.data())) return "Cannot write " + file.name + ": " + io->geterror();
+            }
+            OIIO::ProgressCallback asked = nullptr;
+            if (unwanted) asked = [](void* those, float) { return (*static_cast<const std::function<bool()>*>(those))(); };
+            if (!io->write_image(OIIO::TypeDesc::FLOAT, data.data(), OIIO::AutoStride, OIIO::AutoStride, OIIO::AutoStride, asked, const_cast<std::function<bool()>*>(&unwanted)))
+                return "Cannot write " + file.name + ": " + io->geterror();
         }
+        if (unwanted && unwanted()) return io->close(), "";
         if (!io->close()) return "Cannot write " + file.name + ": " + io->geterror();
         // An error the writer met without failing the call (OpenEXR refused memory for its compression: the file was
         // left corrupt, and "written"; 2026-12-20).

@@ -302,9 +302,50 @@ class AnotherCameraChosen(unittest.TestCase):
         self.assertNotIn('camera', node(PANEL, '_capture_key')[1].replace('(the engine at', ''))
 
 
+class AsSaved(unittest.TestCase):
+    """A render of a scene that is as its file has it: the reading still in memory in place of the one kept on the disk, where that is the same one."""
+
+    def setUp(self):
+        reading = types.ModuleType('moonray_modo.scene_reading')
+        reading.key = lambda evaluated: ('scene', 'digest', evaluated) if self.saved else None
+        reading.stands = lambda held_key: self.stands
+        package = types.ModuleType('moonray_modo')
+        package.__path__ = []
+        self.kept = {name: sys.modules.get(name) for name in ('moonray_modo', 'moonray_modo.scene_reading')}
+        sys.modules.update({'moonray_modo': package, 'moonray_modo.scene_reading': reading})
+        self.saved = self.stands = True
+        self.panel = SimpleNamespace(_geometry_cache={'meshes': [], '_held_key': ('scene', 'digest', True)}, _scene_id='render', _scene_mark=lambda: 'render',
+                                     _settings_values=lambda: {'surface': 2}, _capture=lambda reuse=False, items=None: {'read': reuse},
+                                     changes=SimpleNamespace(registered=True, full=False, items=set()))
+        self.read = lambda: methods('_reading_as_saved')['_reading_as_saved'](self.panel)
+
+    def tearDown(self):
+        for name, module in self.kept.items():
+            sys.modules.pop(name, None) if module is None else sys.modules.__setitem__(name, module)
+
+    def test_taken(self):
+        self.assertEqual(self.read(), {'read': True})
+
+    def test_not_where_anything_may_be_other(self):
+        for what, change in (('unsaved', lambda: setattr(self, 'saved', False)), ('a file or a preference', lambda: setattr(self, 'stands', False)),
+                             ('told of an item', lambda: self.panel.changes.items.add('light')), ('told whole', lambda: setattr(self.panel.changes, 'full', True)),
+                             ('not told', lambda: setattr(self.panel.changes, 'registered', False)), ('another scene', lambda: setattr(self.panel, '_scene_id', 'other')),
+                             ('read otherwise', lambda: setattr(self.panel, '_settings_values', lambda: {'surface': 1})),
+                             ('an edit in it', lambda: self.panel._geometry_cache.pop('_held_key')), ('none', lambda: setattr(self.panel, '_geometry_cache', None))):
+            with self.subTest(what):
+                self.tearDown(), self.setUp()
+                change()
+                self.assertIsNone(self.read())
+
+    def test_only_a_whole_reading_is_known_by_it(self):
+        read = node(PANEL, '_capture_read')[1]
+        self.assertIn('held_key=scene_reading.key(evaluated) if not reuse else None', read)
+        self.assertIn("if held_key is not None:self._geometry_cache['_held_key']=held_key", read)
+
+
 class Wired(unittest.TestCase):
     def test_rt_on_reads_through_it(self):
-        self.assertIn('scene=self._capture_preview(self._followed_reading())', node(PANEL, 'render_once')[1])
+        self.assertIn('scene=self._capture_preview(self._followed_reading() or self._reading_as_saved())', node(PANEL, 'render_once')[1])
 
     def test_kept_says_whether_realtime_made_it(self):
         self.assertIn('self._kept_followed=bool(self._following)', node(PANEL, '_submit')[1])

@@ -304,6 +304,25 @@ def held(held_key):
         return False
 
 
+# Of the reading last kept or taken back: what it is kept under, how the files it names stood, and the preferences it asked for.
+_LAST = [None, None, {}]
+
+
+def stands(held_key):
+    """Whether the reading last kept or taken back is this one, and would be taken back again now (load): the files it names stand as they did and
+    the preferences it asked for answer as they did. Whoever still has it need not have it from the disk."""
+    named, standing, asked = _LAST
+    if held_key is None or named != held_key or standing is None:
+        return False
+    from . import native
+    from .assets import signature
+    try:
+        return (all(native.setting_stored(name) == stood for name, stood in asked.items()) and
+                signature(None, [name for name, _ in standing]) == standing)
+    except Exception:
+        return False
+
+
 def load(held_key):
     """The reading kept under held_key, where the files it names stand as they did and the preferences it asked for answer
     as they did; else None."""
@@ -326,6 +345,7 @@ def load(held_key):
         return None
     if held[1] is None or files(scene) != held[1]:
         return None
+    _LAST[:] = held_key, held[1], dict(held[2])
     threading.Thread(target=noted, args=('Scenes', held_key), daemon=True).start()
     return scene
 
@@ -359,6 +379,7 @@ def keep(held_key, frozen, scene, asked=None):
     standing = files(scene)
     if standing is None:
         return
+    _LAST[:] = held_key, standing, dict(asked or {})
 
     def write():
         from . import cache_folder
