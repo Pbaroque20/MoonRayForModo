@@ -97,6 +97,9 @@ QUICK=.05;QUICK_WAIT=70
 # So long for something new in the scene or gone from it (Renderer.added): it comes alone, not as one of many steps, and Modo has all its
 # views to draw again after it, a third of a second with a car.
 ADDED=.2;ADDED_WAIT=250
+# And so long, however long the one before it took, where Modo is only about to draw those views (added: 'ahead', panel._look_at_added): once it
+# does, the word that the text is written waits for a second or two behind a heavy mesh.
+AHEAD_WAIT=600
 
 
 class SceneWriter(QtCore.QThread):
@@ -248,7 +251,7 @@ class Renderer(QtCore.QObject):
         # A render to files under way in the session, whose own process is not self.process.
         self.session_output=False
         # Approximate GPU preview; final frames never use it.
-        self.moonlightipr=MoonLightIPRSession(self)
+        self.moonlightipr=MoonLightIPRSession(self);self.moonlightipr.of_the_preview=True
         self.moonlightipr.output.connect(self._consume_log)
         self.moonlightipr.ready.connect(self._moonlightipr_ready)
         self.moonlightipr.memory_image.connect(self._moonlightipr_memory)
@@ -1409,6 +1412,11 @@ class Renderer(QtCore.QObject):
                     from .cut_steps import begun
                     try:places=begun(stood,arguments,applied.get('text'),applied.get('places'))
                     except (LookupError,TypeError,ValueError,OSError):places=None
+                if places is None and takes(self.session,'poses'):
+                    # Of joints: the points of the meshes they bend, and where what hangs from them stands (pose_steps).
+                    from .pose_steps import begun as bent
+                    try:places=bent(stood,arguments,applied.get('text'),applied.get('places'))
+                    except (LookupError,TypeError,ValueError):places=None
                 moved,lists=(places.edit(snapshot) if places is not None else None) or (None,None)
                 if moved:
                     prepared=dict(base=applied,delta=moved+rdla.size_delta(request['width'],request['height']),delta_bytes=None,full_bytes=None,
@@ -1440,7 +1448,8 @@ class Renderer(QtCore.QObject):
                 self.writer.start()
                 # An edit written in a moment (as the one before it was) goes on from here: the word that the thread is done waits
                 # until Modo has drawn its own view anew, a fifth of a second after a character's joint is turned (2026-12-27).
-                quick,wait=(ADDED,ADDED_WAIT) if self.__dict__.pop('added',False) else (QUICK,QUICK_WAIT)
+                added=self.__dict__.pop('added',False)
+                quick,wait=(float('inf'),AHEAD_WAIT) if added=='ahead' else (ADDED,ADDED_WAIT) if added else (QUICK,QUICK_WAIT)
                 if self.session.applied and self.write_took<=quick and self.writer.wait(wait):
                     self._written()
                 return

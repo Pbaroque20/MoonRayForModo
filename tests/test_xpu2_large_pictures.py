@@ -32,7 +32,7 @@ class LargePictures(unittest.TestCase):
         self.assertIn('const U64 mostEach = counted ? (most + gpuCells.size() - 1) / gpuCells.size() : ~0ull;', self.render)
         # And never more than the ring of provisional samples takes, by the samples a launch holds.
         self.assertIn('gpu_->sampleRoom(refineCount)', self.render)
-        self.assertIn('const U64 mayRefine = partial_ ? (samples ? samples : U64(count) * itemsPerChunk_)', self.gpu)
+        self.assertIn('const U64 mayRefine = partial_ ? (rest ? rest->most : samples ? samples : U64(count) * itemsPerChunk_)', self.gpu)
         ring, most = (int(re.search(name + r' = (?:1u << )?(\d+)', self.gpu).group(1)) for name in ('ringChunks', 'maxChunksPerLaunch'))
         self.assertGreaterEqual(1 << ring, 3 * most)
 

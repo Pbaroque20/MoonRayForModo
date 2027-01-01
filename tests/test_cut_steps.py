@@ -395,7 +395,7 @@ class Wired(unittest.TestCase):
         tick = self.PANEL[self.PANEL.index('    def _live_tick(self):'):]
         asked = tick.index('cutting=held and')
         # At each step, and at the release, of XPU2 RT and of MoonLightIPR (the user, 2026-12-31).
-        self.assertEqual(tick[asked:].count('cuts=self._cuts_followed())'), 3)
+        self.assertEqual(tick[asked:].count('cuts=self._cuts_followed()'), 3)
         self.assertIn('if cutting and not self._cuts_followed():', tick)
         followed = self.PANEL[self.PANEL.index('    def _cuts_followed(self):'):]
         self.assertIn("return COME_AND_GO if getattr(getattr(self.renderer,'moonlightipr',None),'takes_cuts',False) else False", followed[:1400])

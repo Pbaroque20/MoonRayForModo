@@ -192,6 +192,9 @@ def main():
             t = time.monotonic() - began
             with lock:
                 lines.append('%8.3f %s' % (t, line if line.startswith('@@MODO_') else line[:400]))
+                if os.environ.get('XPU2_HARNESS_TEE'):  # each line as it comes too, for a session that hangs
+                    with open(os.environ['XPU2_HARNESS_TEE'], 'a', encoding='utf-8') as tee:
+                        tee.write(lines[-1] + '\n')
                 if line.startswith('@@MODO_SHARED '):
                     try:
                         g, key, w, h, pixels = receive(line, proc.pid)
@@ -206,7 +209,7 @@ def main():
                     except (OSError, ValueError) as e:
                         lines.append('         picture skipped: %s' % e)
                 elif line.startswith('@@MODO_SESSION '):
-                    _, kind, g = line.split()
+                    _, kind, g = line.split()[:3]  # (a drag's step says how long it took after them)
                     report['events'].append([round(t, 3), kind, int(g)])
                     if kind == 'APPLIED':
                         state['applied'] = int(g)

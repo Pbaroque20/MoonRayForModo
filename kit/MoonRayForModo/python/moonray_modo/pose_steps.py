@@ -1,0 +1,188 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 Raphael Tobar
+"""A joint pulled while XPU2 RT follows it (a morph, a falloff, any deformer of Modo's), as the scene's text: where the things that hang from it
+now stand, the points of the meshes it bends, and nothing else (scene_moves has the places alone, cut_steps the cut faces).
+
+Up to 2026-12-31 the first step of such a drag had the bent meshes read whole, 0.35 s of Modo's thread for a dragon, and the rest of it waited
+for the mouse to be let go: then they were read again and tessellated anew, 1.5 s, and the new pose faded in (the user: "it should only read
+that transform hierarchy. there is a lag, and if we can get this as immediate feedback instead of a fade in"). A pose moves points and changes no
+face, no texture coordinate and no material. Modo has worked the points out for its own viewport by the time they are asked for; and XPU2 knows
+from the last tessellation how the surface comes of them (xpu2/interactive/pose_recipe.h)."""
+from .scene_moves import ASIDE, WHERE, Places, _bare, _same, supposed
+
+# The scene's note of the meshes a deformer bends, for a renderer that keeps how their surfaces come of their points.
+NOTE = '/modo/xpu2/posed'
+# An edit that moves no thing, only points: its text may not be empty.
+POINTS_ALONE = '-- points alone\n'
+
+
+def bent(cache):
+    """The mesh items something of Modo's bends beside themselves (shapes.note, of the reading kept): joints, morphs, falloffs."""
+    noted = (cache or {}).get('_shapes') or {}
+    return sorted(identity for identity, held in (noted.get('meshes') or {}).items() if held.bent)
+
+
+def item_of(mesh):
+    return mesh.get('source_item') or str(mesh.get('identity')).split('|')[0]
+
+
+def poseable(mesh):
+    """Whether a record is a cage alone, which goes by its points and nothing that was made of them: a polygon mesh's normals are its shape's."""
+    return bool(mesh.get('subdivision')) and not any(mesh.get(key) for key in ('instances', 'volumetric', 'boolean_face', 'normals', '_ocean_plane'))
+
+
+def note(scene, written):
+    """The scene text's lines that name those geometries. written: the meshes as the text has them, each (its number, its record)."""
+    from .rdla import string
+    items = set(scene.get('_posed') or ())
+    found = ['/modo/mesh/%d' % number for number, mesh in written if item_of(mesh) in items and poseable(mesh)]
+    return ['UserData("%s") {' % NOTE, '  ["string_key"] = "xpu2_posed",', '  ["string_values"] = {%s},' % ', '.join(map(string, found)), '}'] if found else []
+
+
+def followed(session, scene, items):
+    """Whether XPU2 takes the points of these mesh items alone, in the scene sent last: it says so of itself (persistent.takes), and of each
+    geometry once it knows how its surface comes of its points."""
+    from .persistent import takes
+    from .text_numbers import of_meshes
+    if not items or not scene or not takes(session, 'poses'):
+        return False
+    meshes, ready, items = scene.get('meshes') or (), getattr(session, '_poses', ()), set(items)
+    if any(str(cut).split('|')[0] in items for cutter in scene.get('render_booleans') or () for cut in cutter.get('cuts') or ()):
+        return False
+    numbers = of_meshes(scene, meshes)
+    those = [index for index, mesh in enumerate(meshes) if item_of(mesh) in items]
+    return {item_of(meshes[index]) for index in those} == items and all(poseable(meshes[index]) and '/modo/mesh/%d' % numbers[index] in ready for index in those)
+
+
+def read(item, count):
+    """A mesh item's points as Modo now has them, of which it is to have so many; None where it cannot be asked."""
+    import lx
+    import modo
+    from . import mesh_reader
+    return mesh_reader.points(modo.meshgeometry.MeshProvider.meshFromMeshChannel(lx.object.Item(item), 'deformed'), count)
+
+
+def posed(scene, meshes, items, read=read):
+    """The records of a scene (meshes) with the points of these mesh items as Modo now has them, the others as they are; None where one cannot
+    be taken so."""
+    out, had, met = list(meshes), {}, set()
+    for index, mesh in enumerate(out):
+        item = item_of(mesh)
+        if item not in items:
+            continue
+        count = len(mesh['vertices'])
+        if not poseable(mesh):
+            return None
+        if (item, count) not in had:
+            had[(item, count)] = read(scene.item(item), count)
+        points = had[(item, count)]
+        if points is None:
+            return None
+        met.add(item)
+        # (One that this pose leaves as it was keeps its list: nothing is sent of it.)
+        if getattr(points, 'digest', None) is None or points.digest != getattr(mesh['vertices'], 'digest', None):
+            out[index] = dict(mesh, vertices=points)
+    return out if met == set(items) else None
+
+
+class Poses(Places):
+    """What a drag of joints moves: the meshes they bend (bent: each one's name in the text, by its place in the scene's list), and what hangs from
+    them as any object does (entries). stood: the meshes of the scene that text was written from."""
+
+    def __init__(self, entries, bent, stood):
+        super().__init__(entries)
+        self.bent = dict(bent)
+        self.stood = stood
+
+    def _moved(self, kind, before, now):
+        if kind != 'meshes':
+            return super()._moved(kind, before, now)
+        if len(before) != len(now):
+            return False
+        moving = self.moving[kind]
+        for index, (held, record) in enumerate(zip(before, now)):
+            if held is record:
+                continue
+            but = (WHERE if index in moving else ()) + (('vertices',) if index in self.bent else ())
+            if not _same(held, record, but) or (index in self.bent and len(held['vertices']) != len(record['vertices'])):
+                return False
+        return True
+
+    def edit(self, scene):
+        """Where everything of it is in a scene, as an edit, and the bent meshes' points beside it (rdlb): None where one is not there."""
+        from . import rdlb
+        from .rdla import encoder
+        text = super().text(scene) if self.entries else POINTS_ALONE
+        if text is None:
+            return None
+        sink = rdlb.Sink()
+        try:
+            for index, name in self.bent.items():
+                encode, value_type = encoder('vec3', scene['meshes'][index]['vertices'])
+                sink.object('RdlMeshGeometry', name).add(value_type, 'vertex_list_0', encode())
+        except (KeyError, IndexError, TypeError):
+            return None
+        return text, sink.pieces()
+
+    def text(self, scene):
+        """That edit with its points written out, for a renderer handed a change as text alone."""
+        text = super().text(scene) if self.entries else POINTS_ALONE
+        return None if text is None else text + ''.join(self._written(name, scene['meshes'][index]) for index, name in self.bent.items())
+
+    @staticmethod
+    def _written(name, mesh):
+        from .rdla import _list_text
+        return 'RdlMeshGeometry("%s") {\n  ["vertex_list_0"] = %s,\n}\n' % (name, _list_text('vec3', mesh['vertices']))
+
+    def added(self, delta, scene):
+        """An edit with these places and poses in it whatever it was compared with: a mesh let go in the very pose the text the session holds has
+        it in would stay in that of the last step."""
+        placed = Places(self.entries).added(delta, scene) if self.entries else delta
+        meshes = scene.get('meshes') or ()
+        if placed is None or any(index >= len(meshes) or meshes[index].get('identity') != self.stood[index].get('identity') for index in self.bent):
+            return None     # (the scene loaded whole: what the steps left in it is gone with it)
+        for index, name in self.bent.items():
+            was, now = self.stood[index]['vertices'], scene['meshes'][index]['vertices']
+            if was is now or (getattr(was, 'digest', 0) == getattr(now, 'digest', 1)):
+                placed += self._written(name, scene['meshes'][index])
+        return placed
+
+
+def begun(stood, step, text, left=None):
+    """The Poses a drag's first step is, from the two scenes alone (as the arguments their texts are written with) and the text of the first; None
+    where anything else of the scene is another. left: what the steps of a drag have moved since that text was written (scene_moves.Known.find): a
+    drag of joints before this one, whose meshes these steps pose too; None for anything else, which would stay where it was put."""
+    if not stood or not text or tuple(stood[1:]) != tuple(step[1:]) or not (left is None or isinstance(left, Poses)):
+        return None
+    from .text_numbers import of_meshes
+    before, now = _bare(stood[0]), _bare(step[0])
+    held, meshes = before.get('meshes') or (), now.get('meshes') or ()
+    if len(held) != len(meshes):
+        return None
+    numbers, found = of_meshes(step[0], meshes), dict(left.bent) if left is not None else {}
+    straight = list(meshes)
+    for index, (was, mesh) in enumerate(zip(held, meshes)):
+        if was is mesh or was.get('vertices') is mesh.get('vertices') or index in found and _same(was, mesh):
+            continue
+        if len(was['vertices']) != len(mesh['vertices']) or not poseable(mesh):
+            if _same(was, mesh, WHERE):
+                continue
+            return None
+        name = '/modo/mesh/%d' % numbers[index]
+        if '("%s") {' % name not in text or '("/modo/meshLight/geometry/%d")' % numbers[index] in text:
+            return None
+        found[index] = name
+    if not found:
+        return None
+    for index in found:
+        straight[index] = dict(meshes[index], vertices=held[index]['vertices'])
+    # What else moved with them, told as a drag of things alone is.
+    as_places = (dict(step[0], meshes=straight),) + tuple(step[1:])
+    entries = left.entries if left is not None else ()
+    if not Places(entries).alone(before, _bare(as_places[0])):
+        places = supposed(stood, as_places, text)
+        if places is None:
+            return None
+        entries = tuple(entries) + tuple(entry for entry in places.entries if entry not in entries)
+    poses = Poses(entries, found, held)
+    return poses if poses.alone(before, now) else None

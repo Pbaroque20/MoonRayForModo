@@ -56,6 +56,9 @@ def kept_source(text):
              '        const SubdTopologyIdLookup& fvarTopologyIdLookup = kept.lookup(attributeBuffer.mChannel, '),
             ('        std::vector<SubdQuadTopology> fvarQuadTopologies = generateSubdQuadTopology(',
              '        const std::vector<SubdQuadTopology>& fvarQuadTopologies = kept.quads(*this, attributeBuffer.mChannel, '),
+            ('    stats.mMemoryUsed += limitSurfaceSamples.size() * sizeof(LimitSurfaceSample);\n',
+             '    stats.mMemoryUsed += limitSurfaceSamples.size() * sizeof(LimitSurfaceSample);\n'
+             '    kept.placesOf(limitSurfaceSamples, nets.placing);\n'),
             ('    OpenSubdiv::Far::TopologyRefiner* refiner = createTopologyRefiner(',
              '    const bool refined = kept.refined(tessellatedVertexLookup.getMaxEdgeResolution());\n'
              '    OpenSubdiv::Far::TopologyRefiner* refiner = refined ? kept.refiner.get() : createTopologyRefiner('),
@@ -103,7 +106,7 @@ def build_geom(source, out, isa='avx'):
                        creationflags=subprocess.CREATE_NO_WINDOW)
     (out / 'compile.log').write_text(r.stdout + r.stderr, encoding='utf-8')
     report = {'isa': isa, 'status': 'passed' if r.returncode == 0 and dll.is_file() else 'failed',
-              'sources': {str(p): sha(p) for p in (HERE / 'xpu2_geom.cc', HERE / 'xpu2_geom.h', HERE / 'subd_keep.h', mesh)}}
+              'sources': {str(p): sha(p) for p in (HERE / 'xpu2_geom.cc', HERE / 'xpu2_geom.h', HERE / 'subd_keep.h', HERE / 'subd_recipe.h', mesh)}}
     if report['status'] == 'passed':
         report['dll_sha256'] = sha(dll)
     else:

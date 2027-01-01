@@ -94,6 +94,8 @@ class _PreviewBody:
         # Another picture beside this one, or in its place (compare_view), while takes are compared.
         from .compare_view import Compare
         self.compare = Compare(self)
+        # A drag's pictures in a window of the plug-in's own over this one (live_window.Live), where the panel has it so.
+        self.live = None
         self.setMouseTracking(True)
         self.setMinimumSize(256, 192)
         self.setSizePolicy(QtWidgets.QSizePolicy.Expanding, QtWidgets.QSizePolicy.Expanding)
@@ -121,7 +123,9 @@ class _PreviewBody:
         elif not waiting and self._crest_waiting is not None:
             self._crest_settling = (now, self._crest_depth(now))
             self._crest_waiting = None
-        self._crest_timer.start()
+        # (Beneath a picture there is no crest to be moved: each step of a drag, a render on its way, had the window painted for one.)
+        if self.looked().isNull() or self._crest_fade is not None:
+            self._crest_timer.start()
 
     def _crest_depth(self, now):
         """How deep the crest breathes: eased in over half a second of waiting, and out again once the wait is over."""
@@ -455,6 +459,10 @@ class _PreviewBody:
     def paintGL(self):
         # QPainter uses Qt's OpenGL paint engine on this widget. Qt owns the
         # context and framebuffer; no dependency on Modo's external-render queue.
+        if self.live is not None and self.live.shows():
+            # What is seen is that window, over all of this one: what lies over its pictures is all there is to paint.
+            self.live.cover()
+            return
         painter = QtGui.QPainter(self)
         try:
             if self.paper:
@@ -485,8 +493,6 @@ class _PreviewBody:
                     self.compare.paint(painter)
                 else:
                     painter.drawImage(self.image_rect(), self.shown())
-                if self.overlay is not None and not self.overlay.isNull() and not comparing:
-                    painter.drawImage(self.image_rect(), self.overlay)
                 if self._crest_fade is not None and self._crest_fade[2] <= 0.0 and not comparing:
                     # The crest fading out over the first picture.
                     from . import crest
@@ -494,46 +500,12 @@ class _PreviewBody:
                     shown = self._crest_shown(now)
                     if shown > 0.0:
                         crest.draw(painter, QtCore.QRectF(self.rect()), opacity=.5 * shown, pose=self._crest_pose(now))
-                area = self.image_rect()
-                box = None
-                if self._drawing is not None:
-                    box = QtCore.QRectF(QtCore.QPointF(self._drawing[0]), QtCore.QPointF(self._drawing[1])).normalized()
-                elif self.region is not None and tuple(self.region) != (0.0, 0.0, 1.0, 1.0):
-                    left, top, right, bottom = self.region
-                    box = QtCore.QRectF(area.left() + left * area.width(), area.top() + top * area.height(), (right - left) * area.width(), (bottom - top) * area.height())
-                if box is not None:
-                    # The region: a dotted outline whose dots move round it, light on dark so that it shows over
-                    # any picture. While it is being dragged out the dots stand still.
-                    painter.setBrush(QtCore.Qt.NoBrush)
-                    under = QtGui.QPen(QtGui.QColor('#101010'))
-                    under.setWidthF(1.0)
-                    painter.setPen(under)
-                    painter.drawRect(box)
-                    pen = QtGui.QPen(QtGui.QColor('#ffffff'))
-                    pen.setWidthF(1.0)
-                    pen.setDashPattern([4, 4])
-                    pen.setDashOffset(0 if self._drawing is not None else -self._ants)
-                    painter.setPen(pen)
-                    painter.drawRect(box)
-                    if self._drawing is not None and area.width() > 0:
-                        # How many pixels of the picture the rectangle takes in, written by the pointer.
-                        kept = box.intersected(area)
-                        width, height = self.nominal or (self.image.width(), self.image.height())
-                        text = '%d x %d' % (round(kept.width() / area.width() * width), round(kept.height() / area.height() * height))
-                        at = QtCore.QPointF(self._drawing[1]) + QtCore.QPointF(14, 18)
-                        plate = QtCore.QRectF(painter.fontMetrics().boundingRect(text)).adjusted(-5, -3, 5, 3)
-                        plate.moveTopLeft(QtCore.QPointF(min(at.x(), self.width() - plate.width() - 2), min(at.y(), self.height() - plate.height() - 2)))
-                        painter.fillRect(plate, QtGui.QColor(0, 0, 0, 190))
-                        painter.setPen(QtGui.QColor(255, 255, 255))
-                        painter.drawText(plate, QtCore.Qt.AlignCenter, text)
+                self._paint_region(painter, comparing)
             if self.compare.own():
                 painter.save()
                 # (Beside another picture, over the window's own alone.)
                 if comparing:self.compare.clip(painter,'b')
-                # XPU2's tiles where the GPU has handed samples on, half seen through, under the outlines.
-                for colour,box in self.handoff_rects():painter.fillRect(box,colour)
-                if self.show_buckets and (self._xpu_tiles is not None or self._fading):
-                    self._paint_outlines(painter)
+                self._paint_tiles(painter)
                 painter.restore()
             if comparing:
                 self.compare.paint_over(painter)
@@ -543,6 +515,85 @@ class _PreviewBody:
                 self.outline.paint(painter)
         finally:
             painter.end()
+
+    def picture_alone(self):
+        """Whether what is seen is the picture as it came, and no more than what lies over it: a picture shown by another hand looks the same."""
+        return not (self.paper or self.compare.mode is not None or self.channel != 'rgb' or abs(self.gamma - 1.0) >= 1e-6 or self._crest_fade is not None
+                    or self.looked().isNull())
+
+    def over_picture(self):
+        """What is painted over the picture, as a picture of its own as large as this window: the region, XPU2's tiles, the handles, a selection's
+        outline, the small windows (the render's numbers, the memory). None: nothing is."""
+        small = [child for child in self.children() if isinstance(child, QtWidgets.QWidget) and child.isVisible()]
+        tiles = self.compare.own() and (self.handoff_rects() or self.show_buckets and (self._xpu_tiles is not None or self._fading))
+        if not (small or tiles or self._drawing is not None or self.region is not None or self.overlay is not None or getattr(self.transform, 'found', None)
+                or getattr(self.outline, 'image', None) is not None):
+            return None
+        scale = self.devicePixelRatioF()
+        image = QtGui.QImage(round(self.width() * scale), round(self.height() * scale), QtGui.QImage.Format_ARGB32_Premultiplied)
+        image.setDevicePixelRatio(scale)
+        image.fill(0)
+        painter = QtGui.QPainter(image)
+        try:
+            painter.setFont(self.font())
+            painter.setRenderHint(QtGui.QPainter.SmoothPixmapTransform)
+            self._paint_region(painter, False)
+            if tiles:
+                painter.save()
+                self._paint_tiles(painter)
+                painter.restore()
+            for over in (self.transform, self.outline):
+                if over is not None:
+                    over.paint(painter)
+            for child in small:
+                child.render(painter, child.pos(), QtGui.QRegion(), QtWidgets.QWidget.DrawWindowBackground | QtWidgets.QWidget.DrawChildren)
+        finally:
+            painter.end()
+        return image
+
+    def _paint_tiles(self, painter):
+        # XPU2's tiles where the GPU has handed samples on, half seen through, under the outlines.
+        for colour, box in self.handoff_rects():
+            painter.fillRect(box, colour)
+        if self.show_buckets and (self._xpu_tiles is not None or self._fading):
+            self._paint_outlines(painter)
+
+    def _paint_region(self, painter, comparing):
+        """The picture laid over the render, where there is one, and the region's dotted outline."""
+        if self.overlay is not None and not self.overlay.isNull() and not comparing:
+            painter.drawImage(self.image_rect(), self.overlay)
+        area = self.image_rect()
+        box = None
+        if self._drawing is not None:
+            box = QtCore.QRectF(QtCore.QPointF(self._drawing[0]), QtCore.QPointF(self._drawing[1])).normalized()
+        elif self.region is not None and tuple(self.region) != (0.0, 0.0, 1.0, 1.0):
+            left, top, right, bottom = self.region
+            box = QtCore.QRectF(area.left() + left * area.width(), area.top() + top * area.height(), (right - left) * area.width(), (bottom - top) * area.height())
+        if box is not None:
+            # The region: a dotted outline whose dots move round it, light on dark so that it shows over
+            # any picture. While it is being dragged out the dots stand still.
+            painter.setBrush(QtCore.Qt.NoBrush)
+            under = QtGui.QPen(QtGui.QColor('#101010'))
+            under.setWidthF(1.0)
+            painter.setPen(under)
+            painter.drawRect(box)
+            pen = QtGui.QPen(QtGui.QColor('#ffffff'))
+            pen.setWidthF(1.0)
+            pen.setDashPattern([4, 4])
+            pen.setDashOffset(0 if self._drawing is not None else -self._ants)
+            painter.setPen(pen)
+            painter.drawRect(box)
+            if self._drawing is not None and area.width() > 0:
+                # How many pixels of the picture the rectangle takes in, written by the pointer.
+                kept = box.intersected(area)
+                width, height = self.nominal or (self.image.width(), self.image.height())
+                text = '%d x %d' % (round(kept.width() / area.width() * width), round(kept.height() / area.height() * height))
+                at = QtCore.QPointF(self._drawing[1]) + QtCore.QPointF(14, 18)
+                plate = QtCore.QRectF(painter.fontMetrics().boundingRect(text)).adjusted(-5, -3, 5, 3)
+                plate.moveTopLeft(QtCore.QPointF(min(at.x(), self.width() - plate.width() - 2), min(at.y(), self.height() - plate.height() - 2)))
+                painter.fillRect(plate, QtGui.QColor(0, 0, 0, 190))
+                painter.setPen(QtGui.QColor(255, 255, 255))
+                painter.drawText(plate, QtCore.Qt.AlignCenter, text)
 
     def _paint_xpu_tiles(self, painter):
         history = self._xpu_tiles
@@ -748,6 +799,8 @@ class _PreviewBody:
 
     def set_overlay(self, image):
         """Lay a picture over the render, at its size, or take it away with None."""
+        if image is None and self.overlay is None:
+            return
         self.overlay = image
         self.update()
 

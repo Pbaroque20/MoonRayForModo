@@ -432,7 +432,7 @@ class Changes(lxifc.SceneItemListener):
         identity,kind=self._own(item)
         if identity is not None and grows(kind):
             # (Undone, a deletion brings back the item it took away: read anew like any new one.)
-            self.gone.pop(identity,None);self.new[identity]=kind;self.edits+=1;self._hear();return
+            self.gone.pop(identity,None);self.new[identity]=kind;self.edits+=1;self._hear();self._came();return
         self.full=True
     def parented(self,item,*args):
         """An item put under another: the scene is read again, unless it is one of the Schematic's own, or new."""
@@ -496,6 +496,12 @@ class Changes(lxifc.SceneItemListener):
             from . import render_channels
             held=self._shown_channels={render_channels.channel(entry) for entry in render_channels.entries() if entry['path'][0]=='display'}
         return name in held and item.Type()==self._kind('polyRender')
+    # Called at each item that is new and may be read by itself: panel._look_added.
+    came=None
+    def _came(self):
+        try:
+            if self.came is not None:self.came()
+        except Exception:pass
     def _hear(self):
         """An edit said at once, the first since the panel last looked (consume): its timer comes to it only once Modo has drawn
         its own views."""

@@ -49,8 +49,9 @@ struct Card {
         if (looks-- > 0) return false;
         if (under == 1) for (size_t k = 0; k < hostCounts.size(); ++k) hostCounts[k] = counts[k].load(std::memory_order_acquire);
         else {
-            std::copy(made.begin() + first, made.begin() + end, host.begin() + first), fetched += end - first;
+            // (Asked before it is told: the maker, waiting for that, may be done with all the rest by the next line.)
             if (!done) early += end - first;
+            std::copy(made.begin() + first, made.begin() + end, host.begin() + first), fetched += end - first;
         }
         return true;
     }

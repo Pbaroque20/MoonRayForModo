@@ -45,7 +45,7 @@ def build_all(source, runtime, out):
     source, runtime, out = (Path(p).resolve() for p in (source, runtime, out))
     out.mkdir(parents=True, exist_ok=False)
     verify(runtime, json.loads((HERE / 'reference-lock.json').read_text()))
-    files = list(HERE.glob('*.h')) + [HERE / n for n in ('async_probe.cc', 'async_gpu.cu', 'async_material.cu', 'async_maps.cu', 'async_lights.cu', 'async_lobes.cu', 'async_volumes.cu', 'async_dwa.cu', 'async_dwalobes.cu', 'async_extras.cu', 'async_lens.cu', 'async_rhea.cu',
+    files = list(HERE.glob('*.h')) + [HERE / n for n in ('async_probe.cc', 'async_gpu.cu', 'async_material.cu', 'async_maps.cu', 'async_lights.cu', 'async_lobes.cu', 'async_volumes.cu', 'async_dwa.cu', 'async_dwalobes.cu', 'async_extras.cu', 'async_lens.cu', 'async_rhea.cu', 'async_pose.cu',
                                                          'async_adaptive.cu', 'build_async.py',
                                                          'gpu_build.py', 'native_build.py')]
     # The headers kept outside this folder: the patterns (with MoonRay's map in native-port), the rain's table reader
@@ -68,6 +68,7 @@ def build_all(source, runtime, out):
         (out / 'extras').mkdir()
         (out / 'lens').mkdir()
         (out / 'rhea').mkdir()
+        (out / 'pose').mkdir()
         # The modules the path tracer's callables reach (the volume module calls the others as the path tracer does).
         calls = ['-DXPU2_MATERIAL_MODULE=1', '-DXPU2_LIGHT_MODULE=1', '-DXPU2_LOBE_MODULE=1', '-DXPU2_EXTRAS_MODULE=1']
         from concurrent.futures import ThreadPoolExecutor
@@ -104,6 +105,8 @@ def build_all(source, runtime, out):
             extrasPtx, report['cuda_build_extras'] = extras.result()
             lensPtx, report['cuda_build_lens'] = lens.result()
             rheaPtx, report['cuda_build_rhea'] = rheaLight.result()
+        # A mesh given another pose (pose_recipe.h): plain CUDA kernels too, no part of the shaders that are compiled for a card.
+        pose, report['cuda_build_pose'] = compile_ptx(source, out / 'pose', 'async_pose.cu', ('pose_abi.h',), FAST_FLAGS)
         # The adaptive pass chain's CUDA kernels, beside the adaptive program.
         chain, report['cuda_build_chain'] = compile_ptx(source, out / 'adaptive', 'async_adaptive.cu', HEADERS, FAST_FLAGS)
         # The probe shares the session's render outputs (aov_plan.h, aov_display.h): MoonRay's light path

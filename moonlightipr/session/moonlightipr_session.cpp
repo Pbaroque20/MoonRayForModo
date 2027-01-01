@@ -22,6 +22,7 @@
 //   @@MODO_SHARED <generation> beauty ...  a frame is waiting in shared memory (with a film: display8_film, the picture
 //                                        through it, and once none has come for a moment the numbers of both)
 //   @@MODO_SESSION DONE <generation>       the picture is clean, or the sample target was reached
+//   @@MODO_SESSION STEP <generation> <ms>  a drag's step has its first picture out, so long after it was taken up (kit: drag_pace.py)
 //   @@MODO_SESSION SAMPLES <generation> <n> the frame about to be sent holds n samples a pixel
 //   @@MODO_SESSION DEMAND <generation> <n> ... what the camera read each image at (demandSaid), once a scene has settled
 // AOVs ("aov <n> <name>", 0 for the beauty): 1 to 4 a light pass (AovPass), 5 to 10 a geometry AOV (AovSlot n - 5), 11 the
@@ -325,6 +326,10 @@ int main(int argc, char** argv) {
         // And whether they are drawn at a quarter (DragSize): settled as a drag begins, for all of it.
         DragSize dragSize;
         bool dragQuartered = false;
+        // When the scene or the step under way was taken up, and whether how long a drag's step took has been told since (STEP).
+        std::chrono::steady_clock::time_point takenUp{}, stepDone{};
+        bool stepTold = true;
+        double stepWaited = 0;      // how long the step before it was done when this one came, in milliseconds
 
         // How long a render is spread over at least (see the render loop). MOONLIGHTIPR_PACE, in seconds, chooses for
         // experiments; 0 renders as fast as the graphics card can.
@@ -520,6 +525,8 @@ int main(int argc, char** argv) {
                 event("APPLIED", generation);
                 continue;
             }
+            takenUp = std::chrono::steady_clock::now(), stepTold = false;
+            stepWaited = verb == "step" && lastSettings.drag && stepDone.time_since_epoch().count() ? std::chrono::duration<double, std::milli>(takenUp - stepDone).count() : 0.0;
             try {
                 compilingFor = generation;
                 moonlightipr::stepLog().begin();
@@ -538,8 +545,15 @@ int main(int argc, char** argv) {
                 continue;
             }
             event("APPLIED", generation);
+            if (settings.drag) {
+                // (By the clock that the kit has as well, Windows' performance counter: it hears of this when Modo's thread comes to it.)
+                char at[48];
+                std::snprintf(at, sizeof at, " %.4f", std::chrono::duration<double>(takenUp.time_since_epoch()).count());
+                event("TAKEN", generation + at);
+            }
             if (settings.drag && !lastSettings.drag) dragQuartered = dragSize.quarter(settings.width, settings.height);
             renderer.setQuarter(settings.drag && dragQuartered && showDenoised && drawsItself());
+            renderer.setPassing(settings.drag);
             afterDrag = lastSettings.drag && !settings.drag;
             lastSettings = settings;
             lastGeneration = generation;
@@ -570,6 +584,29 @@ int main(int argc, char** argv) {
                     std::cerr << "MoonLightIPR texture demand not read: " << error.what() << std::endl;
                 }
             };
+            // The picture through the kit's display table, 8 bits a channel.
+            const auto drawnInto = [&](void* target) {
+                uint8_t* rgba = static_cast<uint8_t*>(target);
+                // All of it on the card, and across once, what a hazy lens spreads laid over it there; but where the card will not.
+                const moonlightipr::DisplayLattice table{displayTable.colors(), displayTable.size(), displayTable.shaper(), displayTable.across(),
+                                                         displayTable.number()};
+                moonlightipr::SpreadLight spread;
+                if (settings.glow && lensGlow.ready(*settings.glow, settings.width, settings.height)) {
+                    spread.size = lensGlow.cell(), spread.across = lensGlow.across(), spread.down = lensGlow.down();
+                    std::copy_n(lensGlow.stays(), 3, spread.kept);
+                    // (Some hundreds of cells: done before other threads would have begun.)
+                    spread.laid = [&](const float* sums) {
+                        return lensGlow.laid(sums, [](size_t n, const auto& f) {
+                            for (size_t k = 0; k < n; ++k) f(k);
+                        });
+                    };
+                }
+                if (renderer.readDrawn(table, showDenoised, rgba, &spread)) return;
+                pixels.resize(size_t(settings.width) * settings.height * 3);
+                readPicture(settings, pixels.data());
+                displayTable.apply(pixels.data(), settings.width, settings.height, rgba);
+            };
+            unsigned shownBeside = 0;       // of so many samples was the last one drawn into the kit's window of its own at rest
             auto publish = [&]() {
                 // A drag's step, its beauty looked at, the display table loaded: sent ready to draw. (Through a film, that
                 // is made of its numbers and draws it.)
@@ -577,32 +614,24 @@ int main(int argc, char** argv) {
                     if (!displayImage.ready()) return false;
                     if (!showDenoised) whole();     // (looked at as it is rendered since)
                     samplesSent(generation, renderer.sampleCount());
-                    const bool sent = displayImage.publishBytes(generation, "display8_beauty", settings.width, settings.height, 4, [&](void* target) {
-                        uint8_t* rgba = static_cast<uint8_t*>(target);
-                        // All of it on the card, and across once, what a hazy lens spreads laid over it there; but where the card will not.
-                        const moonlightipr::DisplayLattice table{displayTable.colors(), displayTable.size(), displayTable.shaper(), displayTable.across(),
-                                                                 displayTable.number()};
-                        moonlightipr::SpreadLight spread;
-                        if (settings.glow && lensGlow.ready(*settings.glow, settings.width, settings.height)) {
-                            spread.size = lensGlow.cell(), spread.across = lensGlow.across(), spread.down = lensGlow.down();
-                            std::copy_n(lensGlow.stays(), 3, spread.kept);
-                            // (Some hundreds of cells: done before other threads would have begun.)
-                            spread.laid = [&](const float* sums) {
-                                return lensGlow.laid(sums, [](size_t n, const auto& f) {
-                                    for (size_t k = 0; k < n; ++k) f(k);
-                                });
-                            };
-                        }
-                        if (renderer.readDrawn(table, showDenoised, rgba, &spread)) return;
-                        pixels.resize(size_t(settings.width) * settings.height * 3);
-                        readPicture(settings, pixels.data());
-                        displayTable.apply(pixels.data(), settings.width, settings.height, rgba);
-                    });
+                    const bool sent = displayImage.publishBytes(generation, "display8_beauty", settings.width, settings.height, 4, drawnInto);
                     if (sent) published = renderer.sampleCount();
                     if (sent) dragSize.took(std::chrono::duration<double>(std::chrono::steady_clock::now() - rendered).count(), settings.width, settings.height, renderer.quartered());
+                    if (sent && !stepTold) {
+                        stepTold = true;
+                        stepDone = std::chrono::steady_clock::now();
+                        char took[48];
+                        std::snprintf(took, sizeof took, " %.1f %.1f", std::chrono::duration<double, std::milli>(stepDone - takenUp).count(), stepWaited);
+                        event("STEP", generation + took);
+                    }
                     moonlightipr::stepLog()("made ready to draw");
                     moonlightipr::stepLog().say(generation + " drawn");
                     return sent;
+                }
+                // Something new in the scene, and Modo's thread, which takes the pictures, busy drawing it: seen meanwhile in that window.
+                if (shownBeside != renderer.sampleCount() && ModoLivePicture::own().beside() && drawsItself()) {
+                    shownBeside = renderer.sampleCount();
+                    ModoLivePicture::own().write(settings.width, settings.height, drawnInto);
                 }
                 const bool sent = send(settings, generation);
                 if (sent) published = renderer.sampleCount();

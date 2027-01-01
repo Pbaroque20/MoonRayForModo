@@ -23,8 +23,8 @@ class Wiring(unittest.TestCase):
         # Set before the buffer is chosen for the scene.
         self.assertLess(at, source.index('self.buffers.select(chosen,shown)'))
         # MoonRay's realtime scenes are the ones marked so (panel._submit).
-        self.assertIn("if engine=='moonray' and self._following and not output:scene=dict(scene,_realtime=True)",
-                      (KIT / 'panel.py').read_text(encoding='utf-8'))
+        panel = (KIT / 'panel.py').read_text(encoding='utf-8')
+        self.assertIn("if engine=='moonray' and self._following and not output:\n            scene=dict(scene,_realtime=True)\n", panel)
 
 
 if __name__ == '__main__':

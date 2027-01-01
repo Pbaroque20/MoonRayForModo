@@ -1082,6 +1082,11 @@ public:
             }
             const bool held = watch && watch->hold && !draining && watch->hold();
             cpuLane.hold(held);
+            if (held && useGpu && failure.empty()) {  // the cards left to Modo at once, not at the launch's end
+                gpu_->leaveOff();
+                for (Card& card : cards) card.lane->use(), card.lane->leaveOff();
+                if (!cards.empty()) gpu_->use();
+            }
             if (!held) preview();
             if (picturesAside && watch->turn && !held) watch->turn();
             if (picturesAside && aside.failed()) failure = aside.failure();
@@ -1124,10 +1129,10 @@ public:
                     lastLaunchSeconds = c.deviceSeconds;
                     lastLaunchSamples = c.samples;
                     cardSeconds += c.deviceSeconds;
-                    // Every launch's rate, kept across frames for realtime's launch sizes (launchSize).
-                    if (c.deviceSeconds > 0 && c.samples > 0) gpu_->noteRate(double(c.samples + c.parkedRun + c.refinesRun) / c.deviceSeconds);
+                    // Every launch's rate, kept across frames for realtime's launch sizes (launchSize). (None of one that left off.)
+                    if (c.deviceSeconds > 0 && c.samples > 0 && !c.left) gpu_->noteRate(double(c.samples + c.parkedRun + c.refinesRun) / c.deviceSeconds);
                     // Launches too small to keep the GPU full understate its rate.
-                    if (c.deviceSeconds > 0 && c.samples >= U64(gpu_->launchThreads())) {
+                    if (c.deviceSeconds > 0 && c.samples >= U64(gpu_->launchThreads()) && !c.left) {
                         const double rate = double(c.samples + c.parkedRun + c.refinesRun) / c.deviceSeconds;
                         gpuRate = gpuRate ? 0.7 * gpuRate + 0.3 * rate : rate;
                     }
@@ -1143,6 +1148,12 @@ public:
                     result.parkedRun += c.parkedRun;
                 }
                 landed();
+                // What a launch left off at a hold goes first.
+                while (!held && failure.empty() && gpu_->leftOff() && gpu_->ready()) {
+                    const U64 again = gpu_->goOn();
+                    queuedSamples += again;
+                    result.launchTrace.push_back({at(), -1, 0, 0, 0, 0, 0, 0, again});
+                }
                 // Full launches: the card free, the passes its last launch completed are told, the copy for their picture goes
                 // first, and the next passes open.
                 if (full && !held && !draining && failure.empty() && !gpu_->inFlight()) {
@@ -1281,8 +1292,8 @@ public:
                         result.deferred += deferred.size();
                     }
                     card.queued -= std::min(card.queued, c.samples);
-                    if (c.deviceSeconds > 0 && c.samples > 0) g.noteRate(double(c.samples + c.parkedRun) / c.deviceSeconds);
-                    if (c.deviceSeconds > 0 && c.samples >= U64(g.launchThreads())) {
+                    if (c.deviceSeconds > 0 && c.samples > 0 && !c.left) g.noteRate(double(c.samples + c.parkedRun) / c.deviceSeconds);
+                    if (c.deviceSeconds > 0 && c.samples >= U64(g.launchThreads()) && !c.left) {
                         const double rate = double(c.samples + c.parkedRun) / c.deviceSeconds;
                         card.rate = card.rate ? 0.7 * card.rate + 0.3 * rate : rate;
                     }
@@ -1290,6 +1301,7 @@ public:
                     result.parkedRun += c.parkedRun;
                     ++result.cardLaunches;
                 }
+                while (!held && failure.empty() && g.leftOff() && g.ready()) card.queued += g.goOn();
                 while (!held && failure.empty() && g.ready()) {
                     const double realtimeItems = !adaptive ? 0.0 : state.coarse() ? state.coarseItems() : state.regionalItems(gridOptions.samplesPerChunk);
                     const U32 want = std::min(launchSize(o, grid, card.rate, cpuLane, card.queued, start, realtimeItems, &g), g.chunkRoom(0));

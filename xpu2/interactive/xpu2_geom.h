@@ -90,6 +90,7 @@ typedef struct X2SubdInput {
     // here in the same space; tessellated once, every step on the one topology, as OpenSubdivMesh does under motion.
     unsigned stepCount;         // 0 or 1 for a still mesh
     const float* stepVertices;  // (stepCount - 1) * vertexCount * 3
+    int recipe;  // how its vertices come of the cage's is to be told as well (X2SubdOutput::recipe, x2SubdRecipe)
 } X2SubdInput;
 
 // The tessellated mesh: quads (four indices each) over its vertices, each vertex's limit surface normal, texture
@@ -112,7 +113,28 @@ typedef struct X2SubdOutput {
     float* stepNormals;
     float* stepDpds;
     float* stepDpdt;
+    unsigned long long recipe;  // this tessellation's number for x2SubdRecipe; 0: that cannot be told (displaced, in motion, or not asked for)
 } X2SubdOutput;
+
+// How a tessellation's vertices come of its cage's: a pose, a morph or a lattice moves the cage and changes none of this, and the surface
+// is then two sums away. A patch of the surface is made of up to 20 points; the first cageCount of all points are the cage's vertices, each
+// other one a mix of those. A vertex lies on one patch, and its place and its two directions there are mixes of that patch's points.
+#define X2_SUBD_ROW 162
+typedef struct X2SubdRecipe {
+    unsigned cageCount, pointCount;
+    unsigned* mixFirst;  // pointCount - cageCount + 1 of them: where each mixed point's terms begin
+    unsigned* mixOf;     // a term's vertex of the cage
+    float* mixWeight;    // and its share
+    unsigned patchCount, vertexCount, rowCount;
+    unsigned* patches;      // 20 points a patch (one of fewer has point 0 after them, with no share)
+    unsigned* vertexPatch;  // each vertex's patch; ~0u: no face has it
+    unsigned* vertexRow;    // and its row
+    // X2_SUBD_ROW numbers a row: the 20 points' shares of the place, of its change along u, and along v; of that change's own along u and u, u and
+    // v, v and v; of the changes along u and v in the middle of the face; and which way along u and v the face goes on from there (1 or -1).
+    float* rows;
+} X2SubdRecipe;
+typedef int (*X2SubdRecipeFn)(unsigned long long tessellation, X2SubdRecipe* out, char* error, unsigned errorSize);
+typedef void (*X2SubdRecipeFreeFn)(X2SubdRecipe* out);
 
 // An OpenVDB grid as MoonRay's VdbVolume reads it (findNthGridByName; a float grid, or a Vec3 grid for emission and
 // velocity), as a NanoVDB grid for XPU2's samplers: its bytes, its index to grid world (the geometry's own space)

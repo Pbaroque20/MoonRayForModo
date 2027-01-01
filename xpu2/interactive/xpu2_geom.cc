@@ -51,6 +51,7 @@
 #include <memory>
 #include <condition_variable>
 #include <deque>
+#include <utility>
 #include <functional>
 #include <future>
 #include <mutex>
@@ -103,6 +104,7 @@
 #include "../../native-port/modo_hard_edges.h"
 // A net's tables kept for its next tessellation.
 #include "subd_keep.h"
+#include "subd_recipe.h"
 
 namespace {
 using namespace moonray;
@@ -535,7 +537,9 @@ static int subdTessellateHere(const X2SubdInput* in, X2SubdOutput* out, char* er
         if (keep) {
             auto& nets = keptNets();
             const unsigned before = nets.reused;
+            nets.placing = in->recipe && !displacing && steps == 1 && !in->reference ? ++nets.numbers : 0;
             static_cast<geom::internal::KeptMesh*>(impl)->tessellateKept(nets, params, stats);
+            out->recipe = std::exchange(nets.placing, 0ull);
             nets.trim();
             if (nets.reused != before) {
                 size_t held = 0;
@@ -1466,6 +1470,38 @@ extern "C" __declspec(dllexport) int x2SubdTessellate(const X2SubdInput* in, X2S
             }
         }
         return made;
+    });
+}
+
+extern "C" __declspec(dllexport) void x2SubdRecipeFree(X2SubdRecipe* out) {
+    delete[] out->mixFirst;
+    delete[] out->mixOf;
+    delete[] out->mixWeight;
+    delete[] out->patches;
+    delete[] out->vertexPatch;
+    delete[] out->vertexRow;
+    delete[] out->rows;
+    std::memset(out, 0, sizeof(*out));
+}
+// How the vertices of a tessellation (X2SubdOutput::recipe) come of its cage's, by the tables its net was kept with; 0 where those are gone.
+extern "C" __declspec(dllexport) int x2SubdRecipe(unsigned long long tessellation, X2SubdRecipe* out, char* error, unsigned errorSize) {
+    return onGeometryThread([&] {
+        std::memset(out, 0, sizeof(*out));
+        try {
+            for (const auto& net : keptNets().nets)
+                if (tessellation && net->placed == tessellation && net->refiner && net->patches) {
+                    geom::internal::recipeOf(*net, *out);
+                    return 1;
+                }
+            fail(error, errorSize, "the tables of that tessellation are gone");
+        } catch (const std::exception& e) {
+            x2SubdRecipeFree(out);
+            fail(error, errorSize, std::string("in a tessellation's recipe: ") + e.what());
+        } catch (...) {
+            x2SubdRecipeFree(out);
+            fail(error, errorSize, "in a tessellation's recipe: an unknown exception");
+        }
+        return 0;
     });
 }
 

@@ -20,6 +20,7 @@
 #pragma once
 #include "async_adaptive.h"
 #include "async_gpu_abi.h"
+#include "pose_abi.h"
 #include "rhea_store_core.h"
 #include "rhea_light_core.h"
 #include "landing.h"
@@ -68,6 +69,8 @@ struct GpuOptions {
     // Rhea's light alone (async_rhea.cu): a program of its own, linked to the others' modules (GpuLane::RheaLight). None: the
     // CPU shades it.
     std::string rheaPtx;
+    // A mesh given another pose (async_pose.cu), plain CUDA kernels; empty: the processor works poses out and sends them.
+    std::string posePtx;
     int device = 0;  // the graphics card, CUDA's numbering (multi_device.h)
     int lane = 0;    // its place among the lanes, the first 0 (multi_device.h's simulation switches)
     int node = -1;   // the NUMA node nearest the card, -1 where there is one or it is not known (gpu::cardNode)
@@ -78,6 +81,7 @@ struct GpuOptions {
 struct Completion {
     U64 chunks = 0, items = 0, parkedRun = 0, refinesRun = 0;
     U64 samples = 0;  // the samples of its chunks, as the host counted them at launch
+    bool left = false;  // it left off before its end (GpuLane::leaveOff): fewer of them are done
     U32 errors = 0;
     double deviceSeconds = 0;  // the launch's own duration, timed on the GPU
 };
@@ -474,21 +478,31 @@ public:
     // structure, buffers and textures stay; the moved meshes' instances and records, the top trees over the instances
     // and the lights' records go again. False where it cannot (a moved stand-in or curve, a light whose tables are not
     // on the card), and the lane is as it was: prepare the plan then.
-    bool updatePlacements(const cpu::PlanView& plan) {
+    // A mesh in another pose (MeshData::posedFrom) too, its points sent and its tree made anew; passing: for a drag's step, quickly rather than
+    // tightly.
+    bool updatePlacements(const cpu::PlanView& plan, bool passing = false) {
         if (!followers_.empty()) {  // a follower that cannot is prepared again with the rest (the caller's prepare)
             bool all = true;
-            forwardOrDrop([&](GpuLane& f) { all = f.updatePlacements(plan) && all; });
+            forwardOrDrop([&](GpuLane& f) { all = f.updatePlacements(plan, passing) && all; });
             if (!all) return false;
         }
         if (!plan_ || !scene_.traversable || plan->meshes.size() != plan_->meshes.size() || instances_.size() != plan->meshes.size() ||
-            meshAttributesHost_.size() != plan->meshes.size())
+            meshAttributesHost_.size() != plan->meshes.size() || geometryHost_.size() != plan->meshes.size())
             return false;
-        std::vector<unsigned> moved;
+        std::vector<unsigned> moved, posed;
         for (unsigned i = 0; i < plan->meshes.size(); ++i) {
             const auto &x = plan_->meshes[i], &y = plan->meshes[i];
-            if (x.data != y.data || x.visibility != y.visibility || x.volume != y.volume || x.singleSided != y.singleSided ||
+            if (x.visibility != y.visibility || x.volume != y.volume || x.singleSided != y.singleSided ||
                 x.material != y.material || x.cpuOnly != y.cpuOnly)
                 return false;
+            if (x.data != y.data) {
+                const cpu::MeshData* rest = cpu::restOf(y.data.get());
+                if (rest != cpu::restOf(x.data.get()) || standIn(x) || standIn(y) || x.instance || y.instance || y.volume >= 0 || y.data->points || y.data->curveBasis ||
+                    !y.data->steps.empty())
+                    return false;
+                posed.push_back(i);
+                continue;
+            }
             if (x.instance == y.instance && std::memcmp(x.objectToWorld, y.objectToWorld, sizeof x.objectToWorld) == 0) continue;
             if (standIn(y) || y.data->curveBasis || standIn(x) || !y.data->steps.empty()) return false;
             if (meshCache_.find(y.data.get()) == meshCache_.end()) return false;
@@ -497,12 +511,31 @@ public:
         std::vector<lights::Light> deviceLights;
         if (!lightsHere(*plan, deviceLights)) return false;
         const bool resized = otherSize(*plan);
+        const cpu::PlanView was = plan_;
         plan_ = plan;
+        std::set<const cpu::MeshData*> sent;
+        for (unsigned i : posed) {
+            const auto& e = plan->meshes[i];
+            const auto& rest = e.data->posedFrom ? e.data->posedFrom : e.data;
+            if (meshCache_.find(rest.get()) == meshCache_.end()) meshCache_.emplace(rest.get(), meshOnCard(rest));  // (let go of since)
+            if (e.data->posedFrom && sent.insert(e.data.get()).second) poseOnCard(e.data, passing);
+            const MeshEntry& here = meshCache_.at(e.data.get());
+            instances_[i].traversableHandle = here.handle;
+            geometryHost_[i] = here.geometry;
+            moved.push_back(i);
+        }
         for (unsigned i : moved) placeOnCard(i, plan->meshes[i]);
+        if (!posed.empty()) {
+            // (The pose before leaves the cache: its buffers wait for the next but one.)
+            for (unsigned i : posed)
+                if (const auto& gone = was->meshes[i].data; gone->posedFrom && !sent.count(gone.get())) meshCache_.erase(gone.get());
+            scene_.geometry = upload(geometryHost_.data(), geometryHost_.size() * sizeof(mixed::Geometry));
+        }
         if (!moved.empty()) {
             buildTops(*plan);
             scene_.meshAttributes = upload(meshAttributesHost_.data(), meshAttributesHost_.size() * sizeof(shade::MeshAttributes));
         }
+        posesMade_ = sent.size();
         uploadLights(*plan, deviceLights);
         // Other booleans or rounding: their tables, and the surfaces' any-hit flags again (buildTops).
         // The same booleans (cpu_scene.h keeps them while the kit's text is the same) are sent again only where the
@@ -518,7 +551,7 @@ public:
         placementsMoved_ = moved.size();
         return true;
     }
-    size_t placementsMoved_ = 0;
+    size_t placementsMoved_ = 0, posesMade_ = 0;  // what the last such edit moved, and the meshes it posed
     // A plan's lights with their tables' places on the card; false where one of them is not there.
     bool lightsHere(const cpu::Plan& plan, std::vector<lights::Light>& deviceLights) const {
         deviceLights = plan.lights;
@@ -1470,6 +1503,7 @@ public:
         }
         // Meshes the new plan no longer has leave the cache (their buffers with them once the scene lets go).
         meshCache_ = std::move(nextCache);
+        poseRooms_.clear(), poseTables_.clear();
         instances_ = instances;
         meshAttributesHost_ = meshAttributes;
         geometryHost_ = geometry;
@@ -1881,6 +1915,7 @@ public:
         published_ = 0;
         parkedTail_ = parkedIssued_ = 0;
         cut_ = false;
+        rests_.clear(), aside_ = false;
         // The device's request ring restarts with its state; requested tiles not
         // yet loaded stay pending, and resident ones stay resident across frames.
         fine_.requestHead = 0;
@@ -2097,34 +2132,45 @@ public:
             if (f.readback && f.readback->ended && driver.cuEventQuery_p(f.readback->ended->value) == CUDA_ERROR_NOT_READY) return true;
         return false;
     }
-    U64 parkedOutstanding() const { return parkedTail_ - parkedIssued_; }
+    // What a launch that left off had not begun (leaveOff): its items from begin up to end, their samples (about), and those at the most.
+    struct Rest {
+        U64 begin, end, samples, most;
+    };
+    // The samples waiting to be run again, and the items never begun.
+    U64 parkedOutstanding() const {
+        U64 waiting = parkedTail_ - parkedIssued_;
+        for (const Rest& r : rests_) waiting += r.end - r.begin;
+        return waiting;
+    }
     U64 maxChunksPerLaunch() const { return options_.maxChunksPerLaunch; }
 
     // Publishes chunks through the mailbox ring and queues a launch that runs
     // them, after any provisional samples to render again in full (refines,
     // refineCount of them) and parked samples whose tiles have landed. Returns
-    // false when there is nothing to run.
-    bool launch(const Chunk* chunks, U32 count, const Refine* refines = nullptr, U32 refineCount = 0, U64 samples = 0) {
+    // false when there is nothing to run. rest: with no chunks, what a launch that left off had not begun (goOn).
+    bool launch(const Chunk* chunks, U32 count, const Refine* refines = nullptr, U32 refineCount = 0, U64 samples = 0, const Rest* rest = nullptr) {
         cpu::need(ready() && count <= options_.maxChunksPerLaunch, "GPU launch backpressure");
         cpu::need(refineCount <= RefineInCapacity, "Too many provisional samples for one launch");
         // Tiles asked for so far land first, so every sample parked up to the last
         // readback may run again; one whose tile is still waiting parks again.
-        if (tilesAsTheyCome_ && parkedIssued_ == parkedTail_) landHeld();
+        // (Those set aside by a launch that left off wait for no tile.)
+        if (tilesAsTheyCome_ && (parkedIssued_ == parkedTail_ || std::exchange(aside_, false))) landHeld();
         else commitTiles();
         const U64 parkedBegin = parkedIssued_, parkedEnd = parkedTail_;
-        if (!count && parkedBegin == parkedEnd && !refineCount) return false;
+        if (!count && parkedBegin == parkedEnd && !refineCount && !rest) return false;
+        const U64 itemBegin = rest ? rest->begin : published_ * itemsPerChunk_, itemEnd = rest ? rest->end : (published_ + count) * itemsPerChunk_;
         // Each sample this launch runs makes at most one provisional sample, on top of those the launches in flight may.
-        const U64 mayRefine = partial_ ? (samples ? samples : U64(count) * itemsPerChunk_) + (parkedEnd - parkedBegin) + refineCount : 0;
+        const U64 mayRefine = partial_ ? (rest ? rest->most : samples ? samples : U64(count) * itemsPerChunk_) + (parkedEnd - parkedBegin) + refineCount : 0;
         cpu::need(refineBound() + mayRefine <= refineCapacity_, "Provisional-sample ring would overflow");
         // The bounded queue: whatever this launch runs could park again, on top of
         // every launch still in flight (the host sizes launches, MEM-05).
-        const U64 items = U64(count) * itemsPerChunk_ + (parkedEnd - parkedBegin);
+        const U64 items = itemEnd - itemBegin + (parkedEnd - parkedBegin);
         cpu::need(!mayPark_ || parkedBound() - parkedBegin + items <= parkedCapacity_, "Parked-sample queue would overflow");
         // The ring may not overwrite chunks a queued launch still reads.
         cpu::need(published_ + count - oldestChunk() <= options_.ringChunks, "Mailbox ring full");
         const unsigned s = U32(launches_ % Slots);
         auto& staging = staging_[launches_ % staging_.size()];
-        std::memcpy(staging->host(), chunks, size_t(count) * sizeof(Chunk));
+        if (count) std::memcpy(staging->host(), chunks, size_t(count) * sizeof(Chunk));
         for (U32 done = 0; done < count;) {  // the ring wraps
             const U64 at = (published_ + done) % options_.ringChunks;
             const U32 n = U32(std::min<U64>(count - done, options_.ringChunks - at));
@@ -2144,8 +2190,8 @@ public:
         p.slot = s;
         p.refineIn = reinterpret_cast<const Refine*>(refineIn_[s]->pointer);
         p.refineInCount = refineCount;
-        p.itemBegin = published_ * itemsPerChunk_;
-        p.itemEnd = (published_ + count) * itemsPerChunk_;
+        p.itemBegin = itemBegin;
+        p.itemEnd = itemEnd;
         p.parkedBegin = parkedBegin;
         p.parkedEnd = parkedEnd;
         p.mode = 0;
@@ -2163,7 +2209,8 @@ public:
 
         readBack(r);
         slot.done = r.done;
-        Flight flight{launches_, published_, count, parkedEnd - parkedBegin, items, gpu::StartClock::now(), &r};
+        Flight flight{launches_, rest ? rest->begin / itemsPerChunk_ : published_, count, parkedEnd - parkedBegin, items, gpu::StartClock::now(), &r};
+        flight.itemBegin = itemBegin, flight.itemEnd = itemEnd, flight.most = rest ? rest->most : samples;
         flight.refines = refineCount;
         flight.mayRefine = mayRefine;
         flight.samples = samples;
@@ -2184,7 +2231,31 @@ public:
     // A heavy dragon's coarse first pass took 11.8 s to finish its two launches out (131K samples each, about 22K a
     // second) after its full geometry was ready (2026-12-13). Not the pass chain's launches (their own counter).
     void cutShort() {
-        if (inFlight_.empty() || !state_ || !stream_) return;
+        if (cutLaunches(false)) cut_ = true;
+    }
+
+    // Held (Watch::hold: the mouse went down in Modo, or an edit is being read there): the launch out leaves the card to others within
+    // milliseconds, and nothing it was given is lost. Windows gives the card to another program between two launches and never within one,
+    // and one at rest lasts 0.15 s, up to half a second through a lens: for as long Modo's own viewport stood still at the start of each
+    // orbit (rhea/DESIGN.md 70). Cut as a stopped frame's are, but with the counter's highest byte alone written: from then on claims are
+    // past its items, and its paths end at the next surface they come to, set aside to be run again (parked), while the counter's other
+    // bytes go on telling how far it had come. What it had not begun waits for goOn. A launch of more items than those bytes count, and the
+    // pass chain's, run to their end.
+    void leaveOff() { cutLaunches(true); }
+    // Whether something waits to be gone on with; the first of it launched, its samples returned.
+    bool leftOff() const { return !rests_.empty(); }
+    U64 goOn() {
+        const Rest rest = rests_.front();
+        cpu::need(launch(nullptr, 0, nullptr, 0, rest.samples, &rest), "GPU launch lost");
+        rests_.pop_front();
+        return rest.samples;
+    }
+
+private:
+    static constexpr U32 Counted = 1u << 24;  // the items that a claim counter's lower three bytes tell apart
+    // Each launch out cut; kept: to be gone on with. Whether one was.
+    bool cutLaunches(bool kept) {
+        if (inFlight_.empty() || !state_ || !stream_) return false;
         if (!cutStream_) {
             gpu::Driver::check(driver.cuStreamCreate_p(&cutStream_, CU_STREAM_NON_BLOCKING));
             cutPast_ = pinned(sizeof(U32));
@@ -2192,30 +2263,37 @@ public:
             cutDone_ = std::make_shared<TimingEvent>(driver);
         }
         bool cut = false;
-        for (const Flight& f : inFlight_) {
+        for (Flight& f : inFlight_) {
             if (f.chain || !f.readback || !f.readback->begun) continue;
+            if (kept && (f.left || f.itemEnd - f.itemBegin + options_.launchThreads >= Counted)) continue;
             const size_t slot = size_t(f.launch % Slots) * sizeof(U32);
             // One not begun: its parameters, which the card copies from pinned memory only as it comes to them, name nothing
             // to run. (Its counters pushed past alone, its threads each had a sample in hand by the time the write came.)
             if (f.params && driver.cuEventQuery_p(f.readback->begun->value) == CUDA_ERROR_NOT_READY) {
                 f.params->itemEnd = f.params->itemBegin;
-                f.params->parkedEnd = f.params->parkedBegin;
-                f.params->refineInCount = 0;
+                if (!kept) f.params->parkedEnd = f.params->parkedBegin, f.params->refineInCount = 0;
             }
             gpu::Driver::check(driver.cuStreamWaitEvent_p(cutStream_, f.readback->begun->value, 0));
-            for (const size_t at : {offsetof(DeviceState, refineClaimed), offsetof(DeviceState, unparked), offsetof(DeviceState, claimed)})
-                gpu::Driver::check(driver.cuMemcpyHtoDAsync_v2_p(state_->pointer + at + slot, cutPast_->host(), sizeof(U32), cutStream_));
+            if (kept) {
+                // (Those run again first are not its items: each is claimed, ends at its first surface, and is set aside once more.)
+                gpu::Driver::check(driver.cuMemcpyHtoDAsync_v2_p(state_->pointer + offsetof(DeviceState, claimed) + slot + 3, static_cast<char*>(cutPast_->host()) + 3, 1, cutStream_));
+                f.left = true;
+            } else
+                for (const size_t at : {offsetof(DeviceState, refineClaimed), offsetof(DeviceState, unparked), offsetof(DeviceState, claimed)})
+                    gpu::Driver::check(driver.cuMemcpyHtoDAsync_v2_p(state_->pointer + at + slot, cutPast_->host(), sizeof(U32), cutStream_));
             cut = true;
         }
-        if (!cut) return;
-        cut_ = true;
+        if (!cut) return false;
         // What the lane's stream takes next (the next frame's state cleared), after the cut's writes.
         gpu::Driver::check(driver.cuEventRecord_p(cutDone_->value, cutStream_));
         gpu::Driver::check(driver.cuStreamWaitEvent_p(stream_, cutDone_->value, 0));
         // Sent to the card now: Windows' display driver holds a stream's commands in a batch until something asks after
         // them, and the writes waited there till the running launch had ended (8.35 s on the card, as long as one uncut).
         driver.cuEventQuery_p(cutDone_->value);  // not ready yet, as expected
+        return true;
     }
+
+public:
 
     // Collects the oldest launch if it has finished; never waits.
     bool poll(Completion& out) {
@@ -2228,6 +2306,7 @@ public:
         out.parkedRun = f.parked;
         out.refinesRun = f.refines;
         out.samples = f.samples;
+        out.left = f.left;
         out.errors = state.errors;
         std::copy(state.profile, state.profile + ProfileStages, profile_);  // the frame's so far
         if (state.exceptionIndex && !exceptionLogged_) {
@@ -2252,6 +2331,13 @@ public:
         gpu::Driver::check(driver.cuEventElapsedTime_p(&ms, f.readback->begun->value, f.readback->ended->value));
         out.deviceSeconds = ms / 1000.0;
         parkedTail_ = cut_ ? parkedIssued_ : state.parkedTail;  // (of a launch cut short, none is run again)
+        if (f.left && !cut_) {
+            // Each thread claimed once in vain before it left (async_gpu.cu, Feed): the others are the items it had come to.
+            const U64 claimed = state.claimed[f.launch % Slots] & (Counted - 1u), threads = options_.launchThreads, items = f.itemEnd - f.itemBegin;
+            const U64 begun = std::min(items, claimed > threads ? claimed - threads : 0);
+            if (begun < items) rests_.push_back({f.itemBegin + begun, f.itemEnd, f.samples * (items - begun) / items, f.most});
+            aside_ = parkedTail_ > parkedIssued_;
+        }
         // A frame sized not to park (sizeParked) that did: its small queue may have wrapped, so the frame is not trusted.
         cpu::need(mayPark_ || parkedTail_ - parkedIssued_ <= parkedCapacity_, "A sample parked in a frame sized not to park");
         if (adaptive_) std::copy(state.passDone, state.passDone + MaxPasses, passDone_.begin());
@@ -3160,6 +3246,15 @@ public:
         Borrowed(const Borrowed&) = delete;
         Borrowed& operator=(const Borrowed&) = delete;
     };
+    // How long a launch of the light is on the card at a time, in milliseconds, before it leaves off and the next goes on with it
+    // (rhealight::Launch::ticks). XPU2_SESSION_RHEA_PIECE_MS; 0: each whole, as they were.
+    double rheaPieceMs() const {
+        static const double ms = [] {
+            const char* v = std::getenv("XPU2_SESSION_RHEA_PIECE_MS");
+            return v && *v ? std::max(0.0, std::atof(v)) : 6.0;
+        }();
+        return secondsPerTick_ > 0 ? ms : 0.0;
+    }
     // The stream the light's answers come by while its launch runs, made once. XPU2_SESSION_RHEA_LANDING=0: they come after it.
     bool rheaLanding() {
         static const bool off = [] {
@@ -3175,10 +3270,12 @@ public:
         return true;
     }
     // What landing.h asks of the card for the light's answers: the launch under way counts them, and they come by a stream of their own. Asked
-    // by whichever of the caller's threads waits, one at a time.
+    // by whichever of the caller's threads waits, one at a time. more: another piece of a launch that goes in pieces sent; false: no more are.
     struct Fetching {
         GpuLane& lane;
         size_t blocks;
+        std::function<bool()> more;
+        bool asked = false;
         bool came() {
             const Borrowed here(lane.driver);
             return lane.rheaLight_.landingDone->ready();
@@ -3196,7 +3293,12 @@ public:
         }
         bool over() {
             const Borrowed here(lane.driver);
-            return lane.rheaLight_.done->ready();
+            if (!lane.rheaLight_.done->ready()) return asked = false;
+            if (!more) return true;
+            // (Every piece sent is over. Whether they were enough, the counts tell that are asked for now: asked again, they were not.)
+            if (!std::exchange(asked, true)) return false;
+            asked = false;
+            return !more();
         }
 
     private:
@@ -3327,6 +3429,13 @@ public:
             gpu::Driver::check(driver.cuMemsetD8Async_p(r.counts->pointer + 2 * sizeof(U32), 0, sizeof(U32), stream_));
         } else
             L.s.tolds = 0;
+        // In pieces: each thread's point waits in between.
+        const bool pieces = !hitsAlone && rheaPieceMs() > 0;
+        if (pieces) {
+            room(r.kept, size_t(width) * sizeof(rhealight::InHand));
+            L.kept = reinterpret_cast<rhealight::InHand*>(r.kept->pointer);
+            L.ticks = std::max<U64>(1, U64(rheaPieceMs() * 1e-3 / secondsPerTick_));
+        }
         // The light that stands while lamps change, and those lamps as they were (rhea/DESIGN.md 60).
         L.s.stood.slots = nullptr, L.s.stood.grads = nullptr, L.s.stood.extras = nullptr, L.s.gone = nullptr, L.s.goneTold = nullptr, L.s.goneUsed = nullptr;
         if (ahead && job.s.stood.slots) {
@@ -3414,13 +3523,24 @@ public:
             gpu::Driver::check(driver.cuMemsetD8Async_p(r.counts->pointer + 5 * sizeof(U32), 0, sizeof(U32), stream_));
             L.said = reinterpret_cast<U32*>(r.counts->pointer) + 5, L.which = reinterpret_cast<U32*>(r.which->pointer);
             L.blocks = reinterpret_cast<U32*>(r.blocks->pointer), L.blockShift = BlockShift;
+        } else if (pieces) {
+            gpu::Driver::check(driver.cuMemsetD8Async_p(r.counts->pointer + 5 * sizeof(U32), 0, sizeof(U32), stream_));
+            L.answered = reinterpret_cast<U32*>(r.counts->pointer) + 5;
         }
-        room(r.launch, sizeof L);
-        copyIn(r.launch, &L, sizeof L);
+        // (Twice: as it begins, and as its further pieces go on.)
+        room(r.launch, 2 * sizeof L);
+        gpu::Driver::check(driver.cuMemcpyHtoDAsync_v2_p(r.launch->pointer, &L, sizeof L, stream_));
         p.mode = 8;
         p.partial = 1;  // a texture's tile not on the card yet: its next level up, and the tile asked for
         p.rheaStore = reinterpret_cast<const void*>(r.launch->pointer);
         auto& slot = takeParams(p);
+        ParamSlot* onward = nullptr;
+        if (pieces) {
+            L.goesOn = 1;
+            gpu::Driver::check(driver.cuMemcpyHtoDAsync_v2_p(r.launch->pointer + sizeof L, &L, sizeof L, stream_));
+            p.rheaStore = reinterpret_cast<const void*>(r.launch->pointer + sizeof L);
+            onward = &takeParams(p, &slot);
+        }
         if (!r.begun) r.begun = std::make_shared<TimingEvent>(driver), r.between = std::make_shared<TimingEvent>(driver), r.ended = std::make_shared<TimingEvent>(driver);
         gpu::Driver::check(driver.cuEventRecord_p(r.begun->value, stream_));
         if (ahead) {
@@ -3429,11 +3549,25 @@ public:
             gpu::Driver::check(driver.cuEventRecord_p(r.between->value, stream_));
         }
         gpu::launched("Rhea's light");
-        ox(optixLaunch(r.pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &r.sbt, width, 1, 1));
-        gpu::Driver::check(driver.cuEventRecord_p(r.ended->value, stream_));
+        if (!r.done) r.done = std::make_shared<gpu::Event>(driver);
+        U32 sentPieces = 0;
+        const auto piece = [&] {
+            ParamSlot& own = sentPieces ? *onward : slot;
+            ox(optixLaunch(r.pipeline, stream_, own.device->pointer, sizeof(LaunchParams), &r.sbt, width, 1, 1));
+            gpu::Driver::check(driver.cuEventRecord_p(r.ended->value, stream_));
+            ++sentPieces;
+            if (!pieces) return;
+            // (Handed to the card by itself: what nobody asks after, Windows' driver puts into one packet with what follows.)
+            gpu::Driver::check(driver.cuEventRecord_p(r.done->value, stream_));
+            r.done->ready();
+        };
+        // As many as the last such launch took, so that the card always has the next at hand; the rest as it turns out.
+        U32& likely = r.likely[count > 100000 ? 1 : 0];
+        constexpr U32 PiecesMost = 400;
+        do piece();
+        while (pieces && sentPieces < std::min(likely, PiecesMost));
         const auto sent = std::chrono::steady_clock::now();
         const void* out = r.litHost->host();
-        if (!r.done) r.done = std::make_shared<gpu::Event>(driver);
         ensure(r.read.state, sizeof(DeviceState));
         const auto over = [&] { gpu::Driver::check(driver.cuEventRecord_p(r.done->value, stream_)); };
         const auto counted = [&] { copyOut(r.countsHost, r.counts, Counts * sizeof(U32)), readBack(r.read), over(); };
@@ -3443,6 +3577,7 @@ public:
         if (landing) over();
         else copyOut(r.litHost, r.lit, litBytes), counted();
         slot.done = r.done;
+        if (onward) onward->done = r.done;
         if (meanwhile) {
             // Sent to the card now, before the caller's own work: Windows' display driver holds a stream's commands in a batch
             // until something asks after them (as in cutShort), and the launch waited there till that work was over: card
@@ -3454,7 +3589,12 @@ public:
             // The answers given to the caller as they come. After the launch, the 56 MB of a step of the user's car at 1920 x 1080 took 5 ms to
             // come and 8 more to be made into the picture, the card idle.
             r.done->ready();
-            Fetching card{*this, blocks};
+            Fetching card{*this, blocks, {}};
+            if (pieces) card.more = [&] {
+                if (sentPieces >= PiecesMost) return false;
+                piece(), over(), r.done->ready();
+                return true;
+            };
             Landing<Fetching> answers(card, count, BlockShift, r.blocksWere);
             taking(static_cast<const rhealight::Lit*>(r.litHost->host()), static_cast<const U32*>(r.whichHost->host()), [&](size_t need) { return answers.wait(need); });
             answers.finish();
@@ -3462,6 +3602,13 @@ public:
             counted();
         }
         while (!r.done->ready()) std::this_thread::yield();
+        // (Not done yet with these: more of them.)
+        while (pieces && !landing && static_cast<const U32*>(r.countsHost->host())[5] < U32(count) && sentPieces < PiecesMost) {
+            piece(), copyOut(r.litHost, r.lit, litBytes), counted();
+            while (!r.done->ready()) std::this_thread::yield();
+        }
+        // (One fewer where they were enough, so that it comes down again as the view gets easier.)
+        if (pieces) likely = sentPieces > likely ? sentPieces : std::max(1u, likely - 1u);
         const auto back = std::chrono::steady_clock::now();
         // The stopped frame's launches, over by now, collected before what this one asked for.
         for (Completion past; !inFlight_.empty();)
@@ -3489,10 +3636,11 @@ public:
         float aheadMs = 0;
         if (ahead) gpu::Driver::check(driver.cuEventElapsedTime_p(&aheadMs, r.begun->value, r.between->value));
         const auto since = [](auto from, auto to) { return std::chrono::duration<double, std::milli>(to - from).count(); };
-        char text[128], first[32] = "";
+        char text[160], first[32] = "", cut[32] = "";
         if (ahead) std::snprintf(first, sizeof first, " (%.1f ahead)", double(aheadMs));
-        std::snprintf(text, sizeof text, "%s%zu%s: %.1f+%.1f+%.1f%s", r.times.empty() ? "" : ", ", count, hitsAlone ? " hits" : "", since(entered, sent), double(ms),
-                      since(sent, back) - double(ms) + since(back, std::chrono::steady_clock::now()), first);
+        if (pieces) std::snprintf(cut, sizeof cut, " in %u pieces", sentPieces);
+        std::snprintf(text, sizeof text, "%s%zu%s: %.1f+%.1f+%.1f%s%s", r.times.empty() ? "" : ", ", count, hitsAlone ? " hits" : "", since(entered, sent), double(ms),
+                      since(sent, back) - double(ms) + since(back, std::chrono::steady_clock::now()), first, cut);
         if (r.times.size() < 200) r.times += text;
         return out;
     }
@@ -4345,6 +4493,8 @@ private:
         U64 refines = 0, mayRefine = 0;  // provisional samples it renders again; the most it may make
         U64 samples = 0;                 // its chunks' samples
         LaunchParams* params = nullptr;  // its parameters as the card will copy them (pinned: cutShort)
+        U64 itemBegin = 0, itemEnd = 0, most = 0;  // its chunks' items, and the most samples they may be
+        bool left = false;                         // it leaves off before its end (leaveOff)
     };
     // The pass chain's kernels and buffers (beginChain).
     struct Chain {
@@ -4427,6 +4577,148 @@ private:
         return motion;
     }
     size_t meshesReused_ = 0;
+    // A mesh in another pose: what it shares with the one it is a pose of (its triangles, its texture coordinates, its attributes) is on the
+    // card already. Its points, normals and derivatives go into buffers of its own, and its tree is built in place: both are used again when
+    // the same MeshData comes with the next pose but one (cpu::PosedMeshes), nothing of them asked for or given back meanwhile.
+    struct PoseRoom {
+        B vertices, normals, dpds, dpdt, tree, temporary;
+        size_t treeBytes = 0, temporaryBytes = 0;
+    };
+    std::map<const cpu::MeshData*, PoseRoom> poseRooms_;
+    void sendInto(B& to, const std::vector<surface::V3>& values) {
+        const size_t bytes = values.size() * sizeof(surface::V3);
+        if (!to || to->bytes < bytes) to = device(bytes);
+        sendLarge(to, values.data(), bytes);
+    }
+    // The poses' own program (async_pose.cu) and what each recipe is on the card, some 70 MB for a dragon: sent once, as its first pose comes.
+    struct PoseProgram {
+        CUmodule module = nullptr;
+        CUfunction points = nullptr, vertices = nullptr;
+        bool never = false;
+    } poseProgram_;
+    struct PoseTables {
+        std::shared_ptr<const cpu::PoseRecipe> of;
+        B mixFirst, mixOf, mixWeight, patches, vertexPatch, vertexRow, rows, ways, points, cage;
+    };
+    std::map<const cpu::PoseRecipe*, PoseTables> poseTables_;
+
+public:
+    // Whether the card works a pose out itself: its program is there, or made now (some milliseconds).
+    bool posesHere() {
+        PoseProgram& p = poseProgram_;
+        if (p.vertices || p.never) return p.vertices != nullptr;
+        p.never = true;
+        if (options_.posePtx.empty()) return false;
+        if (driver.cuModuleLoadData_p(&p.module, options_.posePtx.c_str()) != CUDA_SUCCESS) return p.module = nullptr, false;
+        if (driver.cuModuleGetFunction_p(&p.points, p.module, "posePoints") != CUDA_SUCCESS ||
+            driver.cuModuleGetFunction_p(&p.vertices, p.module, "poseVertices") != CUDA_SUCCESS)
+            p.points = p.vertices = nullptr;
+        return p.vertices != nullptr;
+    }
+
+private:
+    // A pose worked out on the card, into the room's buffers; false where it cannot be, and nothing is done.
+    bool poseHere(const cpu::MeshData& m, PoseRoom& room, const shade::MeshAttributes& a) {
+        if (!m.posedBy || !m.cage || !posesHere()) return false;
+        const cpu::PoseRecipe& by = *m.posedBy;
+        const X2SubdRecipe& r = by.r;
+        if (m.cage->size() != r.cageCount || m.positions.size() != r.vertexCount) return false;
+        PoseTables& t = poseTables_[&by];
+        const auto once = [&](B& to, const void* from, size_t bytes) {
+            if (to) return;
+            to = device(std::max<size_t>(bytes, 16));
+            sendLarge(to, from, bytes);
+        };
+        gpu::Allocating what("a mesh's poses");
+        if (!t.of) {
+            const size_t mixed = r.pointCount - r.cageCount, terms = r.mixFirst[mixed];
+            once(t.mixFirst, r.mixFirst, (mixed + 1) * sizeof(unsigned)), once(t.mixOf, r.mixOf, terms * sizeof(unsigned)), once(t.mixWeight, r.mixWeight, terms * sizeof(float));
+            once(t.patches, r.patches, size_t(r.patchCount) * cpu::PoseRecipe::Points * sizeof(unsigned));
+            once(t.vertexPatch, r.vertexPatch, size_t(r.vertexCount) * sizeof(unsigned)), once(t.vertexRow, r.vertexRow, size_t(r.vertexCount) * sizeof(unsigned));
+            once(t.rows, r.rows, size_t(r.rowCount) * X2_SUBD_ROW * sizeof(float)), once(t.ways, by.ways.data(), by.ways.size() * sizeof(float));
+            t.points = device(size_t(r.pointCount) * 4 * sizeof(float)), t.cage = device(size_t(r.cageCount) * sizeof(surface::V3));
+            t.of = m.posedBy;
+        }
+        // (A vertex that no face has keeps the place it has at rest.)
+        const cpu::MeshData& rest = *m.posedFrom;
+        const auto standing = [&](B& to, const std::vector<surface::V3>& values) {
+            if (!to || to->bytes < values.size() * sizeof(surface::V3)) sendInto(to, values);
+        };
+        standing(room.vertices, rest.positions);
+        if (a.normals) standing(room.normals, rest.normals);
+        const bool ways = a.dpds && a.dpdt && !by.ways.empty();
+        if (ways) standing(room.dpds, rest.dpds), standing(room.dpdt, rest.dpdt);
+        else if (a.dpds && a.dpdt) return false;
+        sendLarge(t.cage, m.cage->data(), m.cage->size() * sizeof(surface::V3));
+        const auto in = [](const B& b) { return b ? reinterpret_cast<float*>(b->pointer) : nullptr; };
+        const auto whole = [](const B& b) { return reinterpret_cast<const unsigned*>(b->pointer); };
+        PoseArgs args{};
+        args.cage = in(t.cage), args.mixFirst = whole(t.mixFirst), args.mixOf = whole(t.mixOf), args.mixWeight = in(t.mixWeight);
+        args.patches = whole(t.patches), args.vertexPatch = whole(t.vertexPatch), args.vertexRow = whole(t.vertexRow), args.rows = in(t.rows), args.ways = in(t.ways);
+        args.points = in(t.points), args.positions = in(room.vertices), args.normals = a.normals ? in(room.normals) : nullptr;
+        args.dpds = ways ? in(room.dpds) : nullptr, args.dpdt = ways ? in(room.dpdt) : nullptr;
+        args.cageCount = r.cageCount, args.pointCount = r.pointCount, args.vertexCount = r.vertexCount, args.side = by.side;
+        void* given[] = {&args};
+        constexpr unsigned Threads = 128;
+        gpu::launched("a mesh's pose");
+        gpu::Driver::check(driver.cuLaunchKernel_p(poseProgram_.points, (r.pointCount + Threads - 1) / Threads, 1, 1, Threads, 1, 1, 0, stream_, given, nullptr));
+        gpu::launched("a mesh's pose");
+        gpu::Driver::check(driver.cuLaunchKernel_p(poseProgram_.vertices, (r.vertexCount + Threads - 1) / Threads, 1, 1, Threads, 1, 1, 0, stream_, given, nullptr));
+        return true;
+    }
+    void poseOnCard(const std::shared_ptr<const cpu::MeshData>& data, bool passing) {
+        const cpu::MeshData& m = *data;
+        const MeshEntry& rest = meshCache_.at(m.posedFrom.get());
+        PoseRoom& room = poseRooms_[data.get()];
+        MeshEntry entry;
+        entry.data = data, entry.keep = rest.keep, entry.geometry = rest.geometry, entry.attributes = rest.attributes;
+        const bool here = poseHere(m, room, entry.attributes);
+        if (!here) {
+            // (Worked out by the processor, and sent. One that was left to the card is this step's own: nobody else has it yet.)
+            cpu::PosedMeshes::layOut(const_cast<cpu::MeshData&>(m));
+            sendInto(room.vertices, m.positions);
+        }
+        entry.geometry.vertices = reinterpret_cast<const surface::V3*>(room.vertices->pointer);
+        shade::MeshAttributes& a = entry.attributes;
+        for (int k = 0; k < 12; ++k) a.worldToObject[k] = m.worldToObject[k];
+        if (a.positions) a.positions = entry.geometry.vertices;
+        const auto own = [&](const surface::V3*& at, B& to, const std::vector<surface::V3>& values) {
+            if (!at) return;
+            if (!here) sendInto(to, values);
+            at = reinterpret_cast<const surface::V3*>(to->pointer);
+        };
+        own(a.normals, room.normals, m.normals);
+        if (a.dpds && a.dpdt) own(a.dpds, room.dpds, m.dpds), own(a.dpdt, room.dpdt, m.dpdt);
+        OptixBuildInput input{};
+        const unsigned flag = OPTIX_GEOMETRY_FLAG_DISABLE_ANYHIT;
+        const CUdeviceptr points = room.vertices->pointer;
+        input.type = OPTIX_BUILD_INPUT_TYPE_TRIANGLES;
+        auto& tri = input.triangleArray;
+        tri.vertexBuffers = &points;
+        tri.numVertices = unsigned(m.positions.size());
+        tri.vertexFormat = OPTIX_VERTEX_FORMAT_FLOAT3;
+        tri.vertexStrideInBytes = sizeof(surface::V3);
+        tri.indexBuffer = reinterpret_cast<CUdeviceptr>(entry.geometry.triangles);
+        tri.numIndexTriplets = unsigned(m.triangles.size());
+        tri.indexFormat = OPTIX_INDICES_FORMAT_UNSIGNED_INT3;
+        tri.indexStrideInBytes = sizeof(cpu::Tri);
+        tri.flags = &flag;
+        tri.numSbtRecords = 1;
+        OptixAccelBuildOptions options{};
+        options.buildFlags = passing ? OPTIX_BUILD_FLAG_PREFER_FAST_BUILD : OPTIX_BUILD_FLAG_PREFER_FAST_TRACE;
+        options.operation = OPTIX_BUILD_OPERATION_BUILD;
+        OptixAccelBufferSizes sizes{};
+        ox(optixAccelComputeMemoryUsage(optix_, &options, &input, 1, &sizes));
+        gpu::Allocating what("a posed mesh's ray-tracing structure");
+        if (!room.temporary || room.temporary->bytes < sizes.tempSizeInBytes) room.temporary = device(std::max<size_t>(sizes.tempSizeInBytes, 16));
+        if (!room.tree || room.tree->bytes < sizes.outputSizeInBytes) room.tree = device(std::max<size_t>(sizes.outputSizeInBytes, 16));
+        ox(optixAccelBuild(optix_, stream_, &options, &input, 1, room.temporary->pointer, room.temporary->bytes, room.tree->pointer, room.tree->bytes, &entry.handle,
+                           nullptr, 0));
+        // (Waited for by the tree over them all, made next: buildTops. What it stands on stays as long as it does.)
+        for (const B& b : {room.vertices, room.normals, room.dpds, room.dpdt, room.tree})
+            if (b) entry.keep.push_back(b);
+        meshCache_[data.get()] = std::move(entry);
+    }
     // A triangle mesh's buffers, structure and records made on the card.
     MeshEntry meshOnCard(const std::shared_ptr<const cpu::MeshData>& data) {
         const cpu::MeshData& m = *data;
@@ -4903,6 +5195,10 @@ private:
     }
     B uploadLarge(const void* data, size_t bytes) {
         auto d = device(bytes);
+        sendLarge(d, data, bytes);
+        return d;
+    }
+    void sendLarge(const B& d, const void* data, size_t bytes) {
         for (int k = 0; k < 2; ++k)
             if (!uploadStaging_[k]) uploadStaging_[k] = pinned(StagingChunk), uploadLanded_[k] = std::make_shared<gpu::Event>(driver);
         const char* from = static_cast<const char*>(data);
@@ -4916,7 +5212,6 @@ private:
             gpu::Driver::check(driver.cuEventRecord_p(uploadLanded_[k]->value, stream_));
             uploadPending_[k] = true;
         }
-        return d;
     }
     // An acceleration structure, compacted (OptiX's compaction), its temporary memory and the uploads it read let go as
     // soon as it is made. Before, every build's temporary memory and every upload's pinned copy were held until the whole
@@ -5664,12 +5959,12 @@ private:
     }
     // Every slot busy (an HD frame's many small launches, after the frame's tiles took theirs: the user's animation left
     // XPU2 so on frame 31): waits for the earliest to finish rather than giving up, as each launch ends by itself; only a
-    // card that has not finished one in 30 s is given up on.
-    ParamSlot& takeParams(const LaunchParams& p) {
+    // card that has not finished one in 30 s is given up on. but: not this one, taken for the launch at hand.
+    ParamSlot& takeParams(const LaunchParams& p, const ParamSlot* but = nullptr) {
         const auto start = std::chrono::steady_clock::now();
         for (;;) {
             for (auto& slot : params_)
-                if (!slot.done || slot.done->ready()) {
+                if (&slot != but && (!slot.done || slot.done->ready())) {
                     std::memcpy(slot.host->host(), &p, sizeof(p));
                     copyIn(slot.device, slot.host->host(), sizeof(p));
                     slot.done.reset();
@@ -5684,11 +5979,12 @@ private:
     // real queue; with them, each of the frame's samples may wait on the queue and run again, twice over at most, up to
     // 2^26 (1 GB of the card). With partial shading a missing tile is read a level up, always on the card, so nothing parks
     // but where a texture has no level up (one of a single pixel): such a frame keeps the small queue too, and the card its
-    // gigabyte. The pass chain, which parks, sizes it as before.
+    // gigabyte. The pass chain, which parks, sizes it as before. A realtime frame has room for what a launch that leaves off sets aside
+    // (leaveOff): a sample a thread, and as many again while those are being run.
     void sizeParked(bool partial) {
         mayPark_ = fine_.tiles > 0 && (!partial || singleLevel_);
         const U64 tiles = U64((plan_->width + 7) / 8) * ((plan_->height + 7) / 8);
-        const U32 wanted = mayPark_ ? U32(std::min<U64>(2 * tiles * TilePixels * plan_->spp + 1024, 1ull << 26)) : 1024u;
+        const U32 wanted = mayPark_ ? U32(std::min<U64>(2 * tiles * TilePixels * plan_->spp + 1024, 1ull << 26)) : plan_->realtime ? 2u * options_.launchThreads + 1024u : 1024u;
         if (parked_ && parkedCapacity_ >= wanted) return;
         parked_.reset();
         parkedCapacity_ = wanted;
@@ -5702,7 +5998,10 @@ private:
         for (auto& f : inFlight_) bound += f.mayPark;
         return bound;
     }
-    U64 oldestChunk() const { return inFlight_.empty() ? published_ : inFlight_.front().firstChunk; }
+    U64 oldestChunk() const {
+        const U64 oldest = inFlight_.empty() ? published_ : inFlight_.front().firstChunk;
+        return rests_.empty() ? oldest : std::min(oldest, rests_.front().begin / itemsPerChunk_);
+    }
     // The most provisional samples the launches in flight may still make (the host reads the ring after each).
     U64 refineBound() const {
         U64 bound = 0;
@@ -5796,6 +6095,8 @@ private:
         // last fetch.
         B which, whichHost, blocks, blocksHost;
         std::vector<U32> blocksWere;
+        B kept;                          // what the threads of a launch that leaves off have in hand (rhealight::InHand)
+        U32 likely[2] = {1, 1};          // in how many pieces the last launches went, of few points and of many
         CUstream landing = nullptr;
         std::shared_ptr<gpu::Event> landingDone;
         size_t tiles = 0;  // texture tiles its launches asked for
@@ -5914,6 +6215,8 @@ private:
     U32 itemsPerChunk_ = 0, parkedCapacity_ = 0;
     bool mayPark_ = false;  // the frame may park samples (sizeParked)
     bool cut_ = false;  // its launches were cut short: what they set aside is nobody's (cutShort)
+    std::deque<Rest> rests_;  // what launches that left off had not begun (leaveOff)
+    bool aside_ = false;      // the parked samples are what such a one set aside
     bool singleLevel_ = false;  // a texture of one level, which partial shading cannot read a level up
     bool adaptive_ = false;  // the card keeps the odd-index samples' sums and counts its passes (begin)
     // The AOV film's channels and closest depths a pixel, a sample's scratch for them, and the clock's seconds a tick.

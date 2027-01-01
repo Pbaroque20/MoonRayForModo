@@ -234,6 +234,9 @@ class Session(QtCore.QObject):
     output = QtCore.Signal(str)
     ready = QtCore.Signal(int)
     memory_image = QtCore.Signal(object)
+    # A drag's step is on the screen, how many seconds it took and how long it had been waited for; and when it was taken up (drag_pace).
+    stepped = QtCore.Signal(int, float, float)
+    taken = QtCore.Signal(int, float)
     acknowledged = QtCore.Signal(int)
     warnings = QtCore.Signal(object)
     failed = QtCore.Signal(str)
@@ -356,6 +359,9 @@ class Session(QtCore.QObject):
         env.insert('MOONRAY_MODO_OPEN_MESH_REFRACTION', '1' if self.open_refraction else '0')
         # How large a drag's pictures are drawn (native.ipr_drag_size, moonlightipr_session.cpp's DragSize).
         env.insert('MOONLIGHTIPR_QUARTER', self.drag_size)
+        if getattr(self, 'of_the_preview', False):
+            from . import live_window
+            live_window.tell(env)
         self.process.setProcessEnvironment(env); self.process.setWorkingDirectory(str(self.root))
         self.process.setProgram(str(self.directory / EXECUTABLE))
         self.process.setArguments([str(self.directory / PROGRAM)])
@@ -382,9 +388,13 @@ class Session(QtCore.QObject):
         known = self.sent['keys'] if self.sent is not None and self.sent.get('keys') is not None else self.known
         self.packer = Packer(request, known, self.root / ('%d.mls' % request['id']), self)
         self.packer.finished.connect(self._packed)
-        self.packer.start()
         from . import drag_timing
         self.packer.asked = drag_timing.now()
+        self.packer.start()
+        if self.__dict__.pop('ahead', False):
+            # Modo is about to draw its own views of something new, which would hold the word that this is packed for a second or two (render.AHEAD_WAIT).
+            from .render import AHEAD_WAIT
+            if self.packer.wait(AHEAD_WAIT): self._packed(); self._push(); return
         # A scene made ready for longer than a second says what it is doing: caching, where the Scene cache did not
         # hold its meshes (a heavy scene's first load, or new meshes); loading from the cache, where all it asked for
         # was kept; else preparing it.
@@ -419,7 +429,16 @@ class Session(QtCore.QObject):
         self.steps[request['id']] = dict(request, written=drag_timing.now())
         if self.takes_cuts: self._tell(request, 'step %d %s %d %d' % (request['id'], moonlightipr_steps.CUTS.decode('ascii'), whole.id, len(told)), told)
         else: self._tell(request, 'step %d %s %d %s' % (request['id'], moonlightipr_steps.WORD.decode('ascii'), whole.id, told.hex()))
+        self._push()
         return True
+
+    def _push(self):
+        """What was written for the session goes to it now. Qt sends it only once Modo's thread comes back to its events, behind a move of the mouse
+        or a picture of Modo's own view, 10 to 40 ms in a drag; and after something new in the scene, behind Modo's drawing of that."""
+        if self.__dict__.get('_pushing') or not self.running(): return
+        self._pushing = True        # (Qt may read what the session says meanwhile, which may have the next one written)
+        try: self.process.waitForBytesWritten(5)
+        finally: self._pushing = False
 
     def _step_answered(self, generation, applied):
         """The session took a step up, or passed it over for a newer one (applied); or could not lay it over its scene, which has that one and
@@ -542,12 +561,13 @@ class Session(QtCore.QObject):
         self.partial += text
         while '\n' in self.partial:
             line, self.partial = self.partial.split('\n', 1)
-            if line.startswith('@@MODO_SHARED '):
+            if line.startswith(('@@MODO_SHARED ', '@@MODO_LIVE ')):
                 try:
-                    from .shared_image import receive
+                    from .shared_image import receive, shown as live
                     from . import drag_timing
                     reading = drag_timing.now()
-                    packet = receive(line, self.process.processId(), self._room(line))
+                    # (One on the screen already, in a window of its own, is only told of: live_window.)
+                    packet = live(line) if line.startswith('@@MODO_LIVE ') else receive(line, self.process.processId(), self._room(line))
                     drag_timing.add('read', drag_timing.now() - reading)
                     # A frame of a scene that has since been replaced is acknowledged but not shown, but for a step of a
                     # drag's, its only frame, sent once the next step is on its way (drag_steps): shown unless a newer
@@ -578,6 +598,14 @@ class Session(QtCore.QObject):
             if len(parts) == 4 and parts[1] == 'SAMPLES':
                 # The samples a pixel of the frame about to come, for the label under the picture.
                 try: self.samples_now = (int(parts[2]), int(parts[3]))
+                except ValueError: pass
+                continue
+            if len(parts) == 4 and parts[1] == 'TAKEN':
+                try: self.taken.emit(int(parts[2]), float(parts[3]))
+                except ValueError: pass
+                continue
+            if len(parts) in (4, 5) and parts[1] == 'STEP':
+                try: self.stepped.emit(int(parts[2]), float(parts[3]) / 1000, float(parts[4]) / 1000 if len(parts) > 4 else 0.0)
                 except ValueError: pass
                 continue
             if len(parts) >= 4 and parts[1] == 'DEMAND':
@@ -689,12 +717,12 @@ class Session(QtCore.QObject):
         first samples alone (render.DRAG_SAMPLES). resume takes it up again where nothing was moved. Returns whether
         a render under way was held: none is where none was sent, or the last one is done or still waits its turn. The graphics card is
         woken for the drag that may come, whether or not there was anything to hold."""
-        if self.running() and not self.stopping and not self.closed and getattr(self, 'takes_steps', False): self.process.write(b'wake\n')
+        if self.running() and not self.stopping and not self.closed and getattr(self, 'takes_steps', False): self.process.write(b'wake\n'); self._push()
         if (not self.running() or self.stopping or self.closed or self.current is None or self.latest is not None
                 or self.packer is not None or getattr(self, 'done', None) == self.current):
             return False
         self.held = self.current
-        self.process.write(b'pause\n')
+        self.process.write(b'pause\n'); self._push()
         return True
 
     def resume(self):

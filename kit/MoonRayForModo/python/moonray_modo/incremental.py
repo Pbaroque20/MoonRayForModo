@@ -979,7 +979,7 @@ def camera_moves_only(scene,snapshot,identities):
     except (RuntimeError,LookupError,AttributeError):return None
 
 
-def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matrix=None,watched=None,skies=False,cuts=False):
+def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matrix=None,watched=None,skies=False,cuts=False,poses=()):
     """The scene sent last (snapshot) with only where things stand made new, for a drag that moves the camera rendered
     through or items that hang meshes: the transforms moved (identities) and every mesh and camera they carry asked
     where they now stand, nothing else read; a light or MoonRay item it moves is given its new place too (placed_records).
@@ -990,7 +990,8 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
     camera item chosen to render through rather than the scene's camera (Modo's render camera). skies: an environment's picture
     turned is a move as well (environments_turned), for a renderer that takes it as one. cuts: a Render Boolean moved is one too, or
     a part it cuts, the cut faces made again where they now stand (render_booleans.followed), for a renderer that takes those;
-    COME_AND_GO: for one that takes cut faces the scene sent has not. Reading a heavy car again for
+    COME_AND_GO: for one that takes cut faces the scene sent has not. poses: the mesh items these moves bend (a joint's), their points read
+    anew (pose_steps), for a renderer that takes those alone. Reading a heavy car again for
     each step of a camera drag held Modo ~150 ms a step; this asks it only for matrices."""
     from .host import world_matrix
     camera=snapshot.get('camera') or {}
@@ -1078,6 +1079,10 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
         if targets or (cutters and known is None):
             result['meshes']=[dict(mesh) for mesh in meshes]
             refresh_transforms(scene,result,identities,loose=loose)
+        if poses:
+            from .pose_steps import posed
+            result['meshes']=posed(scene,result.get('meshes') or (),poses)
+            if result['meshes'] is None:return _refused('a pose whose points cannot be had')
         if cuts and snapshot.get('render_booleans') and (cutters or any((mesh.get('source_item') or mesh['identity'].split('|')[0]) in targets for mesh in meshes)):
             from .render_booleans import followed
             # (A part that is not cut and cannot be told so either goes as anything else does: cut once it is let go of.)

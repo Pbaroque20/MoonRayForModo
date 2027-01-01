@@ -233,7 +233,7 @@ def refusal(session,vintage):
 
 def takes(session,what):
     """Whether the renderer a session runs takes something of the newer kinds: XPU2 says what as it starts, one built before it could
-    does not. 'lists': takes_lists; 'cuts': Render Booleans' cuts moved in a drag's steps (cut_steps)."""
+    does not. 'lists': takes_lists; 'cuts': Render Booleans' cuts moved in a drag's steps (cut_steps); 'poses': a joint's (pose_steps)."""
     return what in getattr(session,'_takes',()) and bool(getattr(session,'xpu2_active',False) and session.scene_memory)
 
 
@@ -264,6 +264,8 @@ class Session(QtCore.QObject):
     ready=QtCore.Signal(int)
     image=QtCore.Signal(int,str,str)
     memory_image=QtCore.Signal(object)
+    stepped=QtCore.Signal(int,float,float) # a drag's step is done, how many seconds it took and how long it had been waited for (drag_pace)
+    taken=QtCore.Signal(int,float)         # and when it was taken up, by the system's clock (drag_pace.here)
     acknowledged=QtCore.Signal(int)
     failed=QtCore.Signal(str)
     status=QtCore.Signal(str)
@@ -602,7 +604,7 @@ class Session(QtCore.QObject):
         _none_written(self.root);self._view_written=None
         say_choices(self.root,request.get('important'))
         self.select_view(self.view)
-        self.partial='';self.applied=None;self.sent=request;self._takes=frozenset();self.undo='';self.finished=None;self.counted='';self.__dict__.pop('gone',None)
+        self.partial='';self.applied=None;self.sent=request;self._takes=frozenset();self._poses=set();self.undo='';self.finished=None;self.counted='';self.__dict__.pop('gone',None)
         self.steps=[request['id']] if request.get('drag') else []  # (none of the process before it: submit)
         self.signature=(str(request['runtime']),request['threads'],request['mode'],request['bucket_size'],request.get('moonray_mode'))+native.source_switches()+(xpu2_chosen(self),)
         metadata=json.loads((request['runtime']/'modo-session.json').read_text(encoding='utf-8'))
@@ -625,6 +627,8 @@ class Session(QtCore.QObject):
         env.insert('MOONRAY_MODO_BUCKETS','1')
         env.insert('MOONRAY_MODO_BUCKET_SIZE',str(request['bucket_size']))
         env.insert('MOONRAY_MODO_SHARED','1')
+        from . import live_window
+        live_window.tell(env)
         if metadata.get('command_memory'):
             from .session_channel import Channel
             self.command_channel=Channel()
@@ -753,6 +757,14 @@ class Session(QtCore.QObject):
         self.partial+=text
         while '\n' in self.partial:
             line,self.partial=self.partial.split('\n',1)
+            if line.startswith('@@MODO_LIVE '):
+                # A drag's picture, on the screen without this thread (live_window): counted and noted as any other.
+                try:
+                    from .shared_image import shown
+                    packet=shown(line)
+                    if not self.stopping and not self.closed and self.latest and (packet[0]==self.latest['id'] or packet[0] in self.__dict__.get('steps',())):self.memory_image.emit(packet)
+                except ValueError:pass
+                continue
             if line.startswith('@@MODO_SHARED '):
                 try:
                     from .shared_image import receive
@@ -780,6 +792,10 @@ class Session(QtCore.QObject):
                 continue
             if line.startswith('@@MODO_XPU2 TAKES '):
                 self._takes=frozenset(line.split()[2:])
+                continue
+            if line.startswith('@@MODO_XPU2 POSES '):
+                # A geometry that XPU2 can follow through a drag's poses, by its points alone (pose_steps).
+                self.__dict__.setdefault('_poses',set()).add(line[len('@@MODO_XPU2 POSES '):].strip())
                 continue
             if line.startswith('@@MODO_XPU2 GEOMETRY '):
                 # What the scene comes to as it is rendered (facts.counted): not the small render's, which is cut for a small picture.
@@ -821,6 +837,14 @@ class Session(QtCore.QObject):
                 continue
             if not line.startswith('@@MODO_SESSION '):continue
             parts=line.strip().split()
+            if len(parts)==4 and parts[1]=='TAKEN':
+                try:self.taken.emit(int(parts[2]),float(parts[3]))
+                except ValueError:pass
+                continue
+            if len(parts) in (4,5) and parts[1]=='STEP':
+                try:self.stepped.emit(int(parts[2]),float(parts[3])/1000,float(parts[4])/1000 if len(parts)>4 else 0.0)
+                except ValueError:pass
+                continue
             if len(parts)!=3:continue
             try:generation=int(parts[2])
             except ValueError:continue

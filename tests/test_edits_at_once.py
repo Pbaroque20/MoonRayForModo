@@ -381,9 +381,9 @@ class SceneWriterWays(unittest.TestCase):
         self.assertIn('self.write_took = worker.took if worker.applied else 0', source)     # the first edit is waited for too
         self.assertIn('QUICK=.05;QUICK_WAIT=70', source)
         # Something new in the scene is waited for longer, that once: Modo draws all its views again before it says anything.
-        self.assertIn("quick,wait=(ADDED,ADDED_WAIT) if self.__dict__.pop('added',False) else (QUICK,QUICK_WAIT)", begin)
+        self.assertIn("quick,wait=(float('inf'),AHEAD_WAIT) if added=='ahead' else (ADDED,ADDED_WAIT) if added else (QUICK,QUICK_WAIT)", begin)
         self.assertIn('ADDED=.2;ADDED_WAIT=250', source)
-        self.assertIn('self.renderer.added=bool(reuse and not held and (new or gone or seen or tree))', (PACKAGE / 'panel.py').read_text(encoding='utf-8'))
+        self.assertIn("self.renderer.added='ahead' if adds else bool(reuse and not held and (gone or tree))", (PACKAGE / 'panel.py').read_text(encoding='utf-8'))
 
 
 class SentToTheSession(unittest.TestCase):
@@ -511,6 +511,35 @@ class WorkHeldForAnEdit(unittest.TestCase):
             asks = []
             heard(SimpleNamespace(_following=following, disposed=disposed, renderer=SimpleNamespace(hold_work=asks.append), _look_soon=lambda: None))
             self.assertEqual(asks, asked)
+
+
+    def test_something_new_is_looked_at_before_modo_draws_it(self):
+        """A mesh copied: Modo takes a second and more to draw a heavy one in its own views, and the kit's timers come after that."""
+        from moonray_modo import interaction
+        asked, ticks, dragged = [], [], [False]
+        qt = SimpleNamespace(QTimer=SimpleNamespace(singleShot=lambda ms, slot: asked.append((ms, slot))))
+        added, look = _function('panel.py', '_look_added', QtCore=qt), _function('panel.py', '_look_at_added')
+        timer = SimpleNamespace(isActive=lambda: True, start=lambda: ticks.append('timer'))
+        panel = SimpleNamespace(disposed=False, _following=True, _look_waits=None, _look_added_now='out of commands', timer=timer, _live_tick=lambda: ticks.append('look'))
+        with patch.object(interaction, 'dragging', lambda: dragged[0]):
+            for _ in range(3):              # (a command that makes three)
+                added(panel)
+            self.assertEqual(asked, [(0, 'out of commands')])
+            look(panel)
+            self.assertEqual((ticks, panel._look_waits), (['timer', 'look'], None))
+            for panel._following, panel.disposed, dragged[0] in ((False, False, False), (True, True, False), (True, False, True)):
+                added(panel)
+            self.assertEqual(len(asked), 1)
+        # Whichever timer brought the look (the preview's own is as often due first): its text is waited for longer than any other's, as Modo is
+        # only about to draw, and its pictures are seen meanwhile in the window of their own.
+        source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
+        tick = source[source.index('    def _live_tick(self):'):source.index('    def stop(self):')]
+        self.assertIn("adds=self.renderer.moonlightipr.ahead=bool(reuse and not held and (new or seen))", tick)
+        self.assertIn("self.renderer.added='ahead' if adds else bool(reuse and not held and (gone or tree))", tick)
+        self.assertRegex(tick, r"else scene,digest=digest\)\n +if adds:self\._shown_beside\(\)\n        except Exception")
+        self.assertIn('self._fit_again=self.renderer.moonlightipr.ahead=False', tick)
+        placed = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/changes.py').read_text(encoding='utf-8')
+        self.assertIn('self.new[identity]=kind;self.edits+=1;self._hear();self._came();return', placed)
 
 
 class PathsAsked(unittest.TestCase):

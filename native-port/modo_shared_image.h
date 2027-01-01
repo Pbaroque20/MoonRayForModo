@@ -2,6 +2,7 @@
 // Copyright 2026 Raphael Tobar
 #pragma once
 #include "modo_protocol_line.h"
+#include "modo_live_picture.h"
 #include <windows.h>
 #include <atomic>
 #include <cstdint>
@@ -29,7 +30,9 @@ class ModoSharedImage {
     bool taken() const { return mapping && WaitForSingleObject(ack,0)==WAIT_OBJECT_0; }
 public:
     ~ModoSharedImage(){clear();}
-    bool ready(){return !mapping || taken() || GetTickCount64()-publishedAt>=5000;}
+    bool free(){return !mapping || taken() || GetTickCount64()-publishedAt>=5000;}
+    // (While the kit wants a drag's pictures in a window of their own, there is always room for one.)
+    bool ready(){return ModoLivePicture::own().instead() || free();}
     // The event the kit sets as it takes the last picture handed over (null: none was).
     HANDLE taking() const { return ack; }
     // The last picture handed over (its mapping, rgb floats; null: none), until the next is written: what is on screen.
@@ -46,7 +49,13 @@ public:
     // convert, 4 for one ready to draw (8-bit RGBA, rows top to bottom, its key display8_...: shared_image.py).
     template<class Fill>
     bool publishBytes(const std::string& generation,const std::string& key,unsigned width,unsigned height,size_t bytesPerPixel,Fill fill) {
-        if(!width || !height || !ready())return false;
+        if(!width || !height)return false;
+        // One ready to draw, while a drag goes on: drawn by a window of its own without a turn of Modo's thread (modo_live_picture.h), and only told of.
+        if(bytesPerPixel==4 && ModoLivePicture::own().instead() && ModoLivePicture::own().write(width,height,fill)) {
+            modoProtocolLine("@@MODO_LIVE " + generation + " " + key + " " + std::to_string(width) + " " + std::to_string(height));
+            return true;
+        }
+        if(!free())return false;
         const size_t bytes=size_t(width)*height*bytesPerPixel;
         if(taken() && bytes==mappedBytes) {
             // The last picture taken: this one in its place.

@@ -70,7 +70,7 @@ class DisplayTable(unittest.TestCase):
 class StepWork(unittest.TestCase):
     def test_the_tick_is_timed_with_the_precise_clock(self):
         panel = read(KIT / 'panel.py')
-        self.assertIn('began=self._looked_at=clock.perf_counter()\n        if began<getattr(self,\'_live_rest\',0.0):', panel)
+        self.assertIn('began=clock.perf_counter()\n        if began<getattr(self,\'_live_rest\',0.0):', panel)
         self.assertIn('done=clock.perf_counter()', panel)
 
     def test_the_camera_is_kept_while_the_mouse_is_held(self):

@@ -196,7 +196,7 @@ class WhatIsKeptMovesToo(unittest.TestCase):
         """Each move sent as a move alone with no reading after it, and each reading that goes on from the one kept."""
         text = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
         said = "self.__dict__.setdefault('_moved_since_read',set()).update("
-        self.assertEqual(text.count(said), 3)
+        self.assertEqual(text.count(said), 4)      # (a pose's release among them)
         tick = text.split('    def _live_tick(self):')[1]
         self.assertIn("self._drag_count('released as a move alone')\n                    if items:" + said + 'items)', tick)
         self.assertIn(said + 'moved)', text.split('def _drag_settled')[1].split('def _drag_settle_said')[0])

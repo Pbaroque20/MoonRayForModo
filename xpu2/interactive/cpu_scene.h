@@ -49,6 +49,10 @@
 #include <set>
 #include <mutex>
 #include <future>
+#include <atomic>
+#include <map>
+#include <thread>
+#include <immintrin.h>
 namespace xpu2::interactive::cpu {
 namespace rdl=scene_rdl2::rdl2;
 using surface::V3;
@@ -118,6 +122,12 @@ struct MeshData {std::string name;std::vector<V3> positions;std::vector<Tri> tri
  bool coarse=false;
  // How long MoonRay's tessellation of it took, in seconds (0: a plain mesh): what the cache keeps of it goes by that (MeshShapes).
  double madeSeconds=0;
+ // How its vertices come of its cage's (the tessellation's number, X2SubdOutput::recipe; 0: that is not told), and the cage it was made of, in
+ // world space. posedFrom: the mesh this one is a pose of (pose_recipe.h), all but the points, normals and derivatives that one's; poses: how
+ // many it has been given.
+ unsigned long long recipe=0;std::shared_ptr<const std::vector<V3>> cage;std::shared_ptr<const MeshData> posedFrom;unsigned poses=0;
+ // posedBy: the recipe it is posed by. laidOut: whether its points here are of this pose, or the graphics card's alone (a drag's step).
+ std::shared_ptr<const struct PoseRecipe> posedBy;bool laidOut=true;
  // Whether the surface is open (an edge with one triangle on it), worked out once (openSurface): -1 not yet.
  mutable signed char openCached=-1;
  // The boxes round parts of it (partBoxes), once they were asked for.
@@ -964,7 +974,8 @@ inline void buildBakeMap(Plan::CameraMapData& out,int width,int height,int udim,
 // MoonRay's render space (the camera's), as the tessellation's camera frustums are; the quads come back to world space.
 struct SubdLibrary{X2SubdTessellateFn tessellate=nullptr;X2SubdFreeFn release=nullptr;X2VdbReadFn vdbRead=nullptr;X2VdbFreeFn vdbFree=nullptr;
  X2VdbHistogramFn vdbHistogram=nullptr;X2VdbHistogramFreeFn vdbHistogramFree=nullptr;X2VdbHistogramMappedFn vdbHistogramMapped=nullptr;
- X2VdbVelocityFn vdbVelocity=nullptr;X2PolyTessellateFn polyTessellate=nullptr;X2PolyFreeFn polyRelease=nullptr;};
+ X2VdbVelocityFn vdbVelocity=nullptr;X2PolyTessellateFn polyTessellate=nullptr;X2PolyFreeFn polyRelease=nullptr;
+ X2SubdRecipeFn recipe=nullptr;X2SubdRecipeFreeFn recipeFree=nullptr;};
 inline const SubdLibrary& subdLibrary(){
  static const SubdLibrary lib=[]{SubdLibrary l;wchar_t path[MAX_PATH];const DWORD n=GetModuleFileNameW(nullptr,path,MAX_PATH);
 #ifdef XPU2_AVX2_SESSION
@@ -975,6 +986,8 @@ inline const SubdLibrary& subdLibrary(){
   if(n&&n<MAX_PATH)if(HMODULE h=LoadLibraryW((fs::path(path).parent_path()/geometry).c_str())){
    l.tessellate=reinterpret_cast<X2SubdTessellateFn>(reinterpret_cast<void*>(GetProcAddress(h,"x2SubdTessellate")));
    l.release=reinterpret_cast<X2SubdFreeFn>(reinterpret_cast<void*>(GetProcAddress(h,"x2SubdFree")));
+   l.recipe=reinterpret_cast<X2SubdRecipeFn>(reinterpret_cast<void*>(GetProcAddress(h,"x2SubdRecipe")));
+   l.recipeFree=reinterpret_cast<X2SubdRecipeFreeFn>(reinterpret_cast<void*>(GetProcAddress(h,"x2SubdRecipeFree")));
    l.vdbRead=reinterpret_cast<X2VdbReadFn>(reinterpret_cast<void*>(GetProcAddress(h,"x2VdbRead")));
    l.vdbFree=reinterpret_cast<X2VdbFreeFn>(reinterpret_cast<void*>(GetProcAddress(h,"x2VdbFree")));
    l.vdbHistogram=reinterpret_cast<X2VdbHistogramFn>(reinterpret_cast<void*>(GetProcAddress(h,"x2VdbHistogram")));
@@ -993,7 +1006,9 @@ struct SubdSurface{std::vector<V3> positions,normals,dpds,dpdt;std::vector<float
  std::vector<SubdAttribute> attributes;
  // A deforming mesh's later time steps on the same tessellation (tessellateSubdivision's laterSteps).
  std::vector<std::vector<V3>> steps,stepNormals,stepDpds,stepDpdt;
- double seconds=0;};  // how long it took (MeshData::madeSeconds)
+ double seconds=0;  // how long it took (MeshData::madeSeconds)
+ unsigned long long recipe=0;std::shared_ptr<const std::vector<V3>> cage;};  // MeshData's
+#include "pose_recipe.h"
 inline void primitiveAttributes(const rdl::SceneObject& o,struct MeshData& m,size_t uniformCount,size_t vertexCount,size_t varyingCount,size_t faceVaryingCount,
                                 std::vector<std::pair<std::string,unsigned>>* named);
 // scene_rdl2 xfmPoint with an Xform3f made of a Mat4d: (x vx + (y vy + z vz)) + p in floats.
@@ -1127,6 +1142,12 @@ template<class F> inline void parallelRange(size_t n,const F& f){
  for(auto& t:pool)t.join();if(failed)std::rethrow_exception(failed);}
 // A part of preparation timed while it is in scope (PrepLaps::parts).
 struct PrepPart{const char* what;long long began=nowNs();~PrepPart();};
+// A cage's vertices where its geometry stands (row vectors).
+inline std::shared_ptr<const std::vector<V3>> worldCage(const rdl::Vec3fVector& v,const rdl::Mat4d& m){
+ auto out=std::make_shared<std::vector<V3>>(v.size());
+ for(size_t i=0;i<v.size();++i){const auto& p=v[i];(*out)[i]=V3{float(p.x*m[0][0]+p.y*m[1][0]+p.z*m[2][0]+m[3][0]),float(p.x*m[0][1]+p.y*m[1][1]+p.z*m[2][1]+m[3][1]),
+                                                               float(p.x*m[0][2]+p.y*m[1][2]+p.z*m[2][2]+m[3][2])};}
+ return out;}
 // laterSteps: a deforming mesh's time steps after worldVertices (meshMotionSteps, in worldVertices' space), tessellated
 // with it once: every step on one topology, as OpenSubdivMesh tessellates under motion blur.
 inline std::shared_ptr<const SubdSurface> tessellateSubdivision(const rdl::SceneObject& o,const rdl::Layer& layer,const Plan& plan,const rdl::Mat4d& objectToWorld,
@@ -1139,6 +1160,9 @@ inline std::shared_ptr<const SubdSurface> tessellateSubdivision(const rdl::Scene
   for(const auto& step:*laterSteps){need(step.size()==in.vertexCount,o.getName()+": a time step's vertices do not match the mesh");
    for(const auto& p:step){const V3 r=xformPointF(wr,rdl::Vec3f(p.x,p.y,p.z));later.insert(later.end(),{r.x,r.y,r.z});}}
   in.stepCount=unsigned(laterSteps->size()+1);in.stepVertices=later.data();}
+ // One that a deformer bends: how it comes of its cage kept, for the next pose of a drag (pose_recipe.h).
+ const bool bent=!worldVertices&&!laterSteps&&!reference&&!displaceCall.fn&&!displaceCall.with&&!coarseTessellation()&&lib.recipe&&posedNames().has(o.getName());
+ in.recipe=bent?1:0;
  X2SubdOutput out{};char error[512]={0};
  const long long began=nowNs();
  const int made=lib.tessellate(&in,&out,error,sizeof error);
@@ -1146,6 +1170,7 @@ inline std::shared_ptr<const SubdSurface> tessellateSubdivision(const rdl::Scene
  need(made!=0,o.getName()+": MoonRay's subdivision failed: "+std::string(error));
  PrepPart converting{"tessellation's output read"};
  auto s=std::make_shared<SubdSurface>();s->seconds=double(nowNs()-began)*1e-9;
+ if(bent&&out.recipe)s->recipe=out.recipe,s->cage=worldCage(o.get<rdl::Vec3fVector>("vertex_list"),objectToWorld);
  // Back to world space: render to world is the camera's node transform (rigid: its vectors turn alone).
  const rdl::Mat4d r2w=w2r.inverse();
  auto point=[&](const float* p){return V3{float(p[0]*r2w[0][0]+p[1]*r2w[1][0]+p[2]*r2w[2][0]+r2w[3][0]),float(p[0]*r2w[0][1]+p[1]*r2w[1][1]+p[2]*r2w[2][1]+r2w[3][1]),
@@ -1277,6 +1302,7 @@ inline std::shared_ptr<MeshData> subdivisionMesh(const SubdSurface& s,const std:
  {const auto w=objectToWorld.inverse();const double rows[12]={w[0][0],w[1][0],w[2][0],w[3][0],w[0][1],w[1][1],w[2][1],w[3][1],w[0][2],w[1][2],w[2][2],w[3][2]};
   for(int i=0;i<12;++i)m->worldToObject[i]=float(rows[i]);}
  m->positions=s.positions;m->normals=s.normals;m->normalRate=shade::RateVertex;m->uvs=s.st;m->uvRate=shade::RateVertex;m->dpds=s.dpds;m->dpdt=s.dpdt;m->madeSeconds=s.seconds;
+ m->recipe=s.recipe;m->cage=s.cage;
  std::vector<unsigned> triangleQuads,triangleHalves;  // each triangle's quad and which half of it
  for(size_t q=0;q<s.controlFace.size();++q){
   const int f=s.controlFace[q];if(faceMask&&(f<0||size_t(f)>=faceMask->size()||!(*faceMask)[size_t(f)]))continue;
@@ -4516,7 +4542,8 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
      // A dicing camera too: it shapes only adaptive tessellation, and an adaptive mesh's key holds its frustums
      // (geometryKey). Modo's preview names one wherever the scene's displacement tessellation is fixed, and no
      // subdivision surface or displaced mesh of such a scene had been kept (9Spheres, 2026-11-21).
-     true){
+     // Not one that a deformer bends: each pose is another, met once, and from the disk it comes without its recipe (pose_recipe.h).
+     !(subdivisionOnly&&posedNames().has(o.getName()))){
    cacheKey=geometryKey(o,sig,subdivisionOnly?"subdivision|"+piece.suffix+(polysWanted?"|polyvertices":""):displacementKey,*plan,shareInstance,sv);
    if(auto m=loadGeometry(cacheKey,meshName,keptReads)){m->name=meshName;m->signature=sig;m->displacementKey=displacementKey;if(shareInstance)m->instanced=true;
     data=std::move(m);cacheHit=true;++plan->preparedMeshes;

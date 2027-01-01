@@ -26,7 +26,7 @@ from session_film import SOURCES as FILM_SOURCES, film_kernels
 
 HERE = Path(__file__).resolve().parent
 PROGRAM_SOURCES = HEADERS + ('async_gpu.cu', 'async_material.cu', 'async_maps.cu', 'async_lights.cu', 'async_lobes.cu', 'async_volumes.cu', 'async_dwa.cu', 'async_dwalobes.cu', 'async_extras.cu', 'async_adaptive.cu',
-                             'async_rhea.cu', 'rhea_light_core.h', 'async_lens.cu') + LENS_HEADERS
+                             'async_rhea.cu', 'rhea_light_core.h', 'async_lens.cu', 'async_pose.cu', 'pose_abi.h') + LENS_HEADERS
 
 
 def imports(objdump, path):
@@ -97,7 +97,7 @@ def build_session(source, runtime, async_build, out, cpu_test=False, isa='both')
             fast = target == 'avx2'
             work = out / 'avx2' if fast else out
             work.mkdir(exist_ok=True)
-            key = sha_text('|'.join(sha(HERE / n) for n in ('xpu2_geom.cc', 'xpu2_geom.h', 'subd_keep.h', 'build_geom.py', '../../native-port/modo_hard_edges.h'))
+            key = sha_text('|'.join(sha(HERE / n) for n in ('xpu2_geom.cc', 'xpu2_geom.h', 'subd_keep.h', 'subd_recipe.h', 'build_geom.py', '../../native-port/modo_hard_edges.h'))
                            + '|' + sha(source / SUBDIVISION) + '|' + str(source) + '|' + target)
             cached = out.parent / 'geom-cache' / key
             geom_result = {}
@@ -147,9 +147,10 @@ def build_session(source, runtime, async_build, out, cpu_test=False, isa='both')
         (rt / 'extras').mkdir(parents=True)
         (rt / 'lens').mkdir(parents=True)
         (rt / 'rhea').mkdir(parents=True)
+        (rt / 'pose').mkdir(parents=True)
         for name, binary in variants.items():
             shutil.copyfile(binary, rt / name)
-        for name in ('async_gpu.ptx', 'material/async_material.ptx', 'maps/async_maps.ptx', 'lights/async_lights.ptx', 'lobes/async_lobes.ptx', 'volumes/async_volumes.ptx', 'volumemaps/async_volumes.ptx', 'dwa/async_dwa.ptx', 'dwalobes/async_dwalobes.ptx', 'extras/async_extras.ptx', 'lens/async_lens.ptx', 'rhea/async_rhea.ptx', 'adaptive/async_adaptive.ptx',
+        for name in ('async_gpu.ptx', 'material/async_material.ptx', 'maps/async_maps.ptx', 'lights/async_lights.ptx', 'lobes/async_lobes.ptx', 'volumes/async_volumes.ptx', 'volumemaps/async_volumes.ptx', 'dwa/async_dwa.ptx', 'dwalobes/async_dwalobes.ptx', 'extras/async_extras.ptx', 'lens/async_lens.ptx', 'rhea/async_rhea.ptx', 'pose/async_pose.ptx', 'adaptive/async_adaptive.ptx',
                      'bc_1D_integrator_points_4096_sequences_of_1024.bin',
                      'ppd_2D_integrator_points_4096_sequences_of_1024.bin'):
             shutil.copyfile(async_build / name, rt / name)
@@ -200,7 +201,7 @@ def build_session(source, runtime, async_build, out, cpu_test=False, isa='both')
                                                           'lights/async_lights.ptx', 'lobes/async_lobes.ptx', 'volumes/async_volumes.ptx',
                                                           'volumemaps/async_volumes.ptx',
                                                           'dwa/async_dwa.ptx', 'dwalobes/async_dwalobes.ptx', 'extras/async_extras.ptx',
-                                                          'lens/async_lens.ptx', 'rhea/async_rhea.ptx', 'adaptive/async_adaptive.ptx')},
+                                                          'lens/async_lens.ptx', 'rhea/async_rhea.ptx', 'pose/async_pose.ptx', 'adaptive/async_adaptive.ptx')},
                     'libraries': [p.name for p in libraries], 'proxies': len(proxies)}
         if isa == 'both':
             manifest['avx2'] = {n: sha(rt / n) for n in ('moonray_xpu2_avx2.exe', 'xpu2_geom_avx2.dll')}

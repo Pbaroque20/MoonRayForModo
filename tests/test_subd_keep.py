@@ -109,12 +109,14 @@ class LibraryTest(unittest.TestCase):
         text = (SOURCE / 'xpu2_geom.cc').read_text(encoding='utf-8')
         self.assertIn('return std::string(!geometryThread() ? "0" : v ? v : "1");', text)
         self.assertIn('getenv("XPU2_SESSION_SUBD_KEEP")', text)
-        self.assertEqual(text.count('keptNets()'), 2)
+        self.assertEqual(text.count('keptNets()'), 3)       # (made once, asked by a tessellation and by one's recipe)
+        recipe = text[text.index('int x2SubdRecipe('):]
+        self.assertLess(recipe.index('return onGeometryThread('), recipe.index('keptNets()'))
 
     def test_the_library_is_made_again_with_what_it_is_made_of(self):
         text = (SOURCE / 'build_session.py').read_text(encoding='utf-8')
         key = text[text.index('key = sha_text('):text.index("cached = out.parent / 'geom-cache' / key")]
-        for part in ("'subd_keep.h'", "'xpu2_geom.cc'", "'build_geom.py'", 'sha(source / SUBDIVISION)'):
+        for part in ("'subd_keep.h'", "'subd_recipe.h'", "'xpu2_geom.cc'", "'build_geom.py'", 'sha(source / SUBDIVISION)'):
             with self.subTest(part):
                 self.assertIn(part, key)
         self.assertIn('files.append(source / SUBDIVISION)', text)

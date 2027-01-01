@@ -211,7 +211,7 @@ class Preview(unittest.TestCase):
         program = self.program = MadeUp()
         session = SESSION(None)
         self.addCleanup(session.workspace.cleanup)
-        session.process = SimpleNamespace(write=program.write, state=lambda: int(program.up), processId=lambda: 1,
+        session.process = SimpleNamespace(write=program.write, waitForBytesWritten=lambda most: True, state=lambda: int(program.up), processId=lambda: 1,
                                           readAllStandardOutput=lambda: SimpleNamespace(data=program.read))
 
         def submit(snapshot, directory, width, height, environment, generation, samples, denoise, runtime):

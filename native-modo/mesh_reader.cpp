@@ -336,6 +336,29 @@ extern "C" __declspec(dllexport) void MR_mesh_threads(int keep) {
     } catch (...) {}
 }
 
+// A mesh's points as Modo's deformers now have them, three numbers each, in its own order, and nothing else of it: what the next step of a
+// joint pulled is made of (pose_steps.py). Returns how many it has, and writes them where that is count; -1 where it cannot be read.
+extern "C" __declspec(dllexport) long long MR_mesh_points(void* object, float* out, long long count, int threads) {
+    try {
+        if (!object) return -1;
+        CLxUser_Mesh mesh;
+        mesh.set(static_cast<ILxUnknownID>(object));
+        if (!mesh.test()) return -1;
+        const int points = mesh.NPoints();
+        if (!out || points != count || points < 1) return points;
+        Hands hands(mesh, std::size_t(points), threads);
+        hands.share(points, 4096, [&](Hand& hand, int from, int to) {
+            for (int i = from; i < to; ++i) {
+                LXtFVector position;
+                if (LXx_FAIL(hand.points.SelectByIndex(i)) || LXx_FAIL(hand.points.Pos(position))) throw std::runtime_error("Point unavailable");
+                for (int k = 0; k < 3; ++k) out[std::size_t(i) * 3 + k] = position[k];
+            }
+        });
+        return points;
+    } catch (...) {}
+    return -1;
+}
+
 // The same in a file, for a kit whose Python is older than this. Returns null, or what went wrong.
 extern "C" __declspec(dllexport) const char* MR_mesh_file(void* object, const char* path) {
     static thread_local std::string error;

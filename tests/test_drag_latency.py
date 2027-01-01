@@ -106,13 +106,18 @@ class Pressed(unittest.TestCase):
             channel.close()
         channel.press()  # (closed: nothing to tell)
 
-    def follow(self, down, modo=True, drags=True, following=True, step=0.016):
-        """The window's look at the mouse, 62 times a second, with the button held as told: when the renderer was told."""
+    def follow(self, down, modo=True, following=True, step=0.016, engine='moonray', own=False, drags=True, holds=True):
+        """The window's look at the mouse, 62 times a second, with the button held as told: when the renderer was told. own: the mouse went down
+        in the preview's own window. drags, holds: whether MoonLightIPR follows drags, and has a render under way."""
         told, clock = [], [100.0]
-        self.firsts, self.let = [], []
+        self.firsts, self.let, self.turned, self.held = [], [], [], []
         at = lambda to: to.append(round(clock[0] - 100.0, 3))
-        panel = SimpleNamespace(disposed=False, _following=following, _xpu2_drags=lambda: drags,
-                                renderer=SimpleNamespace(pressed=lambda first=False: (at(told), first and at(self.firsts)), let_go=lambda: at(self.let)))
+        panel = SimpleNamespace(disposed=False, _following=following, _engine=lambda: engine, _ipr_drags=lambda: drags,
+                                window=lambda: SimpleNamespace(isActiveWindow=lambda: own), turns=SimpleNamespace(came=lambda: None, watch=self.turned.append),
+                                renderer=SimpleNamespace(pressed=lambda first=False: (at(told), first and at(self.firsts)), let_go=lambda: at(self.let),
+                                                         moonlightipr_hold=lambda: (self.held.append('held'), holds)[1], moonlightipr_resume=lambda: self.held.append('on')))
+        for name in ('_press_goes_on', '_press_over'):
+            setattr(panel, name, (lambda act: lambda *a: act(panel, *a))(function('panel.py', name)))
         poll = function('panel.py', '_poll_press')
         from moonray_modo import interaction
         with mock.patch('time.monotonic', lambda: clock[0]), mock.patch.object(interaction, 'in_modo', lambda: modo):
@@ -122,23 +127,41 @@ class Pressed(unittest.TestCase):
                 clock[0] += step
         return told
 
-    def test_told_while_the_button_is_down_for_two_seconds(self):
-        told = self.follow([False] * 5 + [True] * 300)
+    def test_told_for_as_long_as_the_button_is_down(self):
+        """Modo's view is drawn by the card the renderer works on, and waited for each piece of that work: two seconds into an orbit the picture
+        at rest went on, and the orbit stuttered (the user, 2026-12-31)."""
+        told = self.follow([False] * 5 + [True] * 300 + [False])
         self.assertEqual(told[0], 0.08)
         self.assertTrue(all(0.099 < b - a < 0.13 for a, b in zip(told, told[1:])), told)
+        self.assertGreater(told[-1], 4.7)
+        self.assertEqual((self.firsts, self.let), ([0.08], [4.88]))
+        # Turns are given while it is down, and no longer.
+        self.assertEqual((self.turned.count(True), self.turned[-1]), (1, False))
+
+    def test_in_the_previews_own_window_for_two_seconds(self):
+        told = self.follow([False] * 5 + [True] * 300, own=True)
         self.assertLess(told[-1], 2.09)
         self.assertGreater(len(told), 15)
         # Down so long that no drag is coming: as if let go, once.
         self.assertEqual((self.firsts, len(self.let)), ([0.08], 1))
         self.assertGreater(self.let[0], 2.07)
-        # Let go and pressed again: told again.
+
+    def test_moonlightipr_rests_too_where_it_does_not_follow(self):
+        self.assertEqual(self.follow([True] * 40 + [False], engine='moonlightipr', drags=False), [])
+        self.assertEqual(self.held, ['held', 'on'])
+        self.follow([True] * 40 + [False], engine='moonlightipr', drags=False, holds=False)     # (nothing under way: nothing to go on with)
+        self.assertEqual(self.held, ['held'])
+        self.follow([True] * 40 + [False], engine='moonlightipr')       # (the look at a drag it follows stops it)
+        self.assertEqual(self.held, [])
+
+    def test_let_go_and_pressed_again_is_told_again(self):
         again = self.follow([True] * 10 + [False] * 3 + [True] * 2)
         self.assertEqual(len(again), 3)
         self.assertEqual((self.firsts, self.let), ([0.0, 0.208], [0.16]))
 
-    def test_not_of_another_programs_mouse_nor_where_no_drag_is_followed(self):
+    def test_not_of_another_programs_mouse_nor_without_realtime(self):
         self.assertEqual((self.follow([True] * 40 + [False], modo=False), self.let), ([], []))
-        self.assertEqual(self.follow([True] * 40, drags=False), [])
+        self.assertNotIn(True, self.turned)
         self.assertEqual(self.follow([True] * 40, following=False), [])
 
     def test_nothing_more_is_begun_at_rest_until_something_is_sent(self):
@@ -239,23 +262,34 @@ class Looked(unittest.TestCase):
         self.assertIn('self.paced = Paced(self._step, STEP_MS, QtCore.QTimer.singleShot)', tool)
 
     def test_a_move_told_of_is_looked_at_at_once(self):
-        """Not at the timer's next turn, and no sooner than a look's length after the last one; once however much is told."""
+        """Not at the timer's next turn, and no sooner than the renderer has use for it (drag_pace); once however much is told."""
         from moonray_modo import interaction
         asked, clock, ticks = [], [50.0], []
         qt = SimpleNamespace(QTimer=SimpleNamespace(singleShot=lambda ms, slot: asked.append((ms, slot))))
-        soon = function('panel.py', '_look_soon', QtCore=qt, DRAG_LOOK_MS=30)
+        soon, due = function('panel.py', '_look_soon', QtCore=qt), [0.0]
         now = function('panel.py', '_look_at_once')
-        panel = SimpleNamespace(disposed=False, _following=True, _xpu2_drags=lambda: True, _look_now='the look', timer=SimpleNamespace(isActive=lambda: True, start=lambda: ticks.append('timer')),
+        panel = SimpleNamespace(disposed=False, _following=True, _xpu2_drags=lambda: True, _look_now='the look', _look_waits=None, pace=SimpleNamespace(due=lambda: due[0]), timer=SimpleNamespace(isActive=lambda: True, start=lambda: ticks.append('timer')),
                                 _live_tick=lambda: ticks.append('look'), _engine=lambda: 'moonray', _ipr_drags=lambda: False)
         with mock.patch('time.perf_counter', lambda: clock[0]), mock.patch.object(interaction, 'dragging', lambda: True):
             soon(panel), soon(panel)
             self.assertEqual(asked, [(0, 'the look')])
             now(panel)
-            self.assertEqual((ticks, panel._look_asked), (['timer', 'look'], False))
-            panel._looked_at = 50.0 - 0.010
+            self.assertEqual((ticks, panel._look_waits), (['timer', 'look'], None))
+            due[0] = 0.020
+            soon(panel), soon(panel)
+            self.assertEqual(asked[1:], [(20, 'the look')])
+            due[0] = 0.0                    # the renderer is done sooner than thought
             soon(panel)
-            self.assertIn(asked[1][0], (19, 20))
-        panel._look_asked = False
+            self.assertEqual(asked[2:], [(0, 'the look')])
+            asked.pop()
+            # One that comes while the renderer is at a step, which it said since: no look yet, but one as it is about to be done.
+            due[0], panel._drag_steps, panel._look_soon = 0.015, {}, lambda: ticks.append('soon')
+            now(panel)
+            due[0] = 0.003
+            now(panel)
+            self.assertEqual(ticks[2:], ['soon', 'timer', 'look'])
+            panel._drag_steps = None
+        panel._look_waits = None
         for followed, held in ((True, False), (False, True)):
             panel._xpu2_drags = lambda: followed
             with mock.patch.object(interaction, 'dragging', lambda: held):
@@ -266,6 +300,7 @@ class Looked(unittest.TestCase):
         for ipr, looks in ((False, 2), (True, 3)):
             panel._ipr_drags, panel._xpu2_drags = (lambda ipr=ipr: ipr), (lambda ipr=ipr: not ipr)
             with mock.patch.object(interaction, 'dragging', lambda: True):
+                panel._look_waits = None
                 soon(panel)
             self.assertEqual(len(asked), looks)
         self.assertIn('self.renderer.hold_work(True);self._look_soon()', source('kit/MoonRayForModo/python/moonray_modo/panel.py'))
@@ -358,7 +393,9 @@ class OnceLetGo(unittest.TestCase):
         self.timing, self.said, self.clock = drag_timing, [], [100.0]
         drag_timing.end()
         self.addCleanup(drag_timing.end)
-        self.panel = SimpleNamespace(renderer=SimpleNamespace(frames_shown=3), _following=True)
+        self.live, self.paces = [], []
+        self.panel = SimpleNamespace(renderer=SimpleNamespace(frames_shown=3), _following=True, _drag_live=self.live.append,
+                                     pace=SimpleNamespace(begin=lambda: self.paces.append('anew')))
 
     @contextlib.contextmanager
     def modo(self, held=False):

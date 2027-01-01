@@ -215,6 +215,7 @@ struct Job {
     U64 facingsMade = 0, skyMade = 0, guessMade = 0, plainMade = 0, softMade = 0, anglesMade = 0, toldMade = 0, stoodMade = 0, goneMade = 0;
     bool toldKept = false;  // the table before the last toldMade is of the same scene
 };
+struct InHand;  // below
 // A launch, as the card reads it (LaunchParams::rheaStore's place).
 struct Launch {
     Settings s;
@@ -232,6 +233,14 @@ struct Launch {
     unsigned* said = nullptr;
     unsigned* blocks = nullptr;
     unsigned count = 0, blockShift = 0;
+    // A launch that leaves off once its time is up (ticks of the card's clock; 0: it goes on to its end). Windows gives the card to another
+    // program between two launches and never within one: Modo's own viewports stood still for as long as one took (rhea/DESIGN.md 70). What each
+    // thread has in hand waits in kept, and the next launch (goesOn) goes on with it, so that nothing is done twice and no thread is waited
+    // for. answered: how many points are done, where the answers do not say so themselves (said).
+    InHand* kept = nullptr;
+    unsigned* answered = nullptr;
+    unsigned long long ticks = 0;
+    unsigned goesOn = 0, pad = 0;
 };
 
 // --- Both devices' atomics (the plain colours and the estimated patches are written as points are shaded) ----------------
@@ -2037,6 +2046,12 @@ struct Point {
     V3 back{0, 0, 0}, face{0, 0, 0}, from{0, 0, 0}, at{0, 0, 0};
     float rough = 0, foot = 0;
     const Own* own = nullptr;  // what its own rays told, ahead of it
+};
+// What a thread of a launch that leaves off has in hand (Launch::kept): a point, which it is, and the ray it was about to send. busy 0: nothing.
+struct InHand {
+    Point p;
+    surface::Ray ray;
+    unsigned at = 0, busy = 0;
 };
 RHEA_IN void begin(Point& p, const Ask& ask, const Own* own = nullptr) {
     p = Point{};

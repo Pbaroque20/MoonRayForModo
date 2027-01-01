@@ -156,7 +156,10 @@ class BufferCache(QtCore.QObject):
     def show_ready(self,width,height,data):
         """A picture that came ready to draw (8-bit RGBA, rows top to bottom: MoonLightIPR's drag steps, display_table), its
         bytes or the image that holds them already (picture_room), shown as it is. A conversion under way is dropped (the serial moves on), and none is begun until a picture to
-        convert comes (ready_shown)."""
+        convert comes (ready_shown). None for its bytes: a window of its own shows it (live_window)."""
+        if data is None:
+            if not self.closed:self.ready_shown=True;self.serial+=1;self.held_memory=None;self.compositor.on_screen=False
+            return
         made=isinstance(data,QtGui.QImage)
         if self.closed or not made and len(data)!=width*height*4:return
         from . import drag_timing

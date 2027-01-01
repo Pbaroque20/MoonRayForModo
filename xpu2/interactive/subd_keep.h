@@ -50,6 +50,22 @@ struct KeptNet {
     std::unique_ptr<OpenSubdiv::Far::TopologyRefiner> refiner;
     std::unique_ptr<const OpenSubdiv::Far::PatchTable> patches;
     int depth = -1;
+    // Where on the net each vertex of its last tessellation lies, and that tessellation's number, where one asked for them (KeptNets::placing):
+    // what x2SubdRecipe makes its answer of.
+    struct Place {
+        int face;
+        float u, v;
+    };
+    std::vector<Place> places;
+    unsigned long long placed = 0;
+    template <class Samples>
+    void placesOf(const Samples& samples, unsigned long long number) {
+        placed = number;
+        places.clear();
+        if (!number) return;
+        places.reserve(samples.size());
+        for (const auto& s : samples) places.push_back({int(s.mFaceId), s.mUv[0], s.mUv[1]});
+    }
     size_t bytes = 0;
     unsigned long long used = 0;
 
@@ -161,7 +177,8 @@ struct KeptNet {
     }
     // About what it holds: a refined face with its edges and vertices, a patch with its control points.
     size_t size() const {
-        size_t n = faceVertexCount.size() * 9 + indices.size() * 12 + creaseIndices.size() * 8 + cornerIndices.size() * 8 + edges.size() * sizeof edges[0];
+        size_t n = faceVertexCount.size() * 9 + indices.size() * 12 + creaseIndices.size() * 8 + cornerIndices.size() * 8 + edges.size() * sizeof edges[0] +
+                   places.size() * sizeof(Place);
         for (const Channel& c : channels) n += c.indices.size() * 4 + c.quads.size() * sizeof(SubdQuadTopology);
         const size_t fvar = channels.size() - 1 + (hasTextureSt ? 1 : 0);
         if (refiner) n += size_t(refiner->GetNumFacesTotal()) * (144 + 48 * fvar) + size_t(refiner->GetNumEdgesTotal()) * 48 + size_t(refiner->GetNumVerticesTotal()) * 108;
@@ -175,6 +192,7 @@ struct KeptNets {
     std::vector<std::unique_ptr<KeptNet>> nets;
     unsigned long long clock = 0;
     unsigned reused = 0;
+    unsigned long long placing = 0, numbers = 0;  // the number of the tessellation under way, where it is asked to be told (KeptNet::places)
     static size_t budget() {
         static const size_t most = [] {
             const char* v = std::getenv("XPU2_SESSION_SUBD_KEEP_MB");

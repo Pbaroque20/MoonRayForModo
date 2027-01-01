@@ -316,6 +316,7 @@ struct Programs {
     std::string uniform, material, chain, maps, lights, lobes, volumes, dwa, dwaLobes, extras, volumeMaps;
     std::string rhea;  // Rhea's light alone (async_rhea.cu); none in a folder made before it
     std::string lens;  // a vintage camera's lens (async_lens.cu), made ready for the first scene that has one; none before it
+    std::string pose;  // a mesh given another pose (async_pose.cu): plain CUDA, no shader to compile; none before it
 };
 // Those files in the order Programs holds them.
 std::vector<fs::path> programFiles(const fs::path& folder) {
@@ -323,13 +324,13 @@ std::vector<fs::path> programFiles(const fs::path& folder) {
             folder / "maps" / "async_maps.ptx", folder / "lights" / "async_lights.ptx", folder / "lobes" / "async_lobes.ptx",
             folder / "volumes" / "async_volumes.ptx", folder / "dwa" / "async_dwa.ptx", folder / "dwalobes" / "async_dwalobes.ptx",
             folder / "extras" / "async_extras.ptx", folder / "volumemaps" / "async_volumes.ptx", folder / "rhea" / "async_rhea.ptx",
-            folder / "lens" / "async_lens.ptx"};
+            folder / "lens" / "async_lens.ptx", folder / "pose" / "async_pose.ptx"};
 }
 Programs programs(const fs::path& folder) {
     const std::vector<fs::path> f = programFiles(folder);
     return {fileText(f[0]), fileText(f[1]), fileText(f[2]), fileText(f[3]), fileText(f[4]), fileText(f[5]), fileText(f[6]), fileText(f[7]),
             fileText(f[8]), fileText(f[9]), fileText(f[10]), fs::exists(f[11]) ? fileText(f[11]) : std::string(),
-            fs::exists(f[12]) ? fileText(f[12]) : std::string()};
+            fs::exists(f[12]) ? fileText(f[12]) : std::string(), fs::exists(f[13]) ? fileText(f[13]) : std::string()};
 }
 
 // card: the graphics card, CUDA's numbering (multi_device.h).
@@ -355,6 +356,7 @@ std::unique_ptr<async::GpuLane> gpuLane(const Programs& p, std::function<void(un
     options.extrasPtx = p.extras;
     options.rheaPtx = p.rhea;
     options.lensPtx = p.lens;
+    options.posePtx = p.pose;
     return std::make_unique<async::GpuLane>(p.uniform, p.material, p.chain, options);
 }
 
@@ -972,6 +974,57 @@ struct Scene {
     std::set<std::string> baseReferenced;
     bool placementOnly = false, placementCamera = false;
     std::map<std::string, std::pair<rdl::Mat4d, rdl::Mat4d>> moved;
+    // Those a deformer of Modo's has given another pose since the base plan (a joint pulled), each with its cage as it now is, in world space,
+    // and the way back from there: their surfaces come of the cages by the recipes the base plan's tessellations left (pose_recipe.h), with
+    // no tessellation again. posing: this command may be taken so (realtime's); passing: it is a drag's step, drawn by the card alone, for
+    // which the processor's trees are left as they stand.
+    struct Bent {
+        std::shared_ptr<const std::vector<surface::V3>> cage;
+        float worldToObject[12];
+    };
+    std::map<std::string, Bent> posed;
+    cpu::PosedMeshes posedMeshes;
+    bool posing = false, passing = false, tellsPoses = false, cardPoses = false;  // cardPoses: the card works poses out itself (async_pose.cu)
+    // The geometries that a deformer bends, as the kit names them.
+    void readPosed() const {
+        std::set<std::string> names;
+        if (source && source->sceneObjectExists("/modo/xpu2/posed"))
+            for (const auto& name : source->getSceneObject("/modo/xpu2/posed")->get<rdl::StringVector>("string_values")) names.insert(name);
+        cpu::posedNames().are(std::move(names));
+    }
+    // Whether the base plan's meshes of a geometry can be given this cage, which posed then holds.
+    bool takesPose(const std::string& name, const rdl::Vec3fVector& cage, const rdl::Mat4d& now) {
+        bool any = false;
+        for (const auto& e : basePlan->meshes) {
+            if (e.owner != name) continue;
+            any = true;
+            if (e.instance || e.ownerInstancer || e.volume >= 0 || e.cpuOnly || !e.data->recipe || !e.data->cage || e.data->cage->size() != cage.size()) {
+                std::printf("MoonRay XPU2: not placements alone: %s has another pose, which its tessellation cannot be given\n", name.c_str());
+                return false;
+            }
+        }
+        if (!any) return false;
+        Bent& b = posed[name];
+        b.cage = cpu::worldCage(cage, now);
+        const auto w = now.inverse();
+        const double rows[12] = {w[0][0], w[1][0], w[2][0], w[3][0], w[0][1], w[1][1], w[2][1], w[3][1], w[0][2], w[1][2], w[2][2], w[3][2]};
+        for (int i = 0; i < 12; ++i) b.worldToObject[i] = float(rows[i]);
+        return true;
+    }
+    // The posed geometries' meshes in a plan made of the base plan; false, with why, where one has no recipe to go by.
+    bool poseMeshes(cpu::Plan& next, std::string& why) {
+        for (auto& e : next.meshes) {
+            const auto found = posed.find(e.owner);
+            if (found == posed.end()) continue;
+            const auto recipe = cpu::poseRecipes().of(e.data, why);
+            if (!recipe) {
+                why = e.owner + " has another pose, and " + why;
+                return false;
+            }
+            e.data = posedMeshes.of(e.data, recipe, found->second.cage, found->second.worldToObject, !(passing && cardPoses));
+        }
+        return true;
+    }
     // A moved instancer's instances' transforms now (cpu::placeMoved's instancePlaces), and how many it had at the base.
     std::map<std::string, std::vector<rdl::Mat4d>> instancePlaces;
     std::map<std::string, size_t> baseInstances;
@@ -996,6 +1049,21 @@ struct Scene {
     // one): its render space, and where its meshes' geometries stand.
     void keepBase(const cpu::PlanView& full) {
         basePlan = full;
+        // How the surfaces that a deformer bends come of their cages, made ahead of the first pose of a drag, beside the frame.
+        std::set<unsigned long long> recipes;
+        std::set<const cpu::MeshData*> rests;
+        for (const auto& e : full->meshes)
+            if (e.data && e.data->recipe && full->realtime) {
+                recipes.insert(e.data->recipe), rests.insert(e.data.get());
+                // (The kit sends a drag's poses of those alone that are told so: persistent.py.)
+                cpu::poseRecipes().soon(e.data, [name = e.owner, told = tellsPoses] {
+                    if (!told) return;
+                    std::printf("@@MODO_XPU2 POSES %s\n", name.c_str());
+                    std::fflush(stdout);
+                });
+            }
+        cpu::poseRecipes().keep(recipes);
+        posedMeshes.keep(rests);
         std::memcpy(baseW2R, full->world2render, sizeof baseW2R);
         basePlaced.clear();
         baseReferenced.clear();
@@ -1044,6 +1112,7 @@ struct Scene {
     // outputs' files), each geometry one of the base plan's, still at the shutter's open and close alike.
     bool onlyPlacementsDirty() {
         moved.clear();
+        posed.clear();
         editedLights.clear();
         instancePlaces.clear();
         placementCamera = outputsRenamed = false;
@@ -1075,9 +1144,14 @@ struct Scene {
             }
             const auto& cls = o->getSceneClass();
             // An instancer of the base plan's (its shared instances') may have its instances' transforms changed too.
-            const bool instancer = baseInstances.count(o->getName()) > 0;
+            const bool instancer = baseInstances.count(o->getName()) > 0, bends = posing && cpu::posedNames().has(o->getName());
+            bool bent = false;
             for (auto a = cls.beginAttributes(); a != cls.endAttributes(); ++a) {
                 if ((*a)->getName() == "node_xform" || (instancer && (*a)->getName() == "xform_list") || !o->isAttributeSet(*a)) continue;
+                if (bends && (*a)->getName() == "vertex_list_0") {
+                    bent = true;
+                    continue;
+                }
                 std::printf("MoonRay XPU2: not placements alone: %s's %s changed\n", o->getName().c_str(), (*a)->getName().c_str());
                 return false;
             }
@@ -1086,10 +1160,14 @@ struct Scene {
                 std::printf("MoonRay XPU2: not placements alone: %s moves during the shutter\n", o->getName().c_str());
                 return false;
             }
+            if (bent) {
+                if (!takesPose(o->getName(), o->get<rdl::Vec3fVector>("vertex_list"), now)) return false;
+                continue;
+            }
             moved[o->getName()] = {held->second, now};
             if (instancer && !instancesNow(*o, now)) return false;
         }
-        return !moved.empty() || !editedLights.empty();
+        return !moved.empty() || !posed.empty() || !editedLights.empty();
     }
     // The coarse first pass (coarse_geometry.h; XPU2_SESSION_COARSE_FIRST=0 leaves it out): a full preparation is made
     // coarse first, where that makes any mesh lighter (coarse), and the full plan from the same canonical frame
@@ -1439,6 +1517,7 @@ struct Scene {
         if (readInto(*source, change.substr(0, bar), &byObjects)) outputsTold = true;
         if (bar != std::string::npos) readInto(*source, change.substr(bar + 1));
         if (byObjects) readTextureNeeds();
+        readPosed();
         // An edit that changed nothing (the kit telling of the camera again where it stands: a drag's release, Modo telling
         // of a viewport's camera only once the mouse is let go): the scene as it was, prepared as it is, nothing forgotten
         // (Rhea's picture and its colours kept, its phase one finished and XPU2's frame fading in after it).
@@ -1562,6 +1641,9 @@ struct Scene {
                 if (!ok) why = "the outputs changed besides their files";
             }
             if (ok) ok = cpu::placeMoved(*next, moved, instancePlaces, baseW2R, why, &pendingBakes);
+            rhea::stepLaps()("things placed");
+            if (ok) ok = poseMeshes(*next, why);
+            if (!posed.empty()) rhea::stepLaps()("meshes posed");
             if (ok) ok = cpu::updateLights(*next, *source, editedLights, why);
             if (ok) {
                 cpu::lensRays(*next, plainLens);
@@ -1573,7 +1655,11 @@ struct Scene {
                 std::vector<unsigned> replaced;
                 const char* embree = "made whole";
                 unsigned movedAlone = 0, remade = 0;
-                if (cpuScene && cpuScene->plan && async::CpuScene::sameGeometry(*cpuScene->plan, *plan)) {
+                if (cpuScene && cpuScene->plan && passing && !posed.empty()) {
+                    // (A pose that passes: the card draws it. Its trees made anew took 0.14 s a step of a dragon's. The release makes them.)
+                    cpuScene = std::make_unique<async::CpuScene>(plan, std::move(*cpuScene));
+                    embree = "kept, the poses left out of it";
+                } else if (cpuScene && cpuScene->plan && async::CpuScene::sameGeometry(*cpuScene->plan, *plan)) {
                     cpuScene = std::make_unique<async::CpuScene>(plan, std::move(*cpuScene));
                     embree = "kept";
                 } else if (cpuScene && cpuScene->plan && async::CpuScene::replacedMeshes(*cpuScene->plan, *plan, replaced)) {
@@ -1588,8 +1674,8 @@ struct Scene {
                 changed = placementOnly = cameraOnly = outputsTold = false;
                 placementEdit = true;
                 keepDisplayFilters(sized);
-                std::printf("MoonRay XPU2: placements and lights alone changed (%zu geometries, %zu lights): prepared in %.1f ms\n",
-                            moved.size(), editedLights.size(),
+                std::printf("MoonRay XPU2: placements and lights alone changed (%zu geometries%s, %zu lights): prepared in %.1f ms\n",
+                            moved.size(), posed.empty() ? "" : (", " + std::to_string(posed.size()) + " in another pose").c_str(), editedLights.size(),
                             std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() * 1000.0);
                 return;
             }
@@ -2828,6 +2914,27 @@ public:
         waits(generation, key, width, height, lock);
         return false;
     }
+    // The same picture as publishRows hands over, drawn through the kit's display transform into the kit's window of its own (modo_live_picture.h),
+    // for as long as it is asked for beside the usual way: something is new in the scene, and Modo's thread, which takes the others, is drawing it.
+    template <class Row>
+    void showBeside(const std::string& beauty, unsigned width, unsigned height, const Row& row, const DisplayTable& table) {
+        bool spread = false;
+        if (hazy) {
+            clean.resize(size_t(width) * height * 3);
+            rows(width, height, clean.data(), row);
+            spread = spreads(beauty, width, height, clean.data(), 3);
+        }
+        ModoLivePicture::own().write(width, height, [&](void* to) {
+            rhea::parallel(std::max(1u, std::thread::hardware_concurrency()), height, [&](size_t top) {
+                static thread_local std::vector<float> line;
+                line.resize(size_t(width) * 3);
+                const unsigned y = height - 1 - unsigned(top);
+                if (hazy) cleanRow(spread, width, y, line.data());
+                else row(y, line.data());
+                table.row(line.data(), 3, width, static_cast<std::uint8_t*>(to) + top * width * 4);
+            });
+        });
+    }
     // The fade begun from the picture on screen (the last handed over, of this key and size), over seconds. False:
     // nothing of that key and size on screen, or no fade (seconds 0).
     bool begin(const std::string& key, unsigned width, unsigned height, double seconds, std::mutex& lock) {
@@ -3461,9 +3568,10 @@ int session(const Args& args, const fs::path& directory) {
               << ", adaptive passes " << (deviceChain ? "on the GPU" : "on the host") << std::endl;
     // What a kit may send that an earlier XPU2 could not read: an edit's long lists beside its text (Scene::apply).
     // (cuts: a drag's steps may move Render Booleans' cuts, Scene::cutEdit. objects: what is new in a scene and what is gone, scene_objects.h.)
-    if (!standalone().on) std::cout << "@@MODO_XPU2 TAKES lists cuts objects" << std::endl;
+    if (!standalone().on) std::cout << "@@MODO_XPU2 TAKES lists cuts objects poses" << std::endl;
 
     Scene scene;
+    scene.tellsPoses = !standalone().on;
     // A render on its own (moonray_xpu2 render) has no one to show a coarse first pass to.
     scene.coarseFirst = envOn("XPU2_SESSION_COARSE_FIRST", true) && !standalone().on;
     scene.dso = folder;
@@ -3635,6 +3743,10 @@ int session(const Args& args, const fs::path& directory) {
     // shows its phase one alone for it and XPU2 waits for the release (the user, 2026-11-22: "if we remove phase 2, and have
     // Rhea phase 1 use both gpu/cpu, i think that's where we need to go": no XPU2 during drags, XPU2 after the release).
     bool rheaDragStep = false;
+    // When the command under way was taken up: how long a drag's step took is told to the kit, which looks at the drag again just before the next
+    // is done (kit: drag_pace.py).
+    std::chrono::steady_clock::time_point appliedAt{};
+    double stepWaited = 0;  // how long the picture of a drag's step was done before the next step came, in milliseconds (STEP)
     bool stepOfOwn = false;  // the frame before was such a step, drawn by XPU2 itself, not by Rhea
     async::PictureRoom pictureRoom;  // the pictures' memory of XPU2's own realtime frames, from one to the next
     // A picture for the denoiser at its full size, before it is halved (realtimePicture): its memory, one picture's at a time.
@@ -4401,6 +4513,7 @@ int session(const Args& args, const fs::path& directory) {
                                     colours && rheaView.objectWarp.painted ? rheaPainted.data() : nullptr);
             else if (rheaShowLate) shared.publishSoon(id, key, w, h, rowsOf(r), sharedMutex);
             else shared.publishRows(id, key, w, h, rowsOf(r));
+            if (!rheaDragStep && ModoLivePicture::own().beside() && displayDrawn()) shared.showBeside(key, w, h, rowsOf(r), displayTable);
             handSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - handing).count();
         };
         auto ready = [&] {
@@ -4768,6 +4881,7 @@ int session(const Args& args, const fs::path& directory) {
     try {
         scene.load(args.scenes);
         scene.readTextureNeeds();
+        scene.readPosed();
     } catch (const std::exception& e) {
         fallback(std::string("the scene did not load: ") + e.what());
         return 0;
@@ -4775,6 +4889,13 @@ int session(const Args& args, const fs::path& directory) {
     rhea::stepLaps().on = envOn("XPU2_SESSION_STEP_LAPS", false);
     for (;;) {
         event("APPLIED", id);
+        appliedAt = std::chrono::steady_clock::now();
+        if (rheaDragStep) {
+            // (By the clock that the kit has as well, Windows' performance counter: it hears of this when Modo's thread comes to it.)
+            char at[48];
+            std::snprintf(at, sizeof at, " %.4f", std::chrono::duration<double>(appliedAt.time_since_epoch()).count());
+            event("TAKEN", id + at);
+        }
         if (rheaDragStep) rhea::stepLaps()("applied");
         else rhea::stepLaps().begin();
         bool complete = false;
@@ -5010,8 +5131,9 @@ int session(const Args& args, const fs::path& directory) {
                 const auto placedOnCard = [&] {
                     if (!gpu || !gpuUsable || gpuPlan == scene.plan || !scene.placedFrom || gpuPlan != scene.placedFrom) return false;
                     const auto placedBegan = Clock::now();
-                    if (!gpu->updatePlacements(scene.plan)) return false;
-                    std::printf("MoonRay XPU2: GPU scene: %zu instances placed anew in %.1f ms\n", gpu->placementsMoved_,
+                    if (!gpu->updatePlacements(scene.plan, scene.passing)) return false;
+                    std::printf("MoonRay XPU2: GPU scene: %zu instances placed anew%s in %.1f ms\n", gpu->placementsMoved_,
+                                gpu->posesMade_ ? (", " + std::to_string(gpu->posesMade_) + " meshes in another pose").c_str() : "",
                                 std::chrono::duration<double>(Clock::now() - placedBegan).count() * 1000.0);
                     gpuPlan = scene.plan;
                     return true;
@@ -5165,6 +5287,12 @@ int session(const Args& args, const fs::path& directory) {
                                     std::chrono::duration<double>(Clock::now() - held).count() * 1e3);
                         if (!pulled && !rheaMoveHeld) rheaLearnDrag();  // the card's idle time: XPU2's samples of this view into the store (once a step)
                         rhea::stepLaps()("after it");
+                        if (rheaDragStep) {
+                            char took[48];
+                            std::snprintf(took, sizeof took, " %.1f %.1f", std::chrono::duration<double, std::milli>(Clock::now() - appliedAt).count(), stepWaited);
+                            event("STEP", id + took);
+                        }
+                        const auto told = Clock::now();
                         for (double since = 0; !waiting() && (since = std::chrono::duration<double>(Clock::now() - held).count()) < rheaHeldFor;)
                             if ((rheaHarvestPlan || rheaOld.plan) && since > rheaHarvestRest) {
                                 rheaHarvestSaid();
@@ -5174,6 +5302,7 @@ int session(const Args& args, const fs::path& directory) {
                                 turnCores();
                                 if (stirRest) pause(stirRest);
                             }
+                        stepWaited = std::chrono::duration<double, std::milli>(Clock::now() - told).count();
                         if (rhea::StepLaps& laps = rhea::stepLaps(); laps.on) {  // (in lines the harness and the kit's probes keep whole)
                             laps("waited");
                             for (size_t from = 0; from < laps.told.size();) {
@@ -7332,6 +7461,7 @@ int session(const Args& args, const fs::path& directory) {
             // A fifth line, "drag": a step of a drag the kit follows (rheaDragStep); none (older kits, the release): not one.
             std::string more;
             rheaDragStep = std::getline(input, more) && (more == "drag" || more == "drag\r");
+            if (!rheaDragStep) stepWaited = 0;
         }
         rhea::stepLaps()("command read");
         // (Not at a drag's next step, which Rhea draws over it and takes nothing of it: Realtime::drawsOverLast. It is kept after
@@ -7347,6 +7477,11 @@ int session(const Args& args, const fs::path& directory) {
         scene.keepCameraGeometry = rheaDragStep && rheaWanted && envOn("XPU2_SESSION_RHEA_DRAG_KEEP_TESSELLATION", true);
         // XPU2_SESSION_STEP_PLAIN_LENS=0: a vintage lens parts the colours in a drag's steps too, a ray each.
         scene.plainLens = rheaDragStep && envOn("XPU2_SESSION_STEP_PLAIN_LENS", true);
+        // XPU2_SESSION_POSES=0: a mesh a deformer gives another pose is tessellated anew at each, as any other edited.
+        scene.posing = scene.plan && scene.plan->realtime && envOn("XPU2_SESSION_POSES", true);
+        scene.passing = rheaDragStep && rheaWanted;
+        // (Where Rhea's light is the processor's to work out, its rays go through the points here.)
+        scene.cardPoses = scene.posing && gpu && gpuUsable && gpu->posesHere() && rheaView.op.light && gpu->rheaLightReady();
         if (!command.enabled()) fs::remove(mailbox, ignored);
         if (mode_ == "quit") {
             // Rhea's radiance cache: a flush the kit asked for first (Clear Radiance Cache leaves nothing to write), then
@@ -7376,6 +7511,7 @@ int session(const Args& args, const fs::path& directory) {
                 gpuPlan.reset();
                 scene.load(list);
                 scene.readTextureNeeds();
+                scene.readPosed();
                 event("RELOADED", id);
             } else if (mode_ == "delta") {
                 try {

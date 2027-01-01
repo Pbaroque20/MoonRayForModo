@@ -1638,6 +1638,9 @@ def _scene_text(scene, width=640, height=360, samples=2, environment=0.15, outpu
                                                                      scene.get('_texture_frames')))
         except Exception:
             pass
+    if scene.get('_realtime') and scene.get('_posed'):
+        from . import pose_steps
+        lines += pose_steps.note(scene, zip(mesh_numbers, render_meshes))
     text = '\n'.join(shared_locals(lines)) + '\n'
     if boolean_names is not None:
         render_booleans.noted(text, boolean_names)  # for the steps of a drag of one (cut_steps)

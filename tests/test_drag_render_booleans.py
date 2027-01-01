@@ -104,7 +104,8 @@ class DragRenderBooleans(unittest.TestCase):
         import ast
         text = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/incremental.py').read_text(encoding='utf-8')
         moves = next(node for node in ast.parse(text).body if isinstance(node, ast.FunctionDef) and node.name == 'move_only')
-        self.assertEqual((moves.args.args[-1].arg, moves.args.defaults[-1].value), ('cuts', False))
+        asked = dict(zip([one.arg for one in moves.args.args][-len(moves.args.defaults):], moves.args.defaults))
+        self.assertIs(asked['cuts'].value, False)
         body = ast.get_source_segment(text, moves)
         self.assertLess(body.index('targets-=cutters'), body.index('named=named_among'))      # (the scene names it in its own record)
         self.assertLess(body.index('refresh_transforms('), body.index('followed(result'))     # (the cuts of the meshes where they now are)

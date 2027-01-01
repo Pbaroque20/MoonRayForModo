@@ -25,6 +25,13 @@ def _api():
   _API=api
  return _API
 
+def shown(line):
+ """A drag's picture that a renderer wrote where a window of the plug-in's draws it from (live_window; "@@MODO_LIVE <generation> <key> <width>
+ <height>"), as receive gives one, with nothing for its bytes: it is on the screen, or will be before this is read."""
+ parts=line.split()
+ if len(parts)!=5 or parts[0]!='@@MODO_LIVE':raise ValueError('Malformed live picture')
+ return int(parts[1]),parts[2],int(parts[3]),int(parts[4]),None
+
 def receive(line,pid,room=None):
  """A picture a renderer handed over: (generation, key, width, height, its bytes). room: where one that is ready to draw goes instead
  (picture_room.Room): the image that holds it is given in place of its bytes."""

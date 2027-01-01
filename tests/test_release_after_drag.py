@@ -26,7 +26,7 @@ class PolledCameraNotKeptForTheRelease(unittest.TestCase):
     def test_only_what_modo_told_is_kept(self):
         body, _ = source(PANEL, '_live_tick')
         self.assertIn('told=set(items)\n            items|=polled', body)
-        self.assertIn('if fast is not None:moved.update(told)', body)
+        self.assertIn('if fast is not None:\n                    moved.update(told)', body)
         self.assertNotIn('if fast is not None:moved.update(items);self._moves_only', body)
 
 
@@ -57,7 +57,10 @@ class NoCheckAfterACameraRelease(unittest.TestCase):
 
     def test_only_a_move_of_more_is_checked(self):
         body, _ = source(PANEL, '_live_tick')
-        self.assertIn("release_move=True;self._drag_count('released as a move alone')\n                    if reuse is not True:moved.update(items)", body)
+        released = body.split("release_move=True;self._drag_count('released as a move alone')")[1].split('else:')[0]
+        self.assertIn('elif reuse is not True:moved.update(items)', released)
+        # A pose is not looked at again either, where nothing carries a move further than it shows; what is kept of the scene follows it later.
+        self.assertIn(".get('driven',True):self.__dict__.setdefault('_moved_since_read',set()).update(items)", released)
         self.assertNotIn("release_move=True;moved.update(items)", body)
 
 

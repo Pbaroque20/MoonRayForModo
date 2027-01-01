@@ -314,6 +314,22 @@ def threads():
 SURFACES_ONLY = {}
 
 
+def points(mesh, count):
+    """The points of a mesh as Modo's deformers now have them (rows.Rows, in the mesh's own order), and nothing else of it; None where it has another
+    number of them than count, or the adapter cannot."""
+    function = getattr(bridge(), 'MR_mesh_points', None)
+    if function is None or count < 1:
+        return None
+    if function.argtypes is None:
+        function.argtypes, function.restype = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_longlong, ctypes.c_int], ctypes.c_longlong
+    from array import array
+    held = array('f', bytes(12 * count))
+    if function(mesh.__peekobj__(), held.buffer_info()[0], count, 0) != count:
+        return None
+    from .rows import mark
+    return Mesh.rows(held, mark(held))
+
+
 def read(mesh):
     """The mesh as the adapter reads it, or None where it should be read the slow way."""
     library = bridge()
