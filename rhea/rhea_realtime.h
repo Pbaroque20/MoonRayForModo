@@ -386,7 +386,7 @@ public:
         // The warp's picture is another warp's from here on, unless objectInto lays it again: laidBefore, its outputs still
         // such a picture's (zeroed at every step before, the note of it cleared here and read below).
         laidBefore = &out == &warpPicture ? objectLaid : Laid{};
-        if (&out == &warpPicture) objectLaid = Laid{}, depthsDue = coloursDue = false;
+        if (&out == &warpPicture) objectLaid = Laid{}, depthsDue = coloursDue = outputsDue = false;
         else layDepths();
         warped.screen.rgba.clear(), warped.screen.aov.clear(), warped.screen.counts.clear();
         // No picture kept yet (realtime's first frame): the surfaces' colours (store) or, the store empty, the first look.
@@ -566,20 +566,12 @@ public:
         wo.light = lightAlone(o), wo.lightStrength = op.lightStrength;
         out.cancelled = out.drained = out.failed = false;
         // Its outputs are none but the depths (written below each time): zeroed only where something else wrote them since
-        // the last such picture (18 MB a step at 640 x 360).
+        // the last such picture (18 MB a step at 640 x 360). And a drag's step has none of that to wait for (layAhead).
         const auto laying = std::chrono::steady_clock::now();
         out.rgba.resize(n * 4);
         const Laid mine{true, o.depthMin, o.depthMax};
-        // (On every thread: 12 to 16 ms of a drag's first step on one, three times that at 1920 x 1080.)
-        const bool layAll = !(laidBefore == mine) || out.aov.size() != n * stride || out.counts.size() != n, layFrom = warped.from.size() != n || !fromNone;
-        if (layAll) out.aov.resize(n * stride), out.counts.resize(n), ++laidAnew;
-        if (layFrom) warped.from.resize(n);
-        if (layAll || layFrom)
-            parallel(wo.threads, h, [&](size_t y) {
-                if (layAll) std::fill_n(&out.aov[y * w * stride], w * stride, 0.0f), std::fill_n(&out.counts[y * w], w, 1u);
-                if (layFrom) std::fill_n(&warped.from[y * w], w, -1ll);
-            });
-        fromNone = true;
+        outputsDue = depthsLater && &out == &warpPicture && !(laidBefore == mine && clean(out, n, stride));
+        if (!outputsDue) layOutputs(out, w, h, stride, laidBefore == mine, wo.threads);
         convertSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - laying).count();
         stepLaps()("laid");
         // The picture from the drawing: its colour and alpha; its depth outputs once it is finished (a ring's picture is on
@@ -619,7 +611,7 @@ public:
         if (away && !(coloursLater && &out == &warpPicture && objectWarp.drawnOnCard)) home();
         if (!op.phaseOneDump.empty()) dumpPhaseOne(w, h);
         const auto converting = std::chrono::steady_clock::now();
-        if (&out == &warpPicture) objectLaid = mine;
+        if (&out == &warpPicture && !outputsDue) objectLaid = mine;
         coloursDue = coloursLater && &out == &warpPicture, depthsDue = coloursDue || (depthsLater && &out == &warpPicture);
         if (away) landed = n - size_t(std::min(1.0, objectWarp.unknown) * double(n));
         else if (coloursDue)
@@ -630,6 +622,29 @@ public:
         warped.valid = true;
         warpShare = n ? double(landed.load()) / double(n) : 0;
         return true;
+    }
+    // A picture's outputs as an objectInto's are, and its pixels from none of another picture's. (On every thread: 12 to 16 ms on one at 1280 x 720, three times
+    // that at 1920 x 1080.)
+    bool clean(const async::RenderResult& out, size_t n, size_t stride) const { return out.aov.size() == n * stride && out.counts.size() == n && warped.from.size() == n && fromNone; }
+    void layOutputs(async::RenderResult& out, unsigned w, unsigned h, size_t stride, bool laid, unsigned threads) {
+        const size_t n = size_t(w) * h;
+        const bool layAll = !laid || out.aov.size() != n * stride || out.counts.size() != n, layFrom = warped.from.size() != n || !fromNone;
+        if (layAll) out.aov.resize(n * stride), out.counts.resize(n), ++laidAnew;
+        if (layFrom) warped.from.resize(n);
+        if (layAll || layFrom)
+            parallel(threads, h, [&](size_t y) {
+                if (layAll) std::fill_n(&out.aov[y * w * stride], w * stride, 0.0f), std::fill_n(&out.counts[y * w], w, 1u);
+                if (layFrom) std::fill_n(&warped.from[y * w], w, -1ll);
+            });
+        fromNone = true;
+    }
+    // The first step of a drag has the outputs of XPU2's picture before it: 0.2 GB at 1920 x 1080, 18 ms to make noughts of on every thread, which nobody looks
+    // at while it goes on. That is done once the step is on the screen, before the next is asked for, or as soon as somebody reads them (layDepths).
+    bool outputsDue = false;
+    void layAhead() {
+        if (!std::exchange(outputsDue, false)) return;
+        layOutputs(warpPicture, warped.view.width, warped.view.height, warped.stride, false, std::max(1u, objectWarp.op.threads));
+        objectLaid = Laid{true, warped.outputs.depthMin, warped.outputs.depthMax};
     }
     // A drag's step shows the beauty alone: its picture's depth outputs, a pixel's outputs apart from the next one's (each
     // its own piece of memory: 5 ms at 1080 x 608), are written once something reads them (depthsLater: put off, layDepths).
@@ -712,6 +727,7 @@ public:
     size_t checks = 0;
     void layDepths() {
         const bool colours = std::exchange(coloursDue, false);
+        layAhead();
         if (!std::exchange(depthsDue, false)) return;
         home();
         const RealtimeOutputs& o = warped.outputs;
@@ -1767,7 +1783,7 @@ private:
     // the warp's 23 MB took 5 ms of each step of a drag (15 of a larger one), and what a frame at rest leaves, the last picture with its outputs and the one
     // that was on screen, 8 to 26 ms of a pull's first step at 1280 x 720 (DESIGN.md 75).
     void picturesGone(bool kept) {
-        away = false;  // (and with it a picture that the card alone has)
+        away = outputsDue = false;  // (and with it a picture that the card alone has)
         lastKind = 0, lastLaid = Laid{};
         if (!kept) {
             last = Shown{}, warped = Warped{};

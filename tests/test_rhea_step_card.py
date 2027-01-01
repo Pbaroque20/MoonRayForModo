@@ -771,7 +771,7 @@ class Wired(unittest.TestCase):
             self.assertIn('home();', body[:body.index('\n    }\n')], name)
         # XPU2's frame folds the last picture in on threads of its own: home before it begins.
         session = text(XPU2 / 'xpu2_session.cc')
-        self.assertLess(session.index('rheaView.home();'), session.index('// Said for every scene sent while it holds'))
+        self.assertLess(session.index('rheaView.home(), rheaView.layAhead();'), session.index('// Said for every scene sent while it holds'))
 
 
 if __name__ == '__main__':

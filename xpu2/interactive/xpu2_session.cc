@@ -3827,6 +3827,11 @@ int session(const Args& args, const fs::path& directory) {
         async::Renderer::Left left;
         cpu::PlanView plan;
     } filmLeft;
+    // Let go of on a thread of its own: it is some 0.3 GB at 1920 x 1080, which Windows takes 23 to 63 ms to take back, and a camera's first step waited for that.
+    const auto filmGone = [&] {
+        if (filmLeft.left.film) std::thread([film = std::move(filmLeft.left.film)]() mutable { film.reset(); }).detach();
+        filmLeft = {};
+    };
     bool restAlone = false;  // the frame under way is the second of a command's: the picture as a whole, where the first was of what had changed
     // Something pulled, or bent, while the camera stays where it is (rhea/DESIGN.md 73; the user, 2026-12-31: "instead of a radial update from center, it
     // should update only those regions that are actually dirty"). The picture that was on the screen stays there, and so does the light the store has
@@ -4749,6 +4754,7 @@ int session(const Args& args, const fs::path& directory) {
             return shared.ready();
         };
         const auto began = std::chrono::steady_clock::now();
+        rhea::stepLaps()("its table read");
         rheaView.traceScene = scene.cpuScene.get();
         unsigned stage = 0;
         bool shownStage = false;
@@ -5390,7 +5396,8 @@ int session(const Args& args, const fs::path& directory) {
                 // (Or lamps alone.)
                 const bool rheaMoves = still.on && rheaWanted && fresh && !scene.cameraFrom && scene.placementEdit && !scene.toldCamera && scene.toldLights == still.lamps &&
                                        !(still.lamps && scene.toldThings);
-                if (fresh && !rheaMoves) stillOver(), unfinished.known = unfinished.rest = false, filmLeft = {};
+                if (fresh && !rheaMoves) stillOver(), unfinished.known = unfinished.rest = false, filmGone();
+                rhea::stepLaps()("film let go of");
                 // Drawn in one go, as a drag's step is: a material's edit, whose three rings had it whole in half a second, not a quarter;
                 // and a drag's release. The picture on screen is all but the same then, and its rings, from the middle out over the
                 // coarse picture, had all beside the middle blurred for a moment and took 0.2 s where the step before took 0.05.
@@ -5636,12 +5643,13 @@ int session(const Args& args, const fs::path& directory) {
                         // (Drawn as others are from here on, to the drag's end: the light learned anew, all of the picture XPU2's again.)
                         std::printf("MoonRay XPU2: Rhea: the picture does not stand: this is drawn whole\n");
                         const bool lamps = still.lamps;  // (what stands of the light then: stillOver)
-                        stillOver(), still.refused = true, unfinished.known = unfinished.rest = false, filmLeft = {};
+                        stillOver(), still.refused = true, unfinished.known = unfinished.rest = false, filmGone();
                         if (!lamps) rheaPutBy(), rheaView.reset();
                         rheaPassing = rheaDragStep;
                     }
                     rhea::stepLaps()("told what moved");
                 }
+                rhea::stepLaps()("looked at");
                 if (rheaStands) rheaEarlyDone = true;
                 else if (rheaWanted && !rheaCardFirst && scene.plan && scene.plan->realtime && envOn("XPU2_SESSION_RHEA_EARLY", true) &&
                     (rheaView.movedSince(*scene.plan) || rheaItemMoves()) &&
@@ -5729,6 +5737,7 @@ int session(const Args& args, const fs::path& directory) {
                             std::snprintf(took, sizeof took, " %.1f %.1f", std::chrono::duration<double, std::milli>(Clock::now() - appliedAt).count(), stepWaited);
                             event("STEP", id + took);
                         }
+                        if (!waiting()) rheaView.layAhead();
                         const auto told = Clock::now();
                         for (double since = 0; !waiting() && (since = std::chrono::duration<double>(Clock::now() - held).count()) < rheaHeldFor;)
                             if ((rheaHarvestPlan || rheaOld.plan) && since > rheaHarvestRest) {
@@ -5763,7 +5772,7 @@ int session(const Args& args, const fs::path& directory) {
                         }
                     }
                 }
-                rheaView.home();  // (XPU2's frame folds the last picture in, which the card alone may have: here, on the thread that draws)
+                rheaView.home(), rheaView.layAhead();  // (XPU2's frame folds the last picture in, which the card alone may have: here, on the thread that draws)
                 // Said for every scene sent while it holds, the preview's notices being each scene's.
                 if (const std::string overflow = texture::overflowWords(); !overflow.empty())
                     modoProtocolLine("@@MODO_XPU2 NOTICE Texture Overflow: memory ran short, so textures are " + overflow +
@@ -6819,7 +6828,7 @@ int session(const Args& args, const fs::path& directory) {
                         }
                         if (unfinished.known) filmGoesOn = lane && renderer && lane->filmIs(filmLeft.plan) && renderer->takes(std::move(filmLeft.left), unfinished.tiles);
                         if (unfinished.rest && !filmGoesOn) unfinished.known = unfinished.rest = false;  // (nothing that XPU2 had is there any more)
-                        filmLeft = {};
+                        filmGone();
                         std::printf("MoonRay XPU2: Rhea: what was pulled has come to rest: %s (%zu of %zu tiles)\n",
                                     !unfinished.known  ? "all of the picture is XPU2's to refine"
                                     : unfinished.rest  ? "XPU2 refines where the picture is another for it, then goes on with the rest"
@@ -6830,7 +6839,7 @@ int session(const Args& args, const fs::path& directory) {
                         // (Stopped for a pull that did not come: with every sample there is.)
                         filmGoesOn = lane && renderer && lane->filmIs(filmLeft.plan) && renderer->takes(std::move(filmLeft.left), std::vector<std::uint64_t>(unfinished.tiles.size(), 0));
                         if (!filmGoesOn) unfinished.known = unfinished.rest = false;
-                        filmLeft = {};
+                        filmGone();
                     }
                     // The pictures of XPU2's frame: the warp folded in where there is one.
                     const bool warpOnly = rheaView.hasWarp();

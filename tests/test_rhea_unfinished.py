@@ -90,7 +90,10 @@ class Unfinished(unittest.TestCase):
         # Left as the pull stops the frame, before its renderer goes; let go of at any edit but the pull's steps.
         left = session.index('if (auto left = renderer->leaves(); left.film) filmLeft.left = std::move(left), filmLeft.plan = planBefore;')
         self.assertLess(left, session.index('renderer.reset();', left))
-        self.assertIn('if (fresh && !rheaMoves) stillOver(), unfinished.known = unfinished.rest = false, filmLeft = {};', session)
+        self.assertIn('if (fresh && !rheaMoves) stillOver(), unfinished.known = unfinished.rest = false, filmGone();', session)
+        # (Beside the session's own thread, whose next picture would wait for it.)
+        self.assertIn('std::thread([film = std::move(filmLeft.left.film)]() mutable { film.reset(); }).detach();', session)
+        self.assertEqual(session.count('filmLeft = {};'), 1)
         # Taken on once it is at rest, without the tiles that changed; nothing of it left, the whole picture is to do.
         self.assertIn('lane->filmIs(filmLeft.plan) && renderer->takes(std::move(filmLeft.left), unfinished.tiles);', session)
         self.assertIn('if (unfinished.rest && !filmGoesOn) unfinished.known = unfinished.rest = false;', session)

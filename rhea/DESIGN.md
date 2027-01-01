@@ -3289,8 +3289,8 @@ release's first picture, which had to ask for it again, comes 16 ms sooner, and 
   nothing else (`scene_moves.supposed`) took any such name for something that goes with the mesh, a light's filter being one, and every mesh with
   texture coordinates had the scene written and compared whole at its first pull: 80 ms of Modo's thread on the car.
 - A session's first pull asked Modo for all items one by one, loaded the plug-in that answers for all at once and three modules, and gathered the
-  names in the scene's parts. All of this is found while nothing is pulled (`incremental.ready`, at the first look that has nothing to do after
-  each reading).
+  names in the scene's parts. All of this is found while nothing is pulled (`incremental.ready`, a little at each look that has nothing to do after a
+  reading).
 - That check read the scene's text through for each of a cutter's cut faces, 3 MB of it 56 times, before it said that a Render Boolean is no such
   thing: 60 ms. It looks at all else that may be another first, and reads the text once for each name. And each step of a cutter looked for the
   program that works the cut faces out on the disk once for every one of them, 8 ms.
@@ -3319,3 +3319,22 @@ of that model's materials, is waited for. MoonLightIPR shows the wiper's first p
 tool, at a dragon's shoulder: the kit tells of the press by itself, and the view is there at the first step of each pull.
 
 `XPU2_SESSION_RHEA_VIEW_AHEAD=0`: drawn with the first step, as before.
+
+**A camera's drag** has nothing to be made ready: each of its steps is a whole view. Its first one had waited for two things all the same, which
+a pull that stops XPU2's work pays for as well:
+
+- XPU2's film of the frame it had stopped went back to Windows, 23 to 63 ms at 1920 x 1080. It goes on a thread of its own now (`filmGone`).
+- The outputs of the picture were made noughts of, where XPU2's had been, on every thread, 18 ms. A drag's step shows its beauty alone, so that
+  is left until the step is on the screen (`Realtime::layAhead`), or until somebody reads them.
+
+Outside Modo the first step of a camera's drag that stops XPU2's work takes 69 to 75 ms now (99 to 134 before; 58 to 66 for the later ones), and
+the first step of a session's first pull 71 to 74 (about 220).
+
+*Tried, and not kept:* all large pieces of memory that the session lets go of kept for whoever asks next, and not given back to Windows (new and
+delete of its own). By itself that is 0.1 s for each 256 MB. But what a frame needs again is kept by those who need it by now: with 1.5 GB held,
+no step came sooner. *And the card woken as the pointer nears something.* After some seconds of rest an RTX 3090 needs 0.2 to 0.35 s of work to
+come up from its idle clock, whatever it is given, and the button is down for less; but with Modo open, whose own views it draws, it is not that
+far down even after twelve.
+
+*On measuring:* about one pull in five runs at half the card's speed for its first two or three steps, whether the session keeps the card busy
+before it or not, and however long the button was down. Everything else on the screen is drawn by the same card.

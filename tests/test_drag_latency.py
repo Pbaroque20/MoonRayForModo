@@ -580,13 +580,28 @@ class Kept(unittest.TestCase):
     """What a step used to make anew: the outputs its picture has none of, the last picture's depths, the memory of the one before."""
     def test_outputs_are_made_clean_once(self):
         realtime = source('rhea/rhea_realtime.h')
-        self.assertIn('const bool layAll = !(laidBefore == mine) || out.aov.size() != n * stride || out.counts.size() != n', realtime)
+        self.assertIn('if (!outputsDue) layOutputs(out, w, h, stride, laidBefore == mine, wo.threads);', realtime)
+        self.assertIn('const bool layAll = !laid || out.aov.size() != n * stride || out.counts.size() != n', realtime.split('    void layOutputs(')[1].split('\n    }\n')[0])
         # Whose are clean goes with them when they are swapped.
         kept = realtime.split('    void keepLast(const cpu::Plan& b) {')[1].split('\n    }\n')[0]
         self.assertIn('last.result.aov.swap(from.aov);', kept)
         self.assertIn('if (&from == &warpPicture) std::swap(objectLaid, lastLaid);\n        else lastLaid = Laid{};', kept)
         # And another picture taken for the last one is not taken for clean.
         self.assertIn('lastKind = 0, lastLaid = Laid{};', realtime.split('    void keepShown(')[1].split('\n    }\n')[0])
+
+    def test_a_first_step_does_not_wait_for_that(self):
+        """0.2 GB at 1920 x 1080, 18 ms on every thread, before the first picture of each pull and each camera drag that stopped XPU2's work."""
+        realtime = source('rhea/rhea_realtime.h')
+        drawn = realtime.split('    bool objectInto(')[1].split('\n    }\n')[0]
+        self.assertIn('outputsDue = depthsLater && &out == &warpPicture && !(laidBefore == mine && clean(out, n, stride));', drawn)
+        # Not told as clean until it is, and done before anybody reads them.
+        self.assertIn('if (&out == &warpPicture && !outputsDue) objectLaid = mine;', drawn)
+        depths = realtime.split('    void layDepths() {')[1].split('\n    }\n')[0]
+        self.assertLess(depths.index('layAhead();'), depths.index('if (!std::exchange(depthsDue, false)) return;'))
+        # While the hand is on its way to the next step, once this one is on the screen; or as XPU2's frame begins, which folds that picture in.
+        session = source('xpu2/interactive/xpu2_session.cc')
+        self.assertIn('rheaView.home(), rheaView.layAhead();', session)
+        self.assertIn('event("STEP", id + took);\n                        }\n                        if (!waiting()) rheaView.layAhead();', session)
 
     def test_a_drags_pictures_are_not_kept_one_by_one(self):
         session = source('xpu2/interactive/xpu2_session.cc')
@@ -660,7 +675,7 @@ class Kept(unittest.TestCase):
         for held in ('last.valid = false', 'warped.valid = warped.meshed = false', 'last.depth.clear()', 'last.depthFar.clear()', 'emptied(last.result), emptied(warped.screen);',
                      'r.rgba.clear(), r.counts.clear(), r.aov.clear();'):
             self.assertIn(held, kept)
-        self.assertIn('away = false;', whole)
+        self.assertIn('away = outputsDue = false;', whole)
         # ... and nothing of it is given back.
         for lets in ('Shown{}', 'Warped{}', 'shrink_to_fit', 'std::move', 'swap('):
             self.assertNotIn(lets, kept)
