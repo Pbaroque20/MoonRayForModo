@@ -158,8 +158,9 @@ KEYS = {
     # How large a followed drag's pictures are drawn (native.ipr_drag_size): whole; at half their width and height, enlarged as they are
     # denoised; or so where a whole one takes long.
     'moonlightipr/drag_size': ('auto', str),
-    # And denoised by the help of the one before each (native.ipr_temporal; the user, 2026-12-31).
-    'moonlightipr/temporal_denoiser': (False, bool),
+    # And denoised by the help of the one before each (native.ipr_temporal; the user, 2026-12-31; on by default since 2027-01-01: "let's make
+    # temporal denoising default to on in the kit").
+    'moonlightipr/temporal_denoiser': (True, bool),
     # Realtime (RT on) held at its first samples after each change, Alt-click on the picture to refine it (the user,
     # 2026-12-15); off, it refines by itself.
     'moonlightipr/hold_first': (False, bool),

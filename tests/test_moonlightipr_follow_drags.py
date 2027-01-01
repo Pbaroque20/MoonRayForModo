@@ -252,13 +252,15 @@ class TemporalDenoiser(unittest.TestCase):
 
     def test_the_choice(self):
         from moonray_modo import native
-        self.assertEqual(preferences.KEYS['moonlightipr/temporal_denoiser'], (False, bool))
+        self.assertEqual(preferences.KEYS['moonlightipr/temporal_denoiser'], (True, bool))      # (on unless it is switched off)
         self.assertIn("check('moonlightipr/temporal_denoiser', 'Temporal denoiser',", (SOURCE / 'preferences.py').read_text(encoding='utf-8'))
         with mock.patch.dict(os.environ):
             os.environ.pop('MOONLIGHTIPR_TEMPORAL', None)
             for stored, told in ((False, False), ('false', False), (True, True), ('true', True)):
                 with mock.patch.object(native, '_setting', lambda name, default=None, stored=stored: stored if name == 'moonlightipr/temporal_denoiser' else default):
                     self.assertIs(native.ipr_temporal(), told)
+            with mock.patch.object(native, '_setting', lambda name, default=None: default):
+                self.assertIs(native.ipr_temporal(), True, 'never chosen')
             os.environ['MOONLIGHTIPR_TEMPORAL'] = '1'
             self.assertIs(native.ipr_temporal(), True, 'said in the environment, to compare')
 

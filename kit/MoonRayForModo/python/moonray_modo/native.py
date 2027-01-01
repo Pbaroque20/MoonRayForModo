@@ -561,7 +561,7 @@ def ipr_temporal():
     told = os.environ.get('MOONLIGHTIPR_TEMPORAL')
     if told is not None:
         return told == '1'
-    return _setting('moonlightipr/temporal_denoiser', False) in (True, 'true', 1, '1')
+    return _setting('moonlightipr/temporal_denoiser', True) in (True, 'true', 1, '1')
 
 
 def rotation_keys():

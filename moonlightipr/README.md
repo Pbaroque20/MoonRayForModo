@@ -856,7 +856,8 @@ afternoon of the same day had 20.3. 28 of them came with the window and 23 with 
 
 ### Pictures of a drag that go by the one before, 2026-12-31
 
-The user: "have temporal denoiser as a switch in preview prefs". Off unless chosen (*Temporal denoiser*, `native.ipr_temporal`); told to a session that runs
+The user: "have temporal denoiser as a switch in preview prefs"; the next day: "let's make temporal denoising default to on in the kit". On unless it is
+switched off (*Temporal denoiser*, `native.ipr_temporal`); told to a session that runs
 by `temporal modo-temporal-v1 <0 or 1>`, so that nothing is loaded again, and to one that starts by `MOONLIGHTIPR_TEMPORAL`.
 
 - *OptiX's temporal models* take the place of the two that clean a drag's pictures: `TEMPORAL_UPSCALE2X` for those at half their size, `TEMPORAL` for whole
