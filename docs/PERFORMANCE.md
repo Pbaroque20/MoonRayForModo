@@ -39,8 +39,8 @@ MoonRay itself (XPU, Vector, Scalar) follows no drag: it renders once you let go
 | The dragon's shoulder turned by hand | Modo's view | The preview |
 |---|---|---|
 | The setting off, as Modo comes | 2 pictures a second | 3 |
-| The setting on | 12 to 17 | 11 |
-| The setting on, RT off | 43 | |
+| The setting on | 11 to 17 | 9 to 11 |
+| The setting on, RT off | 40 to 43 | |
 
 **The first picture of a drag** comes after 70 to 80 ms, of a Render Boolean on the model of 30 parts after 0.9 s, then 0.6 (1.9 and 0.7 before the evening of December 31).
 
