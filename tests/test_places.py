@@ -100,39 +100,65 @@ class Steps(unittest.TestCase):
         meshes = [{'identity': name + '|paint|0', 'source_item': name, 'matrix': HERE} for name in ('body', 'door')]
         meshes += [{'identity': 'sea', 'matrix': HERE, 'volumetric': True}, {'identity': 'cut', 'matrix': HERE, 'boolean_face': True},
                    {'identity': 'wheel|rubber|0', 'matrix': HERE, 'instances': [HERE, HERE], 'instance_ids': ['wheel copy|0', 'loose|0']}]
-        snapshot = {'meshes': meshes, 'extra_geometry': [{'identity': 'hair|0', 'matrix': HERE}], 'materials': {'paint': {'locator': 'here'}}}
+        snapshot = {'meshes': meshes, 'extra_geometry': [{'identity': 'hair|0', 'matrix': HERE}], 'materials': {'paint': {'locator': 'here'}, 'glass': {'vertices': ['not a name'], 'by': ['there']}, 'chrome': {}}}
         names = incremental._names
         with mock.patch.object(places, 'read', lambda scene, whom: asked.append(sorted(whom)) or {}), \
                 mock.patch.object(incremental, '_names', lambda value, found: walked.append(value) or names(value, found)), \
                 mock.patch.dict(incremental._LAST, {'whom': ('of another scene',), 'took': {}}), mock.patch.dict(incremental._NAMED, clear=True):
-            incremental.ready('scene', snapshot, loose=('loose',))
+            pieces = incremental.ready('scene', snapshot, loose=('loose',))
+            self.assertEqual(asked, [], 'nothing until it is gone on with')
+            # One thing after another: a part of the scene with many entries does not hold Modo as a whole.
+            told = list(pieces)
+            self.assertEqual([name for name in told if name in snapshot], ['materials'] * 3)
             self.assertEqual(asked, [['body', 'door', 'hair', 'wheel', 'wheel copy']])
             self.assertEqual(sorted(incremental._LAST['whom']), asked[0])
             # The pull that comes finds the names there, and its steps ask for the same items.
             walked.clear()
-            self.assertEqual(incremental.named_among(snapshot, {'here', 'gone'}), {'here'})
+            self.assertEqual(incremental.named_among(snapshot, {'here', 'there', 'gone', 'not a name'}), {'here', 'there'})
+            self.assertEqual(walked, [])
+            # And the next time there is nothing of it to walk again.
+            list(incremental.ready('scene', snapshot, loose=('loose',)))
             self.assertEqual(walked, [])
         import moonray_modo
         for module in ('cut_steps', 'motion_steps', 'pose_steps', 'scene_moves', 'scene_objects'):
             self.assertTrue(hasattr(moonray_modo, module), module)
 
-    def test_the_panel_does_so_once_a_reading(self):
+    def test_the_panel_does_so_a_little_at_a_look(self):
         panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
         at = panel.index('    def _pull_ready(self):')
-        made = {}
-        exec(compile(textwrap.dedent(panel[at:panel.index('    def _skins_made(self):')]), 'panel', 'exec'), {'__package__': 'moonray_modo'}, made)
-        calls = []
+        made, calls, done, clock = {}, [], [], [0.0]
+        exec(compile(textwrap.dedent(panel[at:panel.index('    def _skins_made(self):')]), 'panel', 'exec'), {'__package__': 'moonray_modo', 'READY_MOST': .004}, made)
+
+        def ready(*a, **k):
+            calls.append((a, k))
+            for piece in range(10):
+                done.append(piece)
+                clock[0] += .0015       # (each takes so long)
+                yield piece
+            if k.get('loose') == ('fails',):
+                raise LookupError('gone')
         held = types.SimpleNamespace(_kept_capture={'meshes': []}, _geometry_cache={'_loose_items': ('loose',)}, _kept_reading=4)
-        with mock.patch.dict(sys.modules, {'modo': types.SimpleNamespace(Scene=lambda: 'scene')}), mock.patch.object(incremental, 'ready', lambda *a, **k: calls.append((a, k))):
-            for _ in range(3):
-                made['_pull_ready'](held)
+        look = lambda: made['_pull_ready'](held)
+        with mock.patch.dict(sys.modules, {'modo': types.SimpleNamespace(Scene=lambda: 'scene')}), mock.patch.object(incremental, 'ready', ready), \
+                mock.patch('time.perf_counter', lambda: clock[0]):
+            look()
+            self.assertEqual(done, [0, 1, 2])
+            look(), look()
+            self.assertEqual(len(done), 9)
+            for _ in range(5):
+                look()
+            self.assertEqual(done, list(range(10)))
             self.assertEqual(calls, [(('scene', held._kept_capture), {'loose': ('loose',)})])
+            # Another scene sent meanwhile: that one's.
             held._kept_reading = 5
-            made['_pull_ready'](held)
-            self.assertEqual(len(calls), 2)
-            held._kept_capture, held._kept_reading = None, 6
-            made['_pull_ready'](held)
-            self.assertEqual(len(calls), 2)
+            look()
+            held._kept_reading, held._geometry_cache = 6, {'_loose_items': ('fails',)}
+            for _ in range(6):
+                look()                  # (what fails is found out at the pull)
+            self.assertEqual(len(calls), 3)
+            held._kept_capture, held._kept_reading = None, 7
+            look()
+            self.assertEqual((len(calls), held._readying), (3, None))
         # At rest alone, where drags are followed.
         self.assertIn('if xdrag or ipr and self._ipr_drags():self._pull_ready();self._skins_made()', panel)
 

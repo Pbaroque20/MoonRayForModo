@@ -92,6 +92,8 @@ PULL_READ=0.4
 # What marks a scene sent as a step of a drag (MoonLightIPR's _drag, XPU2 RT's _xpu2_drag and _camera_delta): left out of
 # the scene kept as the one sent (_kept_capture), from which later scenes are made. So is _moved_alone's: the camera alone
 # moved, at rest (camera_text).
+# What is found out for a pull that may come (_pull_ready) takes Modo's thread no longer at a look, but for a piece of it that does.
+READY_MOST=.004
 DRAG_MARKS=('_drag','_xpu2_drag','_camera_delta','_moved_alone')
 # Where _capture_key names the engine: two readings that differ in it alone may be one (_read_alike).
 KEY_ENGINE=3
@@ -4449,14 +4451,21 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _pull_ready(self):
         """Nothing to do for the preview: what the first step of a pull has to find out of the scene last sent is found now (incremental.ready), once each
-        time that it was another."""
+        time that it was another, and no more than READY_MOST of it at a look."""
+        import time
         kept,cache=getattr(self,'_kept_capture',None),self._geometry_cache
-        if kept is None or cache is None or self.__dict__.get('_ready_for')==self.__dict__.get('_kept_reading'):return
-        self._ready_for=self.__dict__.get('_kept_reading')
-        import modo
-        from .incremental import ready
-        try:ready(modo.Scene(),kept,loose=cache.get('_loose_items') or ())
-        except Exception:pass      # (the pull finds it out then, and says what is wrong)
+        if kept is None or cache is None:self._readying=None;return
+        if self.__dict__.get('_ready_for')!=self.__dict__.get('_kept_reading'):
+            self._ready_for=self.__dict__.get('_kept_reading')
+            import modo
+            from .incremental import ready
+            self._readying=ready(modo.Scene(),kept,loose=cache.get('_loose_items') or ())
+        pieces=self.__dict__.get('_readying');began=time.perf_counter()
+        if pieces is None:return
+        try:
+            while time.perf_counter()-began<READY_MOST:next(pieces)
+        except StopIteration:self._readying=None
+        except Exception:self._readying=None      # (the pull finds it out then, and says what is wrong)
 
     def _skins_made(self):
         """Nothing to do for the preview: a skin made for one of the meshes that joints bend, so that it can work out their poses without asking Modo

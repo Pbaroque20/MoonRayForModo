@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
 """Conservative edit classification; unknown dependencies force a full capture."""
+import importlib
+
 from . import shapes
 # What every reading reads anew, nothing of the meshes or the materials made from it: an edit of one has the rest kept (classify). (A cylinder,
 # dome, photometric or mesh light and a portal had the whole scene read for each value, up to 2026-12-31.)
@@ -741,11 +743,21 @@ def _standing(snapshot,loose=()):
 def ready(scene,snapshot,loose=()):
     """What the first step of a pull has to find out of a scene, and the steps after it know by then, found while nothing is pulled: the names in each of
     its parts (_named_in), and where all of it stands, which has the plug-in loaded that says so at once. And the modules that a step is written with. The
-    first pull in a session had Modo wait for these, 50 ms of the user's Cobra, where the hand has nothing to go by yet."""
-    from . import cut_steps,motion_steps,places,pose_steps,scene_moves,scene_objects  # noqa: F401 (loaded with the first step that needed them, 10 ms)
-    _named_in(snapshot)
-    whom=_LAST['whom']=_standing(snapshot,loose)
+    first pull in a session had Modo wait for these, 50 ms of the user's Cobra, where the hand has nothing to go by yet.
+
+    In pieces, one at a time (the panel goes on with them while nothing is pulled): at once, they held Modo for 70 ms with the 382 meshes of Sponza."""
+    for name in ('scene_moves','scene_objects','motion_steps','pose_steps','cut_steps','places'):
+        importlib.import_module('.'+name,__package__);yield name
+    for name,value in list(snapshot.items()):
+        if name in NOT_NAMED or (_NAMED.get(name) or (None,))[0] is value:continue
+        found=set()      # (as _named_in has them, an entry of the part after another)
+        for key,entry in value.items() if isinstance(value,dict) else enumerate(value) if isinstance(value,(list,tuple)) else ((None,value),):
+            if not (isinstance(value,dict) and key in _GEOMETRY):_names(entry,found);yield name
+        _NAMED[name]=(value,frozenset(found))
+    from . import places
+    whom=_standing(snapshot,loose);yield 'whom'
     if len(whom)>1:places.read(scene,whom)
+    _LAST['whom']=whom
 
 
 def reach(scene,identities,known=None):
@@ -920,13 +932,17 @@ def _names(value,found):
             if isinstance(entry,(str,dict,list,tuple)):_names(entry,found)
 
 
+# What a snapshot holds of its items themselves, which is not looked through for their names.
+NOT_NAMED=('meshes','extra_geometry','camera')
+
+
 def _named_in(snapshot,aside=()):
     """The names in each part of a snapshot but its meshes, extra geometry and camera, and those left aside: a set a part. Found once
     while a part is the same object, as all but the lists that hold what a drag moves stay through it (move_only): a lamp's step
     walked the whole of the scene again, its list of lights being a new one each time."""
     out=[]
     for name,value in snapshot.items():
-        if name in ('meshes','extra_geometry','camera') or name in aside:continue
+        if name in NOT_NAMED or name in aside:continue
         held=_NAMED.get(name)
         if held is None or held[0] is not value:
             found=set();_names(value,found)
