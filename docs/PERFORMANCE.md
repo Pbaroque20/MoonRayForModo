@@ -11,11 +11,12 @@ A tally of what has been measured up to December 31, 2026, and of the places whe
 | The camera, MoonLightIPR, through a \*dwVintageCamera | Coffee maker, 800 x 1000 | 29 to 30 (13 before December 31) |
 | A lamp, MoonLightIPR | Coffee maker, 800 x 1000 | 27 (13.6 before December 31) |
 | An object, MoonLightIPR | Coffee maker, 800 x 1000 | 27 (11 before December 31) |
-| The camera, MoonLightIPR | AC Cobra, 1920 x 1080 | 19 to 20 (2 before December 30) |
+| The camera, MoonLightIPR | AC Cobra, 1920 x 1080 | 35, 31 in the first drag after opening (2 before December 30) |
 | A lamp, Rhea | Coffee maker, 800 x 1000 | 16 to 17 |
 | The camera, Rhea, through a \*dwVintageCamera | Coffee maker, 800 x 1000 | 14 |
 | A Render Boolean, MoonLightIPR | A model of 14 parts, 1920 x 1598 | 13 (1.6 before December 31) |
-| The camera, Rhea | AC Cobra, 1920 x 1080 | 10 to 11, 8 to 9 in the first drag after opening (7 earlier on December 31) |
+| The camera, Rhea | AC Cobra, 1920 x 1080 | 11, 9 in the first drag after opening (7 earlier on December 31) |
+| A joint of a character, Rhea | A dragon of a million triangles | 9 to 10 (none before the release, up to December 31) |
 | The HDRI turned, Rhea | AC Cobra, 1920 x 1080 | 7.4 |
 | Anything XPU2 draws itself (where Rhea steps aside) | 1920 x 1080 | 5 to 8 |
 | The camera, Rhea | Sponza, 827 x 827 | 5 to 6 |
@@ -25,9 +26,11 @@ A tally of what has been measured up to December 31, 2026, and of the places whe
 
 MoonRay itself (XPU, Vector, Scalar) follows no drag: it renders once you let go.
 
-**Between the renderer and your eyes** there is more: the kit looks at Modo's scene every 30 ms in a drag, and a finished picture waits for Modo's window to paint it. On the AC Cobra a MoonLightIPR picture is seen 51 ms after the look that began it, where it was 126.
+**Between the renderer and your eyes** there was more, up to December 31: the kit looked at Modo's scene every 30 ms in a drag, and a finished picture waited up to 35 ms for Modo's window to paint it. Now the kit looks once for each picture, as late as it can, and the picture goes straight to the screen, in a window of its own over the preview.
 
-**The first picture of a drag** comes after 70 to 80 ms.
+**Modo's own view** keeps drawing meanwhile: 33 to 37 pictures a second beside Rhea on the AC Cobra, 23 to 24 while it bends the dragon.
+
+**The first picture of a drag** comes after 70 to 80 ms, of a Render Boolean on the model of 30 parts after 0.9 s, then 0.6 (1.9 and 0.7 before the evening of December 31).
 
 **The shorter the picture's sides, the more pictures:** the AC Cobra's camera takes Rhea 49 ms a step at 1080 x 608, outside Modo, and 91 at 1920 x 1080 in its window.
 
@@ -43,10 +46,11 @@ MoonRay itself (XPU, Vector, Scalar) follows no drag: it renders once you let go
 | A noise put on its tyres, which have instances | the same | 3.7 s in XPU2, 2.3 in MoonLightIPR (over a minute before) |
 | A value in the Compositor | AC Cobra, 1920 x 1080 | 0.2 s |
 | Another picture size, RT | Lamborghini, 20 million triangles | 1.3 s (7.3 before December 31) |
-| A light added | AC Cobra, 1920 x 1080 | 1.1 s in XPU2 (5.7 before), 0.6 in MoonLightIPR (1.8 before) |
+| A light added | AC Cobra, 1920 x 1080 | 1.1 s in XPU2 (5.7 before), 0.5 in MoonLightIPR (1.8 before) |
 | A cube added | the same | 1.0 s in XPU2 (5.7), 0.8 in MoonLightIPR (1.8) |
-| A mesh of 120,000 triangles copied | the same | 3.3 s in XPU2 (7.7), 2.7 in MoonLightIPR (3.6), 1.5 of it Modo drawing its own views |
-| A material of its own given to that cube | the same | 2.7 s in XPU2 (8.1), 2.2 in MoonLightIPR (7.9), 0.8 of it Modo's own command |
+| A mesh of 120,000 triangles copied | the same | 2.0 s in XPU2 (7.7), 1.0 in MoonLightIPR (3.6), while Modo is still drawing its own views of it |
+| An instance of a mesh | the same | 1.0 s in XPU2 (2.4 in the afternoon of December 31), 0.5 in MoonLightIPR |
+| A material of its own given to that cube | the same | 2.1 s in XPU2 (8.1), 1.3 in MoonLightIPR (7.9), 0.8 of it Modo's own command |
 | A light deleted | the same | 0.7 s in XPU2 (5.7), 0.4 in MoonLightIPR (1.8) |
 | RT switched on after a Render | Lamborghini, 3840 x 2160 | 2.1 s (9.2 before December 31) |
 | Render pressed after edits in RT: how long Modo is held | Lamborghini, AC Cobra | 0.5 and 0.3 s (2.5 and 1.2 before December 31) |
@@ -77,25 +81,19 @@ The middle column is what that part takes today, so that it is the most that cou
 
 | Where | What it takes today | What it would need |
 |---|---|---|
-| **Rhea: the light of each detail point** | 48 of the 91 ms of a step on the AC Cobra at 1920 x 1080: 440,000 points shaded anew though most show what they showed a step before. The processor does its share meanwhile | Points of the last picture used again where the same surface is still seen, moved to its new place. Render Booleans' drags have this since December 30, for a camera that stands still |
-| **From the finished picture to your screen** | up to 35 ms: Modo's window paints when Modo gets to it | A picture window of the renderer's own, drawn from the graphics card without passing through Modo. The largest step for every engine, and the most work |
-| **How often the kit looks at Modo** | every 30 ms in a drag, so that a step sets out 15 ms late on average | The same window reading the mouse itself |
-| **Rhea: outlines, the light grid, handing the picture over** | about 50 ms at 1920 x 1598 for a model of 30 parts, on the processor | These steps on the graphics card |
-| **XPU2: getting ready for a small change** | about 28 ms a step for a Render Boolean, 15 of them the plan of the whole scene | A plan brought up to date where something moved, not made anew |
-| **MoonLightIPR: noise removal** | 25 to 29 of the 53 ms that a picture at its full size takes on the AC Cobra: metallic flakes have it run twice. At half its size the whole picture takes 21 | The flakes cleaned another way, or in the same run (10 to 14 ms) |
-| **MoonLightIPR: bumps** | a bumped material's layers are worked out five times at each point; what that costs has not been measured | Only the layers the bump reads worked out again |
-| **The first step of a drag that Render Booleans cut** | 1.5 s: the scene is read whole once | The new cut's place told to the renderer without a reading |
+| **Rhea: the light of each detail point** | 48 of the 91 ms of a step on the AC Cobra at 1920 x 1080: 440,000 points shaded anew though most show what they showed a step before. The processor does its share meanwhile | Points of the last picture used again where the same surface is still seen, moved to its new place. Render Booleans' drags have this since December 30, for a camera that stands still. Where the camera moves it costs something: the points that take the longest are those with sharp reflections, on car paint and glass, and used again these would trail a step behind |
+| **Rhea: outlines, the light grid, handing the picture over** | about 50 ms at 1920 x 1598 for a model of 30 parts, on the processor | These steps on the graphics card: most of what draws Rhea's picture written anew |
+| **The first step of a drag of a Render Boolean** | 0.6 s, about half of it the light of the whole view, which the steps after it use again | That light ready before the drag begins |
+| **XPU2: getting ready for a cut** | 26 of the 150 ms of a step, 14 of them the plan of the whole scene | A plan brought up to date where something moved, not made anew |
+| **MoonLightIPR: joints** | they wait until the mouse is let go | The way XPU2 has for them since December 31: the points alone, the surface worked out on the graphics card |
 
 **Not in drags, but felt:**
 
 | Where | What it takes today | What it would need |
 |---|---|---|
-| A Mesh Light added, a \*dwOcean edited, anything added in a scene with curves, fur or particles | the scene is read whole, 1 s on the AC Cobra, 10 on the Lamborghini | Each kind read by itself as well |
-| A heavy mesh copied | 1.5 s on the AC Cobra: Modo draws its own views of it first, and the preview's window waits with them | A picture window of the renderer's own |
-| The halation of a \*dwVintageFilter | 310 of the film's 378 ms at 1840 x 1035 | One blur over the whole picture in place of one for each block |
-| A light's picture read before anything else at opening | 1.9 s of a start of the Lamborghini | Read beside the rest |
-| Hundreds of small files of prepared meshes | 14 ms each on a hard disk after a restart | One file for a scene |
+| A mesh edited that is itself drawn as curves, in a scene read as Modo evaluates it (with replicators, for one) | the scene is read whole, 1 s on the AC Cobra, 10 on the Lamborghini | Its curves asked of Modo by themselves |
+| A Fur material, or its group, moved in the Shader Tree | the same | The fur of that material alone grown anew |
 
 ## What this comes to
 
-No single row brings 60 pictures a second. The two that count for every engine are the second and the third: a window of the renderer's own would save some 40 to 50 ms between your hand and the picture, whatever is drawn. After it, for Rhea it is points used again from the last picture, and for MoonLightIPR the noise removal and the drawing through a vintage lens.
+No single row brings 60 pictures a second. The way from your hand to the picture is as short as this kit can make it since the evening of December 31; what is left is the drawing itself. For Rhea that is the light of the detail points and what the processor does around it, for MoonLightIPR the samples, their noise removal and the drawing through a vintage lens.

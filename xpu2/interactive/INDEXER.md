@@ -970,6 +970,57 @@ The pictures are the same: of six such changes to the Cobra, each picture was, t
 `XPU2_SESSION_OBJECTS_ALONE=0`: the card's scene made whole for each. `XPU2_SESSION_CPU_BESIDE=0`: the processor's scene first, then the card's.
 In the kit, `MOONRAY_MODO_OBJECTS=0`: every such change sent as a whole scene.
 
+
+## 28. A pose followed live (2026-12-31)
+
+The user, with a joint of a dragon in hand: "rhea shouldn't compute so much and it should only read that transform hierarchy. there is a lag, and
+if we can get this as immediate feedback instead of a fade in". A pose was an edited mesh like any other: Modo's thread read the bent meshes
+whole (0.35 s), the drag waited for the mouse to be let go, MoonRay's tessellation ran again (1.4 s, section 22's tables kept), and the new scene
+faded in.
+
+**A pose moves points and nothing else.** Faces, texture coordinates, materials and every face's cut stand. So a step is the bent meshes' points
+as Modo now has them, a binary scene of `vertex_list_0` beside an all but empty text (`pose_steps.py`), and where the things that hang from the
+joint now are. Modo has bent them for its own view by then: asked again they cost nothing (24 ms for the dragon's 80,800 points where they are
+asked first), and are copied out by the adapter (`MR_mesh_points`). The kit reads neither faces, maps, normals nor tags, and works out no digest
+but the points' own.
+
+**The surface is two sums away from its cage.** With the faces fixed, OpenSubdiv's refinement is a fixed mix of the cage's points, and each
+vertex a fixed mix of its patch's (`subd_recipe.h`, made of the tables that `subd_keep.h` keeps and of where on the net the last tessellation put
+its vertices). `x2SubdRecipe` hands that over: for each patch point beside the cage's own the cage points it is mixed of, for each vertex its
+patch and a row of 162 numbers, equal rows once (850 for the dragon's 838,806 vertices): the shares of its 20 points in its place, in the
+directions along u and v, in how those two turn, and in the directions at the patch's middle, and whether each is flipped. What the texture
+coordinates make of the two directions (`dpds`, `dpdt`) stands as well, four numbers a vertex. `PoseRecipe::surface` adds it all up on ten
+threads.
+
+- *Where the two directions all but coincide* (the tip of a claw, a quad with an edge of no length) their cross says nothing. MoonRay takes the
+  normal from how they turn there, and the directions from the patch's middle (`evalLimitSurface`), and so does a recipe
+  (`PoseRecipe::coinciding`): 1,392 of the dragon's normals, for which its second mesh was refused at first.
+- *Which meshes*: those the kit names in the `UserData` `/modo/xpu2/posed` (`string_values`), the ones a deformer of Modo's bends
+  (`shapes.bent`). Their recipes are made on a thread as soon as a full plan is there (`Scene::keepBase`), and each one that can be followed is
+  told: `@@MODO_XPU2 POSES <geometry>`. The kit sends poses of no other.
+- *Proven before it is used*: a recipe has to give back the very mesh it was made of, places within a ten-thousandth of its size and normals
+  within 2.5 degrees, or it is not used (`PoseRecipe::of`). Faces narrower than a ten-thousandth of the mesh are not asked: their normals are
+  rounding, MoonRay's too, which adds them up in the camera's space.
+- *Not on the disk*: a bent mesh's tessellations are neither written to the cache nor taken from it. Each pose is another, met once, and from the
+  disk a mesh comes without its recipe.
+- *Not taken so*: a displaced surface, one in motion, an instance's, a polygon mesh (its normals go by its shape), and a mesh Modo shapes by
+  operations alone. They wait for the release as before.
+
+**It goes the way of an object that moves** (`Scene::onlyPlacementsDirty`): the plan is the last full one with the bent meshes' data in the new
+pose. `PosedMeshes` uses two or three copies of each mesh in turn, so that what a pose does not change is copied once. In a drag's steps the
+processor's trees are left as they are: nothing asks them while the card draws. The release makes them (0.14 s), and that is all it does: no
+tessellation, no new scene, the picture on screen stands.
+
+**On the card.** Where Rhea's light is shaded there too, nobody on the processor asks for a dragged pose, and the sums are done on the card
+(`pose/async_pose.ptx`, two plain CUDA programs, `posePoints` and `poseVertices`; `GpuLane::poseHere`): the recipe's tables go up once, a step
+sends the cage's points, 1 MB for the dragon where its surface is 60. Triangles and texture coordinates stay, and the mesh's own tree is built
+anew in place, quickly during a drag and tightly at the release, which has the processor's numbers. The two agree but for the last bit: frames of
+the dragon differ by a few millionths on average. Without the program (`posesHere`) the processor does it, as above.
+
+`XPU2_SESSION_POSES=0`: every pose tessellated anew, as any edited mesh. In a drag of four seconds in
+Modo's window (the dragon again: two meshes, a million vertices) the first two steps copy the meshes, 40 and 33 ms; after them nothing is left
+to make ready, and the card has the points, the normals and both trees in 6 to 9 ms.
+
 ## Order
 
 As of 2026-10-30, where it could be checked against the code:

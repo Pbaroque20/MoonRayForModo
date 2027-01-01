@@ -676,7 +676,7 @@ used to stall this step for minutes, which is fixed; the whole scene is also no 
 again every 15 seconds while IPR runs.
 
 With MoonLightIPR selected the panel looks for changes every 60 ms and renders an edit once the
-mouse button is let go. In a drag it follows (*Follow drags*) it looks every 30 ms.
+mouse button is let go. In a drag it follows (*Follow drags*) it looks once for each picture.
 
 ### A drag's steps, 2026-12-30
 
@@ -794,6 +794,28 @@ The materials that are kept from one pack to the next (`_materials_compiled`) we
 of the two, so an image got finer only once a material was edited, and the list of which image each slot of `DEMAND` is was empty after every pack
 that took them over: from 0.6.4 to 0.6.6. They go by it now, and the list is kept with them (`moonlightipr_textures.wanted_now`, `slots_held`).
 
+### The flakes, the bumps and the way to the screen, the evening of 2026-12-31
+
+- *The flakes of a drag's picture are cleaned by a small filter of our own* (`pictureSpread`, `Renderer::setPassing`).
+  Metallic flakes have a picture denoised twice, once without them and once for them alone, 25 to 29 of the 53 ms
+  that a whole picture of the AC Cobra took. While the mouse is held the second of these is a filter of 5 x 5 pixels
+  run at steps of 1 and 3, which mixes only what lies on the same surface by its normal and its colour. The picture
+  at rest, the first after the release among them, has them denoised as before.
+- *A bump works out the rows it reads, and no others* (`src/layer_use.h`). The slope of a height is found by working
+  the material out at four points around the hit. Each row of a material carries marks now that say whether a bump
+  goes by it, whether its height is one of its slopes, and whether the surface is there at all (presence); the four,
+  and a ray that only asks whether a leaf is there, pass over all others. `tests/test_layer_use.py` holds the marked
+  way against the whole one on 20,000 materials made up by chance: the same numbers, to the last bit. What it wins
+  goes by the material: the AC Cobra's drags are as quick with it as without (143 and 142 pictures in four seconds).
+- *The picture goes to the screen past Modo's own thread*, into a window that lies over the preview while the mouse
+  is held (`rhea/DESIGN.md`, section 70), and the drag is looked at once for each picture, as late as it can be:
+  every step says when it was taken up (`@@MODO_SESSION TAKEN`), how long it took and how long it was waited for (`STEP`).
+- *A step leaves for the session as it is written* (`MoonLightIPRSession._push`). Qt hands a command to a program only
+  once its own thread comes back to its events, in a drag behind a move of the mouse or a picture of Modo's own view.
+
+The camera of the AC Cobra pulled in Modo's window, 1920 x 1080 on an RTX 3090: 35 pictures a second, where the
+afternoon of the same day had 20.3. 28 of them came with the window and 23 with a first, deaf form of the timing.
+
 ## Known gaps in the hookup
 
 - MoonLightIPR makes the beauty, Denoised Beauty and the AOVs listed above; Cryptomatte and the other
@@ -802,7 +824,6 @@ that took them over: from 0.6.4 to 0.6.6. They go by it now, and the list is kep
   than plain sRGB; its cost during fast IPR updates has not been measured.
 - Viewport navigation reaches MoonLightIPR when the mouse button comes up, unless Follow drags is
   on in the Preview Preferences (off by default), which follows each step of a drag.
-- A bump works out every row of its material four more times, those the bump does not read as well.
 
 ![A moving cube and a moving spot light, MoonRay left and MoonLightIPR right](../docs/images/moonlightipr-motion.png)
 

@@ -2915,3 +2915,64 @@ coffee maker and Sponza: none was another, none came twice.
 `XPU2_SESSION_RHEA_LANDING=0`: the answers after the launch, each in its point's place. `XPU2_SESSION_RHEA_COLOURS_LATER=0`: the picture laid out
 at each step. `XPU2_SESSION_RHEA_PAINT=0`: painted once it is whole. `XPU2_SESSION_RHEA_HARVEST_LATER=0`: the stopped frame's film learned from
 at a drag's first step.
+
+## 70. A drag that leaves Modo its turns (2026-12-31)
+
+The user: "let's also try to decouple the viewport drag from the preview window, it stutters while the preview in updating in realtime", and of a
+joint pulled: "if we can get this as immediate feedback instead of a fade in". Modo draws its own view on one thread, by OpenGL, on the same
+graphics card. Four things of ours stood in its way, and it in ours.
+
+**The card's turns.** Windows gives a card to one program's work at a time, and under this driver a launch of ours runs to its end before Modo's
+view gets any (hardware scheduling is off by default on Windows 10, and the priority of a process changes nothing). A launch of the details'
+light takes 38 ms at 1920 x 1080; Modo's view needs two or three turns for a picture. So
+
+- *Rhea's light goes in pieces* (`Launch::ticks`, `XPU2_SESSION_RHEA_PIECE_MS`, 6): each thread looks at the clock before it traces, leaves off
+  once the piece is over and keeps the point it is at (`InHand`); the next launch goes on from there. The next piece is asked for as the one
+  before it ends, sized by how fast the points went.
+- *A press frees the card at once* (`GpuLane::leaveOff`). XPU2's refining is stopped in the middle of its launch: the counter its threads take
+  their work from is set past the end, and each path is cut at its next surface. Nothing is lost by it: the samples begun are put by as those are
+  that wait for the processor, and taken up again (`Rest`, `goOn`) should the mouse be let go with nothing moved. The kit says that the mouse is
+  down for as long as it is.
+
+**Modo's turns.** Windows hands a program its timers and its painting last, after every message of the mouse. Where Modo takes 50 ms for each
+move (it bends a dragon anew), the next move waits by then, and neither the kit's looks at the drag nor its pictures ever had a turn: seven looks
+in 2.5 s of the user's own drag. Between two such moves the kit takes a turn of 12 ms at the most now, for all that waits but the mouse and the
+keyboard (`drag_turns.py`).
+
+**The pictures' way to the screen.** A finished picture was announced to Modo's thread, copied by it and painted by it, up to 35 ms after it was
+made. It goes to a window of its own now (`native-modo/live_window.cpp`): the renderer writes it into memory that a thread of the plug-in's reads
+(`modo_live_picture.h`, three slots, the newest wins), and that thread draws it with a graphics device of its own and hands it to Windows'
+compositor. Modo's thread is only told that there was one. The window lies over the preview's for as long as the mouse is held, right above the
+window it covers a part of, and the mouse goes through it. What the preview paints over its picture, the handles, an outline, the render's
+numbers, is laid over as a picture that changes only as they do. Let go, the preview goes on from the last picture. Where the picture is not
+looked at as it came (two compared, one channel, a gamma), and where there is no Direct3D 11 device, the preview paints as before.
+`MOONRAY_MODO_LIVE_WINDOW=0`: always.
+
+**Something new in the scene** has the same wait at rest. Modo draws a mesh of 120,000 triangles that was copied in its own views first, two
+seconds of its thread, and the renderer had its picture long before. So the kit looks at what is new before Modo draws it (`panel._look_added`),
+waits up to 0.6 s for its text so that it is sent before that too, and puts the window up *beside* the usual way (`wanted` 2): the renderer hands
+its picture to the preview as ever, and draws it into the window as well (`FadingShared::showBeside`; MoonLightIPR `drawnInto`). It goes with the
+first picture that reaches the preview.
+
+**When the drag is looked at.** Every 30 ms, whatever the renderer was at: a step set out from where the mouse had been 15 ms before on average,
+and two looks in three went for nothing where a step takes 90, 4 ms of Modo's thread each. The kit looks once for each picture now, as late as it
+can, so that the step is there as the renderer turns to it (`drag_pace.py`). For that each renderer says when it took a step up, by the clock
+that all of Windows' programs have (`@@MODO_SESSION TAKEN`), how long it took it, and how long it had waited for it (`STEP`): the kit hears of
+all this 10 to 40 ms late, once Modo's thread comes to it, and timed by when it heard, MoonLightIPR fell from 28 pictures of the AC Cobra a
+second to 23, each step a little too late. A shorter step than those before it is believed at once, a longer one by halves: the first of a drag
+takes twice as long as the others, and a look that comes too soon costs nothing. `tests/test_drag_pace.py` has a hand, a renderer and a kit that
+is hard of hearing, by a clock of their own.
+
+In Modo's window, an RTX 3090 and a processor of 2013:
+
+| | Before | Now |
+|---|---|---|
+| A joint of a dragon turned for 4 s (two meshes, a million vertices): new pictures | none before the release | 38 |
+| Modo's own view of it meanwhile, pictures a second | 23 to 27 | 23 to 24 |
+| The AC Cobra's camera, Modo's own view beside Rhea, pictures a second | 25 to 28 | 33 to 37 |
+| The same, Rhea's pictures a second | 10.5 | 11 |
+| The same, MoonLightIPR's | 20 | 35 |
+| A mesh of 120,000 triangles copied: its picture after | 4.0 s | 2.0 s |
+| From a finished picture to the screen | up to 35 ms, on Modo's thread | none of its thread |
+
+`MOONRAY_MODO_LIVE_WINDOW=0`, `XPU2_SESSION_RHEA_PIECE_MS=0`: as before, to compare.
