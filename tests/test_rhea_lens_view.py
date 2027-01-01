@@ -353,7 +353,7 @@ class LensView(unittest.TestCase):
     def test_moonlightiprs_realtime_has_it_too(self):
         """Marked by the kit while RT follows the scene; the film as its kernel puts a pixel on it (glassRay, cameraFrame)."""
         kit = ROOT / 'kit/MoonRayForModo/python/moonray_modo'
-        self.assertIn("elif engine=='moonlightipr' and self._following and not output:scene=dict(scene,_following=True)", (kit / 'panel.py').read_text(encoding='utf-8'))
+        self.assertRegex((kit / 'panel.py').read_text(encoding='utf-8'), r"elif engine=='moonlightipr' and self\._following and not output:\n(?: +#.*\n| +from .*\n)* +scene=dict\(scene,_following=True\)")
         scene = (kit / 'moonlightipr_scene.py').read_text(encoding='utf-8')
         self.assertIn("(SCENE_GLOW if scene.get('_following') else 0)", scene)
         loader = (ROOT / 'moonlightipr/session/scene_loader.cpp').read_text(encoding='utf-8')
