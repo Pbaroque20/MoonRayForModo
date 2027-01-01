@@ -3231,10 +3231,22 @@ read where nothing is another. A lamp changes the light of everything it reaches
 the tone is that of all that looked like it did near by, and hers of now, in that tone, is what the picture would be. Where the light is a little
 another the picture itself stays, lighter or darker by as much; from a tenth on hers comes in, and beside such a pixel too, for the rim of a shadow
 is softer in the picture than in hers, and a line of it would stay where the shadow was. The lamp itself, where it is seen, is hers to the last bit,
-and so is the environment behind it.
+and so is the environment behind it. About it, and about its image in something smooth, the finished picture has a halo that hers has not: 24 pixels
+about where it was and where it is are hers, in the tone of what lies beyond them.
 
 **Let go**, XPU2 has the tiles to do that are another by a part in a hundred, as in 73, and the rest goes on from its samples. The light learned is
 set apart with the lamps it was learned under, as in 60 (`stillOver`): it stands until XPU2 has been over the view again.
+
+**Measured** (RTX 3090, outside Modo; the coffee maker at 661 x 826, off the picture that XPU2 has where the pull ends, on average).
+
+| | each step drawn whole | the picture stands |
+|---|---|---|
+| its sphere light pulled 24 cm in six steps | .0232, 35 to 55 ms a step | .0173, 37 to 52 ms |
+| its jug pulled through the vintage lens, five steps | .0185, 47 to 62 ms | .0081, 53 to 62 ms |
+| the first step of each | 148 and 79 ms | 209 and 250 ms: the view is drawn twice |
+
+That light lights nearly all of the view, so that it is the picture that gains here and not the time: 92 of 100 tiles are another at the release, and where
+more than three in four are, XPU2 takes the picture as a whole again.
 
 Not so: an environment, a portal, more than eight lamps at once, and a lamp pulled again before the store has learned of it where it is; those are
 drawn as in 60. `XPU2_SESSION_RHEA_STAYS_LAMPS=0`: every lamp is.
