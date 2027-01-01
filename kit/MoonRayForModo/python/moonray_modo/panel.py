@@ -1042,9 +1042,12 @@ class Panel(Tools, QtWidgets.QWidget):
         which ends one program's work before it begins another's: each picture of Modo's waited for the renderer's (the user, 2026-12-31: "it
         stutters while the preview in updating in realtime"). In the preview's own window, two seconds at most."""
         from .interaction import dragging,in_modo
+        from . import warming
         self.turns.came()
-        begun=getattr(self,'_press_from',None)
-        if self.disposed or not getattr(self,'_following',False) or not dragging():
+        begun=getattr(self,'_press_from',None);down=dragging()
+        # (What compiles MoonLightIPR's programs ahead leaves the processor to Modo meanwhile, with realtime on or off.)
+        warming.give_way(down and in_modo())
+        if self.disposed or not getattr(self,'_following',False) or not down:
             self._press_from=None;self.turns.watch(False)
             if begun is not None and begun>0 and not self.disposed:self._press_over()
             return

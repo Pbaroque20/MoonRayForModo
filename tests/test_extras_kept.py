@@ -45,6 +45,9 @@ def fur(item, layer='fur1', tag='Pelt', **more):
 
 class Keeping(unittest.TestCase):
     def setUp(self):
+        # (As the kit itself finds them now: a test before this one, in the same process, may have had one read anew.)
+        global extra_geometry, host, options, properties
+        from moonray_modo import extra_geometry, host, options, properties
         self.read = []
 
         def of_mesh(scene, item, warnings, settings, tubes):

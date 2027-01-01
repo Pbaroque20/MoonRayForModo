@@ -7,8 +7,10 @@ waiting is a long time for a user"). Three things make it shorter:
   faster than the code), without __noinline__: any call that is not inlined made every render 12-20% slower;
 - the session compiles only the kernel the first scene wants, not the plain one first and then that one;
 - the kernels this machine has used are compiled into OptiX's cache in the background as Modo opens (--warm)."""
+import os
 import pathlib
 import re
+import sys
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -108,9 +110,40 @@ class WarmUp(unittest.TestCase):
         self.assertIn('used_kernels_list().is_file()', warm)
         self.assertIn("MOONRAY_MODO_MOONLIGHTIPR_WARM') == '0'", warm)
         self.assertNotIn('0x00004000', warm)     # not below normal: it must finish on a busy machine
+        self.assertIn("warming.started(subprocess.Popen([str(folder / EXECUTABLE), '--warm'", warm)
         commands = text('kit/MoonRayForModo/lxserv/moonray_commands.py')
         hook = commands[commands.rindex('if not lx.service.Platform().IsHeadless():'):]
         self.assertIn('_moonlightipr_session.warm_up()', hook)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows priorities')
+    def test_it_gives_way_while_the_mouse_is_down_in_modo(self):
+        """It has half of the processor for minutes after an update: a joint turned in Modo meanwhile lagged for it (2027-01-01)."""
+        import ctypes
+        import subprocess
+        sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
+        from moonray_modo import warming
+        api = ctypes.WinDLL('kernel32')
+        api.GetPriorityClass.argtypes = [ctypes.c_void_p]
+        held = subprocess.Popen([sys.executable, '-c', 'input()'], stdin=subprocess.PIPE, creationflags=0x08000000)
+        try:
+            usual = api.GetPriorityClass(int(held._handle))
+            warming.give_way(True)              # (none begun: nothing to do)
+            self.assertIs(warming.started(held), held)
+            priority = lambda: api.GetPriorityClass(int(held._handle))
+            self.assertEqual(priority(), usual)
+            warming.give_way(True)
+            self.assertEqual(priority(), 0x40)
+            warming.give_way(True)
+            warming.give_way(False)
+            self.assertEqual(priority(), 0x20)
+        finally:
+            held.communicate(b'\n', timeout=20)
+        # Over and done with: looked at once more, and not again.
+        warming.give_way(True)
+        self.assertEqual(warming._HELD, [])
+        panel = text('kit/MoonRayForModo/python/moonray_modo/panel.py')
+        poll = panel[panel.index('    def _poll_press(self):'):]
+        self.assertLess(poll.index('warming.give_way(down and in_modo())'), poll.index("if self.disposed or not getattr(self,'_following',False) or not down:"))
 
 
 if __name__ == '__main__':
