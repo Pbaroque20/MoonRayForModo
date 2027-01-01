@@ -70,12 +70,14 @@ STEPS_AHEAD = 24
 FILMS = b'modo-film-v1'
 # And one that makes an image ready for the card by itself (prepare_image) says so in how it is used.
 PREPARES = b'--prepare <srgb>'
+# One that puts every sample into a region of the picture, what is rendered kept, is told of it with this word (Session.region).
+REGIONS = b'modo-region-v1'
 
 
 @lru_cache(maxsize=4)
 def _words(path, changed, size):
     program = Path(path).read_bytes()
-    return frozenset(word for word in (FILMS, PREPARES, moonlightipr_steps.WORD, moonlightipr_steps.CUTS) if word in program)
+    return frozenset(word for word in (FILMS, PREPARES, REGIONS, moonlightipr_steps.WORD, moonlightipr_steps.CUTS) if word in program)
 
 
 def _knows(directory, word):
@@ -107,6 +109,11 @@ def takes_cuts(directory):
     """Whether a drag of Render Booleans, or of a part they cut, goes to it as such steps too (moonlightipr_steps._cuts).
     MOONRAY_MODO_IPR_CUTS=0: not, to compare."""
     return takes_steps(directory) and os.environ.get('MOONRAY_MODO_IPR_CUTS') != '0' and _knows(directory, moonlightipr_steps.CUTS)
+
+
+def takes_region(directory):
+    """Whether it refines a region of the picture with what is rendered kept (Session.region); one built before it renders a region by itself."""
+    return _knows(directory, REGIONS)
 
 
 def used_kernels_list():
@@ -275,6 +282,8 @@ class Session(QtCore.QObject):
         self.film_now = None
         # Held at one moment of the shutter (motion vectors without blur), and that moment.
         self.vectors_now = (0, 0.5)
+        # The part of the picture that takes every sample (region), None for all of it.
+        self.region_now = None
         # The scene being made ready on another thread, if one is.
         self.packer = None
         self.packer_poll = QtCore.QTimer(self); self.packer_poll.setSingleShot(True); self.packer_poll.setInterval(5)
@@ -367,6 +376,7 @@ class Session(QtCore.QObject):
         self.process.setArguments([str(self.directory / PROGRAM)])
         self.status.emit('Starting MoonLightIPR GPU preview')
         self.process.start()
+        if self.region_now: self._tell_region()
         self._dispatch()
 
     def _quitting(self):
@@ -698,6 +708,22 @@ class Session(QtCore.QObject):
         if told == (getattr(self, 'film_now', None) or ''): return
         self.film_now = told
         if self.running() and not self.stopping and not self.closed: self._tell_film()
+
+    def region(self, where):
+        """Every sample into a region of the picture from now on (its left, top, right and bottom, 0 to 1 from the picture's upper left corner; None: the
+        whole picture again), with what is rendered so far kept, there and about it. The picture there is goes on with it, done or not, and
+        those that come have it. For a session that takes one (takes_region)."""
+        where = tuple(float(v) for v in where) if where else None
+        if where == self.region_now: return
+        self.region_now = where
+        if self.running() and not self.stopping and not self.closed:
+            self._tell_region()
+            self.done = None; self.idle.cancel()
+            self._push()
+
+    def _tell_region(self):
+        where = ' %.5f %.5f %.5f %.5f' % self.region_now if self.region_now else ''
+        self.process.write(b'region ' + REGIONS + where.encode('ascii') + b'\n')
 
     def _tell_film(self):
         self.process.write(b'film ' + FILMS + (' %s\n' % self.film_now).encode('utf-8'))

@@ -16,6 +16,9 @@
 //   finish <generation>         stop sampling and send what is rendered so far as the finished picture
 //   film modo-film-v1 <film>    a dwVintageFilter's film the beauty goes through from now on, the picture there is as well;
 //                               without one, none (ModoFilmImage::look). For a host that found the word in this program.
+//   region modo-region-v1 <left> <top> <right> <bottom>   every sample goes into this part of the picture from now on (0 to 1 from its upper
+//                               left corner), with what is rendered so far kept, there and about it; without numbers, into the whole picture
+//                               again (Renderer::setFocus). It holds for the scenes that come as well. For a host that found the word here.
 //   quit
 // Events leave on standard output, in the form the MoonRay session already uses:
 //   @@MODO_SESSION APPLIED <generation>    the scene is loaded
@@ -171,6 +174,24 @@ void filmTold(ModoFilmImage& image, const std::string& word, const std::string& 
     if (word == "modo-film-v1") image.look(film);
     else std::cerr << "MoonLightIPR ignored a film not told as modo-film-v1" << std::endl;
 }
+
+// The part of the picture that takes every sample (region), as many as a picture is asked for and no more (the user, 2026-12-31: "moonlightIPR went
+// over the 256 pixel sample limit when region view was turned on").
+struct Region {
+    bool on = false, changed = false;
+    float at[4] = {0, 0, 1, 1};
+    bool begun = false;     // the samples go there
+    double share() const { return on ? double(at[2] - at[0]) * double(at[3] - at[1]) : 1.0; }
+    // "region modo-region-v1 ..." by its second word and the rest; the word stands in this program for the host to find.
+    void told(const std::string& word, const std::string& numbers) {
+        if (word != "modo-region-v1") return void(std::cerr << "MoonLightIPR ignored a region not told as modo-region-v1" << std::endl);
+        float v[4] = {0, 0, 1, 1};
+        std::istringstream in(numbers);
+        on = bool(in >> v[0] >> v[1] >> v[2] >> v[3]) && v[2] > v[0] && v[3] > v[1];
+        for (int k = 0; k < 4; ++k) at[k] = on ? std::clamp(v[k], 0.0f, 1.0f) : float(k > 1);
+        begun = false, changed = true;
+    }
+};
 
 // The bytes of a step, as its command has them after the generation: "modo-step-v1 <whole> <hexadecimal>", or "modo-cuts-v1 <whole> <count>"
 // and the bytes beside the line (raw). The first word stands in this program for the host to find (moonlightipr_steps.py), which tells a step
@@ -347,6 +368,14 @@ int main(int argc, char** argv) {
         bool showDenoised = true, viewChanged = false;
         // A render taken up again after a pause (continue): its pace counted from where it stood, not from nothing.
         bool resumed = false;
+        Region region;
+        const auto regionTold = [&](const std::string& line) {
+            std::istringstream words(line);
+            std::string word, numbers;
+            std::getline(words >> word >> std::ws, numbers);
+            region.told(word, numbers);
+            renderer.setFocus(region.on ? region.at : nullptr);
+        };
         bool afterDrag = false;     // the scene that comes is what a drag's steps led to
         // The AOV looked at (its AovSlot, or -1 for the beauty), or the light pass (1 to 4, else 0), by the host's name for
         // it, which its frames are sent under.
@@ -399,6 +428,12 @@ int main(int argc, char** argv) {
                     filmTold(sharedImage, word, film);
                     continue;
                 }
+                if (line.rfind("region ", 0) == 0) {
+                    // Another part of the picture to render, with all there is: the loop goes on with that.
+                    commands.next();
+                    regionTold(line.substr(7));
+                    continue;
+                }
                 if (line.rfind("view ", 0) != 0) return true;
                 commands.next();
                 const bool denoised = line.find(" beauty") == std::string::npos;
@@ -445,6 +480,15 @@ int main(int argc, char** argv) {
             if (verb == "film") {
                 filmTold(sharedImage, generation, path);
                 continue;
+            }
+            if (verb == "region") {
+                regionTold(generation + " " + path);
+                // Sampled on from what there is, unless another scene is there already.
+                if (lastGeneration.empty() || lastSettings.drag || !renderer.sampleCount() || commands.waiting()) continue;
+                settings = lastSettings;
+                generation = lastGeneration;
+                resumed = true;
+                goto render;
             }
             if (verb == "vectors") {
                 // "vectors <0|1> <moment>": the scene held at that moment of its shutter, for motion vectors without
@@ -559,11 +603,19 @@ int main(int argc, char** argv) {
             lastGeneration = generation;
 
         render:
+            // How long so many samples take at the pace. (A region's are as much work as it is of the picture.)
+            const auto atPace = [&](double samples) {
+                return std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                    (settings.flatOut ? std::chrono::duration<double>(0.0) : pace) *
+                    ((region.begun ? std::max(region.share(), 0.0625) : 1.0) * samples / double(std::max<uint32_t>(1u, settings.targetSamples))));
+            };
+            const auto regionBegins = [&] {
+                return region.on && !region.begun && !settings.drag && renderer.sampleCount() >= std::min(settings.targetSamples, moonlightipr::Renderer::FOCUS_FROM);
+            };
+            region.begun = false;
+            region.begun = regionBegins(), region.changed = false;
             // Taken up again (continue): begun as long ago as its samples took at the pace, so that it goes on at that pace.
-            const auto began = std::chrono::steady_clock::now() - (resumed
-                ? std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                      pace * (double(renderer.sampleCount()) / double(std::max<uint32_t>(1u, settings.targetSamples))))
-                : std::chrono::steady_clock::duration::zero());
+            auto began = std::chrono::steady_clock::now() - (resumed ? atPace(renderer.sampleCount()) : std::chrono::steady_clock::duration::zero());
             resumed = false;
             // Through a lens that parts the colours a pixel has all three in as many samples (settings.colours; one before them
             // is red, green or blue alone): these are not paced, and after a drag, whose last picture is of this very view, the
@@ -640,7 +692,15 @@ int main(int argc, char** argv) {
                 return sent;
             };
             moonlightipr::stepLog().begin();
-            while (renderer.sampleCount() < settings.targetSamples && !renderer.converged() && !interrupted()) {
+            while (!interrupted()) {
+                // A region told of, or taken away, or a new picture with one that has enough everywhere: gone on with at its own pace.
+                if (region.changed || regionBegins()) {
+                    region.begun = region.changed = false;
+                    region.begun = regionBegins();
+                    began = std::chrono::steady_clock::now() - atPace(renderer.sampleCount());
+                    published = 0;
+                }
+                if (renderer.sampleCount() >= settings.targetSamples || renderer.converged()) break;
                 // (A drag's picture is drawn alone: its geometry AOVs are gathered again once it is let go.)
                 renderer.setGeometryAovs(!settings.drag || aovShown >= 0);
                 rendered = std::chrono::steady_clock::now();
@@ -652,10 +712,8 @@ int main(int argc, char** argv) {
                 // them, so that it is left room between them and an edit (a step of a drag) has it at once. The
                 // first is shown as soon as it is rendered, with no wait; a scene the card cannot render that quickly is not slowed.
                 // A scene that asks for it flat out (a playblast's frame) has no edit to leave room for.
-                const auto due = began + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-                    (settings.flatOut ? std::chrono::duration<double>(0.0) : pace) *
-                    (double(renderer.sampleCount() - std::min(renderer.sampleCount(), settings.colours)) / double(settings.targetSamples)));
-                while (std::chrono::steady_clock::now() < due && !interrupted())
+                const auto due = began + atPace(renderer.sampleCount() - std::min(renderer.sampleCount(), settings.colours));
+                while (std::chrono::steady_clock::now() < due && !interrupted() && !region.changed)
                     std::this_thread::sleep_for(std::min<std::chrono::steady_clock::duration>(due - std::chrono::steady_clock::now(), std::chrono::milliseconds(5)));
                 if (interrupted()) break;
                 // The other picture was asked for: it is sent at once, not at the next thirtieth of a second.
@@ -675,8 +733,14 @@ int main(int argc, char** argv) {
             // The viewer may still hold the previous frame; wait for it before the final one, and for that one to be there
             // through its film.
             for (; !interrupted(); std::this_thread::sleep_for(std::chrono::milliseconds(2))) {
+                if (region.changed) break;
                 if (viewChanged) { viewChanged = false; published = 0; }
                 if ((published == renderer.sampleCount() || publish()) && sharedImage.settled()) break;
+            }
+            // (Told of a region while the last picture went out.)
+            if (region.changed && !interrupted()) {
+                resumed = true;
+                goto render;
             }
             if (renderer.converged() && !interrupted())
                 std::cout << "MoonLightIPR clean at " << renderer.sampleCount() << " samples a pixel" << std::endl;

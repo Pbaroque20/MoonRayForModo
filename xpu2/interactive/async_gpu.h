@@ -1870,13 +1870,30 @@ public:
     }
     void clearBand(const std::shared_ptr<gpu::Buffer>& d, size_t wordsPerPixel) { memset32(d->pointer + bandStart() * wordsPerPixel * 4, 0, bandPixels() * wordsPerPixel); }
     U32 rowFirst_ = 0, rowEnd_ = ~0u;
+    std::weak_ptr<const cpu::Plan> filmOf_;  // the plan of the frame whose film the card holds (begin)
 
+    // Whether the film on the card is that of a frame of the plan there is, every launch of it done: the next may go on from it.
+    bool filmStands() const {
+        for (const auto& f : followers_)
+            if (!f->filmStands()) return false;
+        return plan_ && filmOf_.lock() == plan_ && inFlight_.empty();
+    }
+    // The samples each pixel has on the cards now, added to those given.
+    void addCounts(std::vector<U32>& to) {
+        for (const auto& f : followers_) f->use(), f->addCounts(to);
+        if (!followers_.empty()) use();
+        copyOut(scene_.hostCounts, scene_.counts, to.size() * sizeof(U32));
+        driver.drain();
+        const U32* const here = counts();
+        for (size_t i = 0; i < to.size(); ++i) to[i] += here[i];
+    }
     // Starts a frame: an empty film and empty queues. partial: texture misses finish from a coarser level as
     // provisional samples (never in the pass chain, which runs on the device alone).
     // halves: a uniform frame that keeps the odd-index samples' sums too, as an adaptive one does. Its ranges of samples are
     // taken as pass 0's (uploadPass: every pixel's, from its first sample on).
-    void begin(U32 samplesPerChunk, bool adaptive = false, bool partial = false, bool halves = false) {
-        if (!followers_.empty()) forwardOrDrop([&](GpuLane& f) { f.begin(samplesPerChunk, adaptive, partial, halves); });
+    // keep: the film stays as the last frame left it, and this one's samples are added to it (filmStands).
+    void begin(U32 samplesPerChunk, bool adaptive = false, bool partial = false, bool halves = false, bool keep = false) {
+        if (!followers_.empty()) forwardOrDrop([&](GpuLane& f) { f.begin(samplesPerChunk, adaptive, partial, halves, keep); });
         cpu::need(plan_ && inFlight_.empty(), "GPU frame overlap");
         rheaOutgrown_.clear();  // nothing out: freed at once
         cpu::need(!adaptive || single_ || programs_[1].pipeline, "No adaptive GPU program");
@@ -1888,10 +1905,9 @@ public:
         sizeParked(partial);
         program_->fitStack(!plan_->volumes.empty(), plan_->subsurface);
         holdStacks(*program_);
-        clearBand(scene_.sums, 8);
-        clearBand(scene_.odd, 8);
+        if (!keep) clearBand(scene_.sums, 8), clearBand(scene_.odd, 8), clearBand(scene_.counts, 1);
+        filmOf_ = plan_;
         std::fill(passDone_.begin(), passDone_.end(), 0u);
-        clearBand(scene_.counts, 1);
         clearBand(scene_.provSums, 8);
         clearBand(scene_.provCounts, 1);
         partial_ = partial;
@@ -1905,7 +1921,7 @@ public:
         memset32(state_->pointer, 0, sizeof(DeviceState) / 4);
         if (safeStacks().load() && climbed_ != program_) firstLaunches();
         proveStacks(*program_);
-        if (aovChannels_ || scene_.heat || cryptoEvents_ || deep_) {  // mode 4: the AOV film readied
+        if (!keep && (aovChannels_ || scene_.heat || cryptoEvents_ || deep_)) {  // mode 4: the AOV film readied
             LaunchParams p = baseParams();
             p.mode = 4;
             auto& slot = takeParams(p);

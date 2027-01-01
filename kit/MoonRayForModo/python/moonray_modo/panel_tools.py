@@ -53,8 +53,9 @@ class Tools:
         from .changes import nothing_to_render
         try:
             # (How the pictures are shown, and the compositor's graph, are no part of what is rendered: each render takes them
-            # as they now are, panel._submit.)
-            with nothing_to_render() if set(changes) <= {'display', 'compositor'} else contextlib.nullcontext():
+            # as they now are, panel._submit. Nor is a region that realtime goes on with: it is told of that apart, panel._followed_settings.)
+            quiet = set(changes) <= {'display', 'compositor'} or (set(changes) <= {'region', 'region_enabled'} and self._region_live())
+            with nothing_to_render() if quiet else contextlib.nullcontext():
                 lx.eval('moonray.sceneSettings ' + properties.encode(stored))
             return True
         except Exception as exc:

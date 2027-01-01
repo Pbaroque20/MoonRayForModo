@@ -656,7 +656,7 @@ class Wired(unittest.TestCase):
         return (KIT / 'moonray_modo' / name).read_text(encoding='utf-8')
 
     def test_an_edit_of_the_graph_has_nothing_read_or_rendered_again(self):
-        self.assertIn("nothing_to_render() if set(changes) <= {'display', 'compositor'}", self.read('panel_tools.py'))
+        self.assertIn("quiet = set(changes) <= {'display', 'compositor'}", self.read('panel_tools.py'))
         panel = self.read('panel.py')
         self.assertIn("self.renderer.buffers.compositor.stored(values['compositor'])", panel)
         self.assertIn("compositor=values['compositor'])", panel, 'each render takes the graph as it now is')

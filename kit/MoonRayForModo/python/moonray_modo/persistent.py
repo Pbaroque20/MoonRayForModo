@@ -70,6 +70,14 @@ def say_choices(root,important):
     write_outlines(root)
 
 
+def write_region(root,where):
+    """The region of the picture that XPU2's realtime refines alone (left, top, right, bottom, 0 to 1 from the picture's upper left corner; None: all of
+    it), read by its session in folder root as a frame at rest begins (region.txt)."""
+    if root is None:return
+    try:_write_small(root,'region.txt',' '.join('%.5f'%v for v in where) if where else 'none')
+    except (OSError,AttributeError,TypeError):pass
+
+
 # What supported found, by the runtime's files as they stood (their sizes and times): moonray.exe hashed again at every
 # submit took about 7 ms twice a step of a camera drag (2026-12-14, the Christmas Tree).
 _SUPPORTED={}
@@ -233,7 +241,8 @@ def refusal(session,vintage):
 
 def takes(session,what):
     """Whether the renderer a session runs takes something of the newer kinds: XPU2 says what as it starts, one built before it could
-    does not. 'lists': takes_lists; 'cuts': Render Booleans' cuts moved in a drag's steps (cut_steps); 'poses': a joint's (pose_steps)."""
+    does not. 'lists': takes_lists; 'cuts': Render Booleans' cuts moved in a drag's steps (cut_steps); 'poses': a joint's (pose_steps);
+    'region': a region refined alone, what is rendered kept (Session.region)."""
     return what in getattr(session,'_takes',()) and bool(getattr(session,'xpu2_active',False) and session.scene_memory)
 
 
@@ -377,6 +386,7 @@ class Session(QtCore.QObject):
         waiting for the release."""
         self.idle.cancel()
         say_choices(getattr(self,'root',None),important)
+        write_region(getattr(self,'root',None),self.__dict__.get('region_now'))
         # written: what the text was written from, where that is not what the request is for: a drag's steps send the camera's
         # place alone and keep the text there was before the drag (render.Renderer._begin_pass; camera_text).
         request=dict(text=text,runtime=Path(runtime),threads=threads,mode=mode,id=generation,bucket_size=bucket_size,prepared=prepared,
@@ -457,6 +467,32 @@ class Session(QtCore.QObject):
             if self.command_channel.replace('%d\ndelta\n%s\nnone\ndrag\n'%(generation,path)):self.sent=request
         drag_timing.add('dispatch',drag_timing.now()-sending)
         return True
+
+    def region(self,where):
+        """Every sample of XPU2's realtime into a region of the picture from now on (left, top, right, bottom, 0 to 1 from its upper left corner; None: into
+        the whole picture again), with what is rendered so far kept, there and about it. The frames that come find it in region.txt; the picture
+        there is goes on with it at once, done or not, by a command of its own: nothing of the scene is read or sent, and its pictures come as
+        the same render's."""
+        where=tuple(float(v) for v in where) if where else None
+        if where==self.__dict__.get('region_now'):return
+        self.region_now=where
+        write_region(getattr(self,'root',None),where)
+        self._tell_region()
+
+    def _tell_region(self):
+        """The command for the picture there is (region). One sent while a scene is on its way comes after that (_read)."""
+        self._region_late=False
+        if self.closed or self.stopping or not self.running() or not getattr(self,'xpu2_active',False) or not takes(self,'region'):return
+        if self.sent is not None or self.applied is None or self.latest is not self.applied:
+            self._region_late=True;return
+        if self.__dict__.get('measuring'):self._measured(False)
+        self.idle.cancel()
+        command='%d\nregion\nnone\nnone\n'%self.applied['id']
+        try:
+            if self.command_channel:self.command_channel.send(command)
+            else:
+                staged=self.root/'command.tmp';staged.write_text(command,encoding='utf-8');swap_in(staged,self.root/'command.txt')
+        except (OSError,ValueError):pass
 
     def measurable(self,generation):
         """Whether the scene of this request is the one loaded, its picture finished and nothing newer asked for: measure()."""
@@ -603,6 +639,7 @@ class Session(QtCore.QObject):
         # chosen, until an edit had it written again.)
         _none_written(self.root);self._view_written=None
         say_choices(self.root,request.get('important'))
+        write_region(self.root,self.__dict__.get('region_now'))
         self.select_view(self.view)
         self.partial='';self.applied=None;self.sent=request;self._takes=frozenset();self._poses=set();self.undo='';self.finished=None;self.counted='';self.__dict__.pop('gone',None)
         self.steps=[request['id']] if request.get('drag') else []  # (none of the process before it: submit)
@@ -871,6 +908,7 @@ class Session(QtCore.QObject):
                 try:self._dispatch()
                 except (OSError,ValueError) as exc:
                     self.failed.emit('Cannot send scene update: '+str(exc));return
+                if self.__dict__.get('_region_late'):self._tell_region()
                 # Keep current/queued source files only; the native loader has closed older ones.
                 from . import disk_work
                 disk_work.later(_clear_scenes,self.root,min(v['id'] for v in (self.applied,self.sent,self.latest) if v))

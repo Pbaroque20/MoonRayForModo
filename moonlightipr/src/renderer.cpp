@@ -491,6 +491,14 @@ struct Renderer::Impl {
     std::vector<float> tileNoise;
     std::vector<uint32_t> tileSamples;     // the samples a tile had when it was judged clean (Keep Metallic Flakes' mean)
     bool clean = false;
+    // A region that takes every sample (setFocus): where, and its squares (none: all of them are wanted). From the first one on the squares
+    // have their samples each (squareTaken; empty: all have as many), and a launch passes those over that are clean, not wanted, or wait
+    // for the others to have as many (passed, which the card is told as done): joinAt says when some of these join (0: none does).
+    float focus[4] = {0, 0, 1, 1};
+    bool focusing = false;
+    std::vector<uint8_t> wanted, passed;
+    std::vector<uint32_t> squareTaken;
+    uint32_t joinAt = 0, fewestWaiting = ~0u;
     // The last sample sent to the graphics card: the next waits for it asleep, rather than in the copy of its
     // settings, which would spin a core of the processor at full power the while. Loading a scene still waits as it did:
     // its many small copies would each lose a moment waking up.
@@ -1252,6 +1260,70 @@ struct Renderer::Impl {
         samples = 0;
         validated = false;
         clean = false;
+        wanted.clear(), passed.clear(), squareTaken.clear();
+        joinAt = 0, fewestWaiting = ~0u;
+    }
+
+    // The samples of the square that has the fewest, of those that are wanted: the picture is trusted as far as that.
+    uint32_t least() const { return std::min(samples, fewestWaiting); }
+    // When a picture of so many samples is next judged: often at first, when a simple one may already be clean, then every 256.
+    static uint32_t checkAfter(uint32_t samples) {
+        uint32_t next = 16;
+        while (next <= samples) next = next < 256 ? next * 2 : next + 256;
+        return next;
+    }
+    size_t squares() const { return size_t(params.doneColumns) * ((params.height + CLEAN_TILE - 1) / CLEAN_TILE); }
+    // The region's squares, whole ones. (Rows count upward from the picture's foot; its top and bottom are measured from its head.)
+    void markFocus() {
+        wanted.clear();
+        if (!focusing) return;
+        wanted.assign(squares(), 0);
+        const auto edge = [](float at, uint32_t size) { return std::clamp(at, 0.0f, 1.0f) * float(size); };
+        const uint32_t columns = params.doneColumns, rows = uint32_t(wanted.size() / columns);
+        const uint32_t left = uint32_t(edge(focus[0], params.width)) / CLEAN_TILE, foot = uint32_t(edge(1.0f - focus[3], params.height)) / CLEAN_TILE;
+        const uint32_t right = std::min(columns, (uint32_t(std::ceil(edge(focus[2], params.width))) + CLEAN_TILE - 1) / CLEAN_TILE);
+        const uint32_t head = std::min(rows, (uint32_t(std::ceil(edge(1.0f - focus[1], params.height))) + CLEAN_TILE - 1) / CLEAN_TILE);
+        for (uint32_t y = foot; y < head; ++y)
+            for (uint32_t x = left; x < right; ++x) wanted[size_t(y) * columns + x] = 1;
+    }
+    // Each square's samples, as they stand now.
+    void countSquares() {
+        const size_t count = squares();
+        if (!params.half) tileDone.assign(count, 0);     // (nothing is judged)
+        const bool anew = squareTaken.size() != count;
+        if (anew) squareTaken.assign(count, samples), passed.assign(count, 0);
+        for (size_t t = 0; t < count; ++t)
+            if (!anew) squareTaken[t] = passed[t] ? squareTaken[t] : samples;
+            else if (tileDone[t]) squareTaken[t] = tileSamples[t];
+    }
+    // Which squares the next samples are for (after countSquares). All that a launch renders has one count (LaunchParams::sample), so of those
+    // that are wanted and not clean the ones with the fewest samples go first, until they have as many as the next.
+    void choose() {
+        const size_t count = squareTaken.size();
+        uint32_t first = ~0u;
+        joinAt = ~0u;
+        const auto asked = [&](size_t t) { return (wanted.empty() || wanted[t]) && !tileDone[t]; };
+        for (size_t t = 0; t < count; ++t)
+            if (asked(t)) {
+                if (squareTaken[t] < first) joinAt = first, first = squareTaken[t];
+                else if (squareTaken[t] > first) joinAt = std::min(joinAt, squareTaken[t]);
+            }
+        clean = first == ~0u;
+        if (joinAt == ~0u) joinAt = 0;
+        if (!clean) samples = first;
+        fewestWaiting = ~0u;
+        for (size_t t = 0; t < count; ++t) {
+            passed[t] = !asked(t) || squareTaken[t] != first;
+            if (passed[t] && (wanted.empty() || wanted[t])) fewestWaiting = std::min(fewestWaiting, squareTaken[t]);
+        }
+        done.upload(passed);
+        params.done = done.ptr;
+        nextCheck = checkAfter(samples);
+    }
+    // The samples a square has where that is not what the picture is at; 0: it is.
+    uint32_t otherwise(size_t square) const {
+        if (!passed.empty()) return square < passed.size() && passed[square] ? squareTaken[square] : 0u;
+        return square < tileDone.size() && tileDone[square] ? tileSamples[square] : 0u;
     }
 
     // Keep Metallic Flakes, as a render starts: the glitter records point at the flakes' light, cleared (summed over the
@@ -1327,6 +1399,7 @@ struct Renderer::Impl {
             for (uint32_t column = 0; column < columns; ++column) {
                 const size_t tile = size_t(row) * columns + column;
                 if (tileDone[tile]) continue;
+                if (!passed.empty() && passed[tile]) continue;     // (not rendered now)
                 float noise = card ? sums[tile] : 0.0f;
                 uint32_t pixels = card ? (std::min(height, (row + 1) * CLEAN_TILE) - row * CLEAN_TILE) * (std::min(width, (column + 1) * CLEAN_TILE) - column * CLEAN_TILE) : 0;
                 for (uint32_t y = row * CLEAN_TILE; !card && y < std::min(height, (row + 1) * CLEAN_TILE); ++y)
@@ -1345,6 +1418,7 @@ struct Renderer::Impl {
                 tilePassed[tile] = passes ? 1 : 0;
                 everywhere = everywhere && tileDone[tile];
             }
+        if (!squareTaken.empty()) return countSquares(), choose();
         done.upload(tileDone);
         clean = everywhere;
     }
@@ -1395,14 +1469,14 @@ struct Renderer::Impl {
     static constexpr uint32_t LIGHT_ALONE_FROM = 64;
     bool lightAlone() const {
         const char* mode = std::getenv("MOONLIGHTIPR_DENOISE");
-        return mode ? std::string(mode) != "plain" : samples >= LIGHT_ALONE_FROM;
+        return mode ? std::string(mode) != "plain" : least() >= LIGHT_ALONE_FROM;
     }
     float keptShare() const {
         const char* mode = std::getenv("MOONLIGHTIPR_DENOISE_KEEP");
         if (mode) return std::clamp(float(std::atof(mode)), 0.0f, 1.0f);
         // None of the picture's own noise up to 32 samples, half of it at 256, four fifths from 1024 on: about
         // the shares at which the two, measured against a finished picture, are as wrong as each other.
-        return std::clamp((std::log2(float(std::max(samples, 1u))) - 5.0f) / 6.0f, 0.0f, 0.8f);
+        return std::clamp((std::log2(float(std::max(least(), 1u))) - 5.0f) / 6.0f, 0.0f, 0.8f);
     }
 
     // The denoiser that gives back a picture of twice the width and height of the one it is given, made for the size there is.
@@ -1467,8 +1541,8 @@ struct Renderer::Impl {
             for (Buffer* buffer : {&lighting, &flakeRest, &flakeMean, &flakesCleaned}) buffer->reserve(bytes);
             std::vector<unsigned> taken;
             if (params.done) {
-                taken.assign(tileDone.size(), 0u);
-                for (size_t t = 0; t < taken.size(); ++t) taken[t] = tileDone[t] ? tileSamples[t] : 0u;
+                taken.assign(squares(), 0u);
+                for (size_t t = 0; t < taken.size(); ++t) taken[t] = otherwise(t);
                 squareSamples.upload(taken);
             }
             ML_CHECK(pictures.run(CardPicture::Parted, count, at(beauty), alone ? at(albedo) : none, CUdeviceptr(flakesAt), taken.empty() ? none : at(squareSamples),
@@ -1499,7 +1573,7 @@ struct Renderer::Impl {
                 for (int c = 0; c < 3; ++c) {
                     // Over the samples the pixel took: a tile judged clean took no more.
                     const size_t tile = params.done ? (i / params.width / CLEAN_TILE) * params.doneColumns + (i % params.width) / CLEAN_TILE : 0;
-                    const uint32_t taken = params.done && tile < tileDone.size() && tileDone[tile] && tileSamples[tile] ? tileSamples[tile] : samples;
+                    const uint32_t other = params.done ? otherwise(tile) : 0u, taken = other ? other : samples;
                     flakeLight[i * 4 + c] /= float(taken);
                     rest[i * 4 + c] -= flakeLight[i * 4 + c];
                     if (alone) rest[i * 4 + c] /= std::max(colour[i * 4 + c], 0.0f) + floor;
@@ -3112,7 +3186,7 @@ void Renderer::render() {
             impl->tileNoise.assign(tiles, -1.0f);
             impl->done.upload(impl->tileDone);
             impl->params.done = impl->done.ptr;
-            impl->nextCheck = 16;
+            impl->nextCheck = Impl::checkAfter(0);
         }
     }
     if (impl->motionHeld && (impl->cameraMoves || impl->instancesMove || impl->meshesMove || impl->lightsMove)) {
@@ -3140,11 +3214,27 @@ void Renderer::render() {
     if (stepLog().on) ML_CHECK(cudaDeviceSynchronize()), stepLog()("geometry AOVs");
     ML_CHECK(cudaEventRecord(impl->launched, nullptr));
     ++impl->samples;
-    if (impl->params.done && impl->samples == impl->nextCheck) {
+    if (impl->params.half && impl->samples == impl->nextCheck) {
+        impl->nextCheck = Impl::checkAfter(impl->samples);
         impl->converge();
-        // Often at first, when a simple picture may already be clean, then every 256 samples.
-        impl->nextCheck = impl->nextCheck < 256 ? impl->nextCheck * 2 : impl->nextCheck + 256;
     }
+    if (impl->joinAt && impl->samples >= impl->joinAt) impl->countSquares(), impl->choose();
+    // A new picture with a region set: what it has everywhere is enough for the rest of it.
+    else if (impl->focusing && impl->squareTaken.empty() && !impl->passing && impl->samples >= FOCUS_FROM) impl->markFocus(), impl->countSquares(), impl->choose();
+}
+
+void Renderer::setFocus(const float* region) {
+    impl->focusing = region != nullptr;
+    if (region) std::copy_n(region, 4, impl->focus);
+    // (One of fewer samples has those first, all of it: render.)
+    if (!impl->samples || (impl->squareTaken.empty() && (!region || impl->samples < FOCUS_FROM || impl->passing))) return;
+    impl->markFocus();
+    impl->countSquares();
+    // What was clean enough for the whole picture goes on where it is looked at closely.
+    if (impl->params.half)
+        for (size_t t = 0; t < impl->wanted.size(); ++t)
+            if (impl->wanted[t]) impl->tileDone[t] = impl->tilePassed[t] = 0;
+    impl->choose();
 }
 
 void Renderer::setBooleans(const std::string& description) {

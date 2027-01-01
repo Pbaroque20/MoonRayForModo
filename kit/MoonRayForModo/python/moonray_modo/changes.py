@@ -476,7 +476,10 @@ class Changes(lxifc.SceneItemListener):
         from .properties import TAG
         try:held=json.loads(lx.object.StringTag(item).Get(lxu.utils.lxID4(TAG)))
         except (RuntimeError,LookupError,TypeError,ValueError):return None
-        if not isinstance(held,dict):return None
+        return Changes._said(held) if isinstance(held,dict) else None
+    @staticmethod
+    def _said(held):
+        import json
         from .scene_settings import read_by
         held={key:value for key,value in held.items() if key not in ('display','compositor')}
         return tuple(json.dumps(part,sort_keys=True) for part in (read_by(held),held))
@@ -484,8 +487,12 @@ class Changes(lxifc.SceneItemListener):
         """The record of the scene now open looked at before Modo first tells of it: the first undo too then knows what it was."""
         try:
             import modo
-            item=lx.object.Item(modo.Scene().renderItem)
-            self.__dict__.setdefault('_records',{})[self._record_place(item)]=self._record(item)
+            item=lx.object.Item(modo.Scene().renderItem);said=self._record(item)
+            # (A scene with none yet has the settings that go without saying: its first sample count set had all of it read again.)
+            if said is None:
+                from . import properties
+                said=self._said(properties.scene_settings())
+            self.__dict__.setdefault('_records',{})[self._record_place(item)]=said
         except Exception:self.__dict__.setdefault('_records',{})[None]=None
     def _shown_by(self,item,name):
         """Whether a channel only says how the pictures are shown (render_channels: the view, the exposure): one of the Render

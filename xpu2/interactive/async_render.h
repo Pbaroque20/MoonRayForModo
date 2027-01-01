@@ -142,6 +142,18 @@ struct RenderOptions {
     bool share = false;
     int region[4] = {0, 0, 0, 0};
     U32 sampleFirst = 0, sampleCount = 0;
+    // Parts of the picture alone (realtime's frames by sampling generations): each 8-pixel tile's pixels that are rendered, a bit each, in the
+    // image's tile order; empty: all. The rest of the film is as it was.
+    std::vector<std::uint64_t> only;
+    // The frame goes on from the film that the last one of this renderer left, done or stopped (keepsFilm): each pixel from the samples it has. It has
+    // no seed: its tiles are judged by what there is from its first pass on. Where no such film stands it begins anew (RenderResult::wentOn).
+    bool goesOn = false, keepsFilm = false;
+    // The samples it may take, which alone end it but for the noise target (0: as the plan has it); and a frame that ends with the first pass to bring
+    // every pixel to so many (0: none does).
+    double samplesMost = 0;
+    U32 endsAt = 0;
+    // The plan's noise target divided by so much: a part of the picture that is looked at closely is refined further than the whole.
+    float finer = 1;
 };
 
 // What a preview session asks of a frame, on the feeder's thread: whether to stop it (its samples are dropped,
@@ -270,6 +282,7 @@ struct RenderResult {
     std::vector<LaunchTrace> launchTrace;
     double cpuBusySeconds = 0, cpuSlowestChunk = 0, cpuFirstClaim = 0, cpuLastClaim = 0;
     bool failed = false;
+    bool wentOn = false;  // from the film before (RenderOptions::goesOn)
     bool cancelled = false, drained = false;  // stopped or drained by a Watch
     std::string error;
 };
@@ -458,6 +471,8 @@ public:
     // The passes the picture being handed to the watch holds every sample of (it may hold some of later ones'). Read inside
     // Watch::previewResult.
     U32 wholePasses() const { return whole_.load(std::memory_order_acquire); }
+    // The samples each pixel had as the frame under way, or the last one, went on from them (RenderOptions::goesOn; empty: it did not).
+    const std::vector<U32>& wentOnFrom() const { return wentOnFrom_; }
     // The samples a pixel of an adaptive frame's seed, however it is divided (0: no such frame).
     U32 seedSamples(const RenderOptions& o) const {
         return plan_->adaptive ? Adaptive(*plan_, o.grid.samplesPerChunk, o.cellular).seedEnd() : 0;
@@ -592,7 +607,13 @@ public:
         band_ = {size_t(rowFirst) * plan_->width, size_t(std::max(rowEnd, rowFirst)) * plan_->width};
         if (gpu_) gpu_->filmRows(share ? rowFirst : 0u, share ? rowEnd : ~0u);
         std::unique_ptr<HostFilm> ownFilm;
-        if (share) {
+        // From the film before: the processor's, held for it, and the card's, where no other frame has begun on it since.
+        const bool goesOn = o.goesOn && adaptive && plan_->realtime && held_ && (!useGpu || gpu_->filmStands());
+        bool touched = goesOn && heldTouched_;  // whether the processor has samples in its film
+        result.wentOn = goesOn;
+        if (!goesOn) held_.reset();
+        if (goesOn) ownFilm = std::move(held_);
+        else if (share) {
             if (!shareFilm_) {
                 shareFilm_ = std::make_unique<HostFilm>(plan_->width, plan_->height);
                 shareFilm_->initAovs(cpuScene_.aovTables, plan_->aovs && plan_->aovs->heatMap);
@@ -607,6 +628,18 @@ public:
             ownFilm->initDeep(plan_->aovs.get(), aov::deepFrameSpp(plan_->adaptive, plan_->maxSamples, plan_->spp, plan_->pixelSamples));
         }
         HostFilm& film = share ? *shareFilm_ : *ownFilm;
+        // (Cryptomatte's fragments and deep segments leave with the frame: a film that has them is not gone on from.)
+        struct Keeps {
+            Renderer& r;
+            std::unique_ptr<HostFilm>& film;
+            const bool& touched;
+            bool on;
+            ~Keeps() {
+                if (!on || !film) return;
+                r.heldTouched_ = touched || (r.cpu_ && (r.cpu_->counters.samples.load() || r.cpu_->counters.refined.load()));
+                r.held_ = std::move(film);
+            }
+        } keeps{*this, ownFilm, touched, o.keepsFilm && adaptive && plan_->realtime && film.crypto().empty() && film.deep().empty()};
         RetryQueue retries;
         RefineQueue refines;
         const U32 itemsPerChunk = gridOptions.samplesPerChunk * TilePixels;
@@ -618,17 +651,29 @@ public:
         // from it (Rhizome's master). A pass's sample indices end where a range's first one has no more room beside its pass.
         const bool halves = !adaptive && ((plan_->aovs && (plan_->aovs->beautyAux || plan_->aovs->alphaAux)) || (share && plan_->adaptive)) &&
                             U64(share ? o.sampleFirst + o.sampleCount : plan_->spp) <= (U64(1) << PassShift);
-        if (useGpu) gpu_->begin(gridOptions.samplesPerChunk, adaptive, partial, halves);
+        // (The samples there are, before the card's film is another frame's: each pixel goes on from as many.)
+        std::vector<U32> before;
+        if (goesOn) {
+            before.assign(film.counts().begin(), film.counts().end());
+            if (useGpu) gpu_->addCounts(before);
+        }
+        if (useGpu) gpu_->begin(gridOptions.samplesPerChunk, adaptive, partial, halves, goesOn);
         if (useGpu && halves)
             gpu_->uploadPass(0, std::vector<std::uint64_t>(size_t((plan_->width + 7) / 8) * ((plan_->height + 7) / 8), ~std::uint64_t(0)), 0);
-        Adaptive state(*plan_, gridOptions.samplesPerChunk, o.cellular, o.coarseFirst && !share && !chainFrame && o.regionalBatch.empty() ? 3 : 0);
+        Adaptive state(*plan_, gridOptions.samplesPerChunk, o.cellular, o.coarseFirst && !share && !chainFrame && !goesOn && o.regionalBatch.empty() ? 3 : 0);
+        if (!o.only.empty()) state.restrictTo(o.only);
+        if (o.samplesMost > 0) state.budget = o.samplesMost, state.bySamples = true;
+        state.noise /= std::max(1.0f, o.finer);
+        if (o.endsAt) state.endAt(o.endsAt);
+        wentOnFrom_ = before;
+        if (goesOn) state.goesOn = true, state.planned = std::move(before);
         // Realtime puts its passes out one behind the other; a render puts them out together, and the grid keeps their order.
         if (!plan_->realtime && state.levels > 1) grid.passesInOrder(state.levels);
         state.cpuSamples = adaptive && useGpu && useCpu;
         if (useGpu) gpu_->filmWithErrors(state.readsFilms());
         retired_.store(0, std::memory_order_release);
         whole_.store(0, std::memory_order_release);
-        if (adaptive && !o.regionalBatch.empty()) state.regional(o.regionalBatch, o.regionalCount, o.regionalRounds);
+        if (adaptive && !goesOn && !o.regionalBatch.empty()) state.regional(o.regionalBatch, o.regionalCount, o.regionalRounds);
         state.onRetired = [this](U32 passes) { retired_.store(passes, std::memory_order_release); };
         state.onGeneration = [this](const std::vector<U32>& tiles) {
             std::lock_guard<std::mutex> lock(activityMutex_);
@@ -806,7 +851,7 @@ public:
                 const auto began = Clock::now();
                 if (useGpu) addCardAovs(film);
                 const U64 seen = snapshotResult(film, asidePicture, adaptive, useGpu ? gpu_ : nullptr, false, &asideStop, &asideScratch,
-                                                useGpu && !cpuLane.counters.samples.load() && !cpuLane.counters.refined.load());
+                                                useGpu && !touched && !cpuLane.counters.samples.load() && !cpuLane.counters.refined.load());
                 result.pictureSeconds += std::chrono::duration<double>(Clock::now() - began).count();
                 if (asideStop()) return;
                 if (!seen && !watch->tick) return;  // no sample in yet: no picture (Rhea, whose frames tick, has its own to show)
@@ -855,7 +900,7 @@ public:
             const double makingFrom = at();
             if (useGpu) result.pictureCopySeconds += makingFrom - copyAsked;
             // The processor has added no sample to this frame yet: its film, zero, is not read.
-            const bool cardAlone = useGpu && !cpuLane.counters.samples.load() && !cpuLane.counters.refined.load();
+            const bool cardAlone = useGpu && !touched && !cpuLane.counters.samples.load() && !cpuLane.counters.refined.load();
             // A stop asked for meanwhile: this picture, a quarter of a second's work with its outputs, is not made.
             if (!checkpointNow && o.abandonOnCancel && watch && watch->stop && watch->stop()) return;
             if (picturesAside && previewOfAov && !checkpointNow) {
@@ -920,6 +965,7 @@ public:
             // A frame by sampling generations runs for uniform's time: its share of it, once the seed has priced it.
             if (plan_->sampleBudget && plan_->budgetBySamples) fraction = std::min(1.0, double(seen) / double(plan_->sampleBudget));
             else if (plan_->sampleBudget && state.budgetSeconds > 0) fraction = std::min(1.0, state.at() / state.budgetSeconds);
+            if (o.samplesMost > 0) fraction = std::min(1.0, state.spent / o.samplesMost);
             if (!joinColours(previewRgb.data(), 3, covered.data(), true, room.levels, room.scratch.colours)) fillUncovered(previewRgb, covered, plan_->width, plan_->height, room.levels);
             result.pictureSeconds += at() - makingFrom;
             pictured_.store(passPicture ? passesPictured : NotPictured, std::memory_order_release);
@@ -1060,7 +1106,7 @@ public:
                 if (!draining && !drainAfterSave && watch->drain && watch->drain()) {
                     // Covering the picture first (coverOnDrain): not where the pass chain runs on the device, nor in a
                     // frame taken up from a save, whose film has every pixel sampled already.
-                    const bool cover = o.coverOnDrain && !chainFrame && !o.resumeFrom;
+                    const bool cover = o.coverOnDrain && !chainFrame && !o.resumeFrom && !goesOn && o.only.empty();
                     if (resumable && !state.chain && !state.finished(useGpu ? gpu_ : nullptr)) {
                         drainAfterSave = true;
                         state.hold = true;
@@ -1809,6 +1855,10 @@ private:
             start -= std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(s.elapsed));
             return true;
         }
+        bool goesOn = false;  // from a film there is (RenderOptions::goesOn): no seed, every tile judged by what it has
+        double budget;        // the frame's samples, the plan's or its own (RenderOptions::samplesMost), and whether they alone end it
+        bool bySamples;
+        float noise;          // the error that no tile need go below (RenderOptions::finer)
         double spent = 0;    // a frame by sampling generations: the samples of the passes generated
         double budgetSeconds = 0;  // and the time it has: uniform's, priced at the seed's rate (0: the seed not done)
         bool cpuSamples = false;  // the CPU lane renders samples beside the GPU: its samples join the GPU's errors
@@ -1827,7 +1877,7 @@ private:
               regions(int(p.width), int(p.height), p.adaptive ? p.targetError : 1.f),
               cellular((cellularRules || p.sampleBudget) && p.adaptive),
               cells(p.adaptive ? int(p.width) : 1, p.adaptive ? int(p.height) : 1, p.adaptive ? p.targetError : 1.f),
-              planned(p.adaptive ? size_t(p.width) * p.height : 0, 0u) {
+              planned(p.adaptive ? size_t(p.width) * p.height : 0, 0u), budget(double(p.sampleBudget)), bySamples(p.budgetBySamples), noise(p.noiseTarget) {
             if (!p.adaptive) return;
             // The first sample in several passes over the whole view (firstLevel), so that a share of the picture's samples shows
             // the whole of it (filled between, fillUncovered); a view under a tile's size could have a pass with no pixel in it.
@@ -1862,7 +1912,7 @@ private:
         }
         bool complete(U32 pass, GpuLane* gpu) const { return done(pass, gpu) == expected[pass]; }
 
-        bool uniformStage(U32 j) const { return j < regionalPasses || passes[j].start < plan.minSamples; }
+        bool uniformStage(U32 j) const { return !goesOn && (j < regionalPasses || passes[j].start < plan.minSamples); }
         // The seed: the passes every pixel takes alike, and the samples a pixel they come to.
         size_t seedPasses() const {
             size_t k = 0;
@@ -1895,16 +1945,27 @@ private:
         }
         // A frame by sampling generations ends once uniform's time is up (at most twice uniform's samples).
         bool budgetSpent() const {
-            if (!plan.sampleBudget) return false;
-            if (plan.budgetBySamples) return spent >= double(plan.sampleBudget);  // the kit's "exactly the samples"
-            return spent >= 2.0 * double(plan.sampleBudget) || (budgetSeconds > 0 && at() >= budgetSeconds);
+            if (!budget) return false;
+            if (bySamples) return spent >= budget;  // the kit's "exactly the samples"
+            return spent >= 2.0 * budget || (budgetSeconds > 0 && at() >= budgetSeconds);
+        }
+        // No pass past the one that brings every pixel to so many samples (RenderOptions::endsAt).
+        void endAt(U32 samples) {
+            size_t k = 0;
+            while (k < passes.size() && passes[k].end < samples) ++k;
+            if (k + 1 < passes.size()) passes.resize(k + 1);
+        }
+        // Those tiles' pixels alone (RenderOptions::only).
+        void restrictTo(const std::vector<std::uint64_t>& only) {
+            for (size_t t = 0; t < inImage.size(); ++t) inImage[t] &= t < only.size() ? only[t] : 0;
+            if (cellular) cells.deadForever(inImage);
         }
         // Whether pass j's end came well after the one before it (at most half way through the time to it).
         bool firstEndedEarly(U32 j) const { return j > 0 && trace[j - 1].completed < 0.5 * trace[j].completed; }
         // The time a frame by sampling generations has: the seed samples every pixel alike, so its rate is uniform's,
         // and uniform's samples at that rate are uniform's time. Known once the seed's passes have all completed.
         void priceBudget() {
-            if (!plan.sampleBudget || plan.budgetBySamples || budgetSeconds > 0) return;
+            if (!budget || bySamples || budgetSeconds > 0) return;
             U32 seed = 0;
             while (seed < passes.size() && uniformStage(seed)) ++seed;
             if (!seed || retired < seed) return;
@@ -1924,16 +1985,16 @@ private:
                 for (U32 j = 0; j < levels; ++j) first += double(expected[j]);
                 rate = (samples - first) / (trace[seed - 1].completed - trace[levels - 1].completed);
             }
-            budgetSeconds = seconds + std::max(0.0, double(plan.sampleBudget) - samples) / rate;
+            budgetSeconds = seconds + std::max(0.0, budget - samples) / rate;
         }
         // The samples the time left buys, at the rate the last generation ran (its samples over the time since the
         // one before it completed): dear samples, the dragon's, buy fewer than the walls'.
         double samplesLeft() const {
-            if (plan.budgetBySamples) return std::max(0.0, double(plan.sampleBudget) - spent);
-            double left = 2.0 * double(plan.sampleBudget) - spent;
+            if (bySamples) return std::max(0.0, budget - spent);
+            double left = 2.0 * budget - spent;
             if (budgetSeconds > 0) {
                 const U32 g = generated - 1;
-                double rate = double(plan.sampleBudget) / budgetSeconds;  // uniform's
+                double rate = budget / budgetSeconds;  // uniform's
                 // The seed's last pass ends with those before it where they went out together: its time says nothing of its rate.
                 if (g > 0 && trace[g].completed > trace[g - 1].completed && (!uniformStage(g) || firstEndedEarly(g)))
                     rate = double(expected[g]) / (trace[g].completed - trace[g - 1].completed);
@@ -1982,7 +2043,7 @@ private:
             // A frame by sampling generations: a pass no larger than the time left buys, the tiles furthest above the
             // target first, so that the last one does not run on past uniform's time.
             std::vector<char> dropped;
-            if (!uniform && cellular && plan.sampleBudget && (budgetSeconds > 0 || plan.budgetBySamples)) {
+            if (!uniform && cellular && budget && (budgetSeconds > 0 || bySamples)) {
                 std::vector<std::pair<float, U32>> live;
                 double wanted = 0;
                 for (U32 tile = 0; tile < tiles; ++tile)
@@ -2171,9 +2232,9 @@ private:
             const auto began = Clock::now();
             if (cellular) {
                 // A frame by sampling generations: the target the samples still to spend would bring every tile to.
-                const adaptive::Budget budget{&planned, samplesLeft(), plan.maxSamples, plan.noiseTarget};
+                const adaptive::Budget left{&planned, samplesLeft(), plan.maxSamples, noise};
                 const auto spread = [&](unsigned parts, const std::function<void(unsigned)>& f) { pool.run(parts, f); };
-                stop = cells.update(e, plan.sampleBudget ? &budget : nullptr, &planned, spread, halves.data()) == 0;
+                stop = cells.update(e, budget ? &left : nullptr, &planned, spread, halves.data()) == 0;
             } else {
                 pool.run(unsigned(regions.count()), [&](unsigned i) { regions.update(i, e); });
                 stop = regions.done();
@@ -2417,6 +2478,9 @@ private:
     // A frame's film rows (pixels [first, second)): a share's region's, else every pixel. And a share's film, kept.
     std::pair<size_t, size_t> band_{0, 0};
     std::unique_ptr<HostFilm> shareFilm_;
+    std::unique_ptr<HostFilm> held_;  // the last frame's, for one that goes on from it (RenderOptions::keepsFilm), and whether the processor
+    bool heldTouched_ = false;        // has samples in it
+    std::vector<U32> wentOnFrom_;
     std::vector<float> suitability_;  // the indexer's probabilities of the grid's cells (device_suit.h), from its first frame
     double deviceRatio_ = 0;
     std::unique_ptr<CpuLane> cpu_;  // persistent workers (spec §4)

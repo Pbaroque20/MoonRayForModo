@@ -794,6 +794,26 @@ The materials that are kept from one pack to the next (`_materials_compiled`) we
 of the two, so an image got finer only once a material was edited, and the list of which image each slot of `DEMAND` is was empty after every pack
 that took them over: from 0.6.4 to 0.6.6. They go by it now, and the list is kept with them (`moonlightipr_textures.wanted_now`, `slots_held`).
 
+### A region refined from what is there, 2026-12-31
+
+With realtime on, a region drawn in the preview window takes every sample from then on and is all that is shown (the window leaves out the rest:
+`viewer.set_region`); what is rendered stays, in it and about it. Before, realtime was switched off, and the region began from nothing.
+
+`region modo-region-v1 <left> <top> <right> <bottom>` tells the session (0 to 1 from the upper left corner; without numbers, the whole picture
+again), and `Renderer::setFocus` the renderer. It goes by the squares of 8 pixels that the clean ones are judged by. All that a launch renders
+has one sample count (`LaunchParams::sample`), so once a region is set the squares have their counts each: of those that are wanted the ones with
+the fewest samples go first, until they have as many as the next, and then together. A launch passes the others over as it does clean ones. No
+kernel changed for it.
+
+- A new picture with a region set has one sample everywhere first, so that there is one when the region is taken away, and the region takes the rest.
+- A region has no more samples than the picture may have (*RT pixel samples*). Squares that were clean enough for the whole picture go on to that
+  limit where they are looked at closely.
+- The region taken away, the rest of the picture goes on from where it stood.
+
+On the Cobra, drawn at 20 samples: outside the region not one square changed meanwhile, and at the end the squares outside are those of a plain
+render of 32 samples, bit for bit, the squares inside those of a plain render of as many as they have.
+`tests/test_region_in_rt.py` runs the counting by itself.
+
 ### The flakes, the bumps and the way to the screen, the evening of 2026-12-31
 
 - *The flakes of a drag's picture are cleaned by a small filter of our own* (`pictureSpread`, `Renderer::setPassing`).

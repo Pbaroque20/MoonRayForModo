@@ -674,6 +674,12 @@ public:
     // samples, and converged() says when all of it is. 0 renders every sample everywhere. Read as a render starts.
     void setConvergence(float noise);
     bool converged() const;
+    // A region of the picture that takes every sample from here on (left, top, right, bottom from its upper left corner, 0 to 1; whole
+    // squares of it), the rest staying as it is; none: the whole picture again, what has the fewest samples first. Nothing is rendered anew:
+    // each part goes on from the samples it has. A picture begun since has FOCUS_FROM of them everywhere first.
+    static constexpr uint32_t FOCUS_FROM = 1;
+    void setFocus(const float* region);
+    // (The samples of the part that is being rendered: one that was behind counts up from where it stood.)
     uint32_t sampleCount() const;
     uint32_t width() const;
     uint32_t height() const;

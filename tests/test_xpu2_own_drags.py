@@ -76,7 +76,7 @@ class Session(unittest.TestCase):
     def test_a_step_begins_coarse_and_so_does_its_release(self):
         self.assertIn('options.coarseFirst = coarseStart = own && (coarseSteps > 1 || (coarseSteps && (ownStep || stepOfOwn)));', self.session)
         self.assertLess(self.session.index('options.coarseFirst = coarseStart'), self.session.index('stepOfOwn = ownStep;'))
-        self.assertIn('o.coarseFirst && !share && !chainFrame && o.regionalBatch.empty() ? 3 : 0', self.render)
+        self.assertIn('o.coarseFirst && !share && !chainFrame && !goesOn && o.regionalBatch.empty() ? 3 : 0', self.render)
         # Its first picture is the first pass, whole.
         self.assertIn('o.coarseFirst && state.levels > 1 && !state.retired && !checkpointDue && !draining && at() < (plan_->realtime ? 0.5 : 2.0)) return;', self.render)
 

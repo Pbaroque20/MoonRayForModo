@@ -62,6 +62,8 @@ class _PreviewBody:
         # whether a drag of the left button draws a new one, in place of moving the picture.
         self.region = None
         self.region_tool = False
+        # Whether nothing but the region is shown: realtime renders it alone, and what lies about it waits (set_region).
+        self.region_alone = False
         # Set by the panel while its Focus tool is on: a click is meant for one point, so the pointer is a cross (rest).
         self.aiming = False
         # Where the pointer is while the note of a picture of the Diagnostics is beside it (tell); None: no note.
@@ -255,10 +257,12 @@ class _PreviewBody:
         self._ants = (self._ants + 1) % 8
         self.update()
 
-    def set_region(self, region, tool):
-        """Show the region that is rendered, or none; and say whether a left drag draws a new one."""
+    def set_region(self, region, tool, alone=False):
+        """Show the region that is rendered, or none; and say whether a left drag draws a new one. alone: the picture is the whole frame's, and
+        what lies outside the region is left out of it (the user, 2026-12-31: "it should filter out what is outside of that region")."""
         self.region = tuple(region) if region else None
         self.region_tool = bool(tool)
+        self.region_alone = bool(alone)
         marked = self.region is not None and tuple(self.region) != (0.0, 0.0, 1.0, 1.0)
         if marked and not self._ants_timer.isActive():
             self._ants_timer.start()
@@ -569,6 +573,12 @@ class _PreviewBody:
         elif self.region is not None and tuple(self.region) != (0.0, 0.0, 1.0, 1.0):
             left, top, right, bottom = self.region
             box = QtCore.QRectF(area.left() + left * area.width(), area.top() + top * area.height(), (right - left) * area.width(), (bottom - top) * area.height())
+            if self.region_alone and not comparing and not self.looked().isNull():
+                # Black, as a Render of a region has it. (Not while another is being drawn: there is the whole picture to draw it in.)
+                for beside in (QtCore.QRectF(area.left(), area.top(), area.width(), box.top() - area.top()), QtCore.QRectF(area.left(), box.bottom(), area.width(), area.bottom() - box.bottom()),
+                               QtCore.QRectF(area.left(), box.top(), box.left() - area.left(), box.height()), QtCore.QRectF(box.right(), box.top(), area.right() - box.right(), box.height())):
+                    if beside.width() > 0 and beside.height() > 0:
+                        painter.fillRect(beside, QtGui.QColor('#000000'))
         if box is not None:
             # The region: a dotted outline whose dots move round it, light on dark so that it shows over
             # any picture. While it is being dragged out the dots stand still.

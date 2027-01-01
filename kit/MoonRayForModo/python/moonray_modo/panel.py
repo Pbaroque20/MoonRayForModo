@@ -512,7 +512,8 @@ class Panel(Tools, QtWidgets.QWidget):
         # A button as the channels' are: lit while only a region is rendered and a drag in the picture draws it.
         self.region_enabled=QtWidgets.QToolButton();self.region_enabled.setText('Region');self.region_enabled.setCheckable(True)
         self.region_enabled.setStyleSheet('QToolButton:checked { background-color: #e08a1e; color: #101010; border: 1px solid #e08a1e; border-radius: 3px; }')
-        self.region_enabled.setToolTip('Render only a region of the frame: drag in the picture to draw it. Click again for the whole frame.')
+        self.region_enabled.setToolTip('Render only a region of the frame: drag in the picture to draw it. Click again for the whole frame.\n'
+                                       'With RT on, the region goes on from what is rendered already, and the rest waits until you click again.')
         self.region_enabled.toggled.connect(self._region_toggled)
         row.addWidget(self.region_enabled)
         self.focus_pick=QtWidgets.QToolButton();self.focus_pick.setText('Focus');self.focus_pick.setCheckable(True)
@@ -1481,11 +1482,18 @@ class Panel(Tools, QtWidgets.QWidget):
         """A rectangle dragged in the picture is the region to render."""
         region=[round(min(1.0,max(0.0,v)),4) for v in (left,top,right,bottom)]
         if region[2]-region[0]<.005 or region[3]-region[1]<.005:return
-        # Marking a region renders nothing: with realtime on it is switched off first, so that the region is not
-        # rendered until it is asked for.
-        if self._following:self._follow(False)
+        # Realtime goes on with it, from what is rendered already (the user, 2026-12-31: "drawing a region mid-RT doesn't need RT to be stopped
+        # and restarted"). MoonRay's own begins the region anew, as any edit, and stays on as well ("it shouldn't turn off RT"). With
+        # realtime off, marking a region renders nothing until it is asked for; nor does it over a draft's lines.
+        live=self._region_live();full=live and self._region_full()
+        if self._following and self.draft.isChecked():self._follow(False)
         self._store(region=region,region_enabled=True)
-        self.preview.set_region(region,True)
+        self.preview.set_region(region,True,live)
+        if live:
+            self._settled()
+            self.status.setText('Region: it has all %d samples already. Raise RT pixel samples in Preferences to refine it further.'%full if full else
+                                'Region: it alone is rendered now. Press Region again for the whole picture.');return
+        if self._following:self.status.setText('Region: it alone is rendered now. Press Region again for the whole picture.');return
         self.status.setText('Region set: %d%% to %d%% across, %d%% to %d%% down.'%(region[0]*100,region[2]*100,region[1]*100,region[3]*100))
         # It is only marked, its outline moving round it: Render, or RT, is what renders it.
         self.status.setText('Region marked. Press %s to render it.'%'Render')
@@ -1682,24 +1690,59 @@ class Panel(Tools, QtWidgets.QWidget):
         # Switched on, the button only readies the drag: nothing is rendered anew until a region is drawn.
         # Switched off, the region is forgotten, so that the next one is drawn from nothing.
         self._region_armed=bool(enabled)
-        # The Region tool takes realtime off: a region is marked and then rendered when asked, not as it is drawn.
-        if enabled and self._following:
+        # Over a draft's lines the tool takes following off: the region is marked and then rendered when asked, not as it is drawn.
+        live=self._region_live()
+        if enabled and self._following and self.draft.isChecked():
             self._follow(False)
             self.status.setText('Realtime is off while a region is marked. Press RT Off to render it.')
         self.preview.set_region(None,enabled)
         if enabled or not self._settings_values()['region_enabled']:return
         self._store(region=[0.0,0.0,1.0,1.0],region_enabled=False)
+        # (A realtime that cannot go on with a region renders the whole frame as it follows any other setting.)
+        if self._following and not live and not self.draft.isChecked():self.status.setText('The whole picture again.');return
         self._settled()
         if self.draft.isChecked():
             # The lines are drawn over where the region was, which costs nothing.
             if self._following:self.preview_timer.start()
             else:self.render_once()
+        # Realtime goes on with the whole picture (told of by _settled).
+        elif live:self.status.setText('The whole picture again, from where it stood.')
         # Nothing is rendered for it: the whole frame as it last was comes back, with the region as it was rendered.
         else:self._paste()
 
+    def _region_live(self,values=None):
+        """Whether realtime goes on with a region as it is drawn: every sample into it from then on, the rest of the picture as it is, nothing begun
+        anew (render.Renderer.region)."""
+        if not self._following or self.draft.isChecked():return False
+        try:return bool(self.renderer.refines_region(self._engine(),self.runtime_path(),(values or self._settings_values()).get('execution_mode','auto')))
+        except Exception:return False
+
+    def _followed_settings(self):
+        """The scene's settings that realtime follows: another of them is rendered anew. The region is not among them where realtime goes on with one
+        (_region_live): it is told of it here, drawn or cleared, typed in the Render Settings or undone."""
+        values=self._settings_values();left=('display','preview_buffer','aovs','moonlightipr_aovs','recovery','denoising','compositor')
+        if self._region_live(values):
+            left+=('region','region_enabled')
+            region=self._region_set(values)
+            if region!=self.renderer.__dict__.get('region_now'):self.renderer.region(region);self._region_told=True
+        return {k:v for k,v in values.items() if k not in left}
+
+    def _region_full(self):
+        """The samples a pixel of MoonLightIPR's picture, where it has all that it may have: a region has no more either (the user, 2026-12-31). 0: it
+        has not, or what there is of it is a region's."""
+        if self._engine()!='moonlightipr' or self.renderer.__dict__.get('region_now'):return 0
+        said=getattr(getattr(self.renderer,'moonlightipr',None),'samples_now',None)
+        most=int(getattr(self.renderer,'moonlightipr_gathering',None) or self.preferences.get('moonlightipr/samples') or 0)
+        return most if said and said[0]==getattr(self.renderer,'moonlightipr_serial',None) and said[1]>=most else 0
+
+    def _region_set(self,values):
+        """The region of the scene's settings, None where the whole frame is rendered."""
+        region=tuple(float(v) for v in values['region']) if values['region_enabled'] else None
+        return None if region==(0.0,0.0,1.0,1.0) else region
+
     def _settled(self):
         """Take the scene's settings as they now are for seen, so that following does not render for them."""
-        self._live_settings={k:v for k,v in self._settings_values().items() if k not in ('display','preview_buffer','aovs','moonlightipr_aovs','recovery','denoising','compositor')}
+        self._live_settings=self._followed_settings()
 
     def _paste(self):
         """Show the last whole frame with the last region rendered laid in it, and keep it until something is rendered."""
@@ -1957,7 +2000,7 @@ class Panel(Tools, QtWidgets.QWidget):
         # The button is lit by a region being rendered, or by its being ready for one to be drawn.
         armed=values['region_enabled'] or getattr(self,'_region_armed',False)
         blocker=QtCore.QSignalBlocker(self.region_enabled);self.region_enabled.setChecked(armed);del blocker
-        self.preview.set_region(values['region'] if values['region_enabled'] else None,armed)
+        self.preview.set_region(values['region'] if values['region_enabled'] else None,armed,self._region_live(values))
         if previous is None:return
         if previous[1]!=watched[1]:self._denoising_changed()
         # An AOV ticked or unticked in Render Settings: listed, or not, at once (rendered from the next render).
@@ -2584,6 +2627,8 @@ class Panel(Tools, QtWidgets.QWidget):
             if self._denoised_chosen() and self._engine()!='moonlightipr' and not (self.ipr_mode.isChecked() and self._rt_capable()):
                 self.buffer.setCurrentIndex(self._undenoised_row())
             if not self.preview_lock.isChecked():self.timer.start()
+        # (A region that is set is the realtime's now: nothing else is shown.)
+        if self._following and self.preview.region is not None:self.preview.set_region(self.preview.region,self.preview.region_tool,self._region_live())
         # The buffers listed follow: XPU2's realtime has the beauty and the denoised beauty alone.
         self._limit_buffers()
         self._set_rendering(self._rendering)
@@ -3185,6 +3230,11 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _submit(self, scene, output=None, refining=False, digest=None):
         self._step_before=None      # (what a drag's step goes on from: _step_on)
+        if not output:
+            # Realtime that goes on with a region as it is drawn is told of it apart from the scene, which has the whole frame.
+            values=self._settings_values();live=self._region_live(values)
+            if live and 'region' in scene:scene={key:value for key,value in scene.items() if key!='region'}
+            self.renderer.region(self._region_set(values) if live else None)
         # MoonLightIPR denoises when its denoised beauty, or a display filter over it, is the buffer chosen, as of now (said
         # again below, once the list is settled for this render).
         self.renderer.moonlightipr_wanted=self._denoised_chosen()
@@ -4519,12 +4569,13 @@ class Panel(Tools, QtWidgets.QWidget):
             # A drag whose steps go one from another (an object, a light or the camera pulled) has the mouse: no setting is changed
             # with it, and one that is all the same is seen at the release. Read at every look, they were 3 of its 8 ms.
             chained=held and (xdrag or ipr) and self._live_settings is not None and (getattr(self,'_drag_steps',None) or {}).get('went on from the step before')
-            settings=self._live_settings if chained else {k:v for k,v in self._settings_values().items()
-                                                          if k not in ('display','preview_buffer','aovs','moonlightipr_aovs','recovery','denoising','compositor')}
+            settings=self._live_settings if chained else self._followed_settings()
             changed=settings!=self._live_settings or time!=self._last_time or self._scene_mark()!=self._scene_id
             # Of the settings only the render's own (its samples, its bounces): nothing of the scene is read by them, and they go into the
             # reading there is (_configure_snapshot). Each had the scene read whole, a car's 11 s of Modo's thread.
             render_alone=changed and time==self._last_time and self._scene_mark()==self._scene_id and scene_settings.render_alone(settings,self._live_settings)
+            # The region alone is another (undone in Modo, typed in the Render Settings), and realtime goes on with it: nothing is to be read for it.
+            if self.__dict__.pop('_region_told',False) and not (full or changed or new or gone or seen or tree) and items and all(modo.Scene().item(i).type=='polyRender' for i in items):items=set()
             settling=not held and getattr(self,'_live_digest_pending',False)
             # A drag held at its first samples, let go with nothing more told: its scene is sampled to the end all the same.
             released=not held and getattr(self,'_drag_held',False)

@@ -811,6 +811,33 @@ public:
         for (size_t r : whole) all += r;
         return n ? double(all) / double(n) : 1.0;
     }
+    // A frame of parts of the picture (the session's region; DESIGN.md 72): XPU2's samples x over what was on screen as it began (the warp). A pixel
+    // goes over to them as new ones come, those past what it had as the frame went on from a film (from; empty: all of them are new). What was
+    // there counts as prior of them, or as many as it has of XPU2's own where it is a finished picture of its. whole, 0 to 1: how far what is
+    // Rhea's lets go, at the frame's end. Returns the share of the pixels that are wholly x's.
+    double partsOver(const async::RenderResult& x, const std::vector<std::uint32_t>& from, double prior, double whole, async::RenderResult& out) {
+        const size_t n = size_t(W) * H;
+        if (!warped.valid || x.rgba.size() != n * 4 || x.counts.size() != n) return out = x, 1.0;
+        const async::RenderResult& screen = warped.screen;
+        const bool counted = from.size() != n && screen.rgba.size() == n * 4 && screen.counts.size() == n;
+        constexpr unsigned Own = 5;  // (a picture of Rhea's says one)
+        const auto had = [&](size_t i) { return counted && screen.counts[i] >= Own ? screen.counts[i] : 0u; };
+        const auto fresh = [&](size_t i) { return x.counts[i] - std::min(x.counts[i], from.size() == n ? from[i] : 0u); };
+        partsAlpha.resize(n);
+        parallel(std::max(1u, op.threads), H, [&](size_t y) {
+            for (size_t i = y * W; i < (y + 1) * W; ++i) {
+                const double more = fresh(i), own = had(i), a = more > 0 ? more / (more + std::max(prior, own)) : 0.0;
+                partsAlpha[i] = float(more > 0 && !own ? a + whole * (1 - a) : a);
+            }
+        });
+        const double share = completeWarp(x, partsAlpha, out);
+        if (counted)
+            parallel(std::max(1u, op.threads), H, [&](size_t y) {
+                for (size_t i = y * W; i < (y + 1) * W; ++i) out.counts[i] = std::max(1u, had(i) + fresh(i));
+            });
+        return share;
+    }
+    std::vector<float> partsAlpha;
     // The head start (the user, 2026-11-22: "yes, build the head start"): XPU2's picture x with phase one's colour R
     // counted as samples of its own. Each sampled pixel (m R + n X) / (m + n): X XPU2's colour, n its samples there, m
     // op.headStart times phase one's confidence there (1 - doubt; none where nothing landed). No head start where XPU2 and

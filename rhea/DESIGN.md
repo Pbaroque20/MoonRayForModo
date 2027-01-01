@@ -3047,3 +3047,37 @@ details' light, 40.8 without.
 
 `XPU2_SESSION_RHEA_PICTURE_CARD=0`: by the processor, as before, and so it is where the kernels' file is missing or the driver refuses it.
 Nothing of this is a shader: OptiX compiles no more than it did, and the driver makes these kernels in 0.45 s, the first time.
+
+## 72. Parts of the picture refined alone (2026-12-31)
+
+The user: "drawing a region mid-RT doesn't need RT to be stopped and restarted but should keep what was rendered and thus refines the region from
+what was drawn". The Region tool took realtime off: a region went into the scene as its `sub_viewport`, so that one drawn was an edit, and the
+picture there was went with it.
+
+A region is no edit now. The kit writes it beside the scene (`region.txt`) and says so by a command of its own, `region`, which has nothing of
+the scene in it (`persistent.Session.region`); XPU2 says that it takes one as it starts (`@@MODO_XPU2 TAKES … region`). It stops the frame under
+way where it stands, in 20 to 50 ms, and begins another of the region's pixels alone.
+
+**What such a frame is** (`RenderOptions::only`, `goesOn`; async_render.h). Its tiles are the region's, a bit a pixel, and no other tile ever
+takes a sample. It goes on from the film as the last frame left it, the card's in its place and the processor's handed on: each pixel from the
+samples it has, the next one the next of its sequence. There is no seed to take: the tiles are judged by the film from the first pass on, as any
+generation judges them. A pixel has no more samples in the end than the picture may have (the user, of MoonLightIPR's: it "went over the 256
+pixel sample limit when region view was turned on"): the realtime cap, 30 unless chosen otherwise, where the picture as a whole stops at a few.
+The noise it stops at is a quarter of the picture's, for what is looked at closely is to be clean.
+
+**What is seen** is the region, as where one is rendered by itself: the preview window leaves out what lies about it (`viewer.set_region`; the
+user: "it should filter out what is outside of that region"), which waits as it was until the region is taken away. Realtime stays on throughout,
+with MoonRay's own as well, which begins the region anew.
+
+**What is in the picture** (`Realtime::partsOver`). What was there stays, and a pixel goes over to XPU2's samples as new ones come: n of them
+against the four that Rhea's picture counts for. Where the picture on screen is a finished one of XPU2's own, it counts for as many samples as it
+has; that comes to the same as going on from its film. The film is not there any more then, for Rhea uses the card at rest to learn of other
+views (53), which begins another film. With a region set it does not. The store learns from the samples that are new.
+
+**In a new view** (a camera let go, an edit) Rhea draws all of it, as ever, and XPU2 then refines the region alone. Where XPU2 draws by itself,
+it has one sample of the whole view first. **The region taken away**, the whole picture goes on, or stays as it is where it was done.
+
+MoonLightIPR has the same from its squares of eight pixels (moonlightipr/README.md).
+
+**Proven** on the Cobra at 1280 x 720, a region of 7 % drawn into the finished picture: the next picture 0.27 s after it, the region cleaner from
+picture to picture, and around it not one number another.

@@ -488,6 +488,23 @@ class Renderer(QtCore.QObject):
         self._started()
         return True
 
+    def refines_region(self,engine,runtime,mode='auto'):
+        """Whether realtime by this engine puts every sample into a region that is drawn, with what is rendered kept (region): MoonLightIPR's, and
+        XPU2's. Where MoonRay itself renders realtime, or a program from before that, a region is rendered by itself."""
+        if engine=='moonlightipr':
+            from .moonlightipr_session import takes_region
+            return takes_region(moonlightipr_directory(native.find_runtime(runtime)))
+        if not native.xpu2_renders(mode) or getattr(self.session,'xpu2_refused',None):return False
+        says=self.session.__dict__.get('_takes')      # (none: not started yet, and the kit's own takes it)
+        return not says or 'region' in says
+
+    def region(self,where):
+        """The part of realtime's picture that takes every sample from now on (left, top, right, bottom, 0 to 1 from its upper left corner; None: all of
+        it), with what is rendered so far kept: for the picture there is, and for those that come (refines_region)."""
+        self.region_now=where=tuple(float(v) for v in where) if where else None
+        if getattr(self,'using_moonlightipr',False):self.moonlightipr.region(where)
+        self.session.region(where)
+
     def _moonlightipr_step(self,snapshot,before):
         """The next step of a drag that MoonLightIPR follows, handed over as the one before it was (step): the scene that one was submitted
         with, and in it what has moved since; its size, its samples, the buffer looked at and how it is shown stay. Submitted, each took
@@ -939,6 +956,8 @@ class Renderer(QtCore.QObject):
         # And has each image at its full size, where realtime's are fitted to 1024 (moonlightipr_materials).
         if drag:snapshot=dict(request['snapshot'],_flat_out=True)
         else:snapshot=dict(request['snapshot'],_flat_out=True,_full_textures=True) if once and not getattr(self,'moonlightipr_samples',None) else request['snapshot']
+        # (A region is realtime's: a render of one has it in its camera.)
+        self.moonlightipr.region(self.__dict__.get('region_now') if snapshot.get('_following') else None)
         self.moonlightipr.submit(snapshot,directory,request['width'],request['height'],request['environment'],self.moonlightipr_serial,self.moonlightipr_gathering,
                                  denoise=self.moonlightipr_denoises,runtime=request['runtime'])
         # The picture sent: the denoised one where the list names Denoised Beauty (moonlightipr_wanted, said by the panel

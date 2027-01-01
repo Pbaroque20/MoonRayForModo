@@ -316,7 +316,7 @@ class Session(unittest.TestCase):
         # The kit works a picture's noise out from the two halves of its samples (render_noise). The card kept the second of
         # them in a frame by generations alone, and a stopped picture had none.
         frame = (ROOT / 'xpu2/interactive/async_render.h').read_text(encoding='utf-8')
-        self.assertIn('gpu_->begin(gridOptions.samplesPerChunk, adaptive, partial, halves);', frame)
+        self.assertIn('gpu_->begin(gridOptions.samplesPerChunk, adaptive, partial, halves, goesOn);', frame)
         self.assertIn('if (useGpu && halves)\n            gpu_->uploadPass(0, ', frame)
         self.assertEqual(frame.count('if (adaptive || halves)'), 2)
         stopped = frame[frame.index('            if (drained) {\n'):]

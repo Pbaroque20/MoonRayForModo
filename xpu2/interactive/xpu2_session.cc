@@ -3572,7 +3572,7 @@ int session(const Args& args, const fs::path& directory) {
               << ", adaptive passes " << (deviceChain ? "on the GPU" : "on the host") << std::endl;
     // What a kit may send that an earlier XPU2 could not read: an edit's long lists beside its text (Scene::apply).
     // (cuts: a drag's steps may move Render Booleans' cuts, Scene::cutEdit. objects: what is new in a scene and what is gone, scene_objects.h.)
-    if (!standalone().on) std::cout << "@@MODO_XPU2 TAKES lists cuts objects poses" << std::endl;
+    if (!standalone().on) std::cout << "@@MODO_XPU2 TAKES lists cuts objects poses region" << std::endl;
 
     Scene scene;
     scene.tellsPoses = !standalone().on;
@@ -3695,6 +3695,37 @@ int session(const Args& args, const fs::path& directory) {
     bool rheaMoveSeen = false;
     // The last frame stopped before XPU2's picture had faded in whole: its warp, or the fade part way, still on screen.
     bool rheaUnfinished = false;
+    // The region of the picture that realtime refines alone, the rest as it is (the kit's region.txt: left, top, right, bottom, 0 to 1 from the picture's
+    // upper left corner; none: all of it), read as a frame at rest begins. partTold: the command at hand is of it alone, and the frame goes on from
+    // what there is. wholeOf: the plan whose whole picture is done.
+    struct { bool on = false; double at[4] = {0, 0, 1, 1}; } part;
+    bool partTold = false;
+    std::weak_ptr<const cpu::Plan> wholeOf;
+    const auto readPart = [&] {
+        std::ifstream f(directory / "region.txt");
+        double r[4] = {0, 0, 1, 1};
+        part.on = bool(f >> r[0] >> r[1] >> r[2] >> r[3]) && r[2] > r[0] && r[3] > r[1] && !(r[0] <= 0 && r[1] <= 0 && r[2] >= 1 && r[3] >= 1);
+        for (int k = 0; k < 4; ++k) part.at[k] = part.on ? std::clamp(r[k], 0.0, 1.0) : double(k > 1);
+    };
+    // Its pixels, a bit each (RenderOptions::only), and the samples a frame of them may take: as many a pixel as the plan lets one have at the most, or down
+    // to a quarter of its noise target. With no region the whole picture, as many as it is asked for, or nothing more of one that is done.
+    const auto askParts = [&](async::RenderOptions& o) {
+        const cpu::Plan& p = *scene.plan;
+        const U32 tx = (p.width + 7) / 8, ty = (p.height + 7) / 8;
+        const double each = p.sampleBudget ? double(p.sampleBudget) / (double(p.width) * p.height) : double(p.spp);
+        o.only.clear(), o.samplesMost = each * p.width * p.height, o.finer = part.on ? 4.0f : 1.0f;
+        if (!part.on) {
+            if (wholeOf.lock() == scene.plan) o.only.assign(size_t(tx) * ty, 0);
+            return;
+        }
+        // (The film's rows count up from the picture's foot.)
+        const int x0 = int(std::floor(part.at[0] * p.width)), x1 = int(std::ceil(part.at[2] * p.width));
+        const int y0 = int(std::floor((1 - part.at[3]) * p.height)), y1 = int(std::ceil((1 - part.at[1]) * p.height));
+        o.only.assign(size_t(tx) * ty, 0);
+        for (int y = y0; y < std::min<int>(y1, int(p.height)); ++y)
+            for (int x = x0; x < std::min<int>(x1, int(p.width)); ++x) o.only[size_t(y / 8) * tx + size_t(x / 8)] |= std::uint64_t(1) << ((y % 8) * 8 + x % 8);
+        o.samplesMost = std::max(each, double(p.maxSamples)) * std::max(1, x1 - x0) * std::max(1, y1 - y0);
+    };
     // Whether the last phase one picture (the drag's, streamed) was drawn to its end, and how many of its pictures were shown.
     bool rheaPhaseOneDone = true;
     unsigned rheaStagesShown = 0;
@@ -5773,6 +5804,8 @@ int session(const Args& args, const fs::path& directory) {
                 options.mode = gpu && gpuUsable ? mode : 0;  // a scene the GPU leaves to the CPU (cpuOnly): the CPU alone
                 options.deviceChain = deviceChain;
                 options.cellular = cellular;
+                options.keepsFilm = scene.plan->realtime;
+                if (scene.plan->realtime && !rheaDragStep) readPart();
                 options.generationsCpu = generationsCpu;
                 // Each sampling generation in the MoonRay Terminal: its samples, how much of the picture still samples,
                 // and the samples a pixel on average so far.
@@ -6365,6 +6398,9 @@ int session(const Args& args, const fs::path& directory) {
                     rheaUnfinished = false;
                     // The pictures of XPU2's frame: the warp folded in where there is one.
                     const bool warpOnly = rheaView.hasWarp();
+                    // Parts of the picture alone (rhea/DESIGN.md 72): the region that is set, in each frame at rest; or the whole of it gone on with, the
+                    // region taken away.
+                    const bool parts = warpOnly && (part.on || (partTold && !moving));
                     // The completion fade (rhea/DESIGN.md 29, the user's design, 2026-11-22): after a move XPU2's frame
                     // finishes its seed region by region, the regions where the warp is likely worst first
                     // (RenderOptions::regionalBatch, Realtime::warpRegions); a region shows only once finished (every sample of
@@ -6395,7 +6431,7 @@ int session(const Args& args, const fs::path& directory) {
                     };
                     // The completion fade by default since 2026-12-06 (the user: after a release, each of XPU2's cells should
                     // fade in once it is done, chosen over the progressive blend): XPU2_SESSION_RHEA_PROGRESSIVE=1 for the blend.
-                    const bool progressive = warpOnly && envOn("XPU2_SESSION_RHEA_PROGRESSIVE", false);
+                    const bool progressive = warpOnly && !parts && envOn("XPU2_SESSION_RHEA_PROGRESSIVE", false);
                     // Phase one's picture as 2 of XPU2's samples (it was 8): XPU2's first pass already shows, the picture
                     // sharpening pass by pass after a drag's release, so that the user sees XPU2 at work (the user,
                     // 2026-12-06: after releasing a camera drag "it seems like it's doing all at once").
@@ -6407,7 +6443,7 @@ int session(const Args& args, const fs::path& directory) {
                     // The fade by coverage (rhea_realtime.h progressiveCover): its reach in pixels at 1280 wide (0: off) and hold.
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_PROGRESSIVE_COVER")) rheaView.op.progressiveCover = std::clamp(std::atof(v), 0.0, 128.0);
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_PROGRESSIVE_COVER_HOLD")) rheaView.op.progressiveCoverHold = std::clamp(std::atof(v), 0.0, 1000.0);
-                    const bool completion = warpOnly && !progressive && envOn("XPU2_SESSION_RHEA_COMPLETION", true);
+                    const bool completion = warpOnly && !parts && !progressive && envOn("XPU2_SESSION_RHEA_COMPLETION", true);
                     const auto lightBegan = Clock::now();
                     double lastLightSaid = -1;
                     // How much of the view shows XPU2's light (a line every 0.25 s; measured, rhea/DESIGN.md 41).
@@ -6571,6 +6607,7 @@ int session(const Args& args, const fs::path& directory) {
                         }
                     };
                     showDraft = showPicture;
+                    constexpr double PartPrior = 4;  // what is on screen counts for so many samples where it is not XPU2's own (partsOver)
                     // Pictures of whole passes alone (async::RenderOptions::passPictures; the user, 2026-11-22: "there
                     // shouldn't be black grid XPU2 iterations, that should be hidden until they're done and there's another
                     // fade"): XPU2 hands over a picture only once every pass sent out has completed (the seed's regions, then
@@ -6829,6 +6866,14 @@ int session(const Args& args, const fs::path& directory) {
                         if (rheaHarvestNew && waiting()) return;  // the kit's next command first; these samples are harvested after it
                         lastFraction = fraction;
                         if (inPasses) return takeTwo(sofar);
+                        if (parts) {
+                            if (waiting()) return;
+                            async::RenderResult merged;
+                            const double covered = rheaView.partsOver(sofar, renderer->wentOnFrom(), PartPrior, 0.0, merged);
+                            showPicture(merged, fraction);
+                            rheaView.published(std::move(merged), covered);
+                            return;
+                        }
                         if (rheaView.op.learnRaw && learnDuring) {
                             const U32 retired = renderer->retiredPasses();
                             if (retired > learnedPasses || std::chrono::duration<double>(Clock::now() - lastLearn).count() > 0.5) {
@@ -6946,6 +6991,7 @@ int session(const Args& args, const fs::path& directory) {
                         };
                     }
                     o.passPictures = passMode;
+                    if (parts) askParts(o), o.goesOn = partTold && !moving, o.picturesAside = true;
                     if (draftRegion) {
                         o.share = true;
                         o.region[0] = int(std::floor(rheaDraftRegion[0] * width)), o.region[1] = int(std::floor(rheaDraftRegion[1] * height));
@@ -6979,7 +7025,14 @@ int session(const Args& args, const fs::path& directory) {
                     // with the harvest, behind the next command's first picture.
                     if (rheaView.op.learnRaw && !x.failed && !(rheaHarvestPlan && rheaHarvestNew)) {
                         rheaLearnOld();
+                        // (Gone on from a film, by the samples that are new: the store has the others.)
+                        std::vector<U32> whole;
+                        if (const std::vector<U32>& from = renderer->wentOnFrom(); parts && from.size() == x.counts.size()) {
+                            whole = x.counts;
+                            for (size_t i = 0; i < from.size(); ++i) x.counts[i] -= std::min(x.counts[i], from[i]);
+                        }
                         learnedPixels += rheaView.learn(*scene.plan, x, scene.cpuScene.get(), 0, 0, rheaStops, false);
+                        if (!whole.empty()) x.counts.swap(whole);
                         if (!waiting()) rheaStoreAhead(true, true);
                     }
                     unwanted();
@@ -6987,7 +7040,7 @@ int session(const Args& args, const fs::path& directory) {
                         size_t reached = 0;
                         for (size_t i = 0; i < x.counts.size(); ++i) reached += x.counts[i] > 0;
                         rheaKnown = std::max(rheaKnown, pixels ? double(reached) / double(pixels) : 0.0);
-                        rheaCold = false;  // both phases through, the whole view taught
+                        if (!parts) rheaCold = false;  // both phases through, the whole view taught
                         rheaStatus(rheaKnown, false);
                     }
                     if (passMode && !x.cancelled && !x.failed && x.rgba.size() == pixels * 4 && (!fades || shownPasses < renderer->retiredPasses())) {
@@ -7010,14 +7063,29 @@ int session(const Args& args, const fs::path& directory) {
                     rhea::stepLaps()("fades over");
                     double coverage = 1.0;
                     // Stopped before XPU2's picture had faded in whole: what is on screen, for a frame with no move after it.
-                    const bool cut = completion && (x.cancelled || fadeQuit);
+                    const bool cut = (completion || parts) && (x.cancelled || fadeQuit);
                     if (cut && inPasses && twoPicture.rgba.size() == pixels * 4) rheaView.published(std::move(twoPicture), two.complete(fadeNow()));
                     // The first step of a drag has stopped it: neither a frame with no move after it, which goes on from what is on
                     // screen, nor an edit's, which fades in over it. Two copies of the picture with its outputs.
                     const bool stepWaits = cut && x.cancelled && command.enabled() && command.step();
                     if (cut && !stepWaits) rheaView.screenAsWarp();
                     rheaUnfinished = cut;
-                    if (inPasses && !x.cancelled && x.rgba.size() == pixels * 4 && x.counts.size() == pixels) {
+                    if (parts) {
+                        // Done: what is Rhea's lets go over the fade's time (a command stops it). Stopped, the last picture shown stands.
+                        const auto letGo = Clock::now();
+                        for (double t = 0; !x.cancelled && t < 1;) {
+                            t = fadeSeconds > 0 ? std::clamp(std::chrono::duration<double>(Clock::now() - letGo).count() / fadeSeconds, 0.0, 1.0) : 1.0;
+                            if (watch.stop && watch.stop()) t = 1;
+                            coverage = rheaView.partsOver(x, renderer->wentOnFrom(), PartPrior, t * t * (3 - 2 * t), shown);
+                            async::RenderResult merged = shown;
+                            showPicture(merged, 1.0);
+                            if (t < 1) std::this_thread::sleep_for(std::chrono::milliseconds(30));
+                        }
+                        std::printf("MoonRay XPU2: Rhea: %s %s in %.2f s: %llu samples%s\n", part.on ? "the region" : "the whole picture gone on with",
+                                    x.cancelled ? "stopped" : "done", x.seconds, (unsigned long long)(x.gpuSamples + x.cpuSamples),
+                                    x.wentOn ? ", those it went on from among them" : "");
+                        std::fflush(stdout);
+                    } else if (inPasses && !x.cancelled && x.rgba.size() == pixels * 4 && x.counts.size() == pixels) {
                         // The frame's end: XPU2's own picture, faded to from what is on screen (a move stops it).
                         const std::vector<float> ones(pixels, 1.0f);
                         coverage = rheaView.completeWarp(x, ones, shown);
@@ -7205,7 +7273,21 @@ int session(const Args& args, const fs::path& directory) {
                     result = stagedFrame(*renderer, options, watch, *scene.plan, checkpoints);
                 else if (rheaNow)
                     result = rheaFrames(options);
-                else {
+                else if (own && !ownStep && (part.on || partTold)) {
+                    // XPU2's own realtime frames: the region from the film there is, or, in a new view, from a few samples of all of it.
+                    const bool stands = partTold && gpu && gpuUsable && gpu->filmStands();
+                    if (!stands && part.on) {
+                        options.endsAt = 1;  // (what lies about the region is not seen; there is a picture of it once the region is taken away)
+                        result = renderer->render(options);
+                        options.endsAt = 0;
+                    }
+                    if (stands || (part.on && !result.cancelled && !result.failed && !result.drained)) {
+                        askParts(options);
+                        options.goesOn = true, options.coarseFirst = coarseStart = false;
+                        result = renderer->render(options);
+                    } else if (!part.on)
+                        result = renderer->render(options);
+                } else {
                     // A render of a picture so large that one sample a pixel takes the card many launches: coarse first, the view whole in
                     // pixels of 4 x 4 after the first two or three, and sharper from there. Cell by cell it stood in black for as long as
                     // that sample took, 20 s of a car's at 3840 x 2160 (the user, 2026-12-30: "xpu2 performance on larger resolutions").
@@ -7378,6 +7460,7 @@ int session(const Args& args, const fs::path& directory) {
                         }
                         if (standalone().on && !standalone().beauty.empty()) writeBeauty(standalone().beauty, result, width, height);
                         complete = !(result.drained && !standalone().on && waiting());
+                        if (complete && scene.plan->realtime && !part.on) wholeOf = scene.plan;
                         std::printf("MoonRay XPU2: %s in %.2f s (CPU %llu samples, GPU %llu)\n", result.drained ? "drained" : "finished",
                                     result.seconds, (unsigned long long)result.cpuSamples, (unsigned long long)result.gpuSamples);
                         std::printf("MoonRay XPU2: memory: %s; GPU lane %s\n", memoryText().c_str(), gpu ? gpu->memoryText().c_str() : "none");
@@ -7432,7 +7515,8 @@ int session(const Args& args, const fs::path& directory) {
         // Rhea's radiance cache on disk: the store written as a realtime frame ends, at most every 30 s while it learns.
         if (complete && rheaWanted) rheaKeyed(), rheaCache.saveLive(rheaView.store, 30.0);
         // The camera at rest, the frame ended: views about it learned ahead (rheaLearnAhead) while no command waits.
-        if (complete && rheaWanted && !standalone().on) rheaLearnAhead();
+        // (Not with a region set: the card's film is what it goes on from.)
+        if (complete && rheaWanted && !standalone().on && !part.on) rheaLearnAhead();
         // A render on its own ends with its frame.
         if (standalone().on) return complete ? 0 : 1;
     nextCommand:
@@ -7488,6 +7572,7 @@ int session(const Args& args, const fs::path& directory) {
             std::string more;
             rheaDragStep = std::getline(input, more) && (more == "drag" || more == "drag\r");
             if (!rheaDragStep) stepWaited = 0;
+            partTold = mode_ == "region";
         }
         rhea::stepLaps()("command read");
         // (Not at a drag's next step, which Rhea draws over it and takes nothing of it: Realtime::drawsOverLast. It is kept after
@@ -7551,7 +7636,7 @@ int session(const Args& args, const fs::path& directory) {
                     event("WHOLE", id);
                     goto nextCommand;
                 }
-            } else {
+            } else if (mode_ != "region") {  // (that one is of region.txt alone: partTold)
                 fallback("an unknown Modo session command");
                 return 1;
             }
