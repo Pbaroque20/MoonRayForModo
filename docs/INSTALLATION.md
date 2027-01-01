@@ -51,7 +51,7 @@ compiled are kept. After installing a release that changes XPU2's shaders, compi
 - **MoonRay > Import MaterialX Material...** and **MoonRay > Import MoonRay Scene (RDL)...** bring in materials and whole MoonRay scenes. For a scene kept as `scene.rdlb` and `scene.rdla`, choose either file.
 - **MoonRay > Add MoonRay Item** adds MoonRay's own lights, light filters, cameras, shapes and volumes.
 - **MoonRay > Asset Library** shows saved materials, models and scenes as pictures; double-click one to use it. **Draft** in the preview window shows the scene as outlines until you drag a **Region** to render.
-- **System > Preferences > MoonRay** holds the plugin's own options, among them having the M key open MoonRay's Assign Material.
+- **System > Preferences > MoonRay** holds the plugin's own options. What it changes in Modo itself is in one group there, *Changes to Modo's Behaviour*: the M key for MoonRay's Assign Material, deferred meshops during joint transforms, and the compressed copies it keeps of your scenes.
 - Choose **Denoised Beauty** in the buffer list to see the picture denoised; **Beauty** is the default. Right-click the picture for **Smart Render**, which stops a MoonRay render once it is clean enough and denoises it, or **Safe Denoising**, with which a render stopped part way is kept and denoised and **Continue** takes it up again.
 - **Options > Compositor** in the preview window grades and filters a finished render; **MoonRay > MoonLightIPR Playblast** renders a quick animation on the graphics card.
 

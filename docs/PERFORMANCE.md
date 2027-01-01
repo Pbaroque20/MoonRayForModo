@@ -34,7 +34,7 @@ MoonRay itself (XPU, Vector, Scalar) follows no drag: it renders once you let go
 
 **Modo's own view** keeps drawing meanwhile: 37 to 44 pictures a second beside Rhea on the AC Cobra, 22 to 24 while it bends the dragon.
 
-**A joint turned by hand in Modo's own 3D view** is slow by itself: Modo redraws the dragon's whole skin at each step, 0.4 to 0.8 seconds depending on the view's shading, with RT on or off. Since January 1 the kit switches Modo's own *Defer Meshop Evaluation* on for a pull where Modo needs more than 0.15 seconds for a step, so that its view moves the joints alone and redraws the skin once you let go (*Use deferred meshops*, on MoonRay's page in Modo's Preferences). The preview shows the character bending meanwhile:
+**A joint turned by hand in Modo's own 3D view** is slow by itself: Modo redraws the dragon's whole skin at each step, 0.4 to 0.8 seconds depending on the view's shading, with RT on or off. Since January 1 the kit switches Modo's own *Defer Meshop Evaluation* on for a pull where Modo needs more than 0.15 seconds for a step, so that its view moves the joints alone and redraws the skin once you let go (*Use deferred meshops during joint transforms*, on MoonRay's page in Modo's Preferences). The preview shows the character bending meanwhile:
 
 | The dragon's shoulder turned by hand in Modo's view | Modo's view, RT on | RT off | The preview |
 |---|---|---|---|

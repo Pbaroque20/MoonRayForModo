@@ -3405,7 +3405,8 @@ heard first: a hand at rest is no slow step, nor is a row of quick ones that lea
 what is pulled shapes a mesh (by the graph of deformers, 1 to 2 ms at the press), the preference goes on in the middle of the pull and off again
 after it, half a millisecond each, and nothing is drawn anew for that. A mesh found slow has it from the first step of its next pull on. Tried in
 Modo with the dragon: 22 pictures a second over the first pull, its first second as slow as ever, 40 to 42 in the next ones, 36 to 37 beside RT.
-*Use deferred meshops* on MoonRay's page in Modo's Preferences; where the artist has Modo's preference on, nothing is touched.
+*Use deferred meshops during joint transforms* on MoonRay's page in Modo's Preferences (*Changes to Modo's Behaviour*); where the artist has Modo's
+preference on, nothing is touched.
 
 **The preview follows it there too** (the user, an hour later: "now can the deferred meshops for joints update the preview window as fast as
 directly controlling through the preview window"). With the redraw put off there is room for it beside Modo's view. Four things were in the way:
@@ -3425,7 +3426,7 @@ directly controlling through the preview window"). With the redraw put off there
    wrong. The release waits for that now (`settling`), 0.2 to 0.3 s.
 
 Each move that Modo has had is looked at right after it (`_look_after_a_move`), before its view is drawn for it, if the renderer is done with its
-step by then. Where Modo does draw the skin at each step, with *Use deferred meshops* off, the preview waits for the release
+step by then. Where Modo does draw the skin at each step, with deferred meshops switched off, the preview waits for the release
 (`panel.left_to_modo`): the first look at a pull finds that it bends meshes and does no more to them (`_bends`: a joint, a morph, a falloff), and
 from then on nothing is asked of Modo and nothing is sent, and XPU2, told of the press, has stopped refining: the graphics card is Modo's. A joint
 turned for the first time is told of as something new, its rotation: then the tool and what is selected say it (`_may_bend`), or the scene would

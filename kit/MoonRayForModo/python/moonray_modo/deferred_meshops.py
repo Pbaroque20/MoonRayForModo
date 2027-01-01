@@ -9,7 +9,7 @@ leave it on: a light character bends in the view as ever. The steps of a pull ar
 shapes a mesh, the preference goes on for the rest of that pull, and off again once Modo has drawn the new skin. A mesh found slow has it from the first step
 of its next pull on.
 
-Nothing is done where the artist has that preference on, where *Use deferred meshops* is off (MoonRay's page in Modo's Preferences), or for a pull by the
+Nothing is done where the artist has that preference on, where the setting is off (Changes to Modo's Behaviour, on MoonRay's page in Modo's Preferences), or for a pull by the
 handles in the preview's picture, during which Modo's own views stand still.
 
 The preview follows such a pull live, as any other, but where Modo does redraw a heavy skin at each step (redraws: the setting is off). Then it waits for

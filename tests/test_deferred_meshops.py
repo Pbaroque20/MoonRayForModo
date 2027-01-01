@@ -340,10 +340,28 @@ class Wired(unittest.TestCase):
         """On MoonRay's page in Modo's Preferences, on unless it is switched off."""
         self.assertIn("'deferred_meshops': (True, bool)", (KIT / 'python/moonray_modo/preferences.py').read_text(encoding='utf-8'))
         self.assertIn("lx.bless(switch('deferred_meshops'),'moonray.pref.deferredMeshops')", (KIT / 'lxserv/moonray_preferences.py').read_text(encoding='utf-8'))
+
+    def test_what_the_kit_changes_in_modo_is_in_one_group(self):
+        """The user, 2027-01-01: "in system prefs, we need to group changes to modo's behavior, such as the 'M' hotkey, scene compression macro, and deferred
+        meshop during joint transforms"."""
         root = xml.etree.ElementTree.parse(KIT / 'preferences.cfg').getroot()
-        sheets = {sheet.get('key'): [c.get('val') for c in sheet.findall('list')] for sheet in root.iter('hash') if sheet.get('type') == 'Sheet'}
-        self.assertIn('sub MoonRayModoView:sheet', sheets['MoonRayPreferences:sheet'])
-        self.assertEqual(sheets['MoonRayModoView:sheet'], ['cmd moonray.pref.deferredMeshops ?'])
+        sheets = {sheet.get('key'): sheet for sheet in root.iter('hash') if sheet.get('type') == 'Sheet'}
+        page = [c.get('val') for c in sheets['MoonRayPreferences:sheet'].findall('list')]
+        self.assertEqual(page.count('sub MoonRayModoBehaviour:sheet'), 1)
+        group = sheets['MoonRayModoBehaviour:sheet']
+        self.assertEqual(group.find("atom[@type='Label']").text, "Changes to Modo's Behaviour")
+        entries = [c.get('val') for c in group.findall('list')]
+        self.assertEqual(entries, ['cmd moonray.pref.%s ?' % name for name in ('assignKey', 'deferredMeshops', 'sceneCache')])
+        whole, commands = (KIT / 'preferences.cfg').read_text(encoding='utf-8'), (KIT / 'lxserv/moonray_preferences.py').read_text(encoding='utf-8')
+        for entry in entries:
+            self.assertEqual(whole.count(entry), 1, entry)                                  # (there, and nowhere else)
+            self.assertIn("'%s')" % entry.split()[1], commands)
+        for control in group.findall('list'):
+            self.assertTrue(control.find("atom[@type='Tooltip']").text and control.find("atom[@type='Label']").text, control.get('val'))
+        # The Scene cache is the Preview Preferences' own switch, and what the kit holds of it is read anew.
+        self.assertIn("lx.bless(switch('scene_cache',scene_cache_changed),'moonray.pref.sceneCache')", commands)
+        self.assertIn('cache_folder.forget()', commands[commands.index('def scene_cache_changed():'):][:220])
+        self.assertIn("'scene_cache': (True, bool)", (KIT / 'python/moonray_modo/preferences.py').read_text(encoding='utf-8'))
 
     def test_from_modos_first_scene_on(self):
         entities = (KIT / 'lxserv/moonray_entities.py').read_text(encoding='utf-8')

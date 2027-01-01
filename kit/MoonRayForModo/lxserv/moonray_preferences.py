@@ -132,6 +132,12 @@ def choice(key,entries,changed=None):
     return Choice
 
 
+def scene_cache_changed():
+    """What the kit holds of its cache folder's settings is read anew."""
+    from moonray_modo import cache_folder
+    cache_folder.forget()
+
+
 def draft_widths():
     from moonray_modo.preferences import DRAFT_WIDTHS
     return [(float(width),'%d'%width) for width in DRAFT_WIDTHS]
@@ -174,6 +180,8 @@ lx.bless(switch('render_on_open'),'moonray.pref.renderOnOpen')
 lx.bless(switch('notices_open'),'moonray.pref.noticesOpen')
 # Modo's redraw of a skin put off while one of its joints is pulled, where it is slow (deferred_meshops; the user, 2027-01-01: "a setting in moonray system prefs").
 lx.bless(switch('deferred_meshops'),'moonray.pref.deferredMeshops')
+# The Scene cache, as in the Preview Preferences too.
+lx.bless(switch('scene_cache',scene_cache_changed),'moonray.pref.sceneCache')
 lx.bless(switch('toon_terminator'),'moonray.pref.toonTerminator')
 lx.bless(switch('toon_albedo'),'moonray.pref.toonAlbedo')
 lx.bless(switch('denoise_clean_guides'),'moonray.pref.denoiseCleanGuides')

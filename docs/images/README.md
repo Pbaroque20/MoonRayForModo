@@ -221,6 +221,10 @@ drag, on the left with two smooth surfaces to a path, as up to 0.6.6, on the rig
 That part of the Diagnostics as the kit's own widget draws it, outside Modo, for a render that was measured: a car of 20 million triangles by
 XPU2 at 1920 x 1080 in 46.6 s. The same scene took 188 s at 3840 x 2160.
 
+## Changes to Modo's Behaviour (`changes-to-modo.png`)
+
+That group of MoonRay's page in Modo's Preferences, as Modo 16.1 draws it; cut out of the window.
+
 ## Reference space (`reference-space.png`)
 
 A cylinder of Modo's (2 m high, 48 sides) bent by a morph map, its material's *ProjectTriplanarMap* showing a checker on X and Z
