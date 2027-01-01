@@ -4587,7 +4587,7 @@ public:
 private:
     // A pose worked out on the card, into the room's buffers; false where it cannot be, and nothing is done.
     bool poseHere(const cpu::MeshData& m, PoseRoom& room, const shade::MeshAttributes& a) {
-        if (!m.posedBy || !m.cage || !posesHere()) return false;
+        if (!m.posedBy || !m.cage || m.posedBy->poly || !posesHere()) return false;  // (a polygon mesh's points, and its normals, come as they are)
         const cpu::PoseRecipe& by = *m.posedBy;
         const X2SubdRecipe& r = by.r;
         if (m.cage->size() != r.cageCount || m.positions.size() != r.vertexCount) return false;

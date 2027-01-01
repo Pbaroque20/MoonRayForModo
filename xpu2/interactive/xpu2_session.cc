@@ -983,7 +983,7 @@ struct Scene {
     // no tessellation again. posing: this command may be taken so (realtime's); passing: it is a drag's step, drawn by the card alone, for
     // which the processor's trees are left as they stand.
     struct Bent {
-        std::shared_ptr<const std::vector<surface::V3>> cage;
+        std::shared_ptr<const std::vector<surface::V3>> cage, normals;  // (normals: of a polygon mesh that the scene gives some)
         float worldToObject[12];
     };
     std::map<std::string, Bent> posed;
@@ -997,12 +997,14 @@ struct Scene {
         cpu::posedNames().are(std::move(names));
     }
     // Whether the base plan's meshes of a geometry can be given this cage, which posed then holds.
-    bool takesPose(const std::string& name, const rdl::Vec3fVector& cage, const rdl::Mat4d& now) {
-        bool any = false;
+    bool takesPose(const std::string& name, const rdl::Vec3fVector& cage, const rdl::Vec3fVector& normals, const rdl::Mat4d& now) {
+        bool any = false, given = false;
         for (const auto& e : basePlan->meshes) {
             if (e.owner != name) continue;
             any = true;
-            if (e.instance || e.ownerInstancer || e.volume >= 0 || e.cpuOnly || !e.data->recipe || !e.data->cage || e.data->cage->size() != cage.size()) {
+            given = given || (e.data->poly && e.data->poly->given);
+            if (e.instance || e.ownerInstancer || e.volume >= 0 || e.cpuOnly || !e.data->recipe || !e.data->cage || e.data->cage->size() != cage.size() ||
+                (e.data->poly && e.data->poly->given != normals.size())) {
                 std::printf("MoonRay XPU2: not placements alone: %s has another pose, which its tessellation cannot be given\n", name.c_str());
                 return false;
             }
@@ -1013,6 +1015,17 @@ struct Scene {
         const auto w = now.inverse();
         const double rows[12] = {w[0][0], w[1][0], w[2][0], w[3][0], w[0][1], w[1][1], w[2][1], w[3][1], w[0][2], w[1][2], w[2][2], w[3][2]};
         for (int i = 0; i < 12; ++i) b.worldToObject[i] = float(rows[i]);
+        b.normals = nullptr;
+        if (given) {  // (as prepare turns them: by the inverse transpose, each one long)
+            auto to = std::make_shared<std::vector<surface::V3>>(normals.size());
+            cpu::PoseRecipe::inParts(normals.size(), [&](size_t k) {
+                const auto& n = normals[k];
+                const double x = n.x * rows[0] + n.y * rows[4] + n.z * rows[8], y = n.x * rows[1] + n.y * rows[5] + n.z * rows[9], z = n.x * rows[2] + n.y * rows[6] + n.z * rows[10];
+                const double l = std::sqrt(x * x + y * y + z * z);
+                (*to)[k] = l > 0 ? surface::V3{float(x / l), float(y / l), float(z / l)} : surface::V3{0, 0, 1};
+            });
+            b.normals = std::move(to);
+        }
         return true;
     }
     // The posed geometries' meshes in a plan made of the base plan; false, with why, where one has no recipe to go by.
@@ -1025,7 +1038,7 @@ struct Scene {
                 why = e.owner + " has another pose, and " + why;
                 return false;
             }
-            e.data = posedMeshes.of(e.data, recipe, found->second.cage, found->second.worldToObject, !(passing && cardPoses));
+            e.data = posedMeshes.of(e.data, recipe, found->second.cage, found->second.worldToObject, !(passing && cardPoses), found->second.normals);
         }
         return true;
     }
@@ -1152,7 +1165,7 @@ struct Scene {
             bool bent = false;
             for (auto a = cls.beginAttributes(); a != cls.endAttributes(); ++a) {
                 if ((*a)->getName() == "node_xform" || (instancer && (*a)->getName() == "xform_list") || !o->isAttributeSet(*a)) continue;
-                if (bends && (*a)->getName() == "vertex_list_0") {
+                if (bends && ((*a)->getName() == "vertex_list_0" || (*a)->getName() == "normal_list")) {
                     bent = true;
                     continue;
                 }
@@ -1165,7 +1178,7 @@ struct Scene {
                 return false;
             }
             if (bent) {
-                if (!takesPose(o->getName(), o->get<rdl::Vec3fVector>("vertex_list"), now)) return false;
+                if (!takesPose(o->getName(), o->get<rdl::Vec3fVector>("vertex_list"), o->get<rdl::Vec3fVector>("normal_list"), now)) return false;
                 continue;
             }
             moved[o->getName()] = {held->second, now};

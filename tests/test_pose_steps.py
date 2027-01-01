@@ -113,9 +113,32 @@ class Steps(unittest.TestCase):
         fewer = step_of(self.scene, pose=0.1)
         fewer['meshes'][0]['vertices'] = rows.Rows(points(0.1).data[:21], 3, 'fewer')
         self.assertIsNone(self.begun(fewer))
-        # A polygon mesh goes by the normals made of its shape.
-        self.scene['meshes'][0]['subdivision'] = False
+        # One with normals of its own, which are another for each pose and Modo's to tell.
+        self.scene['meshes'][0].update(subdivision=False, normals=[[0, 0, 1]] * 24)
         self.assertIsNone(self.begun(step_of(self.scene, pose=0.1)))
+
+    def test_a_polygon_mesh_brings_the_normals_of_its_new_shape(self):
+        smooth = {'blue': 40.0}
+        self.scene = scene_of(mesh('skin', subdivision=False, material_smoothing=smooth), mesh('eye'), mesh('plain', subdivision=False))
+        self.text, sink = written(self.scene)
+        self.assertIn(rdlb.text('normal_list'), sink.payload())
+        step = step_of(self.scene, pose=0.1)
+        poses = self.begun(step)
+        self.assertEqual(poses.bent, {0: '/modo/mesh/0'})
+        # The very normals that the text would have of that shape, a corner each, and its points.
+        now = written(step)[1].payload()
+        lists = bytes(poses.edit(step)[1])
+        normals = pose_steps.normals_of(step['meshes'][0])
+        self.assertEqual(len(normals), 24)
+        held = rows.numbers(normals, 3)
+        raw = held.tobytes() if held is not None else array.array('f', [c for n in normals for c in n]).tobytes()
+        for record in (now, lists):
+            self.assertIn(raw, record)
+        self.assertNotIn(raw, sink.payload())
+        self.assertIn('  ["normal_list"] = ', poses._written('/modo/mesh/0', step['meshes'][0]))
+        # With none in the text the renderer smooths its points itself; and a cage has none to send.
+        self.assertIsNone(pose_steps.normals_of(self.scene['meshes'][2]))
+        self.assertIsNone(pose_steps.normals_of(self.scene['meshes'][1]))
 
     def test_another_drag_of_joints_keeps_what_the_last_one_bent(self):
         first = self.begun(step_of(self.scene, pose=0.1))
@@ -137,7 +160,8 @@ class Steps(unittest.TestCase):
 
     def test_the_renderer_is_told_which_meshes_bend(self):
         self.assertIn('UserData("/modo/xpu2/posed") {\n  ["string_key"] = "xpu2_posed",\n  ["string_values"] = {"/modo/mesh/0"},\n}', self.text)
-        for other in (scene_of(mesh('skin'), _posed=[]), scene_of(mesh('skin'), _realtime=False), scene_of(mesh('skin', subdivision=False))):
+        self.assertIn(pose_steps.NOTE, written(scene_of(mesh('skin', subdivision=False)))[0])
+        for other in (scene_of(mesh('skin'), _posed=[]), scene_of(mesh('skin'), _realtime=False), scene_of(mesh('skin', subdivision=False, normals=[[0, 0, 1]] * 24))):
             self.assertNotIn(pose_steps.NOTE, written(other)[0])
 
 
@@ -167,8 +191,8 @@ class Read(unittest.TestCase):
 
     def test_none_where_one_cannot_be_had(self):
         self.assertIsNone(self.read([mesh('eye')])[0])
-        self.assertIsNone(self.read([mesh('skin', subdivision=False)])[0])
         self.assertIsNone(self.read([mesh('skin', normals=[[0, 0, 1]])])[0])
+        self.assertIsNone(self.read([mesh('skin', instances=[at(0)])])[0])
         with mock.patch.object(pose_steps, 'poseable', lambda m: True):
             self.assertIsNone(pose_steps.posed(SimpleNamespace(item=str), [mesh('skin')], {'skin'}, lambda item, count: None))
 

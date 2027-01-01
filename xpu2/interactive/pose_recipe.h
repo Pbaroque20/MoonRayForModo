@@ -26,6 +26,9 @@ inline PosedNames& posedNames() {
     return n;
 }
 
+namespace displace {  // (mesh_displacement.h)
+inline std::vector<V3> smoothNormals(const std::vector<V3>& p, const std::vector<int>& faces, int corners);
+}
 struct PoseRecipe {
     static constexpr unsigned Points = 20;  // of a patch
     X2SubdRecipe r{};
@@ -35,6 +38,7 @@ struct PoseRecipe {
     std::vector<float> ways;
     float side = 1.0f;
     double madeSeconds = 0;
+    std::shared_ptr<const MeshData::PolyPose> poly;  // (of a polygon mesh: nothing of the above but how many vertices and points it has)
 
     PoseRecipe() = default;
     PoseRecipe(const PoseRecipe&) = delete;
@@ -124,8 +128,36 @@ struct PoseRecipe {
         u = middleU, v = middleV;
         if (!told && !unit(surface::cross(u, v), normal)) u = {1, 0, 0}, v = {0, 1, 0}, normal = {0, 0, 1};
     }
+    // each(k) for so many, in parts by several threads where there are many.
+    template <class F>
+    static void inParts(size_t count, const F& each) {
+        constexpr size_t Some = 16384;
+        std::atomic<size_t> next{0};
+        const auto work = [&] {
+            for (size_t from; (from = next.fetch_add(Some)) < count;)
+                for (size_t k = from, to = std::min(count, from + Some); k < to; ++k) each(k);
+        };
+        std::vector<std::thread> pool;
+        try {
+            for (size_t t = 1; t < std::min<size_t>(threadsFor(count), count / Some + 1); ++t) pool.emplace_back(work);
+        } catch (const std::system_error&) {
+        }
+        work();
+        for (auto& t : pool) t.join();
+    }
+    // A polygon mesh's: its points are the cage's, its normals the scene's own for this pose, or those points' smoothed.
+    void posePolygons(const std::vector<V3>& cage, MeshData& m) const {
+        m.positions = cage;
+        if (m.normals.empty()) return;
+        if (!poly->faces.empty()) m.normals = displace::smoothNormals(m.positions, poly->faces, poly->corners);
+        if (m.cornerNormals && m.cornerNormals->size() == poly->given && (poly->from.empty() ? poly->given == m.normals.size() : poly->from.size() == m.normals.size()))
+            inParts(m.normals.size(), [&](size_t k) { m.normals[k] = (*m.cornerNormals)[poly->from.empty() ? k : poly->from[k]]; });
+        else if (poly->given) return;
+        if (poly->sign < 0) inParts(m.normals.size(), [&](size_t k) { m.normals[k] = surface::mul(m.normals[k], -1.0f); });
+    }
     // The mesh with its cage there: its places, normals and derivatives written over those it had.
     void pose(const std::vector<V3>& cage, MeshData& m) const {
+        if (poly) return posePolygons(cage, m);
         const bool ways4 = !ways.empty() && m.dpds.size() == r.vertexCount && m.dpdt.size() == r.vertexCount;
         surface(cage, [&](unsigned i, const V3& at, const V3& u, const V3& v, const V3& normal) {
             m.positions[i] = at;
@@ -142,6 +174,12 @@ struct PoseRecipe {
         const auto began = std::chrono::steady_clock::now();
         const auto& lib = subdLibrary();
         if (!m.recipe || !m.cage) return why = "its tessellation left no recipe", nullptr;
+        if (m.poly) {
+            auto made = std::make_shared<PoseRecipe>();
+            made->poly = m.poly, made->r.vertexCount = unsigned(m.positions.size()), made->r.cageCount = made->r.pointCount = unsigned(m.cage->size());
+            if (made->r.vertexCount != made->r.cageCount) return why = "it has other vertices than its polygons", nullptr;
+            return why = m.poly->given ? "its points, and a normal for each corner" : "its points", made;
+        }
         if (!lib.recipe || !lib.recipeFree) return why = "the geometry library tells none", nullptr;
         auto made = std::make_shared<PoseRecipe>();
         char error[256] = {0};
@@ -257,7 +295,8 @@ class PosedMeshes {
 public:
     // here: its points worked out here as well as on the graphics card (async_pose.cu); not for a drag's step, which that one alone draws.
     std::shared_ptr<const MeshData> of(const std::shared_ptr<const MeshData>& rest, const std::shared_ptr<const PoseRecipe>& recipe,
-                                       std::shared_ptr<const std::vector<V3>> cage, const float worldToObject[12], bool here = true) {
+                                       std::shared_ptr<const std::vector<V3>> cage, const float worldToObject[12], bool here = true,
+                                       std::shared_ptr<const std::vector<V3>> normals = {}) {
         std::shared_ptr<MeshData> m;
         auto& held = held_[rest.get()];
         for (auto& one : held)
@@ -273,7 +312,7 @@ public:
             held.push_back(m);
         }
         m->parts.clear();
-        m->cage = std::move(cage);
+        m->cage = std::move(cage), m->cornerNormals = std::move(normals);
         std::copy(worldToObject, worldToObject + 12, m->worldToObject);
         m->posedBy = recipe, m->laidOut = false;
         if (here) layOut(*m);

@@ -27,8 +27,21 @@ def item_of(mesh):
 
 
 def poseable(mesh):
-    """Whether a record is a cage alone, which goes by its points and nothing that was made of them: a polygon mesh's normals are its shape's."""
-    return bool(mesh.get('subdivision')) and not any(mesh.get(key) for key in ('instances', 'volumetric', 'boolean_face', 'normals', '_ocean_plane'))
+    """Whether a record goes by its points: a cage, or polygons whose normals are made of these (normals_of). One that brings normals of its own
+    (a vertex normal map of Modo's) is read again."""
+    return not any(mesh.get(key) for key in ('instances', 'volumetric', 'boolean_face', 'normals', '_ocean_plane'))
+
+
+def normals_of(mesh):
+    """A normal for each corner of a polygon mesh, made of its points as the scene's text has them made (geometry.prepare, by the adapter over all
+    of the machine's threads); None for a cage, and where the text has none either: the renderer smooths it itself then, or not."""
+    if mesh.get('subdivision'):
+        return None
+    from .geometry import prepare
+    from .rows import repaired_normals
+    made = prepare(mesh)
+    values = made.get('normals') if made.get('smooth', True) else None
+    return repaired_normals(values, made['faces'], made['vertices']) if values else None
 
 
 def note(scene, written):
@@ -118,8 +131,11 @@ class Poses(Places):
         sink = rdlb.Sink()
         try:
             for index, name in self.bent.items():
-                encode, value_type = encoder('vec3', scene['meshes'][index]['vertices'])
-                sink.object('RdlMeshGeometry', name).add(value_type, 'vertex_list_0', encode())
+                held = sink.object('RdlMeshGeometry', name)
+                for attribute, values in (('vertex_list_0', scene['meshes'][index]['vertices']), ('normal_list', normals_of(scene['meshes'][index]))):
+                    if values is not None:
+                        encode, value_type = encoder('vec3', values)
+                        held.add(value_type, attribute, encode())
         except (KeyError, IndexError, TypeError):
             return None
         return text, sink.pieces()
@@ -132,7 +148,9 @@ class Poses(Places):
     @staticmethod
     def _written(name, mesh):
         from .rdla import _list_text
-        return 'RdlMeshGeometry("%s") {\n  ["vertex_list_0"] = %s,\n}\n' % (name, _list_text('vec3', mesh['vertices']))
+        normals = normals_of(mesh)
+        return 'RdlMeshGeometry("%s") {\n  ["vertex_list_0"] = %s,\n%s}\n' % (
+            name, _list_text('vec3', mesh['vertices']), '' if normals is None else '  ["normal_list"] = %s,\n' % _list_text('vec3', normals))
 
     def added(self, delta, scene):
         """An edit with these places and poses in it whatever it was compared with: a mesh let go in the very pose the text the session holds has

@@ -128,6 +128,10 @@ struct MeshData {std::string name;std::vector<V3> positions;std::vector<Tri> tri
  unsigned long long recipe=0;std::shared_ptr<const std::vector<V3>> cage;std::shared_ptr<const MeshData> posedFrom;unsigned poses=0;
  // posedBy: the recipe it is posed by. laidOut: whether its points here are of this pose, or the graphics card's alone (a drag's step).
  std::shared_ptr<const struct PoseRecipe> posedBy;bool laidOut=true;
+ // A polygon mesh that a deformer bends (its recipe no tessellation's): its points are its cage's, and its normals those the scene gives with each pose
+ // (cornerNormals, in world space: given of them, and where among them each of its own is), or its points' own smoothed, over these faces of so many corners.
+ struct PolyPose{size_t given=0;std::vector<unsigned> from;std::vector<int> faces;int corners=0;float sign=1.0f;};
+ std::shared_ptr<const PolyPose> poly;std::shared_ptr<const std::vector<V3>> cornerNormals;
  // Whether the surface is open (an edge with one triangle on it), worked out once (openSurface): -1 not yet.
  mutable signed char openCached=-1;
  // The boxes round parts of it (partBoxes), once they were asked for.
@@ -4932,6 +4936,14 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
     plan->cameraMap=data;plan->camera.map=&data->view;
    }
    prepLaps().add("made: attributes",double(nowNs()-attributesBegan)*1e-9);
+   // One that a deformer bends takes its poses by its points alone, with the normals the scene has for each (pose_recipe.h).
+   if(paths&&spatial&&!shareInstance&&!item.instancer&&!meshMotion&&!volumeShader&&!objectDisplaced&&posedNames().has(o.getName())){
+    auto poly=std::make_shared<MeshData::PolyPose>();poly->given=o.get<rdl::Vec3fVector>("normal_list").size();
+    if(!poly->given&&!m->normals.empty()){poly->faces=split.quads?split.quadVertices:split.vertices;poly->corners=split.quads?4:3;}
+    else if(m->normalRate==shade::RateFaceVarying){poly->from.reserve(kept.size()*3);for(unsigned t:kept)for(int j=0;j<3;++j)poly->from.push_back(split.corners[size_t(t)*3+size_t(j)]);}
+    if(reversed||(!poly->given&&mirrored&&split.quads))poly->sign=-1.0f;
+    static std::atomic<unsigned long long> numbers{1ull<<62};  // (apart from the tessellations' own)
+    m->recipe=++numbers;m->cage=worldCage(v,transform);m->poly=std::move(poly);}
    data=std::move(m);++plan->preparedMeshes;
   }
   }

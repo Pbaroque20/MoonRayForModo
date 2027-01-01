@@ -1006,8 +1006,12 @@ threads.
   rounding, MoonRay's too, which adds them up in the camera's space.
 - *Not on the disk*: a bent mesh's tessellations are neither written to the cache nor taken from it. Each pose is another, met once, and from the
   disk a mesh comes without its recipe.
-- *Not taken so*: a displaced surface, one in motion, an instance's, a polygon mesh (its normals go by its shape), and a mesh Modo shapes by
-  operations alone. They wait for the release as before.
+- *A polygon mesh* is no surface of a cage: its points are its own, and with them come its normals (`MeshData::poly`, `posePolygons`). The kit
+  makes those of the new points as the scene's text has them made, by the angle each material smooths to, a normal for each corner
+  (`pose_steps.normals_of`), and sends both lists. Where the text has none, XPU2 smooths the points itself as it did at rest. Triangles of no area
+  at rest stay left out till the release. A mesh that brings normals of Modo's own (a vertex normal map) is read again at the release.
+- *Not taken so*: a displaced surface, one in motion, an instance's, and a mesh Modo shapes by operations alone. They wait for the release as
+  before.
 
 **It goes the way of an object that moves** (`Scene::onlyPlacementsDirty`): the plan is the last full one with the bent meshes' data in the new
 pose. `PosedMeshes` uses two or three copies of each mesh in turn, so that what a pose does not change is copied once. In a drag's steps the
