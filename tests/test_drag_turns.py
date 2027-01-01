@@ -34,7 +34,8 @@ class Drag(unittest.TestCase):
         with mock.patch.dict(sys.modules, {'PySide2': qt, 'PySide2.QtCore': core}):
             spec.loader.exec_module(module)
         self.busy = self.over = False
-        self.turns = module.Turns(busy=lambda: self.busy, clock=lambda: self.clock, over=lambda: self.over)
+        self.apart = []
+        self.turns = module.Turns(busy=lambda: self.busy, clock=lambda: self.clock, over=lambda: self.over, apart=lambda seconds: self.apart.append(round(seconds, 3)))
 
     def moves(self, count, every, kind=MOVE):
         for _ in range(count):
@@ -79,6 +80,23 @@ class Drag(unittest.TestCase):
         self.moves(1, .05)
         self.assertEqual((told, self.given), ([.2, .25], [.2, .25]))
 
+    def test_how_long_modo_takes_over_a_move(self):
+        """From one move that Modo is handed to the next (the user's own pulls took it 120 ms each where a test's took 53, 2027-01-01): told once a move, not
+        for each widget it goes through."""
+        window, widget = types.SimpleNamespace(isWindowType=lambda: True), types.SimpleNamespace(isWindowType=lambda: False)
+        event = types.SimpleNamespace(type=lambda: MOVE)
+        self.turns.watch(True)
+        for _ in range(3):
+            self.clock += .12
+            for target in (window, widget, widget):
+                self.turns.eventFilter(target, event)
+        self.assertEqual(self.apart, [.12, .12])
+        self.turns.watch(False)                     # (the next pull begins anew)
+        self.turns.watch(True)
+        self.clock += 5
+        self.turns.eventFilter(window, event)
+        self.assertEqual(self.apart, [.12, .12])
+
     def test_not_where_they_do(self):
         self.turns.watch(True)
         for _ in range(20):
@@ -99,7 +117,7 @@ class Drag(unittest.TestCase):
 
     def test_the_panel_watches_while_the_mouse_is_down(self):
         text = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
-        self.assertIn('self.turns=Turns(self,busy=host.command_running,moved=self._mouse_moved,over=passed_over)', text)
+        self.assertIn('self.turns=Turns(self,busy=host.command_running,moved=self._mouse_moved,over=passed_over,', text)
         poll = text[text.index('    def _poll_press(self):'):]
         self.assertLess(poll.index('self.turns.came()'), poll.index("begun=getattr(self,'_press_from',None)"))
 

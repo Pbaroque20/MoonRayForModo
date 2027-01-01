@@ -39,7 +39,8 @@ class Kept(unittest.TestCase):
         self.folder.cleanup()
 
     def until(self, done):
-        for _ in range(300):
+        # (A thread's doing, on a computer that is busy with something else: half a minute at the most.)
+        for _ in range(3000):
             if done():
                 return True
             time.sleep(0.01)

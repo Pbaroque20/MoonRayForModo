@@ -10,7 +10,8 @@ _on = False
 _times = {}
 
 # The parts, in the order they happen, as the report names them.
-PARTS = (('look', 'the viewport looked at'),
+PARTS = (('move', 'Modo handed the next move of the mouse'),
+         ('look', 'the viewport looked at'),
          ('step', 'the step made'),
          ('send', 'handed to the renderer'),
          ('dispatch', 'sent to the session'),

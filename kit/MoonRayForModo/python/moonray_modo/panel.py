@@ -260,7 +260,8 @@ class Panel(Tools, QtWidgets.QWidget):
         # Turns between two moves of the mouse, where Modo is so busy with a drag that no timer comes round.
         from .drag_turns import Turns
         from .deferred_meshops import passed_over
-        self.turns=Turns(self,busy=host.command_running,moved=self._mouse_moved,over=passed_over)
+        from . import drag_timing
+        self.turns=Turns(self,busy=host.command_running,moved=self._mouse_moved,over=passed_over,apart=lambda seconds:drag_timing.add('move',seconds))
         self._move_waits=False;self._move_done=self._out_of_commands(self._look_after_a_move)
         # A joint is being pulled in Modo's own view, and the preview waits for it to be let go (_live_tick).
         self.left_to_modo=False

@@ -21,12 +21,13 @@ STARVED = 0.035
 
 class Turns(QtCore.QObject):
     """busy: whether Modo is in the middle of something (a command) that nothing may come between. moved: told of each move of the mouse while it is
-    down, just before Modo has it. over: whether a move is one that Modo is not to have at all (deferred_meshops.passed_over)."""
+    down, just before Modo has it. over: whether a move is one that Modo is not to have at all (deferred_meshops.passed_over). apart: told how long after
+    the one before it each move came to Modo, in seconds: as long as Modo takes over one while the hand goes on."""
 
-    def __init__(self, parent=None, busy=lambda: False, clock=time.perf_counter, moved=None, over=lambda: False):
+    def __init__(self, parent=None, busy=lambda: False, clock=time.perf_counter, moved=None, over=lambda: False, apart=lambda seconds: None):
         super().__init__(parent)
-        self.busy, self.clock, self.moved, self.over = busy, clock, moved, over
-        self.at, self.on, self.inside, self.given = 0.0, False, False, 0
+        self.busy, self.clock, self.moved, self.over, self.apart = busy, clock, moved, over, apart
+        self.at, self.on, self.inside, self.given, self.handed = 0.0, False, False, 0, None
 
     def came(self):
         """A turn came by itself (called from a timer)."""
@@ -37,7 +38,7 @@ class Turns(QtCore.QObject):
         application = QtCore.QCoreApplication.instance()
         if on == self.on or application is None:
             return
-        self.on = on
+        self.on, self.handed = on, None
         if on:
             self.came()
             application.installEventFilter(self)
@@ -49,6 +50,11 @@ class Turns(QtCore.QObject):
             return False
         if self.over():
             return True
+        if target is not None and target.isWindowType():        # (each move goes to its window first, then to a widget in it, and on to those that hold that)
+            now = self.clock()
+            if self.handed is not None:
+                self.apart(now - self.handed)
+            self.handed = now
         if self.clock() - self.at > STARVED and not self.busy():
             self.inside = True
             try:
