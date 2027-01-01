@@ -113,7 +113,9 @@ class ConstantMaps(unittest.TestCase):
     def test_a_material_written_again_is_not_worked_out_again(self):
         """A scene is written whole for whatever is edited in it: the AC Cobra's materials took a third of a second of each time."""
         worked, work = [], constant_maps._worked_out
-        with patch.dict(constant_maps._FOLDED, clear=True), patch.object(constant_maps, '_worked_out', lambda *a: worked.append(1) or work(*a)):
+        # (By Python's own way, whose steps can be counted: the adapter has the same store before it.)
+        with patch.dict(constant_maps._FOLDED, clear=True), patch.object(constant_maps, '_natively', lambda *a: None), patch.object(
+                constant_maps, '_worked_out', lambda *a: worked.append(1) or work(*a)):
             before, after = emitted([PLAIN])
             first = len(worked)
             self.assertGreater(first, 15)
