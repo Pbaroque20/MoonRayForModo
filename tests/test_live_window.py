@@ -36,11 +36,15 @@ class Plugin:
     """The plug-in's calls: what it was told, and what it has shown."""
 
     def __init__(self):
-        self.calls, self.shown, self.kept, self.works = [], 0, None, 1
+        self.calls, self.shown, self.kept, self.works, self.inside = [], 0, None, 1, 1
 
     def MR_live_place(self, handle, place, under, around, on):
         self.calls.append(('place', [round(v, 2) for v in place], under, on))
         return self.works
+
+    def MR_live_within(self, handle, place, holder, around, on):
+        self.calls.append(('within', [round(v, 2) for v in place], holder, on))
+        return self.works and self.inside
 
     def MR_live_shown(self, handle): return self.shown
     def MR_live_enough(self, handle): self.calls.append(('enough',))
@@ -89,6 +93,8 @@ class TheKitsSide(unittest.TestCase):
         self.module._LIVE.update(handle=1)
         self.module._library = lambda: self.plugin
         self.module._screen_place = lambda view: ((100, 200, 960, 600), 77)
+        self.holder = 55
+        self.module._place_within = lambda view: ((40, 60, 960, 600), self.holder)
         self.live = self.module.Live(self.view)
 
     def shows(self, number, value, size=(8, 4)):
@@ -116,6 +122,43 @@ class TheKitsSide(unittest.TestCase):
         off()
         self.assertEqual(self.plugin.calls[-1][0::3], ('place', 0))
         self.assertEqual(self.view.said, ['image 7', 'painted'])
+
+    def test_a_part_of_modos_window(self):
+        """What records Modo's window has the drag's pictures too: its own window is made in that one while nobody pulls, and a drag finds it there."""
+        self.live.ready()
+        self.live.ready()
+        self.assertEqual(self.plugin.calls, [('within', [40, 60, 960, 600, 0, 0, 0, 0], 55, 0)])        # (once, unseen)
+        self.live.begin()
+        self.assertEqual(self.plugin.calls[-1], ('within', [40, 60, 960, 600, 0, 30, 960, 540], 55, 1))  # (from that window's corner)
+        self.live.ready()                               # (never in the middle of one)
+        self.shows(3, 7)
+        self.live.end()
+        self.live.ready()
+        self.later[0][1]()
+        self.assertEqual(self.plugin.calls[-1][0::3], ('within', 0))
+        self.assertEqual(len(self.plugin.calls), 4)
+        # The preview in another window of Modo's since: a drag begun before it is made there has its pictures above, the next one within.
+        self.holder, self.plugin.shown = 56, 0
+        self.live.begin()
+        self.live.end()
+        self.live.ready()
+        self.live.begin()
+        self.assertEqual([call[0::2] for call in self.plugin.calls[4:] if call[0] != 'enough'], [('place', 77), ('place', 77), ('within', 56), ('within', 56)])
+
+    def test_where_it_cannot_be_a_part_of_it(self):
+        self.plugin.inside = 0                          # (a window that would paint over it)
+        self.live.ready()
+        self.live.ready()
+        self.live.begin()
+        self.assertEqual([call[0] for call in self.plugin.calls], ['within', 'place'])
+        for given in ('an older plug-in', 'asked for'):
+            live, self.plugin = self.module.Live(self.view), Plugin()
+            with mock.patch.dict(os.environ, {'MOONRAY_MODO_LIVE_WINDOW': 'above'} if given == 'asked for' else {}):
+                if given != 'asked for':
+                    self.plugin = types.SimpleNamespace(calls=self.plugin.calls, MR_live_place=self.plugin.MR_live_place, MR_live_shown=self.plugin.MR_live_shown)
+                live.ready()
+                live.begin()
+            self.assertEqual([call[0] for call in self.plugin.calls], ['place'], given)
 
     def test_beside_the_usual_way(self):
         """Something new in the scene: the renderer's pictures come to the preview as ever, and there as well (2) while Modo draws its own views."""
@@ -394,6 +437,85 @@ class TheWindow(unittest.TestCase):
         self.assertEqual(self.library.MR_live_shown(self.live), 0)
         self.write(64, 36, 30, 2)
         self.assertTrue(self.until(lambda: self.library.MR_live_shown(self.live) == 1))
+
+
+@unittest.skipUnless(sys.platform == 'win32' and ADAPTER.is_file(), 'the geometry adapter is not built (tools/build_modo_bridge.py)')
+class WithinAnother(unittest.TestCase):
+    """The plug-in's window as a part of another, as the preview's window has it in Modo: here one of this test's own, off the screen."""
+    HEAD, SLOT, write, until = TheWindow.HEAD, TheWindow.SLOT, TheWindow.write, TheWindow.until
+
+    def setUp(self):
+        TheWindow.setUp(self)
+        if not hasattr(self.library, 'MR_live_within'):
+            self.skipTest('geometry adapter with MR_live_within not built (tools/build_modo_bridge.py)')
+        self.library.MR_live_within.argtypes = self.library.MR_live_place.argtypes
+        user = self.user = ctypes.WinDLL('user32')
+        user.CreateWindowExW.restype = ctypes.c_void_p
+        user.CreateWindowExW.argtypes = [ctypes.c_uint, ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint] + [ctypes.c_int] * 4 + [ctypes.c_void_p] * 4
+        user.GetWindow.restype, user.GetWindow.argtypes = ctypes.c_void_p, [ctypes.c_void_p, ctypes.c_uint]
+        user.GetWindowLongPtrW.restype, user.GetWindowLongPtrW.argtypes = ctypes.c_longlong, [ctypes.c_void_p, ctypes.c_int]
+        for name in ('DestroyWindow', 'IsWindow', 'IsWindowEnabled', 'IsWindowVisible'):
+            getattr(user, name).argtypes = [ctypes.c_void_p]
+        self.place = (ctypes.c_double * 8)(10, 20, 320, 200, 0, 10, 320, 180)
+
+    def holder(self, clips=True):
+        POPUP, VISIBLE, CLIPCHILDREN, UNSEEN = 0x80000000, 0x10000000, 0x02000000, 0x08000080      # (no focus, no button in the taskbar)
+        made = self.user.CreateWindowExW(UNSEEN, 'STATIC', '', POPUP | VISIBLE | (CLIPCHILDREN if clips else 0), -9000, -9000, 400, 300, None, None, None, None)
+        self.assertTrue(made)
+        self.addCleanup(self.user.DestroyWindow, made)
+        return made
+
+    def child(self, holder):
+        return self.user.GetWindow(holder, 5)       # (GW_CHILD)
+
+    def put(self, holder, on):
+        return self.library.MR_live_within(self.live, self.place, holder, 0x191b20, on)
+
+    def test_it_is_made_unseen_and_shown_with_a_picture(self):
+        holder = self.holder()
+        if not self.put(holder, 0):
+            self.skipTest('no graphics device here for a window to draw with')
+        self.assertTrue(self.until(lambda: self.child(holder)))
+        child = self.child(holder)
+        # For the mouse it is not there, and it tells the window that it is in nothing of itself.
+        self.assertFalse(self.user.IsWindowVisible(child))
+        self.assertFalse(self.user.IsWindowEnabled(child))
+        self.assertTrue(self.user.GetWindowLongPtrW(child, -20) & 0x4)
+        self.assertTrue(self.put(holder, 1))
+        self.write(64, 36, 50, 0)
+        self.assertTrue(self.until(lambda: self.library.MR_live_shown(self.live) != 0))
+        if self.library.MR_live_shown(self.live) < 0:
+            self.skipTest('no graphics device here for a window to draw with')
+        self.assertEqual(self.child(holder), child)
+        self.assertTrue(self.user.IsWindowVisible(child))
+        self.put(holder, 0)
+        self.assertTrue(self.until(lambda: not self.user.IsWindowVisible(child)))
+
+    def test_the_window_it_was_in_goes(self):
+        first = self.holder()
+        if not self.put(first, 0) or not self.until(lambda: self.child(first)):
+            self.skipTest('no graphics device here for a window to draw with')
+        child = self.child(first)
+        self.assertTrue(self.put(first, 1))
+        self.write(64, 36, 50, 0)
+        self.assertTrue(self.until(lambda: self.library.MR_live_shown(self.live) != 0))
+        # In the middle of a drag: it goes too, and its next picture finds nothing to be drawn into.
+        self.user.DestroyWindow(first)
+        self.write(64, 36, 70, 1)
+        self.assertTrue(self.until(lambda: not self.user.IsWindow(child)))
+        self.assertFalse(self.put(first, 1))            # (a place in a window that is no more: the preview paints its pictures itself)
+        # Where the preview is now, it goes on.
+        second = self.holder()
+        self.assertTrue(self.put(second, 0))
+        self.assertTrue(self.put(second, 1))
+        self.write(64, 36, 90, 2)
+        self.assertTrue(self.until(lambda: self.library.MR_live_shown(self.live) != 0))
+        self.assertGreater(self.library.MR_live_shown(self.live), 0)
+        self.assertTrue(self.child(second))
+
+    def test_one_that_paints_over_its_parts_is_refused(self):
+        self.assertFalse(self.put(self.holder(clips=False), 0))
+        self.assertFalse(self.put(None, 0))
 
 
 if __name__ == '__main__':

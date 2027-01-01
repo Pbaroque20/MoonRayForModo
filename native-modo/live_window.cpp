@@ -4,10 +4,17 @@
 // own, from memory the renderer writes to (native-port/modo_live_picture.h). Modo's thread puts it up, moves it and takes it down, and has
 // no part in any picture shown in it: neither is a picture late because Modo is drawing its view, nor does Modo's view wait for a picture.
 //
+// It is a child of the window that the preview is in (MR_live_within): what records or shares that window then has the drag's pictures too. Up to
+// 2027-01-01 it was one of its own on the screen, above the other, and OBS's window capture showed the preview black for as long as a drag went on
+// (the user: "the preview window blacks out, but this only happens when recording the screen"). For the same reason its pictures go into the
+// surface that window shares with its children (a swap chain that copies, DXGI calls it), which is read by all that read a window. The other way is
+// there still (MR_live_place): right above the window it covers a part of, where a child cannot be.
+// A window in another thread's window has the two threads share their input: it is made while nobody pulls (MR_live_within, on 0), is never one that
+// input is for (WS_DISABLED), and this thread never asks for any.
+//
 // It takes no focus, has no frame, and the mouse goes through it to what lies beneath (a second drag begun at once is Modo's, not this
-// window's). It is shown once the first picture of the drag has been drawn into it, right above the window it covers a part of, so that whatever
-// lies over that one lies over it as well. What the preview paints over its picture (an outline, the handles) is handed to it as a picture of
-// its own.
+// window's). It is shown with the first picture of the drag. What the preview paints over its picture (an outline, the handles) is handed to it as a
+// picture of its own.
 #include <windows.h>
 #include <d2d1_1.h>
 #include <d3d11.h>
@@ -52,10 +59,11 @@ public:
 struct Place {
     int x = 0, y = 0, width = 0, height = 0;            // the window on the screen
     float left = 0, top = 0, across = 0, down = 0;      // the picture in it
-    HWND under = nullptr;                          // the window it goes right above
+    HWND under = nullptr;                          // the window it goes right above, or within (x and y from its own corner then)
+    bool within = false;
     unsigned around = 0;                           // the colour beside the picture, 0xrrggbb
     int on = 0;                                    // up, and the pictures come here in place of the usual way (1) or beside it (2)
-    bool sameWindow(const Place& o) const { return x == o.x && y == o.y && width == o.width && height == o.height && under == o.under; }
+    bool sameWindow(const Place& o) const { return x == o.x && y == o.y && width == o.width && height == o.height && under == o.under && within == o.within; }
     bool same(const Place& o) const { return sameWindow(o) && left == o.left && top == o.top && across == o.across && down == o.down && around == o.around && on == o.on; }
 };
 
@@ -65,6 +73,7 @@ public:
         control = CreateFileMappingA(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, sizeof(ModoLiveHead), name.c_str());
         fresh = CreateEventA(nullptr, FALSE, FALSE, (name + "_fresh").c_str());
         wake = CreateEventA(nullptr, FALSE, FALSE, nullptr);
+        gone = CreateEventA(nullptr, TRUE, FALSE, nullptr);
         if (control) head = static_cast<ModoLiveHead*>(MapViewOfFile(control, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(ModoLiveHead)));
         if (!fresh || !wake || !head) return;
         std::memset(head, 0, sizeof *head);
@@ -81,6 +90,7 @@ public:
                 if (window) DestroyWindow(window);
                 window = nullptr;
             }
+            if (gone) SetEvent(gone);
         });
     }
     ~Live() {
@@ -90,9 +100,13 @@ public:
         }
         if (head) head->wanted = 0;
         if (wake) SetEvent(wake);
-        if (worker.joinable()) worker.join();
+        if (worker.joinable()) {
+            // (Should a window that goes say something to the one that it was in, whose thread this is, that is heard meanwhile.)
+            for (MSG none; gone && MsgWaitForMultipleObjects(1, &gone, FALSE, 5000, QS_SENDMESSAGE) == WAIT_OBJECT_0 + 1;) PeekMessageW(&none, nullptr, 0, 0, PM_NOREMOVE | (QS_SENDMESSAGE << 16));
+            worker.join();
+        }
         if (head) UnmapViewOfFile(head);
-        for (HANDLE h : {control, fresh, wake})
+        for (HANDLE h : {control, fresh, wake, gone})
             if (h) CloseHandle(h);
     }
     bool put(const Place& at) {
@@ -147,11 +161,7 @@ private:
         WNDCLASSEXW kind{};
         kind.cbSize = sizeof kind, kind.lpfnWndProc = &answer, kind.hInstance = module, kind.lpszClassName = L"MoonRayLivePicture";
         RegisterClassExW(&kind);
-        // (Layered and transparent: for the mouse it is not there. Without a surface of its own: the compositor's picture is all there is in it.)
-        window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP, kind.lpszClassName, L"MoonRay Preview",
-                                 WS_POPUP, 0, 0, 16, 16, nullptr, nullptr, module, nullptr);
-        if (window) SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA);
-        if (!window || !device()) works = false;
+        if (!device()) works = false;
         Place now;
         LONG64 drawn = 0;
         LONG drawnBy = 0;
@@ -161,7 +171,7 @@ private:
         const HANDLE both[] = {fresh, wake};
         for (;;) {
             // (No wish to be painted among them: a window without a surface of its own has one that is never met, and this thread did nothing else.)
-            constexpr DWORD Some = QS_SENDMESSAGE | QS_POSTMESSAGE | QS_TIMER | QS_INPUT;
+            constexpr DWORD Some = QS_SENDMESSAGE | QS_POSTMESSAGE | QS_TIMER;
             MsgWaitForMultipleObjects(2, both, FALSE, INFINITE, Some);
             for (MSG message; PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE | (Some << 16));) DispatchMessageW(&message);
             Place at;
@@ -174,7 +184,22 @@ private:
                 laidWide = overWide, laidHigh = overHigh;
                 if (drawnOver != overs) otherOver = true, laid = over, drawnOver = overs;
             }
-            if (!works) continue;
+            if (!works || (!window && !at.on && !at.under)) continue;  // (not told of any place yet)
+            // The window that it was in is gone: the next place says where the preview is now. (This one goes with it, but for its name: Windows tells a thread
+            // so with its input alone, which this one never asks for.)
+            if (at.within && !IsWindow(at.under)) {
+                if (const HWND old = window) window = nullptr, DestroyWindow(old);
+                up = false, drawn = 0, now = Place{};
+                continue;
+            }
+            // (Not made yet, or the preview is in another window since.)
+            if (!window || within != at.within || (within && holder != at.under)) {
+                up = false, drawn = 0, now = Place{};
+                if (!made(at, module, kind.lpszClassName)) {
+                    if (!at.within || IsWindow(at.under)) works = false, InterlockedExchange(&head->wanted, 0);
+                    continue;
+                }
+            }
             if (!at.on || at.width < 1 || at.height < 1) {
                 if (up) ShowWindow(window, SW_HIDE);
                 up = false, now.on = false, drawn = 0;
@@ -189,8 +214,10 @@ private:
                 if (otherOver) drawn = 0;  // (drawn with the next picture)
                 continue;
             }
-            // (Sized while it is not seen, or with its new picture.)
+            // (Sized while it is not seen, or with its new picture. A child is shown before that is drawn: what is drawn into one that is not seen is lost,
+            // and till then there is what the preview had there.)
             if (elsewhere || !up) move(at);
+            if (within && !up) SetWindowPos(window, HWND_TOP, 0, 0, 0, 0, SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOREDRAW | SWP_SHOWWINDOW), ValidateRect(window, nullptr), up = true;
             const LONG64 number = head->slot[slot].number;
             const LONG by = head->writer;
             const unsigned width = unsigned(head->slot[slot].width), height = unsigned(head->slot[slot].height);
@@ -205,10 +232,10 @@ private:
             if (!fine) {
                 // The device is gone (a driver's update, or its reset where something held the card too long): another is made, a few times, and
                 // the next picture drawn with that. Where none is to be had, the kit paints on as before.
-                ShowWindow(window, SW_HIDE);
+                if (window) ShowWindow(window, SW_HIDE);
                 up = false, drawn = 0;
                 release();
-                if (++broken > 3 || !device()) works = false, InterlockedExchange(&head->wanted, 0);
+                if (++broken > 3 || !device() || (window && !surface())) works = false, InterlockedExchange(&head->wanted, 0);
                 continue;
             }
             if (!up) {
@@ -229,12 +256,33 @@ private:
         release();
     }
     void release() {
-        cover.reset(), picture.reset(), target.reset(), context.reset(), visual.reset(), aim.reset(), compositor.reset(), swaps.reset(), windows.reset(), card.reset();
+        cover.reset(), picture.reset(), target.reset(), context.reset(), visual.reset(), aim.reset(), compositor.reset(), swaps.reset(), windows.reset(), graphics.reset(), card.reset();
     }
     static LRESULT CALLBACK answer(HWND hwnd, UINT message, WPARAM w, LPARAM l) {
         if (message == WM_MOUSEACTIVATE) return MA_NOACTIVATE;
         if (message == WM_ERASEBKGND) return 1;
+        if (message == WM_NCHITTEST) return HTTRANSPARENT;
+        // (The window that it was in is gone, and this one with it.)
+        if (message == WM_NCDESTROY)
+            if (Live* const live = reinterpret_cast<Live*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA)); live && live->window == hwnd) live->window = nullptr, live->swaps.reset();
         return DefWindowProcW(hwnd, message, w, l);
+    }
+    // The window for a place: in the one that holds the preview, or right above it.
+    bool made(const Place& at, HINSTANCE module, const wchar_t* kind) {
+        if (const HWND old = window) window = nullptr, DestroyWindow(old);
+        within = at.within, holder = at.under;
+        if (within)
+            // (Disabled: for the mouse it is not there. It tells the other window nothing of itself, whose thread may be busy, and waits for nothing of it.)
+            window = CreateWindowExW(WS_EX_NOPARENTNOTIFY | WS_EX_NOACTIVATE, kind, L"", WS_CHILD | WS_DISABLED | WS_CLIPSIBLINGS, 0, 0, 16, 16, holder, nullptr, module, nullptr);
+        else {
+            // (Layered and transparent: for the mouse it is not there. Without a surface of its own: the compositor's picture is all there is in it.)
+            window = CreateWindowExW(WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP, kind, L"MoonRay Preview", WS_POPUP, 0, 0, 16, 16,
+                                     nullptr, nullptr, module, nullptr);
+            if (window) SetLayeredWindowAttributes(window, 0, 255, LWA_ALPHA);
+        }
+        if (!window) return false;
+        SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+        return surface();
     }
     void forget() {
         if (pixels) UnmapViewOfFile(pixels);
@@ -267,24 +315,27 @@ private:
         const auto make = reinterpret_cast<PFN_D3D11_CREATE_DEVICE>(reinterpret_cast<void*>(GetProcAddress(d3d, "D3D11CreateDevice")));
         using Factory = HRESULT(WINAPI*)(D2D1_FACTORY_TYPE, REFIID, const D2D1_FACTORY_OPTIONS*, void**);
         const auto factoryOf = reinterpret_cast<Factory>(reinterpret_cast<void*>(GetProcAddress(d2d, "D2D1CreateFactory")));
-        using Compositor = HRESULT(WINAPI*)(IDXGIDevice*, REFIID, void**);
-        const auto compositorOf = reinterpret_cast<Compositor>(reinterpret_cast<void*>(GetProcAddress(dcomp, "DCompositionCreateDevice")));
+        compositorOf = reinterpret_cast<Compositor>(reinterpret_cast<void*>(GetProcAddress(dcomp, "DCompositionCreateDevice")));
         if (!make || !factoryOf || !compositorOf) return false;
         if (FAILED(make(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0, D3D11_SDK_VERSION, card.put(), nullptr, nullptr))) return false;
-        Ptr<IDXGIDevice1> graphics;
         Ptr<IDXGIAdapter> adapter;
         Ptr<ID2D1Factory1> factory;
         Ptr<ID2D1Device> drawing;
         if (FAILED(card->QueryInterface(__uuidof(IDXGIDevice1), graphics.any())) || FAILED(graphics->GetAdapter(adapter.put())) ||
             FAILED(adapter->GetParent(__uuidof(IDXGIFactory2), windows.any())) ||
             FAILED(factoryOf(D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory1), nullptr, factory.any())) ||
-            FAILED(factory->CreateDevice(graphics.get(), drawing.put())) || FAILED(drawing->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, context.put())) ||
-            FAILED(compositorOf(graphics.get(), __uuidof(IDCompositionDevice), compositor.any())) || FAILED(compositor->CreateTargetForHwnd(window, TRUE, aim.put())) ||
-            FAILED(compositor->CreateVisual(visual.put())) || FAILED(aim->SetRoot(visual.get())))
+            FAILED(factory->CreateDevice(graphics.get(), drawing.put())) || FAILED(drawing->CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE, context.put())))
             return false;
         graphics->SetMaximumFrameLatency(1);
         context->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);  // (a picture's edges as the preview draws them)
         return true;
+    }
+    // What the window's pictures go to, made anew with the next of them (sized).
+    bool surface() {
+        if (context) context->SetTarget(nullptr);
+        target.reset(), swaps.reset(), visual.reset(), aim.reset(), compositor.reset();
+        return within || (SUCCEEDED(compositorOf(graphics.get(), __uuidof(IDCompositionDevice), compositor.any())) && SUCCEEDED(compositor->CreateTargetForHwnd(window, TRUE, aim.put())) &&
+                          SUCCEEDED(compositor->CreateVisual(visual.put())) && SUCCEEDED(aim->SetRoot(visual.get())));
     }
     void move(const Place& at) {
         SetWindowPos(window, nullptr, at.x, at.y, at.width, at.height, SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOREDRAW);
@@ -296,9 +347,13 @@ private:
         if (!swaps) {
             DXGI_SWAP_CHAIN_DESC1 d{};
             d.Width = width, d.Height = height, d.Format = DXGI_FORMAT_B8G8R8A8_UNORM, d.SampleDesc.Count = 1;
-            d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT, d.BufferCount = 2, d.Scaling = DXGI_SCALING_STRETCH;
-            d.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, d.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
-            if (FAILED(windows->CreateSwapChainForComposition(card.get(), &d, nullptr, swaps.put())) || FAILED(visual->SetContent(swaps.get())) || FAILED(compositor->Commit()))
+            d.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT, d.BufferCount = within ? 1 : 2, d.Scaling = DXGI_SCALING_STRETCH;
+            d.SwapEffect = within ? DXGI_SWAP_EFFECT_DISCARD : DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, d.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+            if (within) {
+                // (Nor does DXGI look at the window's messages, or at the keyboard.)
+                if (FAILED(windows->CreateSwapChainForHwnd(card.get(), window, &d, nullptr, nullptr, swaps.put())) || FAILED(windows->MakeWindowAssociation(window, DXGI_MWA_NO_WINDOW_CHANGES | DXGI_MWA_NO_ALT_ENTER)))
+                    return false;
+            } else if (FAILED(windows->CreateSwapChainForComposition(card.get(), &d, nullptr, swaps.put())) || FAILED(visual->SetContent(swaps.get())) || FAILED(compositor->Commit()))
                 return false;
         } else if (FAILED(swaps->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0)))
             return false;
@@ -345,12 +400,13 @@ private:
     }
 
     const std::string name;
-    HANDLE control = nullptr, fresh = nullptr, wake = nullptr, mapping = nullptr;
+    HANDLE control = nullptr, fresh = nullptr, wake = nullptr, gone = nullptr, mapping = nullptr;
     ModoLiveHead* head = nullptr;
     const unsigned char* pixels = nullptr;
     LONG64 room = 0;
     LONG from = 0, serial = 0;
-    HWND window = nullptr;
+    HWND window = nullptr, holder = nullptr;  // within: the one it is a child of
+    bool within = false;
     std::thread worker;
     std::mutex lock, lastLock;
     Place asked;
@@ -360,7 +416,10 @@ private:
     bool ended = false;
     std::atomic<bool> works{false};
     std::atomic<long long> shown{0};
+    using Compositor = HRESULT(WINAPI*)(IDXGIDevice*, REFIID, void**);
+    Compositor compositorOf = nullptr;
     Ptr<ID3D11Device> card;
+    Ptr<IDXGIDevice1> graphics;
     Ptr<IDXGIFactory2> windows;
     Ptr<IDXGISwapChain1> swaps;
     Ptr<IDCompositionDevice> compositor;
@@ -389,6 +448,16 @@ extern "C" __declspec(dllexport) int MR_live_place(void* live, const double* pla
     at.x = int(place[0]), at.y = int(place[1]), at.width = int(place[2]), at.height = int(place[3]);
     at.left = float(place[4]), at.top = float(place[5]), at.across = float(place[6]), at.down = float(place[7]);
     at.under = static_cast<HWND>(under), at.around = around, at.on = on < 0 ? 0 : on > 2 ? 1 : on;
+    return static_cast<Live*>(live)->put(at) ? 1 : 0;
+}
+// The same as a child of the window that holds the preview, x and y from that one's own corner; with on 0 it is made there, unseen, if it is not yet. 0 where
+// it cannot draw, or where that window paints over its children.
+extern "C" __declspec(dllexport) int MR_live_within(void* live, const double* place, void* holder, unsigned around, int on) {
+    if (!live || !place || !holder || !(GetWindowLongPtrW(static_cast<HWND>(holder), GWL_STYLE) & WS_CLIPCHILDREN)) return 0;
+    Place at;
+    at.x = int(place[0]), at.y = int(place[1]), at.width = int(place[2]), at.height = int(place[3]);
+    at.left = float(place[4]), at.top = float(place[5]), at.across = float(place[6]), at.down = float(place[7]);
+    at.under = static_cast<HWND>(holder), at.within = true, at.around = around, at.on = on < 0 ? 0 : on > 2 ? 1 : on;
     return static_cast<Live*>(live)->put(at) ? 1 : 0;
 }
 // How many pictures it has shown since it was last put on; -1: it cannot draw here, and the kit paints them.

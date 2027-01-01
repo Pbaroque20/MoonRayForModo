@@ -4248,7 +4248,12 @@ class Panel(Tools, QtWidgets.QWidget):
         """A followed drag's pictures in a window of their own over the preview's while the mouse is held (live_window); then the preview's again."""
         import time
         live=getattr(self.preview,'live',None)
-        if live is None or not (held or live.on):return
+        if live is None:return
+        if not (held or live.on):
+            # (Made while nobody pulls anything, for the next drag.)
+            try:live.ready()
+            except Exception:self.preview.live=None
+            return
         # (One that is up beside the preview's own pictures goes with the first of these, _image, or after a while.)
         since=getattr(self,'_beside_since',None)
         if since is not None and not held and time.monotonic()-since<BESIDE_MOST:return

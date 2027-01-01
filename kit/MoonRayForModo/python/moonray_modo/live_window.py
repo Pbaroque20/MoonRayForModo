@@ -8,6 +8,10 @@ viewport drag from the preview window, it stutters while the preview is updating
 plug-in's thread finds it (native-port/modo_live_picture.h), and that thread draws it with a graphics device of its own: nothing of it is Modo's
 thread's to do. While the mouse is held, that is: let go, the preview goes on from the last of those pictures as before.
 
+That window is a part of the one the preview is in, as a viewport of Modo's is (Live.ready), so that what records or shares Modo's window has the drag's
+pictures as well. Until 2027-01-01 it lay above Modo's on the screen, and a recording had the preview black for as long as a drag went on (the user: "the
+preview window blacks out, but this only happens when recording the screen"). MOONRAY_MODO_LIVE_WINDOW=above: as it was; 0: no such window at all.
+
 Only where the picture alone is looked at (viewer.picture_alone): a comparison, one channel or a viewing gamma are the preview's own to draw. What the
 preview paints over its picture, an outline, the handles, its small windows, is handed to that window as a picture that lies over the others."""
 import ctypes
@@ -39,6 +43,8 @@ def _library():
                                     ('MR_live_close', None, (ctypes.c_void_p,))):
             call = getattr(library, name)
             call.restype, call.argtypes = result, list(takes)
+        if hasattr(library, 'MR_live_within'):
+            library.MR_live_within.restype, library.MR_live_within.argtypes = library.MR_live_place.restype, library.MR_live_place.argtypes
         library.live_told = True
     return library
 
@@ -75,17 +81,23 @@ def close():
         _library().MR_live_close(handle)
 
 
-def _screen_place(view):
-    """Where a widget is on the screen, in the screen's own pixels, and the window it is in: (x, y, width, height), its handle."""
+def _place_within(view):
+    """Where a widget is in the window that holds it, in the screen's own pixels: (x, y, width, height), that window's handle."""
     holder = view.nativeParentWidget() or view.window()
-    scale, corner, handle = view.devicePixelRatioF(), view.mapTo(holder, QtCore.QPoint(0, 0)), int(holder.winId())
-    at = wintypes.POINT(round(corner.x() * scale), round(corner.y() * scale))
+    scale, corner = view.devicePixelRatioF(), view.mapTo(holder, QtCore.QPoint(0, 0))
+    return (round(corner.x() * scale), round(corner.y() * scale), round(view.width() * scale), round(view.height() * scale)), int(holder.winId())
+
+
+def _screen_place(view):
+    """Where a widget is on the screen, in the screen's own pixels, and the top window it is in: (x, y, width, height), its handle."""
+    place, handle = _place_within(view)
+    at = wintypes.POINT(*place[:2])
     user = ctypes.WinDLL('user32')
     user.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
     user.GetAncestor.argtypes, user.GetAncestor.restype = [wintypes.HWND, wintypes.UINT], wintypes.HWND
     user.ClientToScreen(handle, ctypes.byref(at))
     top = user.GetAncestor(handle, 2) or handle
-    return (at.x, at.y, round(view.width() * scale), round(view.height() * scale)), top
+    return (at.x, at.y) + place[2:], top
 
 
 class Live:
@@ -93,10 +105,31 @@ class Live:
 
     def __init__(self, view):
         self.view, self.on, self.turn, self.told, self.covered = view, False, 0, None, False
+        # The window of Modo's (its handle) that it is a part of, and the last one it was asked to be a part of.
+        self.home = self.asked = None
 
     def _call(self):
         handle = _LIVE.get('handle')
         return (_library(), handle) if handle else (None, None)
+
+    def _put(self, library, handle, on):
+        place, under, within = self.told[:3]
+        return bool((library.MR_live_within if within else library.MR_live_place)(handle, (ctypes.c_double * 8)(*place), under, 0x191b20, on))
+
+    def ready(self):
+        """Nobody pulls anything: the window is made in the one that holds the preview, unseen, and a drag finds it there. Made in the middle of a drag it
+        would have Windows put the input of two threads together while a button is held; where it is not there yet, a drag has it above Modo's window."""
+        library, handle = self._call()
+        if not handle or self.on or self.told is not None or not self.view.isVisible():
+            return
+        place, holder = _place_within(self.view)
+        if holder == self.asked:
+            return
+        self.asked, self.home = holder, None
+        if hasattr(library, 'MR_live_within') and os.environ.get('MOONRAY_MODO_LIVE_WINDOW') != 'above':
+            self.told = place + (0.0, 0.0, 0.0, 0.0), holder, True
+            self.home = holder if self._put(library, handle, 0) else None
+            self.told = None
 
     def begin(self, beside=False):
         """A followed drag is under way (called at each look at it): its pictures go to that window from now on, wherever the preview has got to.
@@ -109,14 +142,17 @@ class Live:
             if self.on:
                 self.end()
             return
-        place, top = _screen_place(view)
+        place, under = _place_within(view)
+        within = under == self.home
+        if not within:
+            place, under = _screen_place(view)
         frame, scale = view.image_rect(), view.devicePixelRatioF()
-        told = place + (frame.x() * scale, frame.y() * scale, frame.width() * scale, frame.height() * scale), top, 2 if beside else 1
+        told = place + (frame.x() * scale, frame.y() * scale, frame.width() * scale, frame.height() * scale), under, within, 2 if beside else 1
         if self.on and told == self.told:
             return
         fresh, self.on, self.told = not self.on, True, told
         self.turn += 1
-        self.on = bool(library.MR_live_place(handle, (ctypes.c_double * 8)(*told[0]), top, 0x191b20, told[2]))
+        self.on = self._put(library, handle, told[3])
         if fresh and self.on:
             self.cover()
 
@@ -185,5 +221,5 @@ class Live:
     def _off(self):
         library, handle = self._call()
         if handle and self.told:
-            library.MR_live_place(handle, (ctypes.c_double * 8)(*self.told[0]), self.told[1], 0x191b20, 0)
+            self._put(library, handle, 0)
         self.told = None
