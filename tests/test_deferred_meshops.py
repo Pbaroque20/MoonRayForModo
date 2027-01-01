@@ -12,7 +12,7 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 KIT = ROOT / 'kit/MoonRayForModo'
-MOVE = 5
+MOVE, LET_GO = 5, 3
 
 
 def qt(application):
@@ -33,7 +33,7 @@ def qt(application):
         def stop(self): self.running = False
     thread = object()
     application.thread = lambda: thread
-    core.QObject, core.QTimer, core.QEvent = QObject, QTimer, types.SimpleNamespace(MouseMove=MOVE)
+    core.QObject, core.QTimer, core.QEvent = QObject, QTimer, types.SimpleNamespace(MouseMove=MOVE, MouseButtonRelease=LET_GO)
     core.QCoreApplication = types.SimpleNamespace(instance=lambda: application)
     core.QThread = types.SimpleNamespace(currentThread=lambda: thread)
     package = types.ModuleType('PySide2')
@@ -47,7 +47,7 @@ class Modo:
 
     def __init__(self, test, step):
         self.test, self.step, self.now, self.down, self.said = test, step, 0.0, False, []
-        self.on, self.busy, self.shapes, self.wanted = False, False, frozenset([('scene', 'body')]), True
+        self.on, self.busy, self.shapes, self.wanted, self.redrawn = False, False, frozenset([('scene', 'body')]), True, set()
         self.filters = []
         self.application = types.SimpleNamespace(installEventFilter=self.filters.append, removeEventFilter=self.filters.remove,
                                                  aboutToQuit=types.SimpleNamespace(connect=lambda do: setattr(self, 'quits', do)))
@@ -65,20 +65,31 @@ class Modo:
         spec.loader.exec_module(self.module)
         self.module.pulled, self.module.wanted, self.module.deferring = lambda: self.shapes, lambda: self.wanted, lambda: self.on
         self.module.defer, self.module.said = self.defer, self.said.append
+        self.here = False
+        self.module.in_the_picture = lambda: self.here
+        self.waits = 0
+        self.module.newer_waits = lambda: self.down and self.waits > 0
         self.watch = self.module.Watch(clock=lambda: self.now)
 
     def defer(self, on):
         self.on = on
         self.said.append('on' if on else 'off')
 
-    def pull(self, seconds, moving=True):
-        """A joint pulled for so long. What Modo's steps took each, and the pull at an end."""
-        self.down, end, steps = True, self.now + seconds, []
+    def handed(self, kind):
+        """Whether Modo's own widget is handed it: no filter keeps it."""
+        return not any([each.eventFilter(None, types.SimpleNamespace(type=lambda: kind)) for each in list(self.filters)])
+
+    def pull(self, seconds, moving=True, waiting=0):
+        """A joint pulled for so long. What Modo's steps took each, and the pull at an end. waiting: so many moves that Modo is handed once the button is up
+        already, before it hears of that."""
+        self.down, end, steps, began, heard = True, self.now + seconds, [], self.now, False
         self.look()
         while self.now < end:
             if moving:
-                for each in list(self.filters):
-                    each.eventFilter(None, types.SimpleNamespace(type=lambda: MOVE))
+                self.handed(MOVE)
+                if self.watch.redraws and not heard:
+                    heard = True
+                    self.redrawn.add(round(self.now - began, 2))
                 took = .02 if self.on else self.step
                 steps.append(took)
                 self.now += took
@@ -90,10 +101,21 @@ class Modo:
                 self.look()
         self.down = False
         self.look()
+        for _ in range(waiting):
+            self.handed(MOVE)
+            steps.append(.02 if self.on else self.step)
+            self.now += steps[-1]
+            self.look()
+        self.handed(LET_GO)
         return steps
 
     def look(self):
         self.watch.look()
+
+    def rest(self, drawn=.45):
+        """Let go: Modo draws the new skin, for so long, and has a moment after it."""
+        self.now += .03 + drawn
+        self.look()
 
 
 class Pulls(unittest.TestCase):
@@ -101,15 +123,20 @@ class Pulls(unittest.TestCase):
         modo = Modo(self, .45)
         steps = modo.pull(4.0)
         self.assertEqual(steps[:4], [.45, .45, .02, .02])           # two steps as Modo has them, then the joints alone
+        self.assertEqual([s for s in modo.said if s in ('on', 'off')], ['on'])      # (still on: the new skin is not drawn yet)
+        modo.rest()
         self.assertEqual([s for s in modo.said if s in ('on', 'off')], ['on', 'off'])
         self.assertFalse(modo.on or modo.filters or modo.watch.ours)
         # Its next pull from the first step on, and another joint of it as well.
         modo.said.clear()
         self.assertEqual(modo.pull(2.0)[0], .02)
-        self.assertEqual([s for s in modo.said if s in ('on', 'off')], ['on', 'off'])
-        # Another character is timed by itself.
+        # Pulled again before Modo has drawn: it stays on. Another character is timed by itself.
+        self.assertEqual(modo.pull(2.0)[0], .02)
+        self.assertEqual([s for s in modo.said if s in ('on', 'off')], ['on'])
         modo.shapes = frozenset([('scene', 'cat')])
         self.assertEqual(modo.pull(2.0)[:3], [.45, .45, .02])
+        modo.rest()
+        self.assertEqual([s for s in modo.said if s in ('on', 'off')], ['on', 'off', 'on', 'off'])
 
     def test_a_light_one_bends_in_the_view_as_ever(self):
         for step in (.005, .05, .14):       # (the last two with no moment for a timer between two moves)
@@ -134,25 +161,139 @@ class Pulls(unittest.TestCase):
         self.assertEqual((modo.said, modo.filters), ([], []))
 
     def test_what_is_none_of_its_business(self):
-        for name, change in (('the setting is off', lambda m: setattr(m, 'wanted', False)), ('nothing of a mesh is pulled', lambda m: setattr(m, 'shapes', frozenset())),
-                             ('the artist has it on', lambda m: setattr(m, 'on', True))):
+        for name, change in (('nothing of a mesh is pulled', lambda m: setattr(m, 'shapes', frozenset())), ('the artist has it on', lambda m: setattr(m, 'on', True))):
             modo = Modo(self, .45)
             change(modo)
             modo.pull(3.0)
-            self.assertEqual((modo.said, modo.filters), ([], []), name)
+            modo.rest()
+            self.assertEqual((modo.said, modo.filters, modo.redrawn), ([], [], set()), name)
         self.assertTrue(modo.on)            # (and it stays on)
+
+    def test_with_the_setting_off_the_preview_hears_of_it(self):
+        """Modo draws the skin anew at each step then, and the preview leaves it alone until the joint is let go (redraws): of a heavy character only."""
+        modo = Modo(self, .45)
+        modo.wanted = False
+        steps = modo.pull(4.0)
+        self.assertEqual((set(steps), modo.said, modo.filters), ({.45}, [], []))
+        self.assertEqual(modo.redrawn, {.9})                            # (after two steps: seconds into the pull)
+        self.assertFalse(modo.watch.redraws)
+        modo.redrawn.clear()
+        modo.pull(4.0)
+        self.assertEqual(modo.redrawn, {0.0})
+        for other in (Modo(self, .45), Modo(self, .05)):                # the redraw put off; a light character
+            other.wanted = other.step == .45
+            other.pull(4.0)
+            self.assertEqual(other.redrawn, set())
+
+    def test_a_pull_in_the_previews_picture(self):
+        """Modo's own views stand still during one."""
+        modo = Modo(self, .45)
+        modo.here = True
+        modo.pull(3.0)
+        self.assertEqual((modo.said, modo.filters, modo.watch.put_off), ([], [], False))
+
+    def test_the_old_skin_until_modo_has_drawn_the_new_one(self):
+        """Asked for the bent mesh right after such a release, Modo gives out the one of before the pull: whoever wants it waits (settling)."""
+        for theirs in (False, True):        # by the kit's doing; and where the artist has the preference on, for a pull in the preview's picture too
+            modo = Modo(self, .45)
+            modo.module._WATCH.append(modo.watch)
+            modo.on = modo.here = theirs
+            self.assertFalse(modo.module.settling())
+            modo.pull(3.0)
+            self.assertTrue(modo.module.settling())
+            for _ in range(3):
+                modo.now += .03
+                modo.look()
+            self.assertTrue(modo.module.settling())
+            modo.rest()
+            self.assertFalse(modo.module.settling())
+            self.assertIs(modo.on, theirs)
+            # Where none of its views shows the mesh, nothing is drawn: not waited for for ever.
+            modo.pull(3.0)
+            self.assertTrue(modo.module.settling())
+            for _ in range(22):
+                modo.now += .03
+                modo.look()
+            self.assertFalse(modo.module.settling())
+        light = Modo(self, .02)
+        light.module._WATCH.append(light.watch)
+        light.pull(3.0)
+        self.assertFalse(light.module.settling())
+
+    def test_moves_that_modo_is_handed_after_the_release(self):
+        """Twenty of them had waited: with the preference switched off at the button, each had the heavy skin drawn anew, ten seconds in all (2027-01-01)."""
+        modo = Modo(self, .45)
+        modo.module._WATCH.append(modo.watch)
+        modo.pull(3.0)
+        modo.rest()
+        steps = modo.pull(2.0, waiting=20)
+        self.assertEqual(set(steps), {.02})
+        self.assertTrue(modo.on and modo.module.settling())
+        modo.rest()
+        self.assertFalse(modo.on or modo.module.settling() or modo.filters)
+        # Modo hears of no release (its window gone): not waited for for ever.
+        modo.pull(2.0)
+        modo.watch.told = None
+        modo.rest(drawn=1.0)
+        self.assertTrue(modo.on)
+        modo.rest(drawn=1.0)
+        self.assertFalse(modo.on)
+
+    def test_pressed_again_for_something_else(self):
+        """The view turned right after a pull, which has Modo draw it: nothing waits for the skin of that pull any more."""
+        for theirs in (False, True):
+            modo = Modo(self, .45)
+            modo.module._WATCH.append(modo.watch)
+            modo.on = theirs
+            modo.pull(3.0)
+            self.assertTrue(modo.module.settling())
+            modo.shapes = frozenset()
+            modo.pull(.5)
+            self.assertEqual((modo.module.settling(), modo.on, modo.filters), (False, theirs, []))
+
+    def test_modo_is_handed_the_newest_move_alone(self):
+        """Three waited in Qt at any time, 40 ms of drawing each: Modo was 150 ms behind the hand (2027-01-01)."""
+        for wanted, theirs in ((True, False), (False, False), (True, True)):      # put off; each step drawn anew; the artist's own choice
+            modo = Modo(self, .45)
+            modo.wanted, modo.on = wanted, theirs
+            modo.down = True
+            modo.look()
+            modo.waits = 3
+            if not theirs:                                          # (not before it is known for a heavy one)
+                self.assertTrue(modo.handed(MOVE))
+                for _ in range(3):
+                    modo.now += .45
+                    modo.handed(MOVE)
+            self.assertEqual([modo.handed(MOVE), modo.handed(MOVE)], [False, False])
+            modo.waits = 0
+            self.assertTrue(modo.handed(MOVE))
+            modo.waits = 2
+            modo.down = False                                       # (what waits may be the release: each is handed on)
+            self.assertEqual([modo.handed(MOVE), modo.handed(LET_GO)], [True, True])
+            modo.look()
+            self.assertTrue(modo.handed(MOVE))
+            modo.rest()
+            modo.rest()
+            self.assertEqual(modo.filters, [])
+
+    def test_qts_look_at_what_waits(self):
+        """Its Gui library's, of the version that it is known of; none of it, and every move is handed on."""
+        modo = Modo(self, .45)
+        source = (KIT / 'python/moonray_modo/deferred_meshops.py').read_text(encoding='utf-8')
+        self.assertIn("call(_MOUSE))", source)
+        for version in ('6.5.0', '5.15.2'):
+            modo.module._WAITING.clear()
+            modo.module.QtCore.qVersion = lambda: version
+            self.assertIsNone(modo.module._waiting())               # (no Qt is loaded here)
 
     def test_let_go_in_the_middle_of_a_command(self):
         modo = Modo(self, .45)
         modo.pull(3.0)
-        modo.down = True
-        modo.look()
-        self.assertTrue(modo.on)
-        modo.busy, modo.down = True, False
-        modo.look()
+        modo.busy = True
+        modo.rest()
         self.assertTrue(modo.on)
         modo.busy = False
-        modo.look()
+        modo.rest()
         self.assertFalse(modo.on)
 
     def test_modo_quits_in_the_middle_of_a_pull(self):

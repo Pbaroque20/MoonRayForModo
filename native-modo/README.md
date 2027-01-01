@@ -42,8 +42,9 @@ characters are; of any other mesh, and while the setup is being edited, Modo is 
 points, and is held against them again at each release. `MOONRAY_MODO_SKINS=0`: Modo is always asked.
 
 Modo's own view draws the bent mesh anew at each step of a hand in it, half a second for that dragon with no preview open (2027-01-01): bending it is
-a twentieth of that, the rest are the view's buffers ([rhea/DESIGN.md](../rhea/DESIGN.md), 76), so the preview waits for the release there. Its preference *Defer Meshop Evaluation* (`defeval.deferDeformers`) puts that off until the release: the view shows
-the joints alone meanwhile. *Defer Smoothing During Interaction* beside it changes nothing of it.
+a twentieth of that, the rest are the view's buffers ([rhea/DESIGN.md](../rhea/DESIGN.md), 76), which leaves a preview no room to follow. Its preference *Defer Meshop
+Evaluation* (`defeval.deferDeformers`) puts that off until the release, and the kit switches it on for such a pull (`moonray_modo/deferred_meshops.py`): the
+view moves the joints alone meanwhile, and the preview shows the skin. *Defer Smoothing During Interaction* beside it changes nothing of it.
 
 `pick.cpp` answers a click in the preview: the nearest surface under the pointer (`MR_pick`) and the outline of its mesh
 (`MR_outline`), every triangle tried on all of the machine's threads, nothing worked out beforehand and nothing kept. A hull of

@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
-"""A joint pulled in Modo's own view is shown in the preview once it is let go, one pulled by the handles in the preview's picture as it is pulled (the
-user, 2027-01-01: "let's have joint deformations in modo's viewport update preview window on release, but the deformations done directly within the preview
-window should stay the same"): Modo bends the whole character for its view at each step, and has its thread and the graphics card to itself for that."""
+"""A joint pulled in Modo's own view, where Modo draws a heavy skin anew at each step, is shown in the preview once it is let go (the user, 2027-01-01:
+"let's have joint deformations in modo's viewport update preview window on release"): Modo has its thread and the graphics card to itself for that. Where
+that redraw is put off (test_deferred_meshops), of a light character, and for a pull by the handles in the preview's picture, it is followed live."""
 import ast
 import sys
 import types
@@ -66,10 +66,13 @@ class WhatIsPulled(unittest.TestCase):
             tools.active_tool = mock.Mock(side_effect=RuntimeError)
             self.assertFalse(may(panel))
 
-    def test_here_is_by_the_handles_in_the_picture(self):
-        here = function('_pulled_here')
-        self.assertFalse(here(SimpleNamespace(transform_tool=SimpleNamespace(pull=None))))
-        self.assertTrue(here(SimpleNamespace(transform_tool=SimpleNamespace(pull=object()))))
+    def test_where_modo_redraws_and_it_is_not_pulled_in_the_picture(self):
+        watch = types.ModuleType('moonray_modo.deferred_meshops')
+        told = function('_modo_redraws')
+        with mock.patch.dict(sys.modules, {'moonray_modo.deferred_meshops': watch}), mock.patch.object(sys.modules['moonray_modo'], 'deferred_meshops', watch, create=True):
+            for redraws, pull, left in ((True, None, True), (False, None, False), (True, object(), False), (False, object(), False)):
+                watch.redraws = lambda: redraws
+                self.assertIs(told(SimpleNamespace(transform_tool=SimpleNamespace(pull=pull))), left)
 
 
 class TheLook(unittest.TestCase):
@@ -88,7 +91,7 @@ class TheLook(unittest.TestCase):
 
     def test_it_is_found_before_anything_of_it_is_read(self):
         found = self.TICK.index("self._bends(reuse) or reuse not in (True,'transforms','materials') and self._may_bend()")
-        self.assertIn('if held and not polled and not self._pulled_here() and (', self.TICK[found - 80:found])
+        self.assertIn('if held and not polled and self._modo_redraws() and (', self.TICK[found - 80:found])
         branch = self.TICK[found:found + 420]
         for line in ('self.left_to_modo=True;self.turns.watch(False)', 'self.changes.put_back(full,items);self.release_timer.start();return'):
             self.assertIn(line, branch)
@@ -117,7 +120,7 @@ class TheLook(unittest.TestCase):
         for line in ('self._drag_scene=fast;moved.update(items)', 'self._submit(dict(scene,_xpu2_drag=True)', 'self._only_step=(serial,clock.monotonic()+ONLY_STEP) if serial!=before else None',
                      'self._shown_beside()'):
             self.assertIn(line, step)
-        self.assertLess(self.TICK.index('if not held and self._step_awaited():return'), self.TICK.index('self.changes.consume('))
+        self.assertLess(self.TICK.index('if not held and (self._step_awaited() or self._skin_awaited()):return'), self.TICK.index('self.changes.consume('))
         now, panel = [10.0], SimpleNamespace(renderer=SimpleNamespace(shown_serial=6), _only_step=(7, 10.4))
         waits = function('_step_awaited')
         with mock.patch('time.monotonic', lambda: now[0]):
@@ -144,10 +147,10 @@ class TheLook(unittest.TestCase):
     def test_draft_waits_for_it_as_well(self):
         draft = PANEL[PANEL.index('    def _draft_tick(self):'):]
         draft = draft[:draft.index('\n    def ', 10)]
-        found = draft.index('if held and not polled and not self._pulled_here() and (self._bends(reuse) or reuse is False and self._may_bend()):')
+        found = draft.index('if held and not polled and self._modo_redraws() and (self._bends(reuse) or reuse is False and self._may_bend()):')
         self.assertIn('self.left_to_modo=True;self.changes.put_back(full,items);return', draft[found:found + 260])
         self.assertLess(found, draft.index('self._draft_drag_read=True'))
-        self.assertLess(draft.index('if held and self.left_to_modo:return'), draft.index('self.changes.consume()'))
+        self.assertLess(draft.index('if held and self.left_to_modo or not held and self._skin_awaited():return'), draft.index('self.changes.consume()'))
         self.assertIn('self._draft_drag_read=self.left_to_modo=False', draft)
 
     def test_the_handles_stay_where_the_picture_has_the_joint(self):

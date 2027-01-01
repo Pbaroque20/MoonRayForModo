@@ -176,10 +176,15 @@ class Pressed(unittest.TestCase):
         tools.active_tool, tools.items_selected = lambda: held.tool, lambda: held.items
         widget = SimpleNamespace(pull=None, stood=None, wanted=lambda: False)
         panel = SimpleNamespace(transform_tool=widget, window=lambda: SimpleNamespace(isActiveWindow=lambda: held.own), _cuts_followed=lambda: True,
-                                _touches_booleans=lambda items: 'cutter' in items, _shapes_meshes=lambda items: 'joint' in items)
+                                _touches_booleans=lambda items: 'cutter' in items)
+        skins = types.ModuleType('moonray_modo.deferred_meshops')
+        skins.redraws = lambda: held.redraws
+        held.redraws = False
         held.own = False
         may = function('panel.py', '_may_pull')
-        with mock.patch.dict(sys.modules, {'moonray_modo.transform_tool': tools}), mock.patch.object(sys.modules['moonray_modo'], 'transform_tool', tools, create=True), \
+        with mock.patch.dict(sys.modules, {'moonray_modo.transform_tool': tools, 'moonray_modo.deferred_meshops': skins}), \
+                mock.patch.object(sys.modules['moonray_modo'], 'transform_tool', tools, create=True), \
+                mock.patch.object(sys.modules['moonray_modo'], 'deferred_meshops', skins, create=True), \
                 mock.patch.object(interaction, 'left_and_alt', lambda: (True, held.alt)):
             self.assertIs(may(panel), True)
             held.alt = True                     # the view is turned
@@ -190,8 +195,10 @@ class Pressed(unittest.TestCase):
             self.assertIs(may(panel), False)
             held.items = [SimpleNamespace(id='cutter')]
             self.assertEqual(may(panel), 'cut')
-            held.items = [SimpleNamespace(id='joint')]      # shown once it is let go (test_left_to_modo)
+            held.items, held.redraws = [SimpleNamespace(id='joint')], True      # shown once it is let go (test_left_to_modo)
             self.assertIs(may(panel), False)
+            held.redraws = False
+            self.assertIs(may(panel), True)
             # With the handles shown, by what they were laid by; Modo is not asked.
             tools.active_tool = tools.items_selected = None
             widget.wanted = lambda: True
@@ -343,7 +350,7 @@ class Looked(unittest.TestCase):
         qt = SimpleNamespace(QTimer=SimpleNamespace(singleShot=lambda ms, slot: asked.append((ms, slot))))
         soon, due = function('panel.py', '_look_soon', QtCore=qt), [0.0]
         now = function('panel.py', '_look_at_once')
-        panel = SimpleNamespace(disposed=False, _following=True, left_to_modo=False, _xpu2_drags=lambda: True, _look_now='the look', _look_waits=None, pace=SimpleNamespace(due=lambda: due[0]), timer=SimpleNamespace(isActive=lambda: True, start=lambda: ticks.append('timer')),
+        panel = SimpleNamespace(disposed=False, _following=True, left_to_modo=False, _due_by=0.004, _xpu2_drags=lambda: True, _look_now='the look', _look_waits=None, pace=SimpleNamespace(due=lambda: due[0]), timer=SimpleNamespace(isActive=lambda: True, start=lambda: ticks.append('timer')),
                                 _live_tick=lambda: ticks.append('look'), _engine=lambda: 'moonray', _ipr_drags=lambda: False)
         with mock.patch('time.perf_counter', lambda: clock[0]), mock.patch.object(interaction, 'dragging', lambda: True):
             soon(panel), soon(panel)
@@ -383,6 +390,38 @@ class Looked(unittest.TestCase):
                 soon(panel)
             self.assertEqual(len(asked), looks)
         self.assertIn('self.renderer.hold_work(True);self._look_soon()', source('kit/MoonRayForModo/python/moonray_modo/panel.py'))
+
+    def test_a_look_comes_once_modo_has_had_the_move(self):
+        """Right after it, where one is nearly due: Modo draws its own view next, 20 ms and more, and the renderer had waited for its step (a joint pulled in
+        Modo's view, 2027-01-01). Before it, there is nothing new to see."""
+        done, due, waiting = [], [0.0], []
+        panel = SimpleNamespace(_drag_steps={}, left_to_modo=False, pace=SimpleNamespace(due=lambda: due[0]), _due_by=0.004, _look_soon=lambda: done.append('soon'),
+                                _move_waits=False, transform_tool=SimpleNamespace(pull=None))
+        panel._look_now = lambda: done.append(('now', panel._due_by))
+        panel._move_done = lambda: function('panel.py', '_look_after_a_move', FIRST=.020, ALMOST=.004)(panel)
+        core = SimpleNamespace(QTimer=SimpleNamespace(singleShot=lambda ms, do: waiting.append((ms, do))))
+        moved, heavy = function('panel.py', '_mouse_moved', QtCore=core), [True]
+        fake = types.ModuleType('moonray_modo.deferred_meshops')
+        fake.settling = lambda: heavy[0]
+        patched = mock.patch.dict(sys.modules, {'moonray_modo.deferred_meshops': fake})
+        patched.start()
+        self.addCleanup(patched.stop)
+        for when, left, expected in ((.015, False, ('now', .020)), (.030, False, 'soon'), (0.0, True, 'soon')):
+            due[0], panel.left_to_modo = when, left
+            for _ in range(3):                              # (each move is handed to a window, to a widget in it and to the one that holds that)
+                moved(panel)
+            self.assertEqual((done, [ms for ms, _ in waiting]), ([], [0]))
+            waiting.pop()[1]()
+            self.assertEqual((done, panel._due_by, panel._move_waits), ([expected], .004, False))
+            done.clear()
+        # Anything else pulled, and by the handles in the preview's picture, is looked at when its step is due: early, a step only waits at the renderer.
+        for heavy[0], panel.transform_tool.pull in ((False, None), (True, 'a ring'), (False, 'a ring')):
+            moved(panel)
+            self.assertEqual((done, waiting), (['soon'], []))
+            done.clear()
+        panel._drag_steps = None                            # (no drag is followed)
+        moved(panel)
+        self.assertEqual((done, waiting), ([], []))
 
     def test_its_pictures_are_painted_as_they_come(self):
         for followed in (True, False):

@@ -2941,8 +2941,8 @@ to 172 for 149 to 174. So it goes whole. What made Modo's view smoother is the r
 
 **Modo's turns.** Windows hands a program its timers and its painting last, after every message of the mouse. Where Modo takes 50 ms for each
 move (it bends a dragon anew), the next move waits by then, and neither the kit's looks at the drag nor its pictures ever had a turn: seven looks
-in 2.5 s of the user's own drag. Between two such moves the kit takes a turn of 12 ms at the most now, for all that waits but the mouse and the
-keyboard (`drag_turns.py`).
+in 2.5 s of the user's own drag. Between two such moves the kit takes a turn now, for what was posted to its own objects (`drag_turns.py`; until
+2027-01-01 it was Qt's turn for all but the mouse and the keyboard, which took the mouse's moves off Windows' queue all the same: section 76).
 
 **The pictures' way to the screen.** A finished picture was announced to Modo's thread, copied by it and painted by it, up to 35 ms after it was
 made. It goes to a window of its own now (`native-modo/live_window.cpp`): the renderer writes it into memory that a thread of the plug-in's reads
@@ -3407,12 +3407,29 @@ after it, half a millisecond each, and nothing is drawn anew for that. A mesh fo
 Modo with the dragon: 22 pictures a second over the first pull, its first second as slow as ever, 40 to 42 in the next ones, 36 to 37 beside RT.
 *Use deferred meshops* on MoonRay's page in Modo's Preferences; where the artist has Modo's preference on, nothing is touched.
 
-**So the preview waits for the release there** (`panel.left_to_modo`). The first look at a pull finds that it bends meshes and does no more to
-them (`_bends`: a joint, a morph, a falloff), and that it is not one of the preview's own (`_pulled_here`). From then on nothing is asked of Modo
-and nothing is sent: no looks, no turns between two moves (`drag_turns`), and the handles in the picture stay where the picture has the joint.
-XPU2, told of the press, has stopped refining, and is not asked to get ready for a pull (`_may_pull`): the graphics card is Modo's. A joint
+**The preview follows it there too** (the user, an hour later: "now can the deferred meshops for joints update the preview window as fast as
+directly controlling through the preview window"). With the redraw put off there is room for it beside Modo's view. Four things were in the way:
+
+1. *The preview's turns.* The kit took its turn between two moves of the mouse from Qt (`processEvents`, all but the mouse and the keyboard). Qt
+   takes the mouse's moves off Windows' queue for that too and keeps each for later, where Windows makes one of however many there are. Modo fell
+   behind the hand by 16 to 20 of them in three seconds, and worked each of them off after the release. A turn is now what was posted to this
+   program's own objects (`sendPostedEvents`): the renderer's words, short timers, painting.
+2. *Moves that wait in Qt.* What Qt takes off that queue goes into one of its own and is handed on in one go. Three moves waited there at any time,
+   40 ms of Modo's view each. In a heavy pull Modo is handed the newest alone (`newer_waits`, by Qt's own look at that queue, which its Gui library
+   has: `peekWindowSystemEvent`). A tool that turns a joint goes by where the mouse is, not by its way there. Modo is at the hand's place 45 ms after
+   the hand, where it was 150.
+3. *The preference off too soon.* It was switched off as the button came up. The moves that waited still had the heavy skin drawn for each then, ten
+   seconds in all. It goes off once Modo was handed the release and has drawn the new skin (`Watch._drawn`).
+4. *The old skin.* While its redraw is put off, and until it has drawn its view after the release, Modo gives out the skin of before the pull to
+   whoever asks for the bent mesh. The preview went back to the old pose with it, and the kit's own skins, held against it, were let go of as
+   wrong. The release waits for that now (`settling`), 0.2 to 0.3 s.
+
+Each move that Modo has had is looked at right after it (`_look_after_a_move`), before its view is drawn for it, if the renderer is done with its
+step by then. Where Modo does draw the skin at each step, with *Use deferred meshops* off, the preview waits for the release
+(`panel.left_to_modo`): the first look at a pull finds that it bends meshes and does no more to them (`_bends`: a joint, a morph, a falloff), and
+from then on nothing is asked of Modo and nothing is sent, and XPU2, told of the press, has stopped refining: the graphics card is Modo's. A joint
 turned for the first time is told of as something new, its rotation: then the tool and what is selected say it (`_may_bend`), or the scene would
-be read whole in the middle of the pull. Draft has the same rule. The timeline goes on being followed.
+be read whole in the middle of the pull. Draft has the same rule.
 
 **Let go, the pose is shown at once.** Read as any edit, the meshes were taken from Modo whole and cut anew, and faded in after a second and a
 half. Their points alone go now, as in a pull that was followed, and so do those of a joint that a command turns (*Undo*, a value typed). Sent as
@@ -3425,8 +3442,10 @@ In Modo's window, the dragon's shoulder turned by hand in Modo's view beside XPU
 
 | | Before | Now |
 |---|---|---|
-| Modo's view, pictures a second | 2 | 2 (RT off: 2) |
-| The same with *Defer Meshop Evaluation* on in Modo's Preferences | 11 to 17 | 35 to 38 (RT off: 40 to 43) |
+| Modo's view, pictures a second | 2 | 17 to 20 (RT off: 35 to 43) |
+| The preview's poses a second meanwhile | 2 | 16 to 17 (by its own handles about 20); MoonLightIPR 16 to 17 either way |
+| From the hand to Modo | | 45 ms |
+| From the release to the picture at rest being begun | | 0.25 to 0.45 s, now and then up to 1 s |
 | A joint turned by a command: the new pose in the preview after | 0.57 to 0.64 s | 0.15 to 0.36 s |
 | The same in MoonLightIPR | 1.6 to 1.7 s | 0.24 to 0.42 s |
 

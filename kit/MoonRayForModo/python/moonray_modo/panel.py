@@ -85,6 +85,9 @@ LIVE_REST=2.0
 ASSETS_AFTER=.6
 # How often a drag that XPU2 RT follows is looked at, in milliseconds (Panel._look_every).
 DRAG_LOOK_MS=30
+# How long before the renderer is done with its step a drag is looked at anew, in seconds: as good as now; and where the next chance comes only once Modo has
+# taken up another move of the mouse and drawn its view for it (_mouse_moved).
+ALMOST,FIRST=.004,.020
 # How long the pictures of something new are looked for in a window of their own at most, in seconds (_shown_beside).
 BESIDE_MOST=6.0
 # How long the release of a pull whose only step is on its way to the screen waits for that one at most, in seconds (_step_awaited).
@@ -256,9 +259,12 @@ class Panel(Tools, QtWidgets.QWidget):
         self.alt_click_timer.timeout.connect(self._poll_press)
         # Turns between two moves of the mouse, where Modo is so busy with a drag that no timer comes round.
         from .drag_turns import Turns
-        self.turns=Turns(self,busy=host.command_running,moved=self._mouse_moved)
+        from .deferred_meshops import passed_over
+        self.turns=Turns(self,busy=host.command_running,moved=self._mouse_moved,over=passed_over)
+        self._move_waits=False;self._move_done=self._out_of_commands(self._look_after_a_move)
         # A joint is being pulled in Modo's own view, and the preview waits for it to be let go (_live_tick).
         self.left_to_modo=False
+        self._due_by=ALMOST
         self.display_timer=QtCore.QTimer(self);self.display_timer.setSingleShot(True);self.display_timer.setInterval(200)
         self.display_timer.timeout.connect(self._out_of_commands(self._commit_exposure))
         self.preview_timer=QtCore.QTimer(self);self.preview_timer.setSingleShot(True);self.preview_timer.setInterval(150)
@@ -1079,14 +1085,15 @@ class Panel(Tools, QtWidgets.QWidget):
         one cuts. Not with Alt, which turns the view. Any other click is one: the graphics card is left to Modo's own view then."""
         from .interaction import left_and_alt
         from .transform_tool import active_tool,items_selected
+        from . import deferred_meshops
         try:
             if left_and_alt()[1]:return False
             tool=self.transform_tool
             if self.window().isActiveWindow() and tool.pull is None:return False
             # (Where the handles are shown, it was looked at a tenth of a second ago.)
             items=(tool.stood or ((),()))[1] if tool.wanted() else [item.id for item in items_selected() or ()] if active_tool() else ()
-            # A joint, in Modo's own view: nothing of that is shown before it is let go (left_to_modo), and Modo has the card to itself.
-            if items and tool.pull is None and self._shapes_meshes(items):return False
+            # A joint of a heavy character in Modo's own view: nothing of that is shown before it is let go (left_to_modo), and Modo has the card to itself.
+            if items and tool.pull is None and deferred_meshops.redraws():return False
             return 'cut' if items and self._cuts_followed() and self._touches_booleans(items) else bool(items)
         except Exception:return False
 
@@ -1102,9 +1109,10 @@ class Panel(Tools, QtWidgets.QWidget):
         try:return bool(active_tool()) and self._shapes_meshes([item.id for item in items_selected() or ()])
         except Exception:return False
 
-    def _pulled_here(self):
-        """Whether what is pulled is pulled by the handles in the preview's picture (transform_tool), and not in Modo's own view or its panels."""
-        return self.transform_tool.pull is not None
+    def _modo_redraws(self):
+        """Whether Modo draws a heavy skin anew at each step of what is pulled (deferred_meshops): not for a pull by the handles in the preview's picture."""
+        from . import deferred_meshops
+        return deferred_meshops.redraws() and self.transform_tool.pull is None
 
     def _press_over(self):
         self.renderer.let_go()
@@ -1597,7 +1605,7 @@ class Panel(Tools, QtWidgets.QWidget):
             # drawn once the button came up.
             held=dragging()
             # (A joint pulled in Modo's own view, found below: drawn once it is let go.)
-            if held and self.left_to_modo:return
+            if held and self.left_to_modo or not held and self._skin_awaited():return
             if not held:
                 self._draft_drag_read=self.left_to_modo=False;self._drag_reshaped={}
                 # The camera looked through, kept watched while the mouse is up, for a drag's steps to be set against:
@@ -1638,8 +1646,8 @@ class Panel(Tools, QtWidgets.QWidget):
             if reuse:
                 from .incremental import classify
                 reuse=classify(modo.Scene(),items,self._geometry_cache,self._drag_reshaped if held else None)
-            # As realtime has it (_live_tick): what bends meshes is left to Modo while it is pulled there.
-            if held and not polled and not self._pulled_here() and (self._bends(reuse) or reuse is False and self._may_bend()):
+            # As realtime has it (_live_tick): what bends a heavy mesh is left to Modo while it is pulled there.
+            if held and not polled and self._modo_redraws() and (self._bends(reuse) or reuse is False and self._may_bend()):
                 self.left_to_modo=True;self.changes.put_back(full,items);return
             if held and reuse is False:
                 if getattr(self,'_draft_drag_read',False):
@@ -4582,6 +4590,11 @@ class Panel(Tools, QtWidgets.QWidget):
         except Exception:self.preview.live=None;return
         if live.on:self._beside_since=time.monotonic()
 
+    def _skin_awaited(self):
+        """Whether a pull is let go for which Modo put its redraw off, and it has not drawn the new skin yet: what it says of it is the old one's."""
+        from . import deferred_meshops
+        return deferred_meshops.settling()
+
     def _step_awaited(self):
         """Whether the only step of a pull (a pose let go in Modo's own view) is still on its way to the screen: what is sent after it, its release, would have
         XPU2 leave it. Not for longer than ONLY_STEP."""
@@ -4607,7 +4620,22 @@ class Panel(Tools, QtWidgets.QWidget):
     def _mouse_moved(self):
         """The mouse moved while it is down (drag_turns): once Modo is done with that, what it moved is looked at. Of a viewport navigated Modo tells
         nothing before the mouse is let go."""
-        if getattr(self,'_drag_steps',None) is not None:self._look_soon()
+        if getattr(self,'_drag_steps',None) is None or self._move_waits:return
+        from .deferred_meshops import settling
+        # (A heavy character in Modo's own view, which is long at drawing it between two moves.)
+        if not settling() or self.transform_tool.pull is not None:self._look_soon();return
+        self._move_waits=True
+        QtCore.QTimer.singleShot(0,self._move_done)
+
+    def _look_after_a_move(self):
+        """Modo has just moved what is pulled, and draws its own view next, 20 ms and more: where the renderer is about to be done with its step by then, it is
+        looked at here. After that view it had waited for its next one."""
+        self._move_waits=False
+        if self.pace.due()<=FIRST and not self.left_to_modo:
+            self._due_by=FIRST
+            try:self._look_now()
+            finally:self._due_by=ALMOST
+        else:self._look_soon()
 
     def _renderer_took(self,generation,at=None):
         """The renderer has taken up the drag's newest step (at: when, by the system's clock, where it says so): the next look is timed by it."""
@@ -4626,7 +4654,7 @@ class Panel(Tools, QtWidgets.QWidget):
         if self.disposed or not getattr(self,'_following',False) or not dragging():return
         # (Set before the renderer said that it is at a step: taken when that one is about to be done. Each of these went through all that comes
         # before a look, 160 times a second under MoonLightIPR.)
-        if getattr(self,'_drag_steps',None) is not None and self.pace.due()>.004:self._look_soon();return
+        if getattr(self,'_drag_steps',None) is not None and self.pace.due()>self._due_by:self._look_soon();return
         if self.timer.isActive():self.timer.start()
         self._live_tick()
 
@@ -4648,7 +4676,7 @@ class Panel(Tools, QtWidgets.QWidget):
         if not self._time_settled() and not held:return
         # (What is pulled in Modo and waits to be let go, below: nothing is asked of Modo meanwhile.)
         if held and self.left_to_modo:self.release_timer.start();return
-        if not held and self._step_awaited():return
+        if not held and (self._step_awaited() or self._skin_awaited()):return
         # MoonLightIPR follows a drag that moves things (the camera, lights, items' places) or pulls a material's value step
         # by step, as the scene's meshes are kept and packed away from Modo's thread; anything else dragged is rendered once
         # the mouse is let go (below). Up to 0.5.3.1 every drag waited for the release: following one held Modo up more than it showed.
@@ -4684,10 +4712,11 @@ class Panel(Tools, QtWidgets.QWidget):
         # counted 16 ms and rested 31 (the user's drags, 2026-12-16: the kit's work a look, median 16 ms; 24 of 70 looks
         # rested, a step about every 140 ms).
         began=clock.perf_counter()
-        if began<getattr(self,'_live_rest',0.0):
+        # (Right after a move that Modo has had, one that is nearly over is: the next chance comes with its next move, _look_after_a_move.)
+        if began<getattr(self,'_live_rest',0.0)-(self._due_by-ALMOST):
             self._drag_count('rested');return
         # The renderer is in the middle of a step: looked at now, the drag would have gone on by the time it is done (drag_pace).
-        if held and (ipr or xdrag) and self.pace.due()>.004:
+        if held and (ipr or xdrag) and self.pace.due()>self._due_by:
             self._drag_count('the renderer at a step');self._look_soon();return
         sent_before=(getattr(self,'_drag_steps',None) or {}).get('sent',0);adds=False
         # Keep host reads from competing with the Python writer during a drag. Notices stay queued.
@@ -4783,11 +4812,12 @@ class Panel(Tools, QtWidgets.QWidget):
                 # (What is new, or shown again, Modo is about to draw in its own views, whichever timer brought this look: render.AHEAD_WAIT, _shown_beside.)
                 adds=self.renderer.moonlightipr.ahead=bool(reuse and not held and (new or seen))
                 self.renderer.added='ahead' if adds else bool(reuse and not held and (gone or tree))
-            # A joint pulled in Modo's own view, or anything else there that bends meshes, is shown once it is let go (the user, 2027-01-01: "let's have
-            # joint deformations in modo's viewport update preview window on release, but the deformations done directly within the preview window should
-            # stay the same"): Modo bends the whole character for its view at each step, and has its thread and the graphics card to itself for that.
+            # A joint pulled in Modo's own view, or anything else there that bends meshes, where Modo draws a heavy skin anew at each step: shown once it is let
+            # go (the user, 2027-01-01: "let's have joint deformations in modo's viewport update preview window on release"), and Modo has its thread and the
+            # graphics card to itself for that. Where that redraw is put off (deferred_meshops) it is followed as any other pull (the same afternoon: "now can
+            # the deferred meshops for joints update the preview window as fast as directly controlling through the preview window").
             # (Told of something new as well, a joint's first turn: by what is selected, as that would have the scene read whole in the middle of it.)
-            if held and not polled and not self._pulled_here() and (self._bends(reuse) or reuse not in (True,'transforms','materials') and self._may_bend()):
+            if held and not polled and self._modo_redraws() and (self._bends(reuse) or reuse not in (True,'transforms','materials') and self._may_bend()):
                 self.left_to_modo=True;self.turns.watch(False)
                 self._drag_count('left to Modo: it bends meshes')
                 self.changes.put_back(full,items);self.release_timer.start();return

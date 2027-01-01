@@ -187,7 +187,7 @@ class Told(unittest.TestCase):
             self.assertIn('self.stepped.emit(int(parts[2]),float(parts[3])/1000,float(parts[4])/1000iflen(parts)>4else0.0)', session)
         panel = read('kit/MoonRayForModo/python/moonray_modo/panel.py')
         self.assertIn('session.acknowledged.connect(self._renderer_took);session.taken.connect(self._renderer_took);session.stepped.connect(self._renderer_over)', panel)
-        self.assertIn('if held and (ipr or xdrag) and self.pace.due()>.004:', panel)
+        self.assertIn('if held and (ipr or xdrag) and self.pace.due()>self._due_by:', panel)
 
 
 if __name__ == '__main__':

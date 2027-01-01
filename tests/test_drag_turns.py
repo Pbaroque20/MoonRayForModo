@@ -19,13 +19,13 @@ class Drag(unittest.TestCase):
         core = types.ModuleType('PySide2.QtCore')
         core.QObject = type('QObject', (), {'__init__': lambda self, parent=None: None})
         core.QEvent = types.SimpleNamespace(MouseMove=MOVE)
-        core.QEventLoop = types.SimpleNamespace(ExcludeUserInputEvents='but the mouse')
         application = types.SimpleNamespace(installEventFilter=self.filters.append, removeEventFilter=self.filters.remove)
 
-        def process(what, most):
-            self.given.append((round(self.clock - 100.0, 3), what, most))
+        def posted():
+            self.given.append(round(self.clock - 100.0, 3))
             self.within()
-        core.QCoreApplication = types.SimpleNamespace(instance=lambda: application, processEvents=process)
+        # (No processEvents: with or without the mouse's moves it takes them off Windows' queue, and Modo was handed each of them later.)
+        core.QCoreApplication = types.SimpleNamespace(instance=lambda: application, sendPostedEvents=posted)
         qt = types.ModuleType('PySide2')
         qt.QtCore = core
         self.within = lambda: None
@@ -33,21 +33,22 @@ class Drag(unittest.TestCase):
         module = importlib.util.module_from_spec(spec)
         with mock.patch.dict(sys.modules, {'PySide2': qt, 'PySide2.QtCore': core}):
             spec.loader.exec_module(module)
-        self.busy = False
-        self.turns = module.Turns(busy=lambda: self.busy, clock=lambda: self.clock)
+        self.busy = self.over = False
+        self.turns = module.Turns(busy=lambda: self.busy, clock=lambda: self.clock, over=lambda: self.over)
 
     def moves(self, count, every, kind=MOVE):
         for _ in range(count):
             self.clock += every
             for one in list(self.filters):
-                self.assertFalse(one.eventFilter(None, types.SimpleNamespace(type=lambda: kind)))      # (the move goes on to Modo)
+                # (The move goes on to Modo, but for one that it is not to have.)
+                self.assertEqual(one.eventFilter(None, types.SimpleNamespace(type=lambda: kind)), self.over and kind == MOVE)
 
     def test_where_no_timer_comes_round(self):
         self.moves(10, .05)
         self.assertEqual(self.given, [])            # (the mouse is not down: nothing is watched)
         self.turns.watch(True)
         self.moves(10, .05)
-        self.assertEqual([one[1:] for one in self.given], [('but the mouse', 12)] * 10)
+        self.assertEqual(self.given, [round(.55 + .05 * k, 3) for k in range(10)])
         self.turns.watch(False)
         self.moves(10, .05)
         self.assertEqual((len(self.given), self.filters), (10, []))
@@ -63,6 +64,20 @@ class Drag(unittest.TestCase):
         self.turns.watch(False)
         self.moves(3, .008)
         self.assertEqual(len(told), 3)
+
+    def test_a_move_that_modo_is_not_to_have_is_none(self):
+        told = []
+        self.turns.moved = lambda: told.append(round(self.clock - 100.0, 3))
+        self.turns.watch(True)
+        self.over = True
+        self.moves(3, .05)
+        self.assertEqual((told, self.given), ([], []))
+        self.over = False
+        self.moves(1, .05)
+        # (The turn first: what is asked for at a move comes after Modo has had it.)
+        self.within = lambda: self.assertEqual(told, [.2])
+        self.moves(1, .05)
+        self.assertEqual((told, self.given), ([.2, .25], [.2, .25]))
 
     def test_not_where_they_do(self):
         self.turns.watch(True)
@@ -84,7 +99,7 @@ class Drag(unittest.TestCase):
 
     def test_the_panel_watches_while_the_mouse_is_down(self):
         text = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
-        self.assertIn('self.turns=Turns(self,busy=host.command_running,moved=self._mouse_moved)', text)
+        self.assertIn('self.turns=Turns(self,busy=host.command_running,moved=self._mouse_moved,over=passed_over)', text)
         poll = text[text.index('    def _poll_press(self):'):]
         self.assertLess(poll.index('self.turns.came()'), poll.index("begun=getattr(self,'_press_from',None)"))
 
