@@ -39,6 +39,8 @@ constexpr unsigned TouchedShift = 6, TouchedBits = 3, TouchedStood = 4, TouchedN
 // With no more nodes than this that what moved may shade, or be seen in, all their cells' pixels are asked for one by one: a wiper's shadow, and its
 // reflection in the paint, are narrower than a cell, and fall between the nodes where they lie along them. A large one's shadow is asked for so along its edge.
 constexpr unsigned NearMost = 4000;
+constexpr float LampHalo = 24.0f;  // about a lamp itself, or its image in a mirror, the picture has its halo as far as this
+constexpr int SpreadMost = 24;  // and a thing out of focus is taken to spread over no more pixels than these
 static_assert(sizeof(Four) == 16 && sizeof(Node) == 80);
 
 constexpr unsigned NoRay = 0xfffffffeu;  // rhealight::NoRay (Lit::geom, Met::obj)
@@ -127,6 +129,10 @@ struct Args {
     const unsigned* behindAt = nullptr;    // a cell's block of the environment's colours, counted from one
     const float* behind = nullptr;         // step x step pixels a block, three floats each
     const float* skies = nullptr;          // the colours of the places in list, three floats each
+    // Depth of field (rhea/DESIGN.md 73): what lies at a lifted depth w is spread over blur x |w - sharp| pixels to every side in the picture under this one
+    // (0: none is). wasDeep: each pixel's lifted depth in the view before; spread: two fields, a pixel each (stepSpread).
+    float blur = 0, sharp = 0;
+    float *wasDeep = nullptr, *spread[2] = {};
     Four* bare = nullptr;                  // each pixel's colour and trust, before lamps and a lens (the picture itself where there are none)
     Four* picture = nullptr;
     unsigned* kept = nullptr;              // (of a view whose answers are kept)
@@ -151,6 +157,10 @@ struct Args {
     const unsigned char* moved = nullptr;  // a mesh each: 0 it stands, 1 it moved, 2 it has another pose
     unsigned meshes = 0;
     unsigned char* touched = nullptr;      // a pixel each: TouchedBits and those after them
+    // Lamps were pulled, and no thing (rhea/DESIGN.md 74): a pixel's light may be another anywhere. wasLamp: a pixel each, whether a lamp itself was seen there
+    // (1), or near by (2).
+    int pulled = 0;
+    unsigned char* wasLamp = nullptr;
     unsigned char* clear = nullptr;        // a pixel each: whether its surface has no colour of its own (a mirror, glass): what it shows comes by single rays
     Four* onto = nullptr;                  // (until that is laid: what a pixel had before, where TouchedStood says so)
     unsigned char* other = nullptr;        // a pixel each: 0 it is that picture's, 1 all but, 2 another

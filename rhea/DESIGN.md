@@ -3188,11 +3188,15 @@ a picture every 0.21 s, for 0.10), and once the camera had moved every pull of a
 stand. Each change says in its own text which objects it is of, and by that it is judged. The plan is made of the base plan with every move
 since, as it was.
 
-**Drawn whole as before** is a view with depth of field (what lies out of focus is spread over pixels that Rhea's picture says nothing of), one
-where fog or smoke moves, a lamp pulled, a view the processor draws, and any but the beauty. Tried for the first of these and left out: as far
-about what moved as the nearer of the two things seen there is out of focus, by the lens and its depth, the picture drawn anew as well. In the
-coffee maker, whose two lamps are as large as the machine, nearly every place lies where the jug may stand before one of them, so that XPU2 had
-all of it to refine all the same, and about the blurred edge of a lamp the tone is no longer that of what is seen there.
+**Through a lens with depth of field** (2027-01-01; `stepSpread`, `blurred`) the picture has some of a thing as far about it as that is out of
+focus, and hers, which is sharp, has not. So as far about what moved, by the nearer of the two things seen there, the lens and its depth, the
+picture is drawn anew as well. What the thing uncovers is taken over as much of a disk as it is blurred, from the picture itself where that stands
+and from hers where the thing was, so that it goes over into the background beside it; the thing that is pulled stays sharp, as Rhea has all
+things in a drag. The light that changes on something out of focus changes over that disk too: the edge of a shadow is as soft as what it falls
+on. The tone (`toneOf`) keeps to a quarter off what all of the object has, for beside a lamp out of focus the picture has the lamp's own light in
+it. A lens whose plane of focus is tilted is drawn whole. `XPU2_SESSION_RHEA_STAYS_BLURRED=0`: every such view is.
+
+**Drawn whole as before** is a view where fog or smoke moves, one that the processor draws, and any but the beauty. (A lamp pulled: 74.)
 
 | The AC Cobra's wiper pulled, on an RTX 3090, outside Modo | The whole view, as before | What changes |
 |---|---|---|
@@ -3204,3 +3208,33 @@ all of it to refine all the same, and about the blurred edge of a lamp the tone 
 `XPU2_SESSION_RHEA_STAYS=0`: all of the picture at each step, as before; `XPU2_SESSION_RHEA_TRAILS=0`: the picture stands, and every point of the
 view is looked at. `tests/test_rhea_stands.py` has a plate moved over a floor; `tests/test_rhea_step_card.py` the kernels, and a shadow that
 moves over a faint pattern; `tests/test_rhea_unfinished.py` a picture that goes on; `tests/test_told_changes.py` what an edit says it is of.
+
+## 74. The picture stands while a lamp is pulled (2027-01-01)
+
+A lamp pulled had the view drawn whole at each step (60), in Rhea's look, and XPU2 began anew from the middle out at the release, though the lamp
+may light a corner of a hall, or move by a hand's breadth under three others. Now what it does not change stays, as it does when a thing is pulled
+(73), and by the same means: the view drawn once as the drag begins, each step held against that one, the store's light where it is, the estimates
+that were made then kept (`Settings::once`).
+
+**What it changes** is what 60 tells: the lamps as they are less the lamps as they were, by the same rays, and what that does to the light from
+about a place. A place's light is another where that comes to more than half a part in a hundred of it (`another`, `Settings::lampSeen`); else the
+point shows what it did, to the last bit.
+
+**What need not be asked** (`lampsReach`). The most that a lamp can give a place is told by how much it shines and how far off it is, whichever
+way the place faces and whatever stands between them; a wall near by gives on no more of it than that. Where the lamps that were pulled come to
+less than is seen, then and now, no ray is sent. By the ways that a point's light came along (`Trails`; each leg keeps how much light falls where it
+ends) such a point is not looked at at all, unless one of those ways meets a lamp that was pulled, or something that shows lamps in a broad
+reflection lies at the end of one (`lampsAlong`, `lampsGlint`).
+
+**How it is laid on the picture** (`stepOnto`, `Args::pulled`). Under a thing that moves most of the picture is as it was, and its tone could be
+read where nothing is another. A lamp changes the light of everything it reaches, but the picture that stands and hers of then were lit alike: so
+the tone is that of all that looked like it did near by, and hers of now, in that tone, is what the picture would be. Where the light is a little
+another the picture itself stays, lighter or darker by as much; from a tenth on hers comes in, and beside such a pixel too, for the rim of a shadow
+is softer in the picture than in hers, and a line of it would stay where the shadow was. The lamp itself, where it is seen, is hers to the last bit,
+and so is the environment behind it.
+
+**Let go**, XPU2 has the tiles to do that are another by a part in a hundred, as in 73, and the rest goes on from its samples. The light learned is
+set apart with the lamps it was learned under, as in 60 (`stillOver`): it stands until XPU2 has been over the view again.
+
+Not so: an environment, a portal, more than eight lamps at once, and a lamp pulled again before the store has learned of it where it is; those are
+drawn as in 60. `XPU2_SESSION_RHEA_STAYS_LAMPS=0`: every lamp is.

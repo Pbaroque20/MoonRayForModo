@@ -26,7 +26,7 @@ public:
         tried = true;
         static const char* const names[Kernels] = {"stepAsks", "stepStays", "stepStood", "stepTaken", "stepStand", "stepNodes", "stepBroad", "stepFade", "stepShares", "stepGuessed", "stepColours",
                                                    "stepCells", "stepNear", "stepDetails", "stepSmooth", "stepLay", "stepSkies", "stepOver", "stepOutlines", "stepOutlineAsks",
-                                                   "stepOutlined", "stepLostAsks", "stepLost", "stepLostSky", "stepMixedIn", "stepOutlinesIn", "stepWas", "stepOnto", "stepBentNone",
+                                                   "stepOutlined", "stepLostAsks", "stepLost", "stepLostSky", "stepMixedIn", "stepOutlinesIn", "stepWas", "stepSpread", "stepOnto", "stepBentNone",
                                                    "stepBent", "stepBentSaid", "stepPaint", "stepHome"};
         if (lane.options_.stepPtx.empty()) return false;
         const auto began = std::chrono::steady_clock::now();
@@ -100,6 +100,7 @@ private:
         const bool stands = g.keeps == 2 && keptW == a.w && keptH == a.h && keptStep == a.step;
         keptW = 0;  // (till this one is whole)
         a.trails = trailsFor(g, a, nodes, pixels), trailed = a.trails != 0;
+        a.pulled = g.under.number && !g.under.first && g.job->s.lampSeen > 0 ? 1 : 0;
         if (g.keeps || a.trails) room(kept, pixels * 4);
         if (g.under.number) room(touchedOn, pixels), room(ontoOn, pixels * sizeof(step::Four));
         if (a.trails || marked)
@@ -373,8 +374,10 @@ private:
             }
             const size_t tones = (size_t(g.under.meshes) + 1) * 6 * sizeof(float);
             room(tonesOn, tones);
+            if (a.blur > 0) room(wasDeep, pixels * 4), a.wasDeep = in<float>(wasDeep);
+            room(wasLampOn, pixels);
             a.was = in<float>(wasOn), a.wasShows = in<unsigned>(wasShows), a.wasFaces = in<unsigned>(wasFaces), a.under = in<float>(underOn);
-            a.tones = in<float>(tonesOn), a.meshes = g.under.meshes;
+            a.tones = in<float>(tonesOn), a.meshes = g.under.meshes, a.wasLamp = in<unsigned char>(wasLampOn);
             on([&] {
                 if (underIs != g.under.number) lane.copyIn(underOn, underHost->host(), pixels * 12);
                 clear(tonesOn, tones);
@@ -387,14 +390,23 @@ private:
         room(otherOn, pixels);
         a.under = in<float>(underOn), a.was = in<float>(wasOn), a.wasShows = in<unsigned>(wasShows), a.wasFaces = in<unsigned>(wasFaces), a.onto = in<step::Four>(ontoOn);
         a.other = in<unsigned char>(otherOn), a.moved = in<unsigned char>(movedOn), a.meshes = meshes_, a.tones = in<float>(tonesOn);
-        on([&] { run(Onto, pixels, a); });
+        a.wasLamp = in<unsigned char>(wasLampOn);
+        const bool spreads = a.blur > 0 || a.pulled;
+        if (spreads) {
+            for (B& b : spreadOn) room(b, pixels * 4);
+            a.wasDeep = a.blur > 0 ? in<float>(wasDeep) : nullptr, a.spread[0] = in<float>(spreadOn[0]), a.spread[1] = in<float>(spreadOn[1]);
+        }
+        on([&] {
+            for (a.pass = 0; a.pass < 3 && spreads; ++a.pass) run(Spread, pixels, a);
+            run(Onto, pixels, a);
+        });
         a.picture = a.onto;  // (what is painted, and what is brought home)
         return laid_ = made.laid = true;
     }
     using B = gpu::B;
     GpuLane& lane;
     enum Kernel { Asks, Stays, Stood, Taken, Stand, Nodes, Broad, Fade, Shares, Guessed, Colours, Cells, Near, Details, Smooth, Lay, Skies, Over, Outlines, OutlineAsks, Outlined, LostAsks, Lost, LostSky,
-                  MixedIn, OutlinesIn, Was, Onto, BentNone, Bent, BentSaid, Paint, Home, Kernels };
+                  MixedIn, OutlinesIn, Was, Spread, Onto, BentNone, Bent, BentSaid, Paint, Home, Kernels };
     CUmodule module = nullptr;
     CUfunction kernel[Kernels] = {};
     bool tried = false;
@@ -518,7 +530,7 @@ private:
     // --- The card's memory ---
     B gridAsks, gridLit, nodesOn, ways, roughs, broad[2], fadeAt[2], list, softs, cellsOn, kinds, nearCells, cellRanks, detailsOn, behindAt, behind, skies, asks, lit, edgeAsks, met,
         picture, bare, kept, allAsks, facing, shows, edgesOn, lost, lostSky, mixed, drawn, homeOn, counts, ranks, beside, table, lampsOn;
-    B underOn, wasOn, wasShows, wasFaces, touchedOn, ontoOn, otherOn, movedOn, boundsOn, leastOn, lastOn, legsOn, usedOn, tonesOn, clearOn;
+    B underOn, wasOn, wasShows, wasFaces, touchedOn, ontoOn, otherOn, movedOn, boundsOn, leastOn, lastOn, legsOn, usedOn, tonesOn, clearOn, wasDeep, spreadOn[2], wasLampOn;
     B cellsHost, ranksHost, kindsHost, detailsHost, behindAtHost, behindHost, listHost, edgesHost, skiesHost, countsHost, drawnHost, homeHost, underHost, otherHost, usedHost;
     std::vector<step::Detail> details;
     unsigned gridW = 0, gridH = 0, gridStep = 0;
@@ -568,7 +580,7 @@ private:
     std::vector<B*> buffers() {
         return {&gridAsks, &gridLit, &nodesOn, &ways, &roughs, &broad[0], &broad[1], &fadeAt[0], &fadeAt[1], &list, &softs, &cellsOn, &kinds, &nearCells, &cellRanks, &detailsOn, &behindAt, &behind, &skies,
                 &asks, &lit, &edgeAsks, &met, &picture, &bare, &kept, &allAsks, &facing, &shows, &edgesOn, &lost, &lostSky, &mixed, &drawn, &homeOn, &counts, &ranks, &beside, &table, &lampsOn,
-                &underOn, &wasOn, &wasShows, &wasFaces, &touchedOn, &ontoOn, &otherOn, &movedOn, &boundsOn, &leastOn, &lastOn, &legsOn, &usedOn, &tonesOn, &clearOn};
+                &underOn, &wasOn, &wasShows, &wasFaces, &touchedOn, &ontoOn, &otherOn, &movedOn, &boundsOn, &leastOn, &lastOn, &legsOn, &usedOn, &tonesOn, &clearOn, &wasDeep, &spreadOn[0], &spreadOn[1], &wasLampOn};
     }
     // Where all of it lies now.
     void given(step::Args& a) {

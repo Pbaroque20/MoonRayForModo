@@ -40,7 +40,7 @@ struct Leg {
     float to[3] = {0, 0, 0};
     unsigned next = 0;  // the point's leg before it, counted from one (0: it is the first)
     float n[3] = {0, 0, 0};
-    unsigned lit = 0;
+    float lit = 0;  // how much light that is (1e-20: not known); less than nothing: and lamps show in it
 };
 static_assert(sizeof(Leg) == 48);
 struct Trails {

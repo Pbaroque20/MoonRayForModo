@@ -12,6 +12,7 @@ A tally of what has been measured up to January 1, 2027, and of the places where
 | A lamp, MoonLightIPR | Coffee maker, 800 x 1000 | 27 (13.6 before December 31) |
 | An object, MoonLightIPR | Coffee maker, 800 x 1000 | 27 (11 before December 31) |
 | The camera, MoonLightIPR | AC Cobra, 1920 x 1080 | 35, 31 in the first drag after opening (2 before December 30) |
+| The time, along Modo's timeline | A small scene whose camera, box and lamp move, 800 x 500 | 30 in XPU2's RT, 21 to 28 in MoonLightIPR (none before the release, up to December 31) |
 | A lamp, Rhea | Coffee maker, 800 x 1000 | 16 to 17 |
 | The camera, Rhea, through a \*dwVintageCamera | Coffee maker, 800 x 1000 | 14 |
 | A Render Boolean, MoonLightIPR | A model of 14 parts, 1920 x 1598 | 13 (1.6 before December 31) |
@@ -19,6 +20,7 @@ A tally of what has been measured up to January 1, 2027, and of the places where
 | An object, Rhea | AC Cobra, one of its wipers, 1920 x 1080 | 13 to 15 (10 before January 1) |
 | The camera, Rhea, once an object has been pulled | the same | 10 to 11 (5 before January 1) |
 | A joint of a character, Rhea | A dragon of a million triangles | 9 to 10 (none before the release, up to December 31) |
+| A joint of a character, MoonLightIPR | the same dragon, with fur on it | 5 to 7 (none before the release, up to December 31) |
 | The HDRI turned, Rhea | AC Cobra, 1920 x 1080 | 7.4 |
 | Anything XPU2 draws itself (where Rhea steps aside) | 1920 x 1080 | 5 to 8 |
 | The camera, Rhea | Sponza, 827 x 827 | 5 to 6 |
@@ -87,7 +89,7 @@ The middle column is what that part takes today, so that it is the most that cou
 | **Rhea: the light of each detail point** | 38 of the 59 ms of a step on the AC Cobra at 1920 x 1080 (outside Modo): 440,000 points, each shaded anew. 15 of them are materials with textures, 11 for what you see directly and 4 for reflections; the rest is tracing, and looking up the light | Points of the last picture used again where the same surface is still seen. Measured on December 31: for the directly seen ones a third of those 11 ms at the most, with their textures up to half a pixel off, and sharp reflections would trail a step behind |
 | **The first step of a drag of a Render Boolean** | 0.6 s, about half of it the light of the whole view, which the steps after it use again | That light ready before the drag begins |
 | **XPU2: getting ready for a cut** | 26 of the 119 ms of a step, 9 of them the plan of the whole scene (14 before the evening of December 31) | The rest of the plan brought up to date as well: what has not changed is taken over from the step before, but still looked through |
-| **MoonLightIPR: joints** | they wait until the mouse is let go | The way XPU2 has for them since December 31: the points alone, the surface worked out on the graphics card |
+| **MoonLightIPR: joints**, done January 1 | 31 ms from a step to its picture, a dragon of a million triangles; they waited until the mouse was let go | The way XPU2 has for them since December 31: the points alone, the surface worked out on the graphics card |
 
 **Not in drags, but felt:**
 

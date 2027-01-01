@@ -333,7 +333,8 @@ STEP_IN bool uneven(const Args& a, unsigned i, unsigned j, unsigned obj) {
             if (o.kind != 1 || o.obj != obj) continue;
             lo = o.left < lo ? o.left : lo, hi = o.left > hi ? o.left : hi;
         }
-    return hi - lo > 1;
+    // (Under a lamp that was pulled it is another nearly everywhere: where a shadow of it ends then, by a tenth of the light.)
+    return hi - lo > (a.pulled ? 25 : 1);
 }
 extern "C" __global__ void stepCells(Args a) {
     const unsigned at = self();
@@ -689,6 +690,17 @@ STEP_IN unsigned faceOf(Four f) {  // (to be told whether it is the same one, an
     h = (h ^ h >> 15 ^ bitsOf(f.y)) * 0x85ebca77u, h = (h ^ h >> 13 ^ bitsOf(f.z)) * 0xc2b2ae3du, h = (h ^ h >> 16 ^ bitsOf(f.w)) * 0x27d4eb2fu;
     return h ^ h >> 15;
 }
+// Whether a lamp itself is seen at a pixel (over).
+STEP_IN bool lampOver(const Args& a, unsigned p) {
+    const unsigned x = p % a.w, y = p / a.w;
+    for (unsigned k = 0; a.shows[p] && k < a.lampCount; ++k) {
+        const step::Lamp o = a.lamps[k];
+        if (x < o.x0 || x >= o.x1 || y < o.y0 || y >= o.y1) continue;
+        const float w = o.seen[size_t(y - o.y0) * (o.x1 - o.x0) + (x - o.x0)].w;
+        if (w > 0 && w < depthOf(a, a.facing[p].w)) return true;
+    }
+    return false;
+}
 // The view as Rhea draws it before anything changes, and what each of its pixels shows.
 extern "C" __global__ void stepWas(Args a) {
     const unsigned p = self();
@@ -696,52 +708,19 @@ extern "C" __global__ void stepWas(Args a) {
     const Four c = a.picture[p];
     a.was[3 * p] = c.x, a.was[3 * p + 1] = c.y, a.was[3 * p + 2] = c.z;
     a.wasShows[p] = a.shows[p], a.wasFaces[p] = faceOf(a.facing[p]);
+    if (a.wasDeep) a.wasDeep[p] = a.facing[p].w;
+    if (a.wasLamp) {
+        const int x = int(p % a.w), y = int(p / a.w);
+        unsigned char seen = lampOver(a, p);
+        for (int k = 0; k < 8 && !(seen & 2u); ++k) {
+            const int xx = x + 3 * ((k < 3) - (k >= 5)), yy = y + 3 * ((k == 0 || k == 3 || k == 5) - (k == 2 || k == 4 || k == 7));
+            if (xx >= 0 && yy >= 0 && xx < int(a.w) && yy < int(a.h) && lampOver(a, unsigned(yy) * a.w + unsigned(xx))) seen |= 2u;
+        }
+        a.wasLamp[p] = seen;
+    }
     if (a.shows[p] > a.meshes) return;
     float* to = a.tones + 6 * size_t(a.shows[p]);
     for (int k = 0; k < 3; ++k) atomicAdd(&to[k], held(a.under[3 * p + k], 0.0f, 4.0f)), atomicAdd(&to[3 + k], held(a.was[3 * p + k], 0.0f, 4.0f));
-}
-// Whether a pixel shows another place than it did: something that moved, or a part that bent of something, now or then.
-STEP_IN bool elsewhere(const Args& a, unsigned p) {
-    const unsigned is = a.shows[p], was = a.wasShows[p];
-    if (is != was) return true;
-    const unsigned how = is && is <= a.meshes ? a.moved[is - 1] : 0u;
-    return how == 1 || (how == 2 && faceOf(a.facing[p]) != a.wasFaces[p]);
-}
-// Her colour where another thing is seen than was, in the picture's own tone: as light, and of the tint, that the picture is beside hers where both show what
-// looks like it near by and nothing is another (16 pixels to either side). Where there is none, a thing in a place of its own, by no more than a quarter
-// lighter or darker, as all of it was: of its colours that says nothing, whose parts can be of any (the plate a coffee jug had stood on, which is red for
-// the light that comes through it, turned orange by the tone of its rim).
-// (Her cabin is greyer than XPU2's, her mirror brighter: what a wheel had hidden stood in it as a grey band, and the mirror turned light with a wiper in it.)
-// The pixels of a cell go by the same ones of each cell about it, and by a few of them little: each by its own, one in sixteen that could be gone by gave
-// every cell about it a dot in its place.
-// moving: of something that moved, seen in a mirror or behind glass: of what lies about it nothing is like it, and what looks so gave it patches.
-STEP_IN void toneOf(const Args& a, int x, int y, unsigned obj, const float* is, bool moving, float* tone) {
-    constexpr float Dark = 2e-3f;
-    float sum[2][3] = {{0, 0, 0}, {0, 0, 0}}, all = 0;
-    for (int dy = -4; dy <= 4; ++dy)
-        for (int dx = -4; dx <= 4; ++dx) {
-            const int xx = (x & ~3) + 2 + 4 * dx, yy = (y & ~3) + 2 + 4 * dy;
-            if (xx < 0 || yy < 0 || xx >= int(a.w) || yy >= int(a.h)) continue;
-            const size_t q = size_t(yy) * a.w + size_t(xx);
-            if (a.shows[q] != obj || a.wasShows[q] != obj) continue;
-            const float *was = a.was + 3 * q, *under = a.under + 3 * q, now[3] = {a.picture[q].x, a.picture[q].y, a.picture[q].z};
-            float off = 0, apart = 0;
-            for (int k = 0; k < 3; ++k) {
-                const float stops = log2f((most(is[k], 0.0f) + Dark) / (most(was[k], 0.0f) + Dark));
-                off += stops * stops, apart = most(apart, fabsf(now[k] - was[k]) - 0.05f * was[k]);
-            }
-            if (apart > 1e-4f) continue;
-            const float weight = moving ? 1.0f : expf(-off);
-            for (int k = 0; k < 3; ++k) sum[0][k] += weight * held(under[k], 0.0f, 4.0f), sum[1][k] += weight * held(was[k], 0.0f, 4.0f);
-            all += weight;
-        }
-    const float* whole = obj <= a.meshes ? a.tones + 6 * size_t(obj) : nullptr;
-    const float near = held((all - 1.0f) / 7.0f, 0.0f, 1.0f), light = whole ? 0.2126f * whole[3] + 0.7152f * whole[4] + 0.0722f * whole[5] : 0.0f;
-    const float own = light > 0.01f ? held((0.2126f * whole[0] + 0.7152f * whole[1] + 0.0722f * whole[2]) / light, 0.8f, 1.25f) : 1.0f;
-    for (int k = 0; k < 3; ++k) {
-        const float by = sum[1][k] > 1e-5f * all ? sum[0][k] / sum[1][k] : 1.0f;
-        tone[k] = near * held(by, 0.25f, 4.0f) + (1.0f - near) * own;
-    }
 }
 // How far a pixel of hers is from what it was: a part of the larger of the two, in the channel where it is the most.
 STEP_IN float apartAt(const Args& a, unsigned p) {
@@ -751,6 +730,79 @@ STEP_IN float apartAt(const Args& a, unsigned p) {
     for (int k = 0; k < 3; ++k)
         if (is[k] != was[k]) apart = most(apart, fabsf(is[k] - was[k]) / most(1e-6f, most(is[k], was[k])));
     return apart;
+}
+// Whether a pixel shows another place than it did: something that moved, or a part that bent of something, now or then.
+// (Or a lamp that was pulled itself, before the things in the view or the environment.)
+STEP_IN bool elsewhere(const Args& a, unsigned p) {
+    const unsigned is = a.shows[p], was = a.wasShows[p];
+    if (is != was) return true;
+    if (a.pulled) return is ? lampOver(a, p) != ((a.wasLamp[p] & 1u) != 0) : apartAt(a, p) > 0.5f * step::SeenFrom;
+    const unsigned how = is && is <= a.meshes ? a.moved[is - 1] : 0u;
+    return how == 1 || (how == 2 && faceOf(a.facing[p]) != a.wasFaces[p]);
+}
+// Through a lens with depth of field the picture has some of a thing as far about it as that is blurred, and hers, which is sharp everywhere, has none of it
+// there: so far about a pixel that shows another place, by the nearer of the two things seen in it, the picture is another. Three runs: how far, along the
+// rows, and up and down; above 0 in the second field then.
+extern "C" __global__ void stepSpread(Args a) {
+    const unsigned p = self();
+    if (p >= a.w * a.h) return;
+    const int x = int(p % a.w), y = int(p / a.w);
+    float most_ = 0;
+    if (a.pass == 0) {
+        if (elsewhere(a, p)) {
+            const float nearer = a.wasDeep ? most(most(a.facing[p].w, a.wasDeep[p]), 0.0f) : a.sharp;
+            most_ = 1.5f + least(a.blur * fabsf(nearer - a.sharp), float(step::SpreadMost));
+        }
+        // (A lamp that was pulled, now or then, and its image in something smooth: the picture has a halo about it, for no surface is that smooth, and hers has none.)
+        if (a.pulled && (most_ > 0 || (a.touched[p] && apartAt(a, p) > ((a.touched[p] & 2u) ? 0.5f : 0.75f)))) most_ = most(most_, step::LampHalo);
+        a.spread[1][p] = most_ * most_;
+        return;
+    }
+    const float* from = a.spread[a.pass & 1u];
+    for (int d = -step::SpreadMost - 1; d <= step::SpreadMost + 1; ++d) {
+        const int xx = a.pass == 1 ? x + d : x, yy = a.pass == 1 ? y : y + d;
+        if (xx < 0 || yy < 0 || xx >= int(a.w) || yy >= int(a.h)) continue;
+        most_ = most(most_, from[size_t(yy) * a.w + size_t(xx)] - float(d * d));
+    }
+    a.spread[(a.pass & 1u) ^ 1u][p] = most_;
+}
+// Her colour where another thing is seen than was, in the picture's own tone: as light, and of the tint, that the picture is beside hers where both show what
+// looks like it near by and nothing is another (16 pixels to either side). Where there is none, a thing in a place of its own, by no more than a quarter
+// lighter or darker, as all of it was: of its colours that says nothing, whose parts can be of any (the plate a coffee jug had stood on, which is red for
+// the light that comes through it, turned orange by the tone of its rim).
+// (Her cabin is greyer than XPU2's, her mirror brighter: what a wheel had hidden stood in it as a grey band, and the mirror turned light with a wiper in it.)
+// The pixels of a cell go by the same ones of each cell about it, and by a few of them little: each by its own, one in sixteen that could be gone by gave
+// every cell about it a dot in its place.
+// moving: of something that moved, seen in a mirror or behind glass: of what lies about it nothing is like it, and what looks so gave it patches.
+// Where lamps were pulled the light is another everywhere: by all that looked like it did (is: what it was), for the picture and hers were alike then.
+STEP_IN void toneOf(const Args& a, int x, int y, unsigned obj, const float* is, bool moving, float* tone) {
+    constexpr float Dark = 2e-3f;
+    float sum[2][3] = {{0, 0, 0}, {0, 0, 0}}, all = 0;
+    // (Where all that is near by is another, as in the halo of a lamp that is gone, by what is three times as far.)
+    for (int at = 0; at < (a.blur > 0 || a.pulled ? 162 : 81) && !(at == 81 && all >= 8.0f); ++at) {
+        const int by = at < 81 ? 4 : 12, dx = at % 9 - 4, dy = at / 9 % 9 - 4, xx = (x & ~3) + 2 + by * dx, yy = (y & ~3) + 2 + by * dy;
+        if (xx < 0 || yy < 0 || xx >= int(a.w) || yy >= int(a.h)) continue;
+        const size_t q = size_t(yy) * a.w + size_t(xx);
+        if (a.shows[q] != obj || a.wasShows[q] != obj || ((a.blur > 0 || a.pulled) && a.spread[1][q] > 0) || (a.pulled && a.wasLamp[q])) continue;
+        const float *was = a.was + 3 * q, *under = a.under + 3 * q, now[3] = {a.picture[q].x, a.picture[q].y, a.picture[q].z};
+        float off = 0, apart = 0;
+        for (int k = 0; k < 3; ++k) {
+            const float stops = log2f((most(is[k], 0.0f) + Dark) / (most(was[k], 0.0f) + Dark));
+            off += stops * stops, apart = most(apart, fabsf(now[k] - was[k]) - 0.05f * was[k]);
+        }
+        if (apart > 1e-4f && !a.pulled) continue;
+        const float weight = moving ? 1.0f : expf(-off);
+        for (int k = 0; k < 3; ++k) sum[0][k] += weight * held(under[k], 0.0f, 4.0f), sum[1][k] += weight * held(was[k], 0.0f, 4.0f);
+        all += weight;
+    }
+    const float* whole = obj <= a.meshes ? a.tones + 6 * size_t(obj) : nullptr;
+    const float near = held((all - 1.0f) / 7.0f, 0.0f, 1.0f), light = whole ? 0.2126f * whole[3] + 0.7152f * whole[4] + 0.0722f * whole[5] : 0.0f;
+    const float own = light > 0.01f ? held((0.2126f * whole[0] + 0.7152f * whole[1] + 0.0722f * whole[2]) / light, 0.8f, 1.25f) : 1.0f;
+    for (int k = 0; k < 3; ++k) {
+        const float by = sum[1][k] > 1e-5f * all ? sum[0][k] / sum[1][k] : 1.0f;
+        // (Out of focus the picture has some of a lamp as far about it as that is blurred, and hers, which is sharp, has not.)
+        tone[k] = near * (a.blur > 0 ? held(by, 0.8f * own, 1.25f * own) : held(by, 0.25f, 4.0f)) + (1.0f - near) * own;
+    }
 }
 STEP_IN float eased(float v, float from, float to) {
     const float t = held((v - from) / (to - from), 0.0f, 1.0f);
@@ -774,6 +826,46 @@ STEP_IN float offTone(const Args& a, int x, int y, unsigned obj, const float* to
         if (most(sum[0][k], sum[1][k] * tone[k]) > 4e-3f * all) off = most(off, fabsf(log2f(most(sum[0][k], 1e-3f * all) / most(sum[1][k] * tone[k], 1e-3f * all))));
     return off;
 }
+// How many pixels to every side what is seen at one is spread over, out of focus; 0: it is sharp, or is the thing that is pulled, which is shown sharp.
+STEP_IN float blurAt(const Args& a, size_t q) {
+    // (A lamp that was pulled is sharp as well.)
+    if (a.pulled && a.blur > 0 && a.shows[q] && lampOver(a, unsigned(q)) && !(a.wasLamp[q] & 1u)) return 0.0f;
+    const unsigned is = a.shows[q], how = is && is <= a.meshes ? a.moved[is - 1] : 0u;
+    if (!(a.blur > 0) || how == 1 || (how == 2 && (is != a.wasShows[q] || faceOf(a.facing[q]) != a.wasFaces[q]))) return 0.0f;
+    const float w = is ? most(a.facing[q].w, 0.0f) : 0.0f;
+    return least(a.blur * fabsf(w - a.sharp), float(step::SpreadMost));
+}
+// What a pixel out of focus takes of the picture about it: hers as it is and as it was, and the picture's own where that stands, each over as many places
+// of the disk it is spread over, and how many of those were hers and how many the picture's. Nothing of what is sharp and lies before it.
+struct Blurred {
+    float is[3] = {0, 0, 0}, was[3] = {0, 0, 0}, stands[3] = {0, 0, 0}, hers = 0, its = 0;
+    bool touched = false;
+};
+STEP_IN void blurred(const Args& a, int x, int y, float wide, bool apart, Blurred& b) {
+    const unsigned p = unsigned(y) * a.w + unsigned(x);
+    const float deep = a.shows[p] ? a.facing[p].w : 0.0f;
+    const int count = int(apart ? held(4.0f * wide * wide, 16.0f, 96.0f) : held(2.0f * wide * wide, 8.0f, 56.0f));
+    for (int i = 0; i < count; ++i) {
+        const float far = wide * sqrtf((float(i) + 0.5f) / float(count)), turn = 2.3999632f * float(i);
+        const int xx = x + int(floorf(far * cosf(turn) + 0.5f)), yy = y + int(floorf(far * sinf(turn) + 0.5f));
+        if (xx < 0 || yy < 0 || xx >= int(a.w) || yy >= int(a.h)) continue;
+        const size_t q = size_t(yy) * a.w + size_t(xx);
+        const float own = blurAt(a, q), w = a.shows[q] ? a.facing[q].w : 0.0f;
+        // (Nor of a lamp, which is drawn over what lies behind it: how far that is blurred is not told by this.)
+        if ((w > deep * 1.02f && own + 1.0f < far) || (a.wasLamp && (a.wasLamp[q] & 1u)) || (a.pulled && lampOver(a, unsigned(q)))) continue;
+        const bool replaced = a.spread[1][q] > 0;
+        b.touched = b.touched || (a.touched[q] && !replaced);
+        if (apart && !replaced) {
+            for (int k = 0; k < 3; ++k) b.stands[k] += a.under[3 * q + k];
+            b.its += 1.0f;
+            continue;
+        }
+        if (!apart && replaced) continue;
+        const Four c = a.picture[q];
+        b.is[0] += c.x, b.is[1] += c.y, b.is[2] += c.z, b.hers += 1.0f;
+        for (int k = 0; k < 3; ++k) b.was[k] += a.was[3 * q + k];
+    }
+}
 // Each pixel: the picture's own where nothing that moved comes near what is seen there; by as much more or less as hers is now where the light is
 // another; and hers where another place is seen, and beside that, for an outline's pixel has some of both. So it is in a reflection that is clearly
 // another: the picture's has what moved in it, as sharp as it was, and hers of then is not that to the pixel.
@@ -781,8 +873,9 @@ extern "C" __global__ void stepOnto(Args a) {
     const unsigned p = self();
     if (p >= a.w * a.h) return;
     const int x = int(p % a.w), y = int(p / a.w);
-    bool other = false;
-    for (int dy = -1; dy <= 1 && !other; ++dy)
+    const bool spreads = a.blur > 0 || a.pulled;
+    bool other = spreads && a.spread[1][p] > 0;
+    for (int dy = -1; dy <= 1 && !other && !spreads; ++dy)
         for (int dx = -1; dx <= 1; ++dx) {
             const int xx = x + dx, yy = y + dy;
             if (xx >= 0 && yy >= 0 && xx < int(a.w) && yy < int(a.h) && elsewhere(a, unsigned(yy) * a.w + unsigned(xx))) other = true;
@@ -791,14 +884,34 @@ extern "C" __global__ void stepOnto(Args a) {
     float tone[3];
     if (other) {
         const float hers[3] = {c.x, c.y, c.z};
-        toneOf(a, x, y, a.shows[p], hers, a.touched[p] & step::TouchedMoving, tone);
-        a.onto[p] = Four{c.x * tone[0], c.y * tone[1], c.z * tone[2], c.w}, a.other[p] = 2;
+        const bool lamp = a.pulled && (!a.shows[p] || lampOver(a, p));
+        if (!lamp) toneOf(a, x, y, a.shows[p], a.pulled && a.shows[p] == a.wasShows[p] && !(a.wasLamp[p] & 1u) ? a.was + 3 * size_t(p) : hers, a.touched[p] & step::TouchedMoving, tone);
+        else tone[0] = tone[1] = tone[2] = 1.0f;  // (its own light is hers to the last bit)
+        float shown[3] = {c.x * tone[0], c.y * tone[1], c.z * tone[2]};
+        // (What the thing uncovers is as far out of focus as the picture about it: of that, and of hers where it stood.)
+        if (const float wide = blurAt(a, p); wide >= 1.0f) {
+            Blurred b;
+            blurred(a, x, y, wide, true, b);
+            if (b.hers + b.its > 0)
+                for (int k = 0; k < 3; ++k) shown[k] = (b.stands[k] + b.is[k] * tone[k]) / (b.hers + b.its);
+        }
+        a.onto[p] = Four{shown[0], shown[1], shown[2], c.w}, a.other[p] = 2;
         atomicAdd(&a.counts->others, 1u);
         return;
     }
-    const unsigned how = a.touched[p];
+    unsigned how = a.touched[p];
     const Four once = a.onto[p];
-    const float is[3] = {c.x, c.y, c.z}, stood[3] = {once.x, once.y, once.z}, *was = how & step::TouchedStood ? stood : a.was + 3 * size_t(p), *under = a.under + 3 * size_t(p);
+    const float stood[3] = {once.x, once.y, once.z}, *under = a.under + 3 * size_t(p), *was = how & step::TouchedStood ? stood : a.was + 3 * size_t(p);
+    float is[3] = {c.x, c.y, c.z};
+    Blurred b;
+    // (Out of focus a shadow's edge is as blurred as what it falls on: as much less of the light as there is over all that the pixel takes.)
+    if (const float wide = blurAt(a, p); wide >= 1.0f) {
+        blurred(a, x, y, wide, false, b);
+        if (b.touched && b.hers > 0) {
+            for (int k = 0; k < 3; ++k) is[k] = b.is[k] / b.hers, b.was[k] /= b.hers;
+            was = b.was, how = (how | 1u) & ~unsigned(step::TouchedStood);
+        }
+    }
     float to[3] = {under[0], under[1], under[2]}, apart = 0;
     bool same = true, seen = how & step::TouchedMaybe;  // (XPU2 is to look)
     for (int k = 0; k < 3 && how; ++k) {
@@ -816,10 +929,21 @@ extern "C" __global__ void stepOnto(Args a) {
             const unsigned q = unsigned(yy) * a.w + unsigned(xx);
             if (a.touched[q] & 2u) mirrored = most(mirrored, apartAt(a, q));
         }
-    float take = eased(mirrored, 0.1f, 0.4f);
-    if (take > 0 || (how & step::TouchedNear)) {
-        toneOf(a, x, y, a.shows[p], is, how & step::TouchedMoving, tone);
-        if (take < 1 && (how & step::TouchedNear)) take = most(take, eased(offTone(a, x, y, a.shows[p], tone), 0.4f, 1.0f));
+    // (Under lamps that were pulled whatever is clearly another is hers as well, in the picture's tone: the shadows in it lie elsewhere now.)
+    // (And what lies beside that: the rim of a shadow that was there is softer in the picture than in hers, and would stay as a line.)
+    const bool lit = a.pulled && how;
+    if (lit)
+        for (int k = 0; k < 16; ++k) {
+            const int far = k < 8 ? 2 : 5, skew = k < 8 ? 2 : 4, i = k & 7;
+            const int dx = i == 0 ? far : i == 1 ? -far : i < 4 ? 0 : (i & 1 ? -skew : skew), dy = i < 2 ? 0 : i == 2 ? far : i == 3 ? -far : i < 6 ? skew : -skew;
+            const int xx = x + dx, yy = y + dy;
+            if (xx >= 0 && yy >= 0 && xx < int(a.w) && yy < int(a.h) && a.shows[unsigned(yy) * a.w + unsigned(xx)] == a.shows[p]) apart = most(apart, apartAt(a, unsigned(yy) * a.w + unsigned(xx)));
+        }
+    float take = most(eased(mirrored, 0.1f, 0.4f), lit ? eased(apart, 0.1f, 0.4f) : 0.0f);
+    if (a.blur > 0 && !a.pulled && a.wasLamp && a.wasLamp[p]) how &= ~unsigned(step::TouchedNear), take = 0;  // (at a lamp's edge the picture is the lamp's, out of focus)
+    if (take > 0 || lit || (how & step::TouchedNear)) {
+        toneOf(a, x, y, a.shows[p], lit ? was : is, how & step::TouchedMoving, tone);
+        if (take < 1 && (lit || (how & step::TouchedNear))) take = most(take, eased(offTone(a, x, y, a.shows[p], tone), 0.4f, 1.0f));
         for (int k = 0; k < 3; ++k) to[k] += take * (is[k] * tone[k] - to[k]);
     }
     for (int k = 0; k < 3; ++k) seen = seen || fabsf(to[k] - under[k]) > step::SeenFrom * most(fabsf(under[k]), fabsf(to[k]));

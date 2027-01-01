@@ -2072,8 +2072,10 @@ public:
         bool seen = true;  // no material was edited since: the colours some objects were seen in are still theirs
         // Or the store's own light where it lies on the card, while things in the view are pulled (rhea/DESIGN.md 73), and how many boxes there are
         // round these (StepCard::things): where they are, and with those where they were. None yet: the view as it stands.
+        // (Or lamps were pulled, DESIGN.md 74: gone, goneAs, fresh and told are of those then.)
         bool here = false;
         unsigned boundsNow = 0, boundsAll = 0;
+        bool lamps() const { return here && !boundsAll && !(gone.empty() && fresh.empty()); }
     } standing;
     // The picture that was on the screen before they were pulled, for a view drawn on the card to be laid on (step_given.h). laid: the last one was.
     xpu2::interactive::step::Given::Under under;
@@ -4839,6 +4841,7 @@ private:
             }
         }
         g.table = cardTable, g.under = under, g.trails = trails;
+        if (under.blur > 0 && eye.angle > 0) a.blur = under.blur / eye.angle, a.sharp = under.sharp;  // (in pixels)
         // (A Render Boolean's drag: the answers of the step before stand there where that one was drawn there.)
         g.keeps = answering_ == 2 && !(answered_ && answersOnCard_) ? 1 : answering_;
         job_.s.soft = nullptr, job_.s.softW = int(a.gw), job_.s.softH = int(a.gh), job_.s.softStep = float(a.step);  // (where they lie, the card knows)
@@ -5025,6 +5028,12 @@ private:
         // (Or the store's own, as it lies: the card alone has the scene as it was as well.)
         job_.here = standing.here && asksAhead() && !op.lightCore && !store.cardSlots().empty();
         s.boundsNow = job_.here ? standing.boundsNow : 0, s.boundsAll = job_.here ? standing.boundsAll : 0;
+        if (job_.here && standing.lamps() && std::max(standing.gone.size(), standing.fresh.size()) <= rl::ChangedMost) {
+            s.gone = standing.gone.data(), s.goneLamps = unsigned(standing.gone.size()), s.freshLamps = unsigned(standing.fresh.size());
+            std::copy(standing.goneAs.begin(), standing.goneAs.end(), s.goneAs), std::copy(standing.fresh.begin(), standing.fresh.end(), s.fresh);
+            // (Half of what is seen: a place may have it from about it as well.)
+            job_.goneMade = standing.told, s.stoodSeen = 1, s.lampSeen = 0.5f * xpu2::interactive::step::SeenFrom;
+        }
         s.flat = float(nv.flatBy());
         // Each object's light by the way it faces: two an object, its light and its colour as seen.
         facingNow_.assign((plan.meshes.size() + 1) * 2, rl::Facing{});

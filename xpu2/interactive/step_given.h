@@ -46,6 +46,7 @@ struct Given {
         std::uint64_t number = 0;
         bool first = false;
         unsigned meshes = 0;  // how many the scene has
+        float blur = 0, sharp = 0;  // through a lens with depth of field: its radius, and one over the distance it is sharp at
     } under;
     bool trails = true;  // and its points are asked for again only where what moved comes by a way that their light came along (rhealight::Trails)
     // The cells as the card found them (step_abi.h CellBits): the details' list in the order they are to be asked for, and how many points that

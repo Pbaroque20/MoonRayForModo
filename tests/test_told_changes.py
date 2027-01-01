@@ -130,8 +130,9 @@ class Told(unittest.TestCase):
             self.assertIn(line, places)
         # Each place is the base plan's with every move since: the marks count there, not what is told.
         self.assertIn('if (!o->isDirty() || o == dicing) continue;', places)
-        for line in ('!scene.toldCamera && !scene.toldLights)\n                    still.refused = !stillBegins();',
-                     'scene.placementEdit && !scene.toldCamera && !scene.toldLights;', '(scene.placementEdit && !scene.toldThings && scene.toldLights)'):
+        # (The picture stands for things or for lamps, whichever the pull began with, and not for both at once: rhea/DESIGN.md 73, 74.)
+        for line in ('!scene.toldCamera && (!scene.toldLights || (rheaStaysLamps && rheaLightStands && !scene.toldThings && lampsTold())))\n                    still.refused = !stillBegins(scene.toldLights);',
+                     'scene.placementEdit && !scene.toldCamera && scene.toldLights == still.lamps &&', '!(still.lamps && scene.toldThings);', '(scene.placementEdit && !scene.toldThings && scene.toldLights)'):
             self.assertIn(line, SESSION)
         self.assertNotIn('scene.editedLights.empty() &&', SESSION)
 

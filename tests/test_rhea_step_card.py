@@ -428,6 +428,152 @@ static void uncovered() {
         }
     expect(!wrong, "a quarter lighter, and as red as it is");
 }
+// Through a lens with depth of field: about what moved and is out of focus the picture is another as far as that is blurred, now or where it was, and no farther.
+static void blurred() {
+    const unsigned w = 90, h = 50, n = w * h;
+    std::vector<Four> picture(n, Four{0.4f, 0.4f, 0.4f, 1}), facing(n, Four{0, 0, 1, 0.1f}), onto(n);  // (a wall 10 m away, sharp at 4 m)
+    std::vector<unsigned> shows(n, 1), wasShows(n), wasFaces(n);
+    std::vector<float> under(3 * n, 0.3f), was(3 * n), all(3 * 6), deep(n), spread[2] = {std::vector<float>(n), std::vector<float>(n)};
+    std::vector<unsigned char> other(n), moved = {0, 1}, touched(n);
+    step::Counts counts;
+    Args a;
+    a.w = w, a.h = h, a.picture = picture.data(), a.facing = facing.data(), a.shows = shows.data(), a.under = under.data(), a.was = was.data(), a.wasShows = wasShows.data();
+    a.wasFaces = wasFaces.data(), a.moved = moved.data(), a.meshes = 2, a.onto = onto.data(), a.other = other.data(), a.counts = &counts, a.touched = touched.data(), a.tones = all.data();
+    a.blur = 24.0f, a.sharp = 0.25f, a.wasDeep = deep.data(), a.spread[0] = spread[0].data(), a.spread[1] = spread[1].data();
+    const auto thing = [&](unsigned x, unsigned y, float w1) { for (unsigned j = y; j < y + 3; ++j) for (unsigned i = x; i < x + 3; ++i) shows[j * w + i] = 2, facing[j * w + i].w = w1; };
+    const auto wall = [&](unsigned x, unsigned y) { for (unsigned j = y; j < y + 3; ++j) for (unsigned i = x; i < x + 3; ++i) shows[j * w + i] = 1, facing[j * w + i].w = 0.1f; };
+    thing(20, 20, 0.5f);  // 2 m away: blurred over 24 x 0.25, 6 pixels
+    run(stepWas, n, a);
+    wall(20, 20), thing(65, 20, 0.375f);  // and 2.67 m away now: 3 pixels
+    for (a.pass = 0; a.pass < 3; ++a.pass) run(stepSpread, n, a);
+    run(stepOnto, n, a);
+    int wrong = 0, near = 0;
+    for (int y = 0; y < int(h); ++y)
+        for (int x = 0; x < int(w); ++x) {
+            const auto from = [&](int at, float far) { const int dx = std::max({at - x, x - at - 2, 0}), dy = std::max({20 - y, y - 22, 0}); return float(dx * dx + dy * dy) < (far + 1.5f) * (far + 1.5f); };
+            const bool about = from(20, 6) || from(65, 3);
+            near += about, wrong += about != (other[size_t(y) * w + x] == 2);
+        }
+    expect(!wrong && near > 250, "as far about a thing as it is blurred");
+    a.blur = 0;
+    run(stepOnto, n, a);
+    int sharp = 0;
+    for (const unsigned char o : other) sharp += o == 2;
+    expect(sharp == 50, "a pixel about it where all is sharp");
+}
+// And what it uncovers is as far out of focus as the picture about it is, the thing itself sharp; the edge of a shadow as soft as what it falls on.
+static void uncoveredSoft() {
+    const unsigned w = 120, h = 60, n = w * h;
+    std::vector<Four> picture(n), facing(n, Four{0, 0, 1, 0.1f}), onto(n);  // (a wall in stripes two pixels wide, 10 m away, sharp at 4 m: 3.6 pixels)
+    std::vector<unsigned> shows(n, 1), wasShows(n), wasFaces(n);
+    std::vector<float> under(3 * n, 0.5f), was(3 * n), all(3 * 6), deep(n), spread[2] = {std::vector<float>(n), std::vector<float>(n)};
+    std::vector<unsigned char> other(n), moved = {0, 1}, touched(n);
+    step::Counts counts;
+    Args a;
+    a.w = w, a.h = h, a.picture = picture.data(), a.facing = facing.data(), a.shows = shows.data(), a.under = under.data(), a.was = was.data(), a.wasShows = wasShows.data();
+    a.wasFaces = wasFaces.data(), a.moved = moved.data(), a.meshes = 2, a.onto = onto.data(), a.other = other.data(), a.counts = &counts, a.touched = touched.data(), a.tones = all.data();
+    a.blur = 24.0f, a.sharp = 0.25f, a.wasDeep = deep.data(), a.spread[0] = spread[0].data(), a.spread[1] = spread[1].data();
+    const auto stripes = [&](unsigned x, unsigned) { const float v = x / 2 % 2 ? 1.0f : 0.0f; return Four{v, v, v, 1}; };
+    for (unsigned y = 0; y < h; ++y) for (unsigned x = 0; x < w; ++x) picture[y * w + x] = stripes(x, y);
+    const auto thing = [&](unsigned x0, bool is) {
+        for (unsigned y = 25; y < 35; ++y) for (unsigned x = x0; x < x0 + 10; ++x) {
+            const unsigned p = y * w + x;
+            shows[p] = is ? 2 : 1, facing[p].w = is ? 0.25f : 0.1f, picture[p] = is ? Four{(x + y) % 2 ? 0.9f : 0.1f, 0, 0, 1} : stripes(x, y);
+        }
+    };
+    thing(20, true);
+    run(stepWas, n, a);
+    thing(20, false), thing(80, true);
+    // (and a shadow over the right of the wall, its edge at 60)
+    for (unsigned y = 0; y < h; ++y) for (unsigned x = 60; x < 75; ++x) { Four& c = picture[y * w + x]; c.x *= 0.5f, c.y *= 0.5f, c.z *= 0.5f, touched[y * w + x] = 1; }
+    for (a.pass = 0; a.pass < 3; ++a.pass) run(stepSpread, n, a);
+    run(stepOnto, n, a);
+    float rough = 0, sharp = 0;
+    for (unsigned y = 27; y < 33; ++y)
+        for (unsigned x = 22; x < 27; ++x) rough = std::max(rough, std::fabs(onto[y * w + x].x - 0.5f));
+    for (unsigned y = 27; y < 33; ++y)
+        for (unsigned x = 82; x < 87; ++x) sharp = std::max(sharp, std::fabs(onto[y * w + x].x - onto[y * w + x + 1].x));
+    expect(rough < 0.2f, "what a thing uncovers is as blurred as the picture about it");
+    expect(sharp > 0.6f, "and the thing is sharp");
+    // (.5 before it, .25 in it, and between them no step larger than a third of that from one pixel to the next)
+    const auto at = [&](unsigned x) { float v = 0; for (unsigned y = 5; y < 15; ++y) v += onto[y * w + x].x; return v / 10; };
+    float step_ = 0;
+    for (unsigned x = 52; x < 68; ++x) step_ = std::max(step_, std::fabs(at(x + 1) - at(x)));
+    expect(std::fabs(at(50) - 0.5f) < 0.01f && std::fabs(at(68) - 0.25f) < 0.04f, "a shadow out of focus is as dark as it was");
+    expect(step_ < 0.09f, "and its edge soft");
+    if (step_ >= 0.09f || rough >= 0.2f) { std::printf("step %.3f rough %.3f:", step_, rough); for (unsigned x = 48; x < 76; ++x) std::printf(" %.2f", at(x)); std::printf("\n"); }
+}
+// A lamp pulled (rhea/DESIGN.md 74) over a wall with a fine pattern, which the picture has a fifth darker than hers, all along: the shadow that was there goes
+// and another comes, in the picture's tone and with its pattern; where the lamp does not reach the picture stays; and the lamp itself, seen before the wall.
+static void pulled() {
+    const unsigned w = 160, h = 60, n = w * h;
+    std::vector<Four> picture(n), facing(n, Four{0, 0, 1, 0.1f}), onto(n), ball(8 * 8);
+    std::vector<unsigned> shows(n, 1), wasShows(n), wasFaces(n);
+    std::vector<float> under(3 * n), was(3 * n), all(3 * 4);
+    std::vector<unsigned char> other(n), moved = {0}, touched(n), lamps(n);
+    std::vector<float> spread[2] = {std::vector<float>(n), std::vector<float>(n)};
+    step::Counts counts;
+    step::Lamp seen;
+    Args a;
+    a.w = w, a.h = h, a.picture = picture.data(), a.facing = facing.data(), a.shows = shows.data(), a.under = under.data(), a.was = was.data(), a.wasShows = wasShows.data();
+    a.wasFaces = wasFaces.data(), a.moved = moved.data(), a.meshes = 1, a.onto = onto.data(), a.other = other.data(), a.counts = &counts, a.touched = touched.data(), a.tones = all.data();
+    a.wasLamp = lamps.data(), a.lamps = &seen, a.lampCount = 1, a.spread[0] = spread[0].data(), a.spread[1] = spread[1].data();
+    for (Four& c : ball) c = Four{5, 5, 5, 2.0f};  // (a lamp two metres away)
+    seen.seen = ball.data();
+    const auto grain = [&](unsigned x, unsigned y) { const unsigned k = (x * 7919u + y * 104729u) * 2654435761u; return 0.9f + 0.2f * float(k >> 16 & 1023u) / 1023.0f; };
+    // Light from the lamp on the left two thirds; a shadow eight pixels wide, in hers with hard edges, in the picture with soft ones.
+    const auto lit = [&](unsigned x, unsigned from, float soft) {
+        if (x >= 110) return 0.3f;
+        const float in = soft > 0 ? std::min(1.0f, std::max(0.0f, std::max(float(from) - x, float(x) - from - 7) / soft)) : x >= from && x < from + 8 ? 0.0f : 1.0f;
+        return 0.3f + 0.3f * in;
+    };
+    const auto lampAt = [&](unsigned x) { seen.x0 = x, seen.x1 = x + 8, seen.y0 = 4, seen.y1 = 12; };
+    const auto draws = [&](unsigned shadow, unsigned lampX) {
+        lampAt(lampX);
+        for (unsigned y = 0; y < h; ++y)
+            for (unsigned x = 0; x < w; ++x) {
+                const float v = 0.5f * lit(x, shadow, 0) + (x >= lampX && x < lampX + 8 && y >= 4 && y < 12 ? 5.0f : 0.0f);
+                picture[y * w + x] = Four{v, v, v, 1};
+            }
+    };
+    draws(30, 20);
+    for (unsigned y = 0; y < h; ++y)
+        for (unsigned x = 0; x < w; ++x)
+            for (int k = 0; k < 3; ++k) {
+                const int dx = std::max({20 - int(x), int(x) - 27, 0}), dy = std::max({4 - int(y), int(y) - 11, 0});
+                const float far = std::sqrt(float(dx * dx + dy * dy));
+                under[3 * (y * w + x) + k] = 0.8f * grain(x, y) * 0.5f * lit(x, 30, 3) + (far <= 1 ? 5.0f : 0.3f * std::exp(-far / 3));
+            }
+    run(stepWas, n, a);
+    draws(70, 60);
+    a.pulled = 1;
+    for (unsigned p = 0; p < n; ++p) touched[p] = p % w < 110 ? 1 : 0;
+    for (a.pass = 0; a.pass < 3; ++a.pass) run(stepSpread, n, a);
+    run(stepOnto, n, a);
+    float halo = 0;
+    for (unsigned y = 1; y < 16; ++y)
+        for (unsigned x = 8; x < 29; ++x) halo = std::max(halo, std::fabs(onto[y * w + x].x / 0.24f - 1));
+    std::printf("where the lamp was the wall is off by %.3f\n", halo);
+    expect(halo < 0.12f, "nothing is left of the lamp, nor of its halo");
+    float off = 0, far = 0, ghost = 0;
+    for (unsigned x = 4; x < 104; ++x) {
+        float mean = 0;
+        for (unsigned y = 28; y < 58; ++y) mean += onto[y * w + x].x / 30.0f;
+        const float apart = std::fabs(mean / (0.4f * lit(x, 70, 0)) - 1);
+        float& to = x >= 24 && x < 44 ? ghost : x >= 66 && x < 82 ? far : off;
+        to = std::max(to, apart);
+    }
+    std::printf("a lamp pulled: off by %.3f, about its shadows by %.3f; the lamp %.2f, where it was %.2f\n", off, far, onto[8 * w + 64].x, onto[8 * w + 24].x);
+    expect(off < 0.04f, "what the lamp lights is in the picture's tone");
+    expect(far < 0.1f, "and so is its shadow");
+    std::printf("of the shadow that was there %.3f is left\n", ghost);
+    expect(ghost < 0.08f, "nothing much is left of the shadow that was there");
+    bool same = true;
+    for (unsigned y = 0; y < h; ++y)
+        for (unsigned x = 110; x < w; ++x) same = same && onto[y * w + x].x == under[3 * (y * w + x)] && !other[y * w + x];
+    expect(same, "the picture stays where the lamp does not reach");
+    expect(onto[8 * w + 64].x == picture[8 * w + 64].x && onto[8 * w + 24].x < 0.4f, "the lamp itself is where it is now alone");
+}
 // What a mirror or glass shows by single rays: a lone dark pixel of it takes the mean of those beside it, one of a surface with a colour of its own stays.
 static void specks() {
     const unsigned w = 12, h = 6, n = w * h;
@@ -565,7 +711,7 @@ static void bent() {
     }
 }
 int main(int, char** given) {
-    broad(), paint(given[1]), view(), laid(), tones(), uncovered(), specks(), shadow(false), shadow(true), bent();
+    broad(), paint(given[1]), view(), laid(), tones(), uncovered(), blurred(), uncoveredSoft(), pulled(), specks(), shadow(false), shadow(true), bent();
     std::printf("%s\n", bad ? "BAD" : "ALL RIGHT");
     return bad != 0;
 }

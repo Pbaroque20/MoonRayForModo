@@ -3630,7 +3630,7 @@ public:
             if (!job.here) {
                 if (r.once) rheaOutgrown_.push_back(std::move(r.once)), r.once = nullptr;
                 r.onceMade = 0;
-            } else if (!job.s.boundsAll) r.onceMade = job.toldMade + 1, r.onceThere = false;
+            } else if (!rhealight::holds(job.s)) r.onceMade = job.toldMade + 1, r.onceThere = false;
             else if (r.onceMade && !r.onceThere) {
                 r.onceThere = r.told && r.told->bytes >= bytes && r.toldMade + 1 == r.onceMade;
                 if (r.onceThere) std::swap(r.told, r.once), r.toldMade = 0, r.keeps = false;
@@ -3646,7 +3646,7 @@ public:
             }
             L.s.told = reinterpret_cast<rhealight::Told*>(r.told->pointer);
             L.s.before = r.keeps ? reinterpret_cast<const rhealight::Told*>(r.before->pointer) : nullptr;
-            L.s.once = job.here && job.s.boundsAll && r.onceMade && r.onceThere ? reinterpret_cast<const rhealight::Told*>(r.once->pointer) : nullptr;
+            L.s.once = job.here && rhealight::holds(job.s) && r.onceMade && r.onceThere ? reinterpret_cast<const rhealight::Told*>(r.once->pointer) : nullptr;
             L.s.toldUsed = reinterpret_cast<U32*>(r.counts->pointer) + 3;
             room(r.own, count * sizeof(rhealight::Own));
             L.own = reinterpret_cast<rhealight::Own*>(r.own->pointer);
@@ -3656,7 +3656,7 @@ public:
             L.s.tolds = 0;
         // The light that stands while lamps change, and those lamps as they were (rhea/DESIGN.md 60).
         L.s.stood.slots = nullptr, L.s.stood.grads = nullptr, L.s.stood.extras = nullptr, L.s.gone = nullptr, L.s.goneTold = nullptr, L.s.goneUsed = nullptr;
-        if (ahead && job.s.stood.slots) {
+        if (ahead && (job.s.stood.slots || (job.here && job.s.lampSeen > 0))) {
             std::vector<lights::Light> gone(job.s.gone, job.s.gone + job.s.goneLamps);
             bool all = true;
             for (lights::Light& l : gone) {  // (their tables are the scene's, on the card already)
@@ -3666,8 +3666,9 @@ public:
                 if (l.image && all) l.image = static_cast<const lights::Image*>(image->second);
             }
             if (all) {
-                const size_t slots = size_t(job.s.stood.mask) + 1, slopes = job.s.stood.grads ? slots * sizeof(rheastore::Grad) : 0;
-                if (r.stoodMade != job.stoodMade || !r.stood) {
+                // (Where a picture stands it is the store's own, in its place: below.)
+                const size_t slots = job.s.stood.slots ? size_t(job.s.stood.mask) + 1 : 0, slopes = job.s.stood.grads ? slots * sizeof(rheastore::Grad) : 0;
+                if (slots && (r.stoodMade != job.stoodMade || !r.stood)) {
                     room(r.stood, slots * sizeof(rheastore::Entry));
                     gpu::Driver::check(driver.cuMemcpyHtoDAsync_v2_p(r.stood->pointer, job.s.stood.slots, slots * sizeof(rheastore::Entry), stream_));
                     if (slopes) {
@@ -3676,7 +3677,7 @@ public:
                     }
                     r.stoodMade = job.stoodMade;
                 }
-                L.s.stood.slots = reinterpret_cast<const rheastore::Entry*>(r.stood->pointer);
+                if (slots) L.s.stood.slots = reinterpret_cast<const rheastore::Entry*>(r.stood->pointer);
                 L.s.stood.grads = slopes && r.stoodGrads ? reinterpret_cast<const rheastore::Grad*>(r.stoodGrads->pointer) : nullptr;
                 if (!gone.empty()) {
                     room(r.gone, gone.size() * sizeof(lights::Light));

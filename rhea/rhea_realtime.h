@@ -207,6 +207,8 @@ public:
         objectWarp.guessStale = objectWarp.plainStale = true;
         objectWarp.lampsStale = objectWarp.lampsStale || !step;
     }
+    // The store alone begun anew, the picture on screen as it is.
+    void learnAnew() { store.clear(), taught = 0, objectWarp.guessStale = objectWarp.plainStale = objectWarp.lampsStale = true; }
     // Lamps alone moved or edited (DESIGN.md 60): the light the store learned before stands but for what they changed of it, and
     // that phase one tells by rays. So a lamp pulled is laid over the light there is: no cold cache at each step, nor after it.
     // light: the store as it was set aside (StoreCache::park), and the scene it learned in; none: what stood already stays. False
@@ -218,18 +220,32 @@ public:
         namespace L = xpu2::interactive::lights;
         ObjectWarp::Standing& st = objectWarp.standing;
         if (light) stood = light, stoodPlan = before, st.store = light.get(), st.made = ++standings, st.seen = true;
-        const auto alone = [](const L::Light& l) { return l.type != L::Env && l.type != L::Portal && !l.ref && !l.hasPortal && !l.rayTerminator; };
-        bool told = stood && stoodPlan && now.lightMotion.empty() && namedLights(*stoodPlan) && namedLights(now);
         std::vector<L::Light> gone;
         std::vector<unsigned> goneAs, fresh;
+        if (!stood || !stoodPlan || !lampsApart(*stoodPlan, now, gone, goneAs, fresh)) {
+            standsNot();
+            return false;
+        }
+        // (What is told of the lamps as they were stays from step to step, as long as they are the same ones.)
+        if (light || goneAs != st.goneAs) st.told = ++standings;
+        st.gone = std::move(gone), st.goneAs = std::move(goneAs), st.fresh = std::move(fresh);
+        return true;
+    }
+    // The lamps that are others in one scene than in another before it, in places or settings alone: those as they were (gone; goneAs: which of the scene's
+    // they are now) and as they are (fresh). False: it cannot be told, or there are too many.
+    static bool lampsApart(const cpu::Plan& before, const cpu::Plan& now, std::vector<xpu2::interactive::lights::Light>& gone, std::vector<unsigned>& goneAs, std::vector<unsigned>& fresh) {
+        namespace L = xpu2::interactive::lights;
+        gone.clear(), goneAs.clear(), fresh.clear();
+        const auto alone = [](const L::Light& l) { return l.type != L::Env && l.type != L::Portal && !l.ref && !l.hasPortal && !l.rayTerminator; };
+        bool told = now.lightMotion.empty() && namedLights(before) && namedLights(now);
         std::map<std::string, unsigned> are;
         for (unsigned i = 0; told && i < now.lights.size(); ++i) are.emplace(now.lightNames[i], i);
-        for (unsigned i = 0; told && i < stoodPlan->lights.size(); ++i) {
-            const L::Light& a = stoodPlan->lights[i];
-            const auto it = are.find(stoodPlan->lightNames[i]);
+        for (unsigned i = 0; told && i < before.lights.size(); ++i) {
+            const L::Light& a = before.lights[i];
+            const auto it = are.find(before.lightNames[i]);
             if (it == are.end()) {  // (it lit what every light lights: which objects a lamp that is no more lit cannot be asked)
                 const int as = everywhere(now);
-                told = alone(a) && inEverySet(*stoodPlan, i) && as >= 0;
+                told = alone(a) && inEverySet(before, i) && as >= 0;
                 gone.push_back(a), goneAs.push_back(unsigned(std::max(as, 0)));
                 continue;
             }
@@ -240,13 +256,17 @@ public:
             gone.push_back(a), goneAs.push_back(j), fresh.push_back(j);
         }
         for (const auto& [name, i] : are) told = told && alone(now.lights[i]), fresh.push_back(i);
-        if (!told || std::max(gone.size(), fresh.size()) > xpu2::interactive::rhealight::ChangedMost) {
-            standsNot();
-            return false;
-        }
-        // (What is told of the lamps as they were stays from step to step, as long as they are the same ones.)
-        if (light || goneAs != st.goneAs) st.told = ++standings;
-        st.gone = std::move(gone), st.goneAs = std::move(goneAs), st.fresh = std::move(fresh);
+        return told && std::max(gone.size(), fresh.size()) <= xpu2::interactive::rhealight::ChangedMost;
+    }
+    // Lamps alone pulled while the picture stands (DESIGN.md 74): what of them is another than as the drag began. The store's light stays where it is.
+    bool lampsPulled(const cpu::Plan& before, const cpu::Plan& now) {
+        ObjectWarp::Standing& st = objectWarp.standing;
+        std::vector<unsigned> goneAs;
+        const std::vector<unsigned> had = st.goneAs;
+        const bool first = st.gone.empty();
+        if (!st.here || !lampsApart(before, now, st.gone, goneAs, st.fresh)) return false;
+        if (first || goneAs != had) st.told = ++standings;
+        st.goneAs = std::move(goneAs), st.seen = true;
         return true;
     }
     static bool namedLights(const cpu::Plan& p) { return p.lightNames.size() == p.lights.size(); }

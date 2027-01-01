@@ -3833,10 +3833,21 @@ int session(const Args& args, const fs::path& directory) {
     // learned. Rhea draws the view once as it was (begins), then at each step, and what differs between the two is laid on that picture; let go,
     // XPU2 refines it where something does (unfinished). number: that picture's, for the card to know it by. rigid: what moved, by its number plus
     // one. refused: not in this drag. XPU2_SESSION_RHEA_STAYS=0: the whole picture is Rhea's at each step, and XPU2's to refine, as before.
-    struct { bool on = false, begins = false, refused = false; std::uint64_t number = 0; std::vector<std::uint8_t> rigid; double seconds = 0; } still;
+    // (lamps: it is lamps that are pulled, and was the scene they were in as it began: DESIGN.md 74.)
+    struct {
+        bool on = false, begins = false, refused = false, lamps = false;
+        std::uint64_t number = 0;
+        std::vector<std::uint8_t> rigid;
+        double seconds = 0;
+        std::shared_ptr<const cpu::Plan> was;
+    } still;
+    // XPU2_SESSION_RHEA_STAYS_LAMPS=0: a lamp pulled draws all of the view anew at each step, as before.
+    const bool rheaStaysLamps = envOn("XPU2_SESSION_RHEA_STAYS_LAMPS", true);
     const bool rheaStays = envOn("XPU2_SESSION_RHEA_STAYS", true);
     // And of that view only the points are shaded again that what moved can have to do with. XPU2_SESSION_RHEA_TRAILS=0: all of them, as before.
     const bool rheaTrails = envOn("XPU2_SESSION_RHEA_TRAILS", true);
+    // And so through a lens with depth of field; off, such a view is drawn whole.
+    const bool rheaStaysBlurred = envOn("XPU2_SESSION_RHEA_STAYS_BLURRED", true);
     // The mouse held still in such a drag for so long: XPU2 refines what has changed so far, and the next step begins it anew. Longer than a hand that
     // looks at what it does: the picture is good as it is meanwhile. XPU2_SESSION_RHEA_STILL_WAIT (1.5 s).
     const double rheaStillWait = [] {
@@ -5101,17 +5112,33 @@ int session(const Args& args, const fs::path& directory) {
         if (!std::exchange(still.on, false)) return;
         stillLets();
         const auto began = Clock::now();
+        if (std::exchange(still.lamps, false)) {
+            // (Lamps: the light learned goes apart with the lamps it was learned under, and stands, but for what they changed of it, until XPU2 has been
+            // over the view again.)
+            const auto was = std::exchange(still.was, nullptr);
+            const std::shared_ptr<const rhea::ObjectStore> light = rheaPutBy(true);
+            rheaView.learnAnew();
+            const bool stands = light && was && scene.plan && rheaView.lampsChanged(light, was, *scene.plan);
+            if (stands && gpu && gpuUsable) gpu->use(), gpu->rheaStands(rheaView.objectWarp.standing.made);
+            std::printf("MoonRay XPU2: Rhea: the lamp that was pulled is let go: %s (%.1f ms)\n",
+                        stands ? "the light learned before stands, but for its own" : "the light is learned anew",
+                        std::chrono::duration<double>(Clock::now() - began).count() * 1e3);
+            return;
+        }
         rheaView.store.forget(still.rigid, rheaKeptWeight, true);
         std::printf("MoonRay XPU2: Rhea: what was pulled is let go: %zu of the store's cells stay (%.1f ms)\n", rheaView.store.cells(),
                     std::chrono::duration<double>(Clock::now() - began).count() * 1e3);
     };
     // It begins: the scene is still as it was, and the card has it. False: this drag is drawn as others are.
-    const auto stillBegins = [&]() -> bool {
+    const auto stillBegins = [&](bool lamps) -> bool {
         scene.takeCpu();
         const cpu::Plan& p = *scene.plan;
         const async::RenderResult* const screen = rheaView.onScreen(p);
+        // (Depth of field: of a lens whose plane of focus stands square to the view, as far as the blur of a thing is told by how deep that lies.)
+        const surface::Camera& lens = p.camera;
+        const bool blurs = lens.dof != 0, told = (lens.type == surface::CameraPerspective && lens.focusDistance > 0 && lens.focusNormal.z > 0.9999f && rheaStaysBlurred);
         if (!screen || !gpu || !gpuUsable || gpuPlan != scene.plan || !rheaView.op.light || !rheaCardStore || !rheaCardHits || rheaView.store.empty() || !scene.cpuScene ||
-            p.camera.dof || p.motion.on || !rhea::unsupported(p).empty() || !gpu->rheaLightReady())
+            (blurs && !told) || p.motion.on || !rhea::unsupported(p).empty() || !gpu->rheaLightReady())
             return false;
         {
             std::string looked;
@@ -5127,6 +5154,7 @@ int session(const Args& args, const fs::path& directory) {
         ow.standing = rhea::ObjectWarp::Standing{}, ow.standing.here = true;
         ow.under.rgba = screen->rgba.data(), ow.under.number = ++still.number, ow.under.first = true, ow.trails = rheaTrails;
         ow.under.meshes = unsigned(p.meshes.size());
+        ow.under.blur = blurs ? lens.lensRadius : 0.0f, ow.under.sharp = blurs ? 1.0f / lens.focusDistance : 0.0f;
         still.begins = true;
         rheaView.traceScene = scene.cpuScene.get(), rheaView.onStage = nullptr;
         rheaUseCard(true);
@@ -5141,7 +5169,7 @@ int session(const Args& args, const fs::path& directory) {
         gpu->use();
         if (!drawn || !gpu->keepBefore()) return stillLets(), false;
         ow.under.rgba = nullptr, ow.under.first = false;
-        still.on = true, still.rigid.clear();
+        still.on = true, still.rigid.clear(), still.lamps = lamps, still.was = scene.plan;
         if (!unfinished.known) unfinished.known = unfinished.rest = true, unfinished.tiles.assign(size_t((p.width + 7) / 8) * ((p.height + 7) / 8), 0);
         std::printf("MoonRay XPU2: Rhea: the picture stands while this is pulled: the view as it was drawn in %.1f ms (%u ways its light comes, room for %u)\n",
                     std::chrono::duration<double>(Clock::now() - began).count() * 1e3, rheaView.objectWarp.legs, rheaView.objectWarp.legsMost);
@@ -5158,7 +5186,7 @@ int session(const Args& args, const fs::path& directory) {
         ow.standing.boundsNow = now, ow.standing.boundsAll = all;
         still.rigid.resize(which.size() + 1, 0);
         for (size_t k = 0; k < which.size(); ++k) still.rigid[k + 1] |= which[k] == 1;
-        return true;
+        return !still.lamps || (!all && still.was && rheaView.lampsPulled(*still.was, *scene.plan));
     };
     for (;;) {
         event("APPLIED", id);
@@ -5209,9 +5237,16 @@ int session(const Args& args, const fs::path& directory) {
                     };
                 rheaKeyed();
                 if (!rheaDragStep) still.refused = false;
+                // (What an environment changes is not told by rays: Realtime::lampsApart.)
+                const auto lampsTold = [&] {
+                    return std::none_of(scene.editedLights.begin(), scene.editedLights.end(), [](const rdl::SceneObject* o) {
+                        const std::string& kind = o->getSceneClass().getName();
+                        return kind == "EnvLight" || kind == "PortalLight";
+                    });
+                };
                 if (rheaStays && rheaWanted && fresh && rheaDragStep && !still.on && !still.refused && scene.plan && scene.plan->realtime && scene.placementOnly &&
-                    !scene.toldCamera && !scene.toldLights)
-                    still.refused = !stillBegins();
+                    !scene.toldCamera && (!scene.toldLights || (rheaStaysLamps && rheaLightStands && !scene.toldThings && lampsTold())))
+                    still.refused = !stillBegins(scene.toldLights);
                 scene.cpuBeside = fresh && !rheaDragStep && gpu && gpuUsable && gpuPlan && envOn("XPU2_SESSION_CPU_BESIDE", true);
                 scene.prepare();
                 scene.cpuBeside = false;
@@ -5247,7 +5282,9 @@ int session(const Args& args, const fs::path& directory) {
                 const bool rheaKeepsObjects = envOn("XPU2_SESSION_RHEA_KEEP_OBJECTS", true);
                 const bool rheaObjects = rheaWanted && fresh && scene.objectEdit && !rheaKeeps && !rheaCuts && !rheaView.store.empty() && rheaKeepsObjects;
                 // Things pulled while the picture stands (still): and so does the light of every place.
-                const bool rheaMoves = still.on && rheaWanted && fresh && !scene.cameraFrom && scene.placementEdit && !scene.toldCamera && !scene.toldLights;
+                // (Or lamps alone.)
+                const bool rheaMoves = still.on && rheaWanted && fresh && !scene.cameraFrom && scene.placementEdit && !scene.toldCamera && scene.toldLights == still.lamps &&
+                                       !(still.lamps && scene.toldThings);
                 if (fresh && !rheaMoves) stillOver(), unfinished.known = unfinished.rest = false, filmLeft = {};
                 // Drawn in one go, as a drag's step is: a material's edit, whose three rings had it whole in half a second, not a quarter;
                 // and a drag's release. The picture on screen is all but the same then, and its rings, from the middle out over the
@@ -5493,8 +5530,10 @@ int session(const Args& args, const fs::path& directory) {
                     if (!stillGoesOn()) {
                         // (Drawn as others are from here on, to the drag's end: the light learned anew, all of the picture XPU2's again.)
                         std::printf("MoonRay XPU2: Rhea: the picture does not stand: this is drawn whole\n");
+                        const bool lamps = still.lamps;  // (what stands of the light then: stillOver)
                         stillOver(), still.refused = true, unfinished.known = unfinished.rest = false, filmLeft = {};
-                        rheaPutBy(), rheaView.reset(), rheaPassing = rheaDragStep;
+                        if (!lamps) rheaPutBy(), rheaView.reset();
+                        rheaPassing = rheaDragStep;
                     }
                     rhea::stepLaps()("told what moved");
                 }
@@ -6668,6 +6707,8 @@ int session(const Args& args, const fs::path& directory) {
                                         if (xx >= 0 && yy >= 0 && xx < tx && yy < ty && touched[size_t(yy) * tx + xx]) unfinished.tiles[size_t(y) * tx + x] = ~std::uint64_t(0);
                                     }
                             for (const std::uint64_t tile : unfinished.tiles) many += tile != 0;
+                            // (Nearly all of it: a frame of the whole picture is sooner done than one of its parts and another of the rest.)
+                            if (many * 4 > unfinished.tiles.size() * 3) unfinished.known = unfinished.rest = false;
                         }
                         if (unfinished.known) filmGoesOn = lane && renderer && lane->filmIs(filmLeft.plan) && renderer->takes(std::move(filmLeft.left), unfinished.tiles);
                         if (unfinished.rest && !filmGoesOn) unfinished.known = unfinished.rest = false;  // (nothing that XPU2 had is there any more)

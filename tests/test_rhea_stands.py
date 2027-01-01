@@ -295,7 +295,7 @@ static void trails() {
         for (int which = 0; which < 2; ++which) {
             const surface::Ray r = ray(k, which);
             const resume::Hit hit = b.trace(r);
-            rl::leave(s, p, r, hit, hit.normal, hit.geom != ~0u);
+            rl::leave(s, p, r, hit, hit.normal, hit.geom != ~0u ? 1.0f : 0.0f);
         }
         rl::trailOf(s.trails, p.ask, unsigned(k)) = p.last;
     }
@@ -329,6 +329,117 @@ static void trails() {
     int still = 0;
     for (int k = 0; k < W * W; ++k) still += rl::stays(b, s, rl::Ask{k % W + 0.5f, k / W + 0.5f, rl::MayStay | (k & 1 ? rl::OfGrid : 0u)}, unsigned(k));
     std::printf("trails legs %u of_all %d stay %d astray %d untouched %.3f\n", used, all, stay, astray, double(still) / (W * W));
+}
+// A lamp pulled while the picture stands (rhea/DESIGN.md 74), of three over the same floor: the light it gave taken out of what the store has, and what it gives
+// where it is now put in. dim: one so weak that nobody would see it, for which no ray is sent and nothing is another.
+static void pulled(bool dim) {
+    at.seed(dim ? 75 : 74);
+    Room b;
+    lights::Light sun{}, one{}, far{};
+    const float l = std::sqrt(0.3f * 0.3f + 1 + 0.2f * 0.2f);
+    for (lights::Light* L : {&sun, &one, &far}) L->fallback = V3{1, 1, 1}, L->visibilityMask = ~0u, L->spread = 1, L->sidedness = lights::Regular;
+    sun.type = lights::Distant, sun.radiance = V3{100, 100, 100}, sun.direction = V3{-0.3f / l, -1 / l, -0.2f / l}, frame(sun, 1), sunLike(sun, 0.05f);
+    one.type = far.type = lights::Sphere, one.direction = far.direction = V3{0, 0, 1};
+    const float much = dim ? 0.02f : 60.0f;
+    one.radiance = V3{much, much, much}, one.position = V3{1.5f, 2.5f, 0}, frame(one, 0.3f), ball(one, 0.3f);
+    far.radiance = V3{400, 400, 400}, far.position = V3{0, 0.5f, 30}, frame(far, 0.5f), ball(far, 0.5f);
+    const std::vector<lights::Light> then = {sun, one, far};
+    b.all = then, b.is = b.was = Plate{-0.6f, 0, 1, 0.4f};
+    const int W = 72;
+    const float eye = 8, wide = 6.0f / W;
+    std::vector<float> sky(4 * 4 * 3, 0.5f);
+    const auto light = [&](const V3& p, int many, const std::vector<lights::Light>& lamps) {
+        double sum = 0.5 * (1 - hides(p, b.is));
+        const V3 n{0, 1, 0}, from{p.x, 1e-4f, p.z};
+        for (const lights::Light& L : lamps)
+            for (int k = 0; k < many; ++k) {
+                const float r[3] = {(k + U()) / many, U(), U()};
+                V3 wi;
+                lights::Hit h{};
+                float pdf = 0;
+                if (!lights::sample(L, p, &n, r, wi, h)) continue;
+                const V3 li = lights::eval(L, p, wi, h, pdf);
+                if (pdf > 0 && dot3(n, wi) > 0 && b.open(from, wi, h.distance * 0.999f, b.is)) sum += dot3(n, wi) * li.x / (3.14159265 * pdf) / many;
+            }
+        return sum;
+    };
+    rl::Settings s{};
+    s.lamps = 3, s.lights = 3, s.guessRays = 24, s.first = 1, s.diffuses = 4, s.plains = 2;
+    s.bare.rgb = sky.data(), s.bare.w = s.bare.h = 4;
+    s.store.kind = 0, s.store.angle = wide / eye, s.store.scale = 1, s.store.levels = 4;
+    const double m[4][4] = {{1, 0, 0, 0}, {0, 0, 1, 0}, {0, -1, 0, 0}, {0, 0, -eye, 1}};
+    std::memcpy(s.store.toCamera, m, sizeof m);
+    rl::lookFrom(s);
+    std::vector<rheastore::Entry> cells(1u << 16);
+    const int level = rheastore::levelOf(wide * 1.0);
+    const double size = std::ldexp(1.0, level), up[3] = {0, 1, 0};
+    unsigned char bins[2];
+    rheastore::binsOf(up, bins);
+    for (int z = int(-3.6 / size); z < int(3.6 / size); ++z)
+        for (int x = int(-3.6 / size); x < int(3.6 / size); ++x) {
+            const float v = float(light(V3{float((x + 0.5) * size), 0, float((z + 0.5) * size)}, 48, then));
+            for (int y = -1; y < 1; ++y) {
+                unsigned long long i = rheastore::hashOf(x, y, z, level, bins[0], 0) & (cells.size() - 1);
+                while (cells[i].full) i = (i + 1) & (cells.size() - 1);
+                rheastore::Entry& e = cells[i];
+                e.x = x, e.y = y, e.z = z, e.level = short(level), e.bin = bins[0], e.full = 1;
+                for (int ch = 0; ch < 3; ++ch) e.v[ch] = v;
+                e.v[rheastore::VW] = 1;
+            }
+        }
+    s.stood = s.store, s.stood.slots = cells.data(), s.stood.mask = cells.size() - 1;
+    std::vector<rl::Told> told(1u << 17), before, gone(1u << 17);
+    unsigned used = 0, goneUsed = 0;
+    s.told = told.data(), s.tolds = unsigned(told.size()), s.toldUsed = &used, s.lampRays = 4, s.farRays = 4, s.grain = 1;
+    s.gone = &then[1], s.goneTold = gone.data(), s.goneUsed = &goneUsed, s.goneAs[0] = s.fresh[0] = 1;
+    std::vector<rl::Own> own(W * W);
+    auto camera = [&](int x, int y) {
+        const V3 to{(x + 0.5f - W / 2) * wide, 0, (y + 0.5f - W / 2) * wide};
+        const float d = std::sqrt(to.x * to.x + eye * eye + to.z * to.z);
+        surface::Ray r{};
+        r.origin = V3{0, eye, 0}, r.direction = V3{to.x / d, -eye / d, to.z / d}, r.farT = 1e30f, r.mask = 1;
+        return r;
+    };
+    std::vector<unsigned> last(2 * W * W);
+    std::vector<rl::Leg> legs(size_t(W) * W * 2);
+    unsigned ways = 0;
+    s.trails = {last.data(), legs.data(), &ways, unsigned(legs.size()), unsigned(W), unsigned(W * W)};
+    const auto step = [&](const char* name, float x, float y) {
+        const bool any = x != 1.5f || y != 2.5f;
+        b.all[1].position = V3{x, y, 0}, frame(b.all[1], 0.3f), ball(b.all[1], 0.3f);
+        s.goneLamps = s.freshLamps = any ? 1 : 0, s.lampSeen = any ? 0.005f : 0.0f;
+        before = told, s.before = before.data(), s.keep = 0.5f;
+        std::fill(told.begin(), told.end(), rl::Told{}), used = 0, ++s.turn, b.rays = 0;
+        for (int k = 0; k < W * W; ++k) rl::ownOf(b, s, camera(k % W, k / W), rl::Ask{k % W + 0.5f, k / W + 0.5f, 0u}, own[k]);
+        const double rays = double(b.rays) / (W * W);
+        double err = 0, is = 0, got = 0, stale = 0;
+        int count = 0, same = 0, wrong = 0, stays = 0, astray = 0;
+        for (int yy = 1; yy < W; yy += 3)
+            for (int xx = 1; xx < W; xx += 3) {
+                const surface::Ray ray = camera(xx, yy);
+                const resume::Hit hit = b.trace(ray);
+                if (hit.geom != 0) continue;
+                const int k = yy * W + xx;
+                const rl::Own& o = own[size_t(k)];
+                float out[3], was[3] = {o.was[0], o.was[1], o.was[2]};
+                const double now = light(hit.point, 160, b.all), had = light(hit.point, 160, then);
+                if (any) rl::lightNow(b, s, hit, hit.normal, &o, was, out);
+                else {
+                    std::copy(was, was + 3, out);
+                    rl::Point p;
+                    p.ask = rl::Ask{xx + 0.5f, yy + 0.5f, rl::Leaves};
+                    rl::leave(s, p, ray, hit, hit.normal, was[1]), rl::trailOf(s.trails, p.ask, unsigned(k)) = p.last;
+                }
+                ++count, is += now, got += out[1], err += (out[1] - now) * (out[1] - now), stale += (had - now) * (had - now);
+                const bool other = rl::another(s, out, was);
+                same += !other, wrong += !other && std::fabs(now - had) > 0.06 * had;
+                if (any && rl::stays(b, s, rl::Ask{xx + 0.5f, yy + 0.5f, rl::MayStay}, unsigned(k))) ++stays, astray += std::fabs(now - had) > 0.03 * had || other;
+            }
+        const char* of = dim ? "dim_" : "lamp_";
+        std::printf("%s%s_light %.4f %s%s_off %.4f %s%s_stale %.4f %s%s_same %.3f %s%s_wrong %d %s%s_rays %.2f %s%s_stays %.3f %s%s_astray %d\n", of, name, got / is, of, name, std::sqrt(err * count) / is, of, name,
+                    std::sqrt(stale * count) / is, of, name, double(same) / count, of, name, wrong, of, name, rays, of, name, double(stays) / count, of, name, astray);
+    };
+    step("none", 1.5f, 2.5f), step("near", 1.3f, 2.5f), step("on", 0.2f, 2.0f), step("away", -2.0f, 2.5f), step("home", 1.5f, 2.5f);
 }
 // Water that reaches into the wall of its glass (Dielectric Priority: the glass 1, the water 2), followed through by the meshes that a way keeps.
 struct Vessel {
@@ -367,7 +478,7 @@ static void overlaps() {
     std::printf("overlaps %d\n", wrong);
 }
 int main() {
-    boxes(), about(), stands(true), stands(false), trails(), overlaps();
+    boxes(), about(), stands(true), stands(false), trails(), pulled(false), pulled(true), overlaps();
     return 0;
 }
 '''
@@ -434,6 +545,19 @@ class Stands(unittest.TestCase):
     def test_what_stays_shows_what_it_did(self):
         self.assertEqual((self.said['astray'], self.said['untouched']), (0, 1), self.text)
         self.assertTrue(0.6 < self.said['stay'] / self.said['of_all'] < 0.99, self.text)
+
+    def test_the_light_follows_a_lamp(self):
+        said = self.said
+        self.assertEqual((said['lamp_none_same'], said['lamp_home_same']), (1, 1), self.text)
+        for name in ('near', 'on', 'away'):
+            self.assertAlmostEqual(said['lamp_%s_light' % name], 1, delta=0.03, msg=(name, self.text))
+            self.assertLess(said['lamp_%s_off' % name], 0.5 * said['lamp_%s_stale' % name] + 0.01, (name, self.text))
+            self.assertEqual((said['lamp_%s_wrong' % name], said['lamp_%s_astray' % name]), (0, 0), (name, self.text))
+
+    def test_a_lamp_too_dim_to_be_seen_asks_for_nothing(self):
+        for name in ('near', 'on', 'away'):
+            self.assertEqual((self.said['dim_%s_same' % name], self.said['dim_%s_stays' % name]), (1, 1), (name, self.text))
+            self.assertLess(self.said['dim_%s_rays' % name], 1.4, (name, self.text))
 
     def test_nothing_is_asked_where_nothing_may_be_another(self):
         # The view's own ray a point, and what is asked for the plate itself, which a tenth of them see.
