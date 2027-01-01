@@ -1,6 +1,6 @@
 # How fast it is, and what stands between it and 60 pictures a second
 
-A tally of what has been measured up to December 31, 2026, and of the places where time can still be won. The goal is a picture every 16.7 ms, 60 a second, while something is dragged.
+A tally of what has been measured up to January 1, 2027, and of the places where time can still be won. The goal is a picture every 16.7 ms, 60 a second, while something is dragged.
 
 **The computer:** an RTX 3090, a processor of 2013 with 12 threads (Core i7-4930K), 64 GB of memory, the scenes on a hard disk. Measured in Modo's window where nothing else is said. Every figure is measured, none estimated. A star (\*) marks a class of this kit's own, proposed as an extension of MoonRay.
 
@@ -16,6 +16,8 @@ A tally of what has been measured up to December 31, 2026, and of the places whe
 | The camera, Rhea, through a \*dwVintageCamera | Coffee maker, 800 x 1000 | 14 |
 | A Render Boolean, MoonLightIPR | A model of 14 parts, 1920 x 1598 | 13 (1.6 before December 31) |
 | The camera, Rhea | AC Cobra, 1920 x 1080 | 15, 13 in the first drag after opening (7 earlier on December 31) |
+| An object, Rhea | AC Cobra, one of its wipers, 1920 x 1080 | 13 to 15 (10 before January 1) |
+| The camera, Rhea, once an object has been pulled | the same | 10 to 11 (5 before January 1) |
 | A joint of a character, Rhea | A dragon of a million triangles | 9 to 10 (none before the release, up to December 31) |
 | The HDRI turned, Rhea | AC Cobra, 1920 x 1080 | 7.4 |
 | Anything XPU2 draws itself (where Rhea steps aside) | 1920 x 1080 | 5 to 8 |
@@ -41,6 +43,7 @@ MoonRay itself (XPU, Vector, Scalar) follows no drag: it renders once you let go
 | The last step's picture, after the release | Render Booleans, 1920 x 1598 | there at once |
 | XPU2's own picture, after the release | the same | 2.3 s |
 | All five passes of XPU2 after a drag | AC Cobra, 1080 x 608 | 8 s |
+| XPU2 done with what a pulled object changed | AC Cobra, one of its wipers, 1920 x 1080 | 4 s, and with the rest, where the picture was not done as the drag began, after 10 (everything anew before January 1, 15.5 s outside Modo) |
 | A colour changed, Rhea | AC Cobra | 0.6 to 0.7 s |
 | A layer switched off, and on again | AC Cobra, 1920 x 1080 | 2.1 and 1.0 s in XPU2 (5.8 and 3.5 before December 31), 1.2 and 0.4 in MoonLightIPR |
 | A noise put on its tyres, which have instances | the same | 3.7 s in XPU2, 2.3 in MoonLightIPR (over a minute before) |

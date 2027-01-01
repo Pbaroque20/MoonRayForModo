@@ -205,6 +205,12 @@ Drawn with the stand-in scene of `tools/check_takes.py`.
 The AC Cobra in XPU2's RT with Rhea, 1280 x 720, its steering wheel turned by 24 degrees in six steps, outside Modo; the sixth step's picture. On the left
 with `XPU2_SESSION_RHEA_STAYS=0`, as it was before, on the right as it is now. Cut to 1120 x 630 and made smaller. Nothing of it is touched up.
 
+## A clean start (`clean-start.jpg`)
+
+The AC Cobra in XPU2's RT with Rhea, 1280 x 720, outside Modo, one second after its first picture. On the left the build installed before this, XPU2's
+first samples and, where it had not been yet, the mean colour of what lies about a place; on the right Rhea's picture, which stands now until XPU2
+has been everywhere. Made smaller.
+
 ## Glass in a drag (`glass-in-drags.jpg`)
 
 The coffee maker (cekuhnen, CC BY) in MoonLightIPR's realtime, in the preview window in Modo at 800 x 1000: the same moment of its camera's
