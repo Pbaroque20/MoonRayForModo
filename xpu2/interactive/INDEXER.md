@@ -857,6 +857,9 @@ before, each with its material (`sameMeshes`), it is a `cutEdit`:
   every tile among them (`GpuLane::updateCuts`: 3 to 12 ms). It says why where it cannot, as `updateMaterials` does, and the scene is made again.
 - *Rhea* keeps its light (rhea/DESIGN.md 66).
 - *the disk* keeps no cut face: each step of a drag left 14 files in the cache of kept meshes (`cutFaces`, `cpu_scene.h`).
+- *the plan* takes what it read of a geometry from the plan before where the edit did not reach it (`geometryRead`, 2026-12-31): which
+  buffers its attributes have, and its faces by the rows of the layer their parts have. Both were half of the connector's plan at each
+  step, 11.5 ms then and 9 now. It goes for any edit that leaves a geometry alone, as the materials do (`keptMaterials`).
 
 That it can be sent such steps in a drag XPU2 says as it starts: `@@MODO_XPU2 TAKES lists cuts` (22). `XPU2_SESSION_CUTS_ALONE=0` makes the card's
 scene again for each; `XPU2_SESSION_RHEA_KEEP_CUTS=0` has the light learned anew.

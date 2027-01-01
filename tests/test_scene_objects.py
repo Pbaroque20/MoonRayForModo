@@ -281,6 +281,19 @@ class Pieces(unittest.TestCase):
         self.assertNotIn('to_string', pieces)
         self.assertIn('displacementKey+=p.suffix+":"+ds->getName()+";";', source)
 
+    def test_a_mesh_the_edit_did_not_reach_is_not_read_again(self):
+        # Half of the plan at each step of a cutter pulled through a model of 30 parts: which buffers each part's attributes have, and its
+        # faces by the rows of their materials. The plan before has them, where nothing of the mesh changed and its parts have those rows still.
+        source = (ROOT / 'xpu2/interactive/cpu_scene.h').read_text(encoding='utf-8')
+        at = source.index('inline std::shared_ptr<const GeometryRead> geometryRead(')
+        read = source[at:source.index('return read;}', at)]
+        self.assertLess(read.index('if(before&&before->rows==rows)return nullptr;'), read.index('signature(o,frame)'))
+        self.assertIn('rows.push_back(layer.getAssignmentId(&geom,part));', read)
+        at = source.index('auto& ownRead=plan->geometryReads[o.getName()];')
+        taken = source[at:source.index('need(!pieces.empty()', at)]
+        self.assertIn('if(edited&&(sameScene||!edited->affected.count(ri::objectId(o.getName())))){', taken)
+        self.assertNotIn('signature(o,frame)', source[at:source.index('tessellations.clear();', at)])
+
 
 class Numbered(unittest.TestCase):
     def setUp(self):

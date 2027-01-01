@@ -220,6 +220,8 @@ inline curves::Set curveSet(const MeshData& m){curves::Set c;if(!m.curveBasis)re
  c.points=m.curvePoints.data();c.spans=m.curveSpans.data();c.curveSpans=m.curveSpanCounts.data();c.spanCount=unsigned(m.curveSpans.size()/3);
  c.pointCount=unsigned(m.curvePoints.size()/4);c.basis=m.curveBasis;c.round=m.curveRound;c.segments=m.curveSegments;
  c.steps=m.curveStepPointers.empty()?nullptr:m.curveStepPointers.data();c.stepCount=1u+unsigned(m.curveStepPointers.size());return c;}
+// What a plan reads of a geometry itself (geometryRead).
+struct GeometryRead;
 // A mesh light's tables (light_mesh_build.h) and what they were built from, for reuse by the next plan.
 struct MeshLightEntry {std::string key;std::vector<std::shared_ptr<const ix::Buffer>> signature;std::shared_ptr<lights::MeshLightTables> tables;};
 struct Plan {
@@ -286,6 +288,7 @@ struct Plan {
     struct KeptMaterial{std::string cls;surface::Lambert plain{};shade::MaterialRecord record;std::vector<unsigned> textures;
      unsigned slots=0,registers=0;bool glitter=false,randomWalk=false,subsurface=false;};
     std::map<std::string,std::shared_ptr<const KeptMaterial>> keptMaterials;size_t poolWhole=0;
+    std::map<std::string,std::shared_ptr<const GeometryRead>> geometryReads;  // each geometry's, by name, for the next plan
     // Where in the pool the tables of flakes (glitter: by seed and randomness) and of AOV labels are, each there once however many
     // materials read it. A paint of flakes' is half a MB: put there again by each step of its colour being pulled, the pool was
     // made anew after three, and the card's scene with it.
@@ -3296,6 +3299,19 @@ inline std::vector<Piece> meshPieces(const rdl::SceneObject& o,const rdl::Geomet
  if(out.size()==1&&out[0].id==whole&&std::find(faceId.begin(),faceId.end(),-1)==faceId.end())out[0]={whole,"",{}};
  return out;
 }
+// What a plan reads of a geometry itself: the buffers of its attributes, with and without its place (signature,
+// shapeSignature), and its faces by the row of the layer that their part has (meshPieces). The plan before has it
+// where no edit reached the geometry since and its parts have the rows they had: read anew for each of a model's 30
+// parts, it was half of the plan at every step of a cutter pulled (2026-12-31).
+struct GeometryRead{std::vector<std::shared_ptr<const ix::Buffer>> whole,shape;std::vector<int> rows;std::vector<Piece> pieces;};
+inline std::shared_ptr<const GeometryRead> geometryRead(const rdl::SceneObject& o,const rdl::Geometry& geom,const rdl::Layer& layer,
+                                                        const CanonicalView& frame,const GeometryRead* before){
+ std::vector<int> rows{layer.getAssignmentId(&geom,"")};const std::string& cls=o.getSceneClass().getName();
+ if(cls=="RdlMeshGeometry"||cls=="RdlPointGeometry")
+  for(const auto& part:get<rdl::StringVector>(o,"part_list"))rows.push_back(layer.getAssignmentId(&geom,part));
+ if(before&&before->rows==rows)return nullptr;  // as it was
+ auto read=std::make_shared<GeometryRead>();read->whole=signature(o,frame);read->shape=shapeSignature(o,frame);
+ read->rows=std::move(rows);read->pieces=meshPieces(o,geom,layer);return read;}
 // MoonRay's MeshLight (light_mesh_build.h, MeshLight.cc): the faces of its geometry, which must stand outside the
 // layer (Scene::generateMeshLightGeometry; one inside it leaves the light without faces, off), of its listed parts
 // (RenderContext's MeshLightLayer assigns those alone; removeUnassignedFaces drops the rest) or all of it. Geometry
@@ -4304,7 +4320,14 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
   // A coarse plan's geometry named for full detail (Limits::fullDetail): tessellated as the full plan's, the rest coarse.
   if(limits.coarse)coarseTessellation()=!(limits.fullDetail&&limits.fullDetail->count(o.getName()));
   auto* geom=o.asA<rdl::Geometry>();
-  const auto pieces=[&]{PrepPart t{"geometries' pieces"};return meshPieces(o,*geom,layer);}();need(!pieces.empty(),o.getName()+": no assignment in the layer");
+  auto& ownRead=plan->geometryReads[o.getName()];  // (there already for an instancer's next copy)
+  if(!ownRead){PrepPart t{"geometries' pieces"};
+   if(edited&&(sameScene||!edited->affected.count(ri::objectId(o.getName())))){
+    const auto was=previous->geometryReads.find(o.getName());
+    if(was!=previous->geometryReads.end()){ownRead=geometryRead(o,*geom,layer,frame,was->second.get());if(!ownRead)ownRead=was->second;}}
+   if(!ownRead)ownRead=geometryRead(o,*geom,layer,frame,nullptr);}
+  const GeometryRead& geometry=*ownRead;const std::vector<Piece>& pieces=geometry.pieces;
+  need(!pieces.empty(),o.getName()+": no assignment in the layer");
   double wholeCost=0;
   if(limits.coarse&&!limits.fullDetail&&lightMost>0&&paths&&o.getSceneClass().getName()=="RdlMeshGeometry"){
    bool displaced=false;if(get<rdl::Bool>(sv,"enable_displacement"))for(const auto& p:pieces)displaced=displaced||layer.lookupDisplacement(p.id);
@@ -4446,7 +4469,7 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
   const bool shareInstance=paths&&item.instancer&&!item.moves&&o.getSceneClass().getName()=="RdlMeshGeometry"&&volumeIndex<0&&mat&&
    !meshMoves&&&o!=bakeGeometry&&!(displacementShader&&!subdGeometry&&!polyGeometry)&&sharedInstances();
   const long long lookupBegan=nowNs();
-  auto sig=signature(o,frame);std::shared_ptr<const MeshData> data;bool reusedData=false,sharedHit=false;launched.reset();
+  auto sig=geometry.whole;std::shared_ptr<const MeshData> data;bool reusedData=false,sharedHit=false;launched.reset();
   if(given)for(auto& b:deepSignature(*plan->motion.stepsOf(o.getName())->object,frame))sig.push_back(b);
   // On a worker (TessellationJob): a still, single-part mesh of its own, no volume's bound nor the bake camera's.
   const bool onWorker=paths&&!item.instancer&&!item.moves&&!meshMoves&&pieces.size()==1&&volumeIndex<0&&&o!=bakeGeometry&&
@@ -4487,7 +4510,7 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
   bool placedAnew=false;rdl::Mat4d placedFrom(scene_rdl2::math::one);
   if(!data&&previous&&previous->domain==domain&&paths&&!item.instancer&&!objectDisplaced&&!volumeShader&&&o!=bakeGeometry&&
      o.getSceneClass().getName()=="RdlMeshGeometry"&&!get<rdl::Bool>(o,"is_subd")&&!meshMoves){
-   const auto shape=shapeSignature(o,frame);
+   const auto& shape=geometry.shape;
    for(auto& old:previous->meshes)if(old.data->placeable&&old.data->name==meshName&&old.data->shape==shape&&old.data->steps.empty()&&(!old.data->coarse||coarseTessellation())&&
     old.data->displacementKey==displacementKey&&old.data->polyVertices.empty()==!(polysWanted&&paths)){
     data=old.data;++plan->reusedMeshes;reusedData=true;placedAnew=true;
@@ -4561,7 +4584,7 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
    cacheKey=geometryKey(o,sig,"plain|"+piece.suffix+(polysWanted?"|polyvertices":""),*plan,shareInstance,sv);
    if(auto m=loadGeometry(cacheKey,meshName,keptReads)){m->name=meshName;m->signature=sig;m->displacementKey.clear();
     if(shareInstance)m->instanced=true;
-    else{const auto transform=affine(o);m->placeable=true;m->shape=shapeSignature(o,frame);
+    else{const auto transform=affine(o);m->placeable=true;m->shape=geometry.shape;
      for(int i=0;i<4;++i)for(int j=0;j<4;++j)m->placedBy[4*i+j]=transform[i][j];}
     data=std::move(m);cacheHit=true;++plan->preparedMeshes;}}
   // All geometry attribute/binding identities match before validation is reused.
@@ -4719,7 +4742,7 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
     for(int i=0;i<12;++i)m->worldToObject[i]=float(rows[i]);}
    // Where it is made (MeshData::placeable): a plain spatial mesh of its own, still and not displaced.
    if(paths&&spatial&&!shareInstance&&!item.instancer&&!objectDisplaced&&!volumeShader&&!meshMoves){
-    m->placeable=true;m->shape=shapeSignature(o,frame);for(int i=0;i<4;++i)for(int j=0;j<4;++j)m->placedBy[4*i+j]=transform[i][j];}
+    m->placeable=true;m->shape=geometry.shape;for(int i=0;i<4;++i)for(int j=0;j<4;++j)m->placedBy[4*i+j]=transform[i][j];}
    const auto& v=o.get<rdl::Vec3fVector>("vertex_list");const auto& counts=o.get<rdl::IntVector>("face_vertex_count");const auto& indices=o.get<rdl::IntVector>("vertices_by_index");need(!v.empty()&&!counts.empty(),"Empty mesh unsupported");
    m->positions.reserve(v.size());m->triangles.reserve(counts.size());
    for(auto p:v){need(std::isfinite(p.x)&&std::isfinite(p.y)&&std::isfinite(p.z)&&(spatial||p.z==0),"Invalid spatial/planar vertex");
