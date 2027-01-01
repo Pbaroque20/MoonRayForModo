@@ -92,10 +92,11 @@ class Said(unittest.TestCase):
                 self.assertRegex(self.lines('Scene cache')[-1], r'^The scene: 2 MB kept, \d+\.\d s$')
                 scene_steps.kept("the scene's meshes", lambda: None)
                 self.assertEqual(self.lines('Scene cache')[-1], "The scene's meshes could not be kept")
-            count = len(self.lines('Scene cache'))
+            # With the Scene cache off nothing is kept (cache_folder.keep), and nothing is said of it.
+            count, asked = len(self.lines('Scene cache')), []
             with mock.patch.object(cache_folder, 'scene_cache', lambda: False):
-                scene_steps.kept('the scene', lambda: self.fail('written'))
-            self.assertEqual(len(self.lines('Scene cache')), count)
+                scene_steps.kept('the scene', lambda: asked.append(True))
+            self.assertEqual((len(self.lines('Scene cache')), asked), (count, [True]))
 
     def test_sizes(self):
         self.assertEqual([scene_steps.size(n) for n in (900, 40000, 247e6, 1.85e9)], ['1 KB', '40 KB', '247 MB', '1.9 GB'])

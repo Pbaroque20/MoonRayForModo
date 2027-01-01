@@ -36,7 +36,7 @@ int main(int count, char** a) {
 class Ready(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.folder = tempfile.TemporaryDirectory()
+        cls.folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         cls.at = Path(cls.folder.name)
         (cls.at / 'main.cpp').write_text(PROGRAM, encoding='utf-8')
         environment = dict(os.environ, PATH=str(COMPILER.parent) + os.pathsep + os.environ['PATH'])

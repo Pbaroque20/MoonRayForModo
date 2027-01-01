@@ -41,7 +41,7 @@ MoonRay itself (XPU, Vector, Scalar) follows no drag: it renders once you let go
 | As Modo comes | 2 pictures a second | 2 | once you let go |
 | With deferred meshops | 17 to 20 | 35 to 43 | 16 to 17 poses a second |
 
-Modo is at the mouse's place 45 ms after your hand there, where it was 150 behind: it is given the newest place alone, not each one on the way. Once you let go, the picture at rest is begun after a quarter to half a second, now and then a second.
+Modo is at the mouse's place 45 ms after your hand there, where it was 150 behind: it is given the newest place alone, not each one on the way. Once you let go, the picture at rest is begun after a quarter of a second to a second.
 
 After a joint is turned by *Undo* or a typed value, the new pose is in the preview after 0.15 to 0.4 seconds (before: about 0.6 in XPU2's RT, 1.7 in MoonLightIPR). After a pull by hand it takes as long, from the moment Modo has finished its own last step.
 

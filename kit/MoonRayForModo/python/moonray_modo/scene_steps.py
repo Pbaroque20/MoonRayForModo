@@ -73,6 +73,7 @@ def kept(what, write):
     """Something of a scene just read is compressed and written to the cache folder (write, which gives its file), beside Modo."""
     from . import cache_folder
     if not cache_folder.scene_cache():
+        write()         # (which keeps nothing then)
         return
     say('Compressing %s, for a quicker start the next time' % what, CACHE)
     began = time.perf_counter()

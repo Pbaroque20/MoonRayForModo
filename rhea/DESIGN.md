@@ -3446,7 +3446,7 @@ In Modo's window, the dragon's shoulder turned by hand in Modo's view beside XPU
 | Modo's view, pictures a second | 2 | 17 to 20 (RT off: 35 to 43) |
 | The preview's poses a second meanwhile | 2 | 16 to 17 (by its own handles about 20); MoonLightIPR 16 to 17 either way |
 | From the hand to Modo | | 45 ms |
-| From the release to the picture at rest being begun | | 0.25 to 0.45 s, now and then up to 1 s |
+| From the release to the picture at rest being begun | | 0.25 to 1 s |
 | A joint turned by a command: the new pose in the preview after | 0.57 to 0.64 s | 0.15 to 0.36 s |
 | The same in MoonLightIPR | 1.6 to 1.7 s | 0.24 to 0.42 s |
 
