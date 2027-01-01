@@ -3535,7 +3535,7 @@ native one. What was worth it:
 | The skins of a step, asked for in one call | 4.0 ms | 2.0 |
 | Weights of edges looked for in the AC Cobra's 108 meshes, none of which has any | 0.73 s | 0.02 |
 | The Cobra read whole, nothing kept of it | 1.7 s | 1.4 |
-| The same written for the renderer again, as after an edit | 0.42 s | 0.15 |
+| The same written for the renderer again with nothing kept of it (a preview keeps its materials' lines from one writing to the next) | 0.42 s | 0.15 |
 | The same packed for MoonLightIPR's first picture | 1.3 s | 0.55 |
 
 In most of it Python was not slow for being Python, but for doing something again or by the way: texture coordinates made lists of pairs, each
@@ -3543,3 +3543,7 @@ run of a mesh's numbers put on behind the others with all of them copied, a mate
 worked out at every writing. What is left of a reading is spread thin: Modo's own Python, asked for items, channels and names one by one, and the
 native parts themselves. Edges are not for several threads: asked for by their points by several at once, each with accessors of its own as they
 may for points and polygons, Modo ended.
+
+The user: "get the last two in c++". What was largest of the first writing and of the packing is: the maps of a material that come to one colour (`MR_folded`,
+native-modo/constant_maps.cpp) and a polygon mesh cut and laid out for MoonLightIPR, on several threads (`MR_pack_mesh`, triangulate.cpp). Both give what
+Python gives, to the letter and to the byte (`tests/test_written_natively.py`), and leave to it what they do not read as it does.

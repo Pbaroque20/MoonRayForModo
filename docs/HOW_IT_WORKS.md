@@ -160,6 +160,7 @@ work in C++ inside Modo's process.
 | Places | `MR_item_places` | Where many items stand, in one call: what each step of a drag asks in a scene with mesh instances or channel modifiers. |
 | Joints | `MR_skin`, `MR_skins_points` | The points of a character that joints bend, worked out at each step of a pull without Modo's own evaluation: 2 ms for a dragon of 80,000 points, where Modo takes 50 to 60. |
 | Listeners | `MR_doorman` | Modo tells its listeners of every channel that changes and every command that is run. The adapter hands on to each part of the kit only what it waits for: 4 ms a step for 400 items moved at once, where it was 26. |
+| Writing | `MR_folded`, `MR_pack_mesh` | The plain colours of a material worked out as its scene is written, and a mesh cut and laid out for MoonLightIPR on several threads. |
 | A list of surfaces | `MR_surface_list` | Which surfaces a scene has and how each is shaded, worked out without the render cache where every mesh was read straight |
 | Shading | `MR_shader_stacks`, `MR_procedural_bake` | The Shader Tree's layers for each surface, and Modo's procedural textures baked where MoonRay has no counterpart. |
 | Environments | `MR_environment_layers`, `MR_environment_blend`, `MR_environment_projected` | Gradients, physical skies, procedurals and images in any projection, laid out as the latitude-longitude picture MoonRay lights with. |

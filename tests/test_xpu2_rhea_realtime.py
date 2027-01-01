@@ -164,7 +164,9 @@ class Drags(unittest.TestCase):
     def test_the_live_tick_follows_xpu2_drags(self):
         text = (SOURCE / 'panel.py').read_text(encoding='utf-8')
         self.assertIn('xdrag=not ipr and self._xpu2_drags()', text)
-        self.assertIn('polled=self._camera_moved() if held and (ipr or xdrag) and not full else set()', text)
+        # (But where the drag's steps are of something else, and all that it reaches is known: the viewport's camera stands.)
+        self.assertIn("polled=self._camera_moved() if held and (ipr or xdrag) and not full and 'of things' not in (self.__dict__.get('_known_in_pull') or ()) else set()", text)
+        self.assertIn('if others and not carried and all_told(self._drag_reshaped,others) and', text)
         self.assertIn("if not self.preferences.get('xpu2/follow_drags'):return False", text)
         # A step sent as it comes: not held at a first sample as MoonLightIPR's are.
         self.assertIn("elif fast is not None and xdrag:", text)

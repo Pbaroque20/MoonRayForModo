@@ -57,6 +57,11 @@ dozen of them, and most wait for one kind of item or two commands: they cost Mod
 own thread: points and polygons may be read by several at once, each with accessors of its own, but edges asked for by their points end Modo so. It asks
 first whether the map of weights holds anything, which most do not.
 
+`constant_maps.cpp` (`MR_folded`) works out the maps of a material that come to one colour everywhere, as a scene is written, and `MR_pack_mesh`
+(`triangulate.cpp`) cuts a polygon mesh into triangles and lays it out as MoonLightIPR is handed it, on several threads. `moonray_modo/constant_maps.py` and
+`moonlightipr_scene.mesh_payload` do the same in Python where the adapter is older or leaves something to them; `tests/test_written_natively.py` holds both
+ways against each other, to the letter and to the byte.
+
 `pick.cpp` answers a click in the preview: the nearest surface under the pointer (`MR_pick`) and the outline of its mesh
 (`MR_outline`), every triangle tried on all of the machine's threads, nothing worked out beforehand and nothing kept. A hull of
 2.5 million polygons: 0.03 s and 0.1 s beside a render, where Python took 15 s for its first click and drew no outline.

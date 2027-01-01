@@ -26,7 +26,8 @@ class PolledCameraNotKeptForTheRelease(unittest.TestCase):
     def test_only_what_modo_told_is_kept(self):
         body, _ = source(PANEL, '_live_tick')
         self.assertIn('told=set(items)\n            items|=polled', body)
-        self.assertIn('if fast is not None:\n                    moved.update(told)', body)
+        kept = body[body.index("self._known_in_pull['of things']=True"):]
+        self.assertTrue(kept.split('\n', 1)[1].startswith('                    moved.update(told);self._moves_only='), kept[:200])
         self.assertNotIn('if fast is not None:moved.update(items);self._moves_only', body)
 
 

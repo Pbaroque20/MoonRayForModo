@@ -736,9 +736,26 @@ def _laid(flags, *pieces):
     """A mesh's data put together of its runs of numbers, and the key that its content gives it: (key, data). In one go: put on one by one, each had all that
     was there copied again, eight times over in all, and a car of ten million triangles has a gigabyte of it."""
     payload = b''.join(pieces)
-    key = hashlib.blake2b(struct.pack('<I', flags), digest_size=8)
-    key.update(payload)
-    return key.digest(), payload
+    return _keyed(flags, payload), payload
+
+
+def _keyed(flags, payload):
+    """The key of a mesh's data: by the adapter's mark of it, a tenth of the time BLAKE2b takes over as much."""
+    from .rows import mark
+    return hashlib.blake2b(struct.pack('<I', flags) + mark(payload).encode('ascii'), digest_size=8).digest()
+
+
+def _mesh_natively(mesh, normals, closing, resting, hard, face_materials, material_index, sets, smooth):
+    """mesh_payload's (flags, data) of a mesh as Modo handed it over, by the geometry adapter in one go (rows.packed_mesh); None where it is Python's to do."""
+    from .polygons import _RULES
+    from .rows import packed_mesh
+    default = material_index['']
+    ids = face_tags.each(face_materials, lambda tag: material_index.get(tag, default), 'I') if face_materials is not None else None
+    payload = packed_mesh(mesh['vertices'], mesh['faces'], _RULES['clean'], normals or None, closing, resting, hard or None, ids, [values for _, values in sets])
+    if payload is None:
+        return None
+    return ((MESH_HAS_NORMALS if normals else MESH_SMOOTH if smooth else 0) | (MESH_HAS_MATERIAL_IDS if ids is not None else 0) | (MESH_HAS_UVS if sets else 0)
+            | (MESH_MOVES if closing is not None else 0) | (MESH_HAS_REST if resting is not None else 0) | (MESH_HARD_EDGES if hard else 0)), payload
 
 
 def cage_payload(mesh, material_index, slots, warnings):
@@ -1291,6 +1308,15 @@ def mesh_payload(mesh, material_index, slots, simplified=None, rest=False):
             return held
     if face_materials is not None and len(face_materials) != len(faces):
         raise ValueError('Face materials must match the face count')
+    made = None if simplified else _mesh_natively(mesh, normals, closing, resting, hard, face_materials, material_index, sets, smooth)
+    if made is not None:
+        slot_map = [-1] * UV_SLOTS
+        for place, (slot, _) in enumerate(sets):
+            slot_map[slot] = place
+        _packed[signature] = (_keyed(*made), *made, struct.pack('<%di' % UV_SLOTS, *slot_map))
+        if lasting:
+            cache_folder.keep('MoonLightIPR/meshes', ('mesh', PACKED_FORM, signature), _packed[signature])
+        return _packed[signature]
     held = flat(faces)
     if held is not None and held[0].typecode == 'i':
         # The corners as they were handed over; one below zero reads as too high a point, and is refused below.

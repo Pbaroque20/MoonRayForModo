@@ -116,7 +116,8 @@ class Cage(unittest.TestCase):
         import hashlib
         runs = (struct.pack('<2I', 3, 1), array('f', [1.5, -2.0, 3.25]), array('I', [0, 1, 2]), array('f'), memoryview(array('f', [7.0])), b'end')
         whole = b''.join(run if isinstance(run, bytes) else run.tobytes() for run in runs)
-        self.assertEqual(moonlightipr_scene._laid(5, *runs), (hashlib.blake2b(struct.pack('<I', 5) + whole, digest_size=8).digest(), whole))
+        from moonray_modo.rows import mark
+        self.assertEqual(moonlightipr_scene._laid(5, *runs), (hashlib.blake2b(struct.pack('<I', 5) + mark(whole).encode('ascii'), digest_size=8).digest(), whole))
         source = pathlib.Path(moonlightipr_scene.__file__).read_text(encoding='utf-8')
         self.assertNotIn('.tobytes() +', source)
         self.assertNotIn('payload +=', source)

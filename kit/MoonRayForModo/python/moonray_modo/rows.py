@@ -329,6 +329,34 @@ def kinds(values, count, table=None, sort=False):
     return order[:found], out, starts[:found + 1] if sort else None, faces
 
 
+def packed_mesh(vertices, faces, clean, normals=None, closing=None, resting=None, hard=None, materials=None, uvs=()):
+    """A polygon mesh cut into triangles and laid out as MoonLightIPR is handed it (moonlightipr_scene.mesh_payload), by the adapter on several threads
+    (MR_pack_mesh). None where it cannot (lists, no adapter or an older one) and where something is not as it should be: Python's to do, or to say."""
+    native = _native()
+    if not hasattr(native, 'MR_pack_mesh'):
+        return None
+    points, run, sizes = numbers(vertices, 3), corners(faces), counts(faces)
+    others, maps = [(value, numbers(value, 3)) for value in (normals, closing, resting, hard)], [numbers(value, 2) for value in uvs]
+    if points is None or run is None or sizes is None or run.itemsize != 4 or sizes.itemsize != 4 or any(
+            value is not None and held is None for value, held in others) or any(held is None for held in maps):
+        return None
+    corner_total, total, triangles = len(run), len(sizes), len(run) - 2 * len(sizes)
+    normals, closing, resting, hard = (held for _, held in others)
+    if total < 1 or triangles < total or any(held is not None and len(held) != wanted for held, wanted in (
+            (normals, 3 * corner_total), (closing, len(points)), (resting, len(points)), (hard, 3 * corner_total), (materials, total))) or any(
+            len(held) != 2 * corner_total for held in maps) or (materials is not None and materials.itemsize != 4):
+        return None
+    made = corner_total if normals is not None else len(points) // 3
+    size = (8 + 12 * made * (1 + sum(held is not None for held in (normals, closing, resting))) + triangles * (12 + (4 if materials is not None else 0)
+            + (36 if hard is not None else 0) + 24 * len(maps)) + (4 if maps else 0))
+    given = [None if held is None else _address(held) for held in [points, run, sizes, normals, closing, resting, hard, materials] + maps]
+    out = bytes(size)       # (Windows gives the pages as they are written to, by each thread its own.)
+    call = native.MR_pack_mesh
+    call.argtypes, call.restype = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_longlong], ctypes.c_int
+    return None if call((ctypes.c_void_p * len(given))(*given), (ctypes.c_longlong * 4)(len(points) // 3, corner_total, total, len(maps)), 1 if clean else 0,
+                        out, size) else out
+
+
 def finite(values):
     """Whether every number of a 32-bit float array is finite, by the adapter; None where it cannot be asked."""
     native = _native()

@@ -46,8 +46,9 @@ def _colour(text):
 
 
 def _mean(colour):
-    # (The very number where all three are the same: their mean may be a hair off it.)
-    return colour[0] if colour[0] == colour[1] == colour[2] else sum(colour) / 3.0
+    # (The very number where all three are the same: their mean may be a hair off it. Added up one by one, as the adapter does: sum() has been more exact since
+    # Python 3.12, and Modo's is 3.9.)
+    return colour[0] if colour[0] == colour[1] == colour[2] else (colour[0] + colour[1] + colour[2]) / 3.0
 
 
 def _worked_out(kind, held):
@@ -69,7 +70,7 @@ def _worked_out(kind, held):
         if mode == 10 and not set(held) - {'mode', 'background', 'foreground', 'normal', 'coordinates'}:
             # The working space's matrix, a row in each.
             rows, over = [plain.get(key) for key in ('background', 'normal', 'coordinates')], plain.get('foreground')
-            return tuple(sum(a * b for a, b in zip(row, over)) for row in rows) if over and all(rows) else None
+            return tuple(row[0] * over[0] + row[1] * over[1] + row[2] * over[2] for row in rows) if over and all(rows) else None
         if mode == 11 and set(held) == {'mode', 'foreground', 'background'}:
             # How much a filled solid stops, by the colour that comes through it and how dense it is; and by a distance.
             dense = max(0.0, plain['background'][0])
@@ -110,8 +111,27 @@ def folded(lines, asked=()):
     if held is None:
         if len(_FOLDED) >= _FOLDED_MOST:
             _FOLDED.clear()
-        held = _FOLDED[key] = tuple(_given_way(*key))
+        held = _FOLDED[key] = tuple(_natively(*key) or _given_way(*key))
     return list(held)
+
+
+def _natively(lines, asked):
+    """What _given_way makes of them, by the geometry adapter (native-modo/constant_maps.cpp), to the letter; None where it is left to Python."""
+    import ctypes
+    from .rows import _native
+    native = _native()
+    if not hasattr(native, 'MR_folded'):
+        return None
+    try:
+        text, other = '\0'.join(lines).encode('ascii'), '\0'.join(asked).encode('ascii')
+    except UnicodeEncodeError:
+        return None
+    if text.count(b'\0') != len(lines) - 1:
+        return None
+    call, size = native.MR_folded, ctypes.c_longlong()
+    call.argtypes, call.restype = [ctypes.c_char_p, ctypes.c_longlong, ctypes.c_char_p, ctypes.c_longlong, ctypes.c_void_p], ctypes.c_void_p
+    made = call(text, len(text), other, len(other), ctypes.addressof(size))
+    return ctypes.string_at(made, size.value).decode('ascii').split('\0') if made else None
 
 
 def _given_way(lines, asked):

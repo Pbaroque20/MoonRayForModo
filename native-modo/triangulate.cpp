@@ -6,8 +6,12 @@
 // face was a step of its own (a car's 291 meshes with n-gons, 6.7 s of a scene written; MoonLightIPR's packing of a mesh
 // of quads, a corner at a time).
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <limits>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -168,4 +172,124 @@ extern "C" __declspec(dllexport) int MR_triangulate(const double* points, long l
     made[0] = cornersMade;
     made[1] = facesMade;
     return 0;
+}
+
+namespace {
+// work(hand) for each of so many hands at once, 0 by this thread. They ask Modo for nothing, and work throws nothing.
+template <class Work> void atOnce(int hands, const Work& work) {
+    std::vector<std::thread> others;
+    try {
+        for (int hand = 1; hand < hands; ++hand) others.emplace_back([&work, hand] { work(hand); });
+    } catch (...) {}
+    const int had = int(others.size()) + 1;
+    work(0);
+    for (int hand = had; hand < hands; ++hand) work(hand);      // (no thread to be had for it)
+    for (std::thread& other : others) other.join();
+}
+bool sound(const float* values, long long count) {
+    bool all = true;
+    for (long long k = 0; k < count; ++k) all &= std::fabs(values[k]) <= std::numeric_limits<float>::max();
+    return all;
+}
+}  // namespace
+
+// A polygon mesh as MoonLightIPR is handed it (moonlightipr_scene.mesh_payload, which lays it out the same way where this cannot be asked): cut into triangles
+// as MR_triangulate cuts them, each number laid where the session reads it, on several threads. In Python each run was gathered, copied and put on behind the
+// others by itself: 0.3 s of the AC Cobra's first picture, 2 of a car of ten million triangles (2027-01-01).
+// in: the points (three floats each), the corners, each face's number of them; then, or null, a normal for each corner, the points as the shutter closes, the
+// points at rest, a normal for each corner whose edges are hard, each face's material; then the sets of texture coordinates, two floats a corner. sizes: how
+// many points, corners, faces and sets. room: what it comes to (rows.packed_mesh). 0; else something is not as it should be, which Python says.
+extern "C" __declspec(dllexport) int MR_pack_mesh(const void* const* in, const long long* sizes, int clean, unsigned char* out, long long room) {
+    try {
+        const auto points = static_cast<const float*>(in[0]), normals = static_cast<const float*>(in[3]), hard = static_cast<const float*>(in[6]);
+        const auto corners = static_cast<const uint32_t*>(in[1]), materials = static_cast<const uint32_t*>(in[7]);
+        const auto counts = static_cast<const int32_t*>(in[2]);
+        const float* const ways[2] = {static_cast<const float*>(in[4]), static_cast<const float*>(in[5])};
+        const long long pointCount = sizes[0], cornerCount = sizes[1], faceCount = sizes[2], sets = sizes[3], triangles = cornerCount - 2 * faceCount;
+        const long long made = normals ? cornerCount : pointCount;      // the vertices it has: with normals of their own, one a corner
+        if (faceCount < 1 || triangles < faceCount || made > 0xffffffffLL || triangles > 0xffffffffLL) return 1;
+        // Where each run goes, one behind another.
+        unsigned char* at = out;
+        const auto run = [&](bool there, long long bytes) { unsigned char* const from = at; if (there) at += bytes; return there ? from : nullptr; };
+        unsigned char* const head = run(true, 8);
+        float* const positions = reinterpret_cast<float*>(run(true, 12 * made));
+        float* const shading = reinterpret_cast<float*>(run(normals, 12 * made));
+        uint32_t* const indices = reinterpret_cast<uint32_t*>(run(true, 12 * triangles));
+        uint32_t* const worn = reinterpret_cast<uint32_t*>(run(materials, 4 * triangles));
+        unsigned char* const many = run(sets > 0, 4);
+        std::vector<float*> maps;
+        for (long long k = 0; k < sets; ++k) maps.push_back(reinterpret_cast<float*>(run(true, 24 * triangles)));
+        float* moved[2];
+        for (int k = 0; k < 2; ++k) moved[k] = reinterpret_cast<float*>(run(ways[k], 12 * made));
+        float* const keys = reinterpret_cast<float*>(run(hard, 36 * triangles));
+        if (at - out != room) return 2;
+        const uint32_t told[2] = {uint32_t(made), uint32_t(triangles)}, setsTold = uint32_t(sets);
+        std::memcpy(head, told, 8);
+        if (many) std::memcpy(many, &setsTold, 4);
+        // Each hand's faces, and the first corner of them.
+        const int hands = cornerCount < 60000 ? 1 : int(std::min(8u, std::max(1u, std::thread::hardware_concurrency())));
+        std::vector<long long> first(size_t(hands) + 1), corner(size_t(hands) + 1);
+        long long sum = 0;
+        for (int hand = 0, next = 0; hand <= hands; ++hand) {
+            const long long upTo = faceCount * hand / hands;
+            for (; next < upTo; ++next) { if (counts[next] < 3) return 3; sum += counts[next]; }
+            first[size_t(hand)] = upTo, corner[size_t(hand)] = sum;
+        }
+        if (sum != cornerCount) return 3;
+        std::atomic<bool> bad{false};
+        const auto byHand = [&](long long count, int hand) { return count * hand / hands; };
+        atOnce(hands, [&](int hand) {
+            bool well = true;
+            for (long long c = corner[size_t(hand)]; c < corner[size_t(hand) + 1]; ++c) well &= (long long)corners[c] < pointCount;
+            if (!well) { bad = true; return; }
+            // The vertices: a point each, or a corner each.
+            const long long from = byHand(made, hand), to = byHand(made, hand + 1);
+            const auto laid = [&](const float* what, float* where) {
+                if (!normals) std::memcpy(where + 3 * from, what + 3 * from, size_t(12 * (to - from)));
+                else for (long long c = from; c < to; ++c) {
+                    if ((long long)corners[c] >= pointCount) { well = false; return; }
+                    std::memcpy(where + 3 * c, what + 3LL * corners[c], 12);
+                }
+                well &= sound(where + 3 * from, 3 * (to - from));
+            };
+            laid(points, positions);
+            for (int k = 0; k < 2; ++k) if (ways[k]) laid(ways[k], moved[k]);
+            if (normals) {
+                std::memcpy(shading + 3 * from, normals + 3 * from, size_t(12 * (to - from)));
+                well &= sound(shading + 3 * from, 3 * (to - from));
+            }
+            // The triangles.
+            std::vector<V> polygon;
+            std::vector<uint32_t> cut;
+            long long c = corner[size_t(hand)], t = c - 2 * first[size_t(hand)];
+            const long long began = t;
+            for (long long f = first[size_t(hand)]; f < first[size_t(hand) + 1]; ++f) {
+                const long long size = counts[f];
+                cut.clear();
+                if (size > 4) {
+                    polygon.resize(size_t(size));
+                    for (long long k = 0; k < size; ++k) {
+                        const float* p = points + 3LL * corners[c + k];
+                        polygon[size_t(k)] = {p[0], p[1], p[2]};
+                    }
+                    if (!earClip(polygon, clean != 0, cut)) cut.clear();
+                }
+                if (cut.empty()) for (long long k = 1; k + 1 < size; ++k) { cut.push_back(0); cut.push_back(uint32_t(k)); cut.push_back(uint32_t(k + 1)); }
+                if ((long long)cut.size() != 3 * (size - 2)) { well = false; break; }
+                for (size_t k = 0; k < cut.size(); ++k) {
+                    const long long place = c + cut[k], to3 = 3 * t + (long long)k;
+                    indices[to3] = normals ? uint32_t(place) : corners[place];
+                    for (long long set = 0; set < sets; ++set) std::memcpy(maps[size_t(set)] + 2 * to3, static_cast<const float*>(in[8 + set]) + 2 * place, 8);
+                    if (keys) std::memcpy(keys + 3 * to3, hard + 3 * place, 12);
+                }
+                if (worn) for (long long k = 0; k < size - 2; ++k) worn[t + k] = materials[f];
+                c += size, t += size - 2;
+            }
+            for (long long set = 0; set < sets && well; ++set) well &= sound(maps[size_t(set)] + 6 * began, 6 * (t - began));
+            if (keys && well) well &= sound(keys + 9 * began, 9 * (t - began));
+            if (!well) bad = true;
+        });
+        return bad ? 4 : 0;
+    } catch (...) {}
+    return -1;
 }
