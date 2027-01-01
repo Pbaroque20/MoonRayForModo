@@ -2,7 +2,7 @@
 
 [0.5.7.1](#new-in-0571) · [0.5.7](#new-in-057) · [0.5.6.3](#new-in-0563) · [0.5.6.2](#new-in-0562) · [0.5.6.1](#new-in-0561) · [0.5.6](#new-in-056) · [0.5.5.1.2](#new-in-05512) · [0.5.5.1.1](#new-in-05511) · [0.5.5.1](#new-in-0551) · [0.5.5](#new-in-055) · [0.5.4.3.1](#new-in-05431) · [0.5.4.3](#new-in-0543) · [0.5.4.2](#new-in-0542) · [0.5.4.1](#new-in-0541) · [0.5.4](#new-in-054) · [0.5.3.2](#new-in-0532) · [0.5.3.1](#new-in-0531) · [0.5.3](#new-in-053) · [0.5.2.2](#new-in-0522) · [0.5.2.1](#new-in-0521) · [0.5.2](#new-in-052) · [0.5.1](#new-in-051) · [0.5](#moonray-xpu2)
 
-All versions: [0.6](WHATS_NEW_06.md) · **0.5** · [0.4](WHATS_NEW_04.md) · [0.3.51](WHATS_NEW_0351.md) · [0.3.50](WHATS_NEW_0350.md) · [front page](../README.md)
+All versions: [0.7](WHATS_NEW_07.md) · [0.6](WHATS_NEW_06.md) · **0.5** · [0.4](WHATS_NEW_04.md) · [0.3.51](WHATS_NEW_0351.md) · [0.3.50](WHATS_NEW_0350.md) · [front page](../README.md)
 
 0.5 is a **pre-production release**: the plugin is no longer experimental, and it brings a new GPU renderer, MoonRay XPU2.
 

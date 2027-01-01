@@ -2,7 +2,7 @@
 
 [0.6.6](#new-in-066) · [0.6.5.3](#new-in-0653) · [0.6.5.2](#new-in-0652) · [0.6.5.1](#new-in-0651) · [0.6.5](#new-in-065) · [0.6.4.2](#new-in-0642) · [0.6.4.1](#new-in-0641) · [0.6.4](#new-in-064) · [0.6.3.4.1](#new-in-06341) · [0.6.3.4](#new-in-0634) · [0.6.3.3](#new-in-0633) · [0.6.3.2](#new-in-0632) · [0.6.3.1](#new-in-0631) · [0.6.3](#new-in-063) · [0.6.2](#new-in-062) · [0.6.1](#new-in-061) · [0.6](#modos-textures-as-modo-draws-them)
 
-All versions: **0.6** · [0.5](WHATS_NEW_05.md) · [0.4](WHATS_NEW_04.md) · [0.3.51](WHATS_NEW_0351.md) · [0.3.50](WHATS_NEW_0350.md) · [front page](../README.md)
+All versions: [0.7](WHATS_NEW_07.md) · **0.6** · [0.5](WHATS_NEW_05.md) · [0.4](WHATS_NEW_04.md) · [0.3.51](WHATS_NEW_0351.md) · [0.3.50](WHATS_NEW_0350.md) · [front page](../README.md)
 
 \* Names with an asterisk are proposed candidates for extending MoonRay: classes written for this kit, not DreamWorks' own.
 

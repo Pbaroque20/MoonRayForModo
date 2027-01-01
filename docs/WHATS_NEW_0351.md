@@ -1,6 +1,6 @@
 # What's new in 0.3.51
 
-All versions: [0.6](WHATS_NEW_06.md) · [0.5](WHATS_NEW_05.md) · [0.4](WHATS_NEW_04.md) · **0.3.51** · [0.3.50](WHATS_NEW_0350.md) · [front page](../README.md)
+All versions: [0.7](WHATS_NEW_07.md) · [0.6](WHATS_NEW_06.md) · [0.5](WHATS_NEW_05.md) · [0.4](WHATS_NEW_04.md) · **0.3.51** · [0.3.50](WHATS_NEW_0350.md) · [front page](../README.md)
 
 **0.3.51.3** is 0.3.51.2 with Safe Denoising no longer holding a render back:
 

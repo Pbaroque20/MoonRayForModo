@@ -2,7 +2,7 @@
 
 [0.4.3.1](#new-in-0431) · [0.4.3](#new-in-043) · [0.4.2.1](#new-in-0421) · [0.4.2](#new-in-042) · [0.4.1](#new-in-041) · [0.4](#new-in-04)
 
-All versions: [0.6](WHATS_NEW_06.md) · [0.5](WHATS_NEW_05.md) · **0.4** · [0.3.51](WHATS_NEW_0351.md) · [0.3.50](WHATS_NEW_0350.md) · [front page](../README.md)
+All versions: [0.7](WHATS_NEW_07.md) · [0.6](WHATS_NEW_06.md) · [0.5](WHATS_NEW_05.md) · **0.4** · [0.3.51](WHATS_NEW_0351.md) · [0.3.50](WHATS_NEW_0350.md) · [front page](../README.md)
 
 ## New in 0.4.3.1
 

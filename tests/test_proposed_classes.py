@@ -55,7 +55,7 @@ class Documents(unittest.TestCase):
         self.assertGreaterEqual(named, 5)
 
     def test_the_front_page_says_so_in_the_users_words(self):
-        for name in ('README.md', 'docs/WHATS_NEW_06.md'):
+        for name in ('README.md', 'docs/WHATS_NEW_06.md', 'docs/WHATS_NEW_07.md'):
             self.assertIn('\\* Names with an asterisk are proposed candidates for extending MoonRay', (ROOT / name).read_text(encoding='utf-8'))
 
 

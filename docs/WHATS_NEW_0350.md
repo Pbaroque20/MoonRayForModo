@@ -1,6 +1,6 @@
 # What's new in 0.3.50.1 and 0.3.50.2
 
-All versions: [0.6](WHATS_NEW_06.md) · [0.5](WHATS_NEW_05.md) · [0.4](WHATS_NEW_04.md) · [0.3.51](WHATS_NEW_0351.md) · **0.3.50** · [front page](../README.md)
+All versions: [0.7](WHATS_NEW_07.md) · [0.6](WHATS_NEW_06.md) · [0.5](WHATS_NEW_05.md) · [0.4](WHATS_NEW_04.md) · [0.3.51](WHATS_NEW_0351.md) · **0.3.50** · [front page](../README.md)
 
 A summary of what changed since the packaged 0.3.49 kit. 0.3.50.1 was released on October 9,
 2026, and 0.3.50.2 the same day with one fix, marked below. Most of it was checked in a separate test copy of Modo 16.1v9 driven by scripts, and
