@@ -327,6 +327,35 @@ extern "C" __declspec(dllexport) const MeshRead* MR_mesh_read(void* object, int 
     } catch (...) {}
     return nullptr;
 }
+// How many polygons of a mesh are no surface (a curve, a line, a loose point), and how many have fewer than three corners, without its being read: found, two
+// numbers. 0, or -1 where it cannot be told.
+extern "C" __declspec(dllexport) int MR_mesh_lines(void* object, int* found, int threads) {
+    try {
+        CLxUser_Mesh mesh;
+        mesh.set(static_cast<ILxUnknownID>(object));
+        if (!mesh.test()) return -1;
+        const int count = mesh.NPolygons();
+        std::atomic<int> lines{0}, small{0};
+        Hands hands(mesh, std::size_t(std::max(count, 0)), threads);
+        hands.share(count, 1024, [&](Hand& hand, int from, int to) {
+            int no = 0, few = 0;
+            for (int i = from; i < to; ++i) {
+                LXtID4 type = 0;
+                unsigned corners = 0;
+                if (LXx_FAIL(hand.polygons.SelectByIndex(i))) throw std::runtime_error("Polygon unavailable");
+                hand.polygons.Type(&type);
+                if (!surface(type)) { ++no; continue; }
+                hand.polygons.VertexCount(&corners);
+                few += corners < 3;
+            }
+            lines += no, small += few;
+        });
+        found[0] = lines, found[1] = small;
+        return 0;
+    } catch (...) {}
+    return -1;
+}
+
 extern "C" __declspec(dllexport) void MR_mesh_free(const MeshRead* read) { delete static_cast<const Reading*>(read); }
 // Keeps the threads that read meshes from now until called with keep 0: around the reading of a whole scene.
 extern "C" __declspec(dllexport) void MR_mesh_threads(int keep) {

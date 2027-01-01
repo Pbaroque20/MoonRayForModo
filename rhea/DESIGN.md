@@ -3523,3 +3523,23 @@ In Modo's window, the user's layout, the head seen from near, an RTX 3090 and a 
 | The same by the preview's handles | 11 to 15 | 23 |
 | Its shoulder seen from afar, the preview in a window of its own: a step of Modo's beside XPU2's RT (RT off: 18 ms) | 48 ms | 33 |
 | Poses a second meanwhile, and by the preview's handles | 18, 20 | 25 to 26, 27 to 28 |
+
+**Which of the kit's Python ought to be C++.** The user asked that next. Looked for in two ways: every function that goes through numbers in
+loops (181), and by the clock, where the time of reading, writing and packing four scenes goes. Most of the 181 run once for a thing that is made
+once (a tube's cage, a ramp's picture), take a few thousand numbers (Smart Render's look at the noise), or are the Python way kept beside a
+native one. What was worth it:
+
+| | Before | Now |
+|---|---|---|
+| The kit's dozen listeners, told of every channel and every command of Modo's, in any scene, with no preview open (`native-modo/doorman.cpp`): 400 items moved at once | 26 ms a step | 4 |
+| The skins of a step, asked for in one call | 4.0 ms | 2.0 |
+| Weights of edges looked for in the AC Cobra's 108 meshes, none of which has any | 0.73 s | 0.02 |
+| The Cobra read whole, nothing kept of it | 1.7 s | 1.4 |
+| The same written for the renderer again, as after an edit | 0.42 s | 0.15 |
+| The same packed for MoonLightIPR's first picture | 1.3 s | 0.55 |
+
+In most of it Python was not slow for being Python, but for doing something again or by the way: texture coordinates made lists of pairs, each
+run of a mesh's numbers put on behind the others with all of them copied, a material's rows looked for among all of the tree's, its plain maps
+worked out at every writing. What is left of a reading is spread thin: Modo's own Python, asked for items, channels and names one by one, and the
+native parts themselves. Edges are not for several threads: asked for by their points by several at once, each with accessors of its own as they
+may for points and polygons, Modo ended.

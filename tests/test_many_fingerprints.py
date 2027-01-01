@@ -92,6 +92,28 @@ class Together(unittest.TestCase):
         # that could not be read nothing is known.
         self.assertEqual(mesh_reader.SURFACES_ONLY, {'body': (30, 60), 'wheel': (10, 20), 'wire': None, 'speck': None})
 
+    def test_a_mesh_not_known_yet_is_asked_for_at_once(self):
+        """Without the Scene cache no mesh has such a fingerprint: 700,000 polygons of a car's were asked one by one in Python what they are."""
+        said, asked = {16: (0, 0), 32: (3, 0), 64: (0, 2), 48: None}, []
+
+        def lines(address, found, threads):
+            asked.append((address, threads))
+            if said[address] is None:
+                return -1
+            held = (mesh_reader.ctypes.c_int * 2).from_address(found)
+            held[0], held[1] = said[address]
+            return 0
+        call = mock.Mock(side_effect=lines, argtypes=None)
+        with mock.patch.object(mesh_reader, 'bridge', return_value=types.SimpleNamespace(MR_mesh_lines=call)):
+            self.assertEqual([mesh_reader.faces_alone(_Mesh(address, b'', 1)) for address in (16, 32, 64, 48)], [True, False, False, None])
+            self.assertEqual(asked, [(16, 0), (32, 0), (64, 0), (48, 0)])
+        for adapter in (None, types.SimpleNamespace()):
+            with mock.patch.object(mesh_reader, 'bridge', return_value=adapter):
+                self.assertIsNone(mesh_reader.faces_alone(_Mesh(16, b'', 1)))
+        source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/extra_geometry.py').read_text(encoding='utf-8')
+        walked = source[source.index('def _of_mesh('):]
+        self.assertLess(walked.index('alone=None if known else mesh_reader.faces_alone(mesh)'), walked.index('for i in range(0 if known else mesh.PolygonCount()):'))
+
     def test_an_adapter_that_cannot_is_asked_mesh_by_mesh(self):
         self.said = -1
         self.assertEqual(self.prints(self.newer), self.prints(self.older))

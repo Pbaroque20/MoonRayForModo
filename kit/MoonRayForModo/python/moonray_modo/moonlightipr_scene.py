@@ -732,6 +732,15 @@ def _dressed(face_materials, material_index):
     return tuple(sorted((tag, material_index.get(tag, default)) for tag in face_tags.run(face_materials)[0]))
 
 
+def _laid(flags, *pieces):
+    """A mesh's data put together of its runs of numbers, and the key that its content gives it: (key, data). In one go: put on one by one, each had all that
+    was there copied again, eight times over in all, and a car of ten million triangles has a gigabyte of it."""
+    payload = b''.join(pieces)
+    key = hashlib.blake2b(struct.pack('<I', flags), digest_size=8)
+    key.update(payload)
+    return key.digest(), payload
+
+
 def cage_payload(mesh, material_index, slots, warnings):
     """A subdivision surface as its control cage, which the session refines.
 
@@ -748,7 +757,7 @@ def cage_payload(mesh, material_index, slots, warnings):
     with_weights(mesh, available, slots)
     sets = sorted((slot, available[key]) for key, slot in slots.items() if available.get(key))
     creases = mesh.get('creases') or []
-    from .rows import corner_count as count_corners, corners as flat_corners, counts as flat_counts
+    from .rows import corner_count as count_corners, corners as flat_corners, counts as flat_counts, least, most
     corner_count = count_corners(faces)
     level = max(0, min(6, int(mesh.get('subdivision_level', 3))))
     wanted = level
@@ -778,7 +787,7 @@ def cage_payload(mesh, material_index, slots, warnings):
         except (TypeError, OverflowError):
             raise ValueError('Invalid face in ' + mesh['name'])
         sizes = array('I', map(len, faces))
-    if not len(sizes) or min(sizes) < 3 or max(corners) >= len(vertices):
+    if not len(sizes) or least(sizes) < 3 or most(corners) >= len(vertices):
         raise ValueError('Invalid face in ' + mesh['name'])
     positions = _numbers(vertices, 3)
     if not _finite(positions):
@@ -792,8 +801,9 @@ def cage_payload(mesh, material_index, slots, warnings):
         if len(values) != len(corners):
             raise ValueError('Texture coordinates of %s must match its polygon corners' % mesh['name'])
         slot_map[slot] = len(uvs)
-        uvs.append(array('f', chain.from_iterable(values)))
-        if len(uvs[-1]) != len(corners) * 2 or not math.isfinite(sum(uvs[-1])):
+        # (The run they came in: made lists of first, one pair at a time, they took half a second of a car's first picture.)
+        uvs.append(_numbers(values, 2))
+        if len(uvs[-1]) != len(corners) * 2 or not _finite(uvs[-1]):
             raise ValueError('Mesh %s has invalid texture coordinates' % mesh['name'])
     edges, sharpness = array('I'), array('f')
     for a, b, sharp in creases:
@@ -802,12 +812,8 @@ def cage_payload(mesh, material_index, slots, warnings):
         edges.extend((a, b))
         sharpness.append(float(sharp))
     flags = MESH_SUBDIVIDE | MESH_SMOOTH | (MESH_HAS_MATERIAL_IDS if face_materials is not None else 0) | (MESH_HAS_UVS if uvs else 0)
-    payload = (struct.pack('<5I', len(vertices), len(faces), len(corners), level, len(sharpness)) + positions.tobytes() + sizes.tobytes()
-               + corners.tobytes() + material_ids.tobytes())
-    if uvs:
-        payload += struct.pack('<I', len(uvs)) + b''.join(values.tobytes() for values in uvs)
-    payload += edges.tobytes() + sharpness.tobytes()
-    key = hashlib.blake2b(struct.pack('<I', flags) + payload, digest_size=8).digest()
+    key, payload = _laid(flags, struct.pack('<5I', len(vertices), len(faces), len(corners), level, len(sharpness)), positions, sizes, corners, material_ids,
+                         *([struct.pack('<I', len(uvs))] + uvs if uvs else []), edges, sharpness)
     _packed[signature] = (key, flags, payload, struct.pack('<%di' % UV_SLOTS, *slot_map))
     return _packed[signature]
 
@@ -1400,11 +1406,8 @@ def mesh_payload(mesh, material_index, slots, simplified=None, rest=False):
     flags = ((MESH_HAS_NORMALS if normals else MESH_SMOOTH if smooth else 0) | (MESH_HAS_MATERIAL_IDS if face_materials is not None else 0)
              | (MESH_HAS_UVS if uvs else 0) | (MESH_MOVES if moved else 0) | (MESH_HAS_REST if rested else 0)
              | (MESH_HARD_EDGES if keys else 0))
-    payload = struct.pack('<2I', len(positions) // 3, len(indices) // 3) + positions.tobytes() + shading.tobytes() + indices.tobytes() + material_ids.tobytes()
-    if uvs:
-        payload += struct.pack('<I', len(uvs)) + b''.join(values.tobytes() for values in uvs)
-    payload += moved.tobytes() + rested.tobytes() + keys.tobytes()
-    key = hashlib.blake2b(struct.pack('<I', flags) + payload, digest_size=8).digest()
+    key, payload = _laid(flags, struct.pack('<2I', len(positions) // 3, len(indices) // 3), positions, shading, indices, material_ids,
+                         *([struct.pack('<I', len(uvs))] + list(uvs) if uvs else []), moved, rested, keys)
     _packed[signature] = (key, flags, payload, struct.pack('<%di' % UV_SLOTS, *slot_map))
     if lasting:
         from . import cache_folder
@@ -2069,8 +2072,8 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime, p
         if key not in order:
             order[key] = len(meshes)
             # Send the data once per session; later scenes refer to it by key.
-            meshes.append(key + struct.pack('<I', flags | MESH_HAS_DATA) + slot_map + payload if key not in known
-                          else key + struct.pack('<I', flags) + slot_map)
+            meshes.append((key + struct.pack('<I', flags | MESH_HAS_DATA) + slot_map, payload) if key not in known
+                          else (key + struct.pack('<I', flags) + slot_map,))
         used.add(key)
         if flags & MESH_BENT and placed is not None:
             placed.bends[mesh.get('identity')] = order[key], bool(flags & MESH_HAS_NORMALS)
@@ -2132,8 +2135,8 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime, p
         key, flags, payload, slot_map = mesh_payload(surface, material_index, compiler.slots)
         if key not in order:
             order[key] = len(meshes)
-            meshes.append(key + struct.pack('<I', flags | MESH_HAS_DATA) + slot_map + payload if key not in known
-                          else key + struct.pack('<I', flags) + slot_map)
+            meshes.append((key + struct.pack('<I', flags | MESH_HAS_DATA) + slot_map, payload) if key not in known
+                          else (key + struct.pack('<I', flags) + slot_map,))
         used.add(key)
         placement = transform(shape['matrix'])
         # Held where it is all through the shutter: the same at its close and at the frame.
@@ -2170,7 +2173,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime, p
             if coordinates:
                 slot_map[compiler.slots['']] = 0
             head = key + struct.pack('<I', flags | (0 if key in known else MESH_HAS_DATA)) + struct.pack('<%di' % UV_SLOTS, *slot_map)
-            meshes.append(head if key in known else head + payload)
+            meshes.append((head,) if key in known else (head, payload))
         used.add(key)
         if skin is not None and not moves:
             roots.append(struct.pack('<2I', order[key], placed.bends[skin][0]))
@@ -2187,7 +2190,7 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime, p
     parts.append(struct.pack('<I', len(distant)))
     parts += [struct.pack('<7fI6fi4f11fI4fI', *light) for light in distant]
     parts += [struct.pack('<I', len(local))] + local
-    parts += [struct.pack('<I', len(meshes))] + meshes + [struct.pack('<I', len(instances))] + instances
+    parts += [struct.pack('<I', len(meshes))] + [piece for mesh in meshes for piece in mesh] + [struct.pack('<I', len(instances))] + instances
     if motion:
         # Form 'F': the lights' poses when the shutter closes, as many as there are lights of each kind.
         parts += [struct.pack('<I', len(closing['distant']))] + [struct.pack('<9f', *pose) for pose in closing['distant']]

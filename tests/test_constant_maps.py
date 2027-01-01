@@ -110,6 +110,29 @@ class ConstantMaps(unittest.TestCase):
             self.assertEqual(constant_maps.folded(before), before)
         self.assertLess(len(after), len(before))
 
+    def test_a_material_written_again_is_not_worked_out_again(self):
+        """A scene is written whole for whatever is edited in it: the AC Cobra's materials took a third of a second of each time."""
+        worked, work = [], constant_maps._worked_out
+        with patch.dict(constant_maps._FOLDED, clear=True), patch.object(constant_maps, '_worked_out', lambda *a: worked.append(1) or work(*a)):
+            before, after = emitted([PLAIN])
+            first = len(worked)
+            self.assertGreater(first, 15)
+            again = constant_maps.folded(list(before))
+            self.assertEqual((again, len(worked)), (after, first))
+            again.append('of the caller')           # (each its own list)
+            self.assertEqual(constant_maps.folded(before), after)
+            # Another colour, or something outside that asks for one of its maps, is another.
+            changed = [line.replace('0.5', '0.25') for line in before]
+            self.assertNotEqual(changed, before)
+            constant_maps.folded(changed)
+            named = constant_maps._NAMED.search('\n'.join(line for line in before if 'ModoTextureMap("' in line)).group(0)
+            constant_maps.folded(before, ['bind(%s)' % named])
+            self.assertEqual(len(worked), 3 * first)
+            # And no more of them are kept than so many.
+            with patch.object(constant_maps, '_FOLDED_MOST', 2):
+                constant_maps.folded(changed, ['another'])
+            self.assertEqual(len(constant_maps._FOLDED), 1)
+
     def test_the_scene_gets_them_so(self):
         source = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/material_text.py').read_text(encoding='utf-8')
         self.assertEqual(source.count('moonshine.emit_stack(stack'), 1)

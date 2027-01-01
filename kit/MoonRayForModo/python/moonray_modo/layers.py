@@ -52,6 +52,45 @@ def ordered(render):
     return _HELD[key]
 
 
+class Rows:
+    """The Shader Tree's rows from the top (ordered), what each is called and where it stands, which of them a material's tag has and which mask another. A
+    material's stack is made of a few rows, and went through all of them some five times, asking Modo's Python for each one's name: 40,000 times at every
+    reading of the AC Cobra, which has 51 materials and 146 rows (2027-01-01)."""
+    def __init__(self, render):
+        self.items = ordered(render)
+        self.names = [item.id for item in self.items]
+        self.places = {name: place for place, name in enumerate(self.names)}
+        self._tags = self._masks = None
+
+    def tagged(self, tag):
+        """The places, from the top, of the rows that a material of this tag may wear: those its masks give that tag, and those they give none (material_tag)."""
+        if self._tags is None:
+            self._tags = {}
+            for place, item in enumerate(self.items):
+                try:
+                    self._tags.setdefault(material_tag(item, texture=True), []).append(place)
+                except ValueError:
+                    pass
+        return sorted(self._tags.get('', []) + (self._tags.get(tag, []) if tag != '' else []))
+
+    def masks(self, channel):
+        """The names of the rows that mask another, each with that one's (layer_mask_target), from the top."""
+        if self._masks is None:
+            held = ((name, layer_mask_target(item, channel)) for name, item in zip(self.names, self.items))
+            self._masks = [(name, target) for name, target in held if target]
+        return self._masks
+
+
+def rows(render):
+    """Rows(render), made once while held_tree holds."""
+    if _HELD is None:
+        return Rows(render)
+    key = ('rows', render.id)
+    if key not in _HELD:
+        _HELD[key] = Rows(render)
+    return _HELD[key]
+
+
 def above_shader(render):
     """The items at the top of the Shader Tree that sit above its topmost Base Shader, which Modo does not apply to
     any surface (render outputs, which are not layers, aside)."""
@@ -163,14 +202,13 @@ def collect(scene, materials, warnings, baked_effects=(), layer_filter=None, mat
     """only: the layers of these material tags alone (an edit of theirs, material_edit)."""
     from .host import channel, color
     from .material_edit import say_of
-    items = ordered(scene.renderItem)
-    positions = {item.id:i for i,item in enumerate(items)}
-    by_id = {item.id:item for item in items}
+    tree = rows(scene.renderItem)
+    items, positions = tree.items, tree.places
     ignored = above_shader(scene.renderItem)
     told = set()
-    for layer in reversed(items): # Modo's upper rows are applied last.
-        if layer_filter is not None and layer.id not in layer_filter:
-            continue
+    wanted = range(len(items)) if layer_filter is None else sorted({positions[name] for name in layer_filter if name in positions})
+    for place in reversed(wanted): # Modo's upper rows are applied last.
+        layer = items[place]
         if layer_filter is None:say_of(warnings, None)
         top = layer
         while ignored and top.parent is not None and top.parent.id != scene.renderItem.id:
@@ -228,8 +266,8 @@ def collect(scene, materials, warnings, baked_effects=(), layer_filter=None, mat
             if groups is None:
                 continue
             base = materials[tag].get('base_layer_id')
-            if base in by_id:
-                base_groups = texture_groups(by_id[base], channel)
+            if base in positions:
+                base_groups = texture_groups(items[positions[base]], channel)
                 if base_groups is None:
                     continue
                 # The common material scope owns its mask; nested texture-only
@@ -239,8 +277,8 @@ def collect(scene, materials, warnings, baked_effects=(), layer_filter=None, mat
                     common += 1
                 groups = groups[common:]
             mask_target=layer_mask_target(layer,channel)
-            base_scope_ids={group['id'] for group in (texture_groups(by_id[base],channel) or [])} if base in by_id else set()
-            if base in positions and positions[layer.id] > positions[base] and mask_target!=base and mask_target not in base_scope_ids:
+            base_scope_ids={group['id'] for group in (texture_groups(items[positions[base]],channel) or [])} if base in positions else set()
+            if base in positions and place > positions[base] and mask_target!=base and mask_target not in base_scope_ids:
                 # An upper material replaces this layer's channels.
                 warnings.append('Layer %s is below its material and is overridden. Move it above the material in the same Shader Tree group.' % layer.name)
                 continue
@@ -521,8 +559,8 @@ def material_stack(scene, candidates, warnings, tag, membership=None, baked_effe
     """Partition channel layers at material boundaries, then emit bottom to top. baked_effects: layers whose effect is
     already in the geometry (Modo's displacement, in meshes Modo displaced), left out as collect leaves them."""
     from .host import material_values, channel
-    tree = ordered(scene.renderItem)
-    positions = {item.id:i for i,item in enumerate(tree)}
+    tree = rows(scene.renderItem)
+    positions = tree.places
     candidates = sorted(candidates, key=lambda item:positions[item.id])
     result = []
     captured_group_masks=set()
@@ -542,22 +580,17 @@ def material_stack(scene, candidates, warnings, tag, membership=None, baked_effe
             value.update(material_groups=[], layer_opacity=1.0, layer_blend='normal', layer_invert=False)
         allowed = set()
         upper = positions[candidates[index-1].id] if index else -1
-        for layer in tree[upper+1:positions[base.id]]:
-            if membership is not None and layer.id not in membership:
-                continue
-            try:
-                if membership is not None or material_tag(layer, texture=True) in (tag,''):
-                    allowed.add(layer.id)
-            except ValueError:
-                continue
+        own = positions[base.id]
+        for place in tree.tagged(tag) if membership is None else [positions[name] for name in membership if name in positions]:
+            if upper < place < own:
+                allowed.add(tree.names[place])
         scope_ids={group['id'] for group in value['material_groups']}
-        for layer in tree:
-            target=layer_mask_target(layer,channel)
-            if membership is not None and layer.id not in membership:continue
-            if target==base.id:allowed.add(layer.id)
-            elif target in scope_ids and layer.id not in captured_group_masks:
-                allowed.add(layer.id);captured_group_masks.add(layer.id)
-            elif layer.id in captured_group_masks:allowed.discard(layer.id)
+        for name,target in tree.masks(channel):
+            if membership is not None and name not in membership:continue
+            if target==base.id:allowed.add(name)
+            elif target in scope_ids and name not in captured_group_masks:
+                allowed.add(name);captured_group_masks.add(name)
+            elif name in captured_group_masks:allowed.discard(name)
         # Layers its whole-stack graph draws (a layer above its groups left on for other materials, say) are not laid on again.
         allowed-=in_graphs.get(base.id,set())
         collect(scene, {tag:value}, warnings, baked_effects=baked_effects, layer_filter=allowed, material_key=tag)

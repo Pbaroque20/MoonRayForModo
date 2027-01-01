@@ -110,5 +110,40 @@ class Compared(unittest.TestCase):
         self.assertNotEqual(quads, Faces(array('i', [0, 1, 2, 3, 4, 5, 6, 7]), array('i', [3, 5]), None))
 
 
+class Cage(unittest.TestCase):
+    def test_a_meshs_data_is_put_together_in_one_go(self):
+        """The same bytes under the same key as with each run of numbers put on behind the others, which copied all of them each time."""
+        import hashlib
+        runs = (struct.pack('<2I', 3, 1), array('f', [1.5, -2.0, 3.25]), array('I', [0, 1, 2]), array('f'), memoryview(array('f', [7.0])), b'end')
+        whole = b''.join(run if isinstance(run, bytes) else run.tobytes() for run in runs)
+        self.assertEqual(moonlightipr_scene._laid(5, *runs), (hashlib.blake2b(struct.pack('<I', 5) + whole, digest_size=8).digest(), whole))
+        source = pathlib.Path(moonlightipr_scene.__file__).read_text(encoding='utf-8')
+        self.assertNotIn('.tobytes() +', source)
+        self.assertNotIn('payload +=', source)
+
+    def test_a_cages_coordinates_go_as_they_came(self):
+        """A subdivision surface for MoonLightIPR, its texture coordinates in the run that Modo's were read into or as lists of pairs: the same bytes, and the run
+        is not made into lists on the way (half a second of the AC Cobra's first picture)."""
+        from array import array
+        from unittest import mock
+        from moonray_modo import moonlightipr_scene, rows
+        faces = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]
+        points = [[float(v) for v in p] for p in ((a, b, c) for a in (-1, 1) for b in (-1, 1) for c in (-1, 1))]
+        uvs = [[k / 24.0, 1.0 - k / 48.0] for k in range(24)]
+        held = rows.Rows(array('f', [v for pair in uvs for v in pair]), 2, 'mesh:2:uvs')
+        made = []
+        for values in (uvs, held):
+            mesh = {'name': 'a cube', 'identity': 'cube', 'vertices': points, 'faces': faces, 'uvs': values, 'subdivision_level': 2, 'creases': [(0, 1, 5.0)]}
+            with mock.patch.dict(moonlightipr_scene._packed, clear=True), mock.patch.object(rows.Rows, 'rows', side_effect=AssertionError('made lists of')):
+                made.append(moonlightipr_scene.cage_payload(mesh, {'': 0}, {'': 0}, []))
+        self.assertEqual(made[0], made[1])
+        with mock.patch.dict(moonlightipr_scene._packed, clear=True):
+            for bad in (float('nan'), float('inf')):
+                with self.assertRaisesRegex(ValueError, 'invalid texture coordinates'):
+                    moonlightipr_scene.cage_payload(dict(mesh, uvs=[[bad, 0.0]] + uvs[1:]), {'': 0}, {'': 0}, [])
+            with self.assertRaisesRegex(ValueError, 'Invalid face'):
+                moonlightipr_scene.cage_payload(dict(mesh, faces=faces[:-1] + [[1, 5, 8, 3]]), {'': 0}, {'': 0}, [])
+
+
 if __name__ == '__main__':
     unittest.main()

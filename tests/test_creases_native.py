@@ -62,6 +62,27 @@ class Adapter:
         self.MR_subdivision_creases = reader
 
 
+class Reader(unittest.TestCase):
+    def test_edges_are_asked_for_by_one_thread(self):
+        """By several, each with accessors of its own, Modo ended (the dragon's 77,000 faces, 2027-01-01): points and polygons alone are for that."""
+        source = (ROOT / 'native-modo/subdivision_creases.cpp').read_text(encoding='utf-8')
+        code = '\n'.join(line for line in source.splitlines() if not line.startswith('//'))
+        for threads in ('crew', 'std::thread', 'Threadpool', 'async'):
+            self.assertNotIn(threads, code)
+        for path in (ROOT / 'native-modo').glob('*.cpp'):
+            if 'SelectEndpoints' in path.read_text(encoding='utf-8'):
+                self.assertEqual(path.name, 'subdivision_creases.cpp')
+
+    def test_a_map_with_nothing_in_it(self):
+        """Most meshes have the map of weights and none in it. Modo says so, and no edge is asked for; where it cannot say, each is."""
+        source = (ROOT / 'native-modo/subdivision_creases.cpp').read_text(encoding='utf-8')
+        body = source[source.index('\nvoid read('):]
+        self.assertLess(body.index('if (!onEdges && !onPoints) return;'), body.index('SelectEndpoints'))
+        self.assertLess(body.index('made[0] = made[1] = 0;'), body.index('if (!onEdges && !onPoints) return;'))
+        self.assertIn('return found || LXx_FAIL(said);', source)
+        self.assertEqual(body.count('!told || Any().in(maps, '), 2)
+
+
 class CreasesNatively(unittest.TestCase):
     def test_faces_as_lists_and_weights_as_sharpness(self):
         adapter = Adapter()

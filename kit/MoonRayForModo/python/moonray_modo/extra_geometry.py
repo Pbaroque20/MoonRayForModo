@@ -1012,7 +1012,9 @@ def _of_mesh(scene,item,warnings,settings,tubes):
     # A heavy mesh the scene reader has just found to hold only surface polygons has no curves or loose points to look for.
     from . import mesh_reader
     known=mesh_reader.SURFACES_ONLY.get(item.id)==(mesh.PolygonCount(),mesh.PointCount())
-    if not known and mesh.PolygonCount()>WALK_LIMIT:
+    alone=None if known else mesh_reader.faces_alone(mesh)
+    if alone:mesh_reader.SURFACES_ONLY[item.id]=(mesh.PolygonCount(),mesh.PointCount());known=True
+    if not known and alone is None and mesh.PolygonCount()>WALK_LIMIT:
         # Not read yet (a reading of Modo's evaluated geometry reads no mesh itself): the native reader says in one go
         # whether a heavy mesh has any line or curve polygons, before a walk over each of them in Python.
         whole=mesh_reader.read(mesh)

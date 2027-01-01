@@ -53,6 +53,10 @@ view moves the joints alone meanwhile, and the preview shows the skin. *Defer Sm
 dozen of them, and most wait for one kind of item or two commands: they cost Modo 25 to 40 ms at each step of 400 items moved, in any scene, with no preview open.
 `tools/probe_cl_doors.py` holds what a door hands on against what Modo tells a listener itself, event by event. `MOONRAY_MODO_DOORS=0`: Modo tells them all, as before.
 
+`MR_mesh_lines` (`mesh_reader.cpp`) says whether a mesh has anything but surface polygons, without its being read. `subdivision_creases.cpp` stays on Modo's
+own thread: points and polygons may be read by several at once, each with accessors of its own, but edges asked for by their points end Modo so. It asks
+first whether the map of weights holds anything, which most do not.
+
 `pick.cpp` answers a click in the preview: the nearest surface under the pointer (`MR_pick`) and the outline of its mesh
 (`MR_outline`), every triangle tried on all of the machine's threads, nothing worked out beforehand and nothing kept. A hull of
 2.5 million polygons: 0.03 s and 0.1 s beside a render, where Python took 15 s for its first click and drew no outline.

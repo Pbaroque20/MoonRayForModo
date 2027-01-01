@@ -314,6 +314,24 @@ def threads():
 SURFACES_ONLY = {}
 
 
+def faces_alone(mesh):
+    """Whether a mesh has surface polygons alone, none of them of fewer than three corners: no curve, line or loose point to look for among them. None where
+    the adapter does not say (one built before it did). Asked of each polygon by Python, 700,000 of a car's took 2 s of every reading."""
+    library = bridge()
+    call = getattr(library, 'MR_mesh_lines', None) if library is not None else None
+    if call is None:
+        return None
+    if call.argtypes is None:
+        call.argtypes, call.restype = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int], ctypes.c_int
+    found = (ctypes.c_int * 2)()
+    try:
+        if call(mesh.__peekobj__(), ctypes.addressof(found), 0):
+            return None
+    except AttributeError:
+        return None
+    return not any(found)
+
+
 def points(mesh, count):
     """The points of a mesh as Modo's deformers now have them (rows.Rows, in the mesh's own order), and nothing else of it; None where it has another
     number of them than count, or the adapter cannot."""

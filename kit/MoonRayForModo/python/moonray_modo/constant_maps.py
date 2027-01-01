@@ -95,11 +95,26 @@ def _flat(kind, held):
             and _colour(held.get('height', '0')) is not None)
 
 
+# What a material's lines came to, for the writes that come: a scene is written again for whatever is edited in it, most often with its materials as they
+# were, and the AC Cobra's took a third of a second of each, Python's lock held from Modo's own thread.
+_FOLDED, _FOLDED_MOST = {}, 512
+
+
 def folded(lines, asked=()):
     """A material's lines, the maps in them that come to one colour given way to it. asked: texts outside them that name maps of theirs (a
     displacement's height), which stay for those."""
     if not on() or not any(line.startswith(_LAID) for line in lines):
         return lines
+    key = tuple(lines), tuple(asked)
+    held = _FOLDED.get(key)
+    if held is None:
+        if len(_FOLDED) >= _FOLDED_MOST:
+            _FOLDED.clear()
+        held = _FOLDED[key] = tuple(_given_way(*key))
+    return list(held)
+
+
+def _given_way(lines, asked):
     from .rdla import number, vector
     known, flat, needed, out = {}, set(), set(), []
     for text in asked:

@@ -134,10 +134,10 @@ def _packed(signature, positions, radii, indices, strand_values, coordinates, mo
         raise ValueError('Curves %s contain a non-finite number' % entry.get('name', ''))
     if coordinates and not math.isfinite(sum(coordinates)):
         raise ValueError('Curves %s have invalid texture coordinates' % entry.get('name', ''))
-    data = (struct.pack('<2I', len(radii), len(indices)) + positions.tobytes() + radii.tobytes() + indices.tobytes()
-            + strand_values.tobytes() + coordinates.tobytes() + moved.tobytes())
-    key = hashlib.blake2b(b'curves' + struct.pack('<3I', 1 if coordinates else 0, 1 if straight else 0, 1 if moved else 0) + data,
-                          digest_size=8).digest()
+    data = b''.join((struct.pack('<2I', len(radii), len(indices)), positions, radii, indices, strand_values, coordinates, moved))
+    key = hashlib.blake2b(b'curves' + struct.pack('<3I', 1 if coordinates else 0, 1 if straight else 0, 1 if moved else 0), digest_size=8)
+    key.update(data)
+    key = key.digest()
     if len(BUILT) >= 16:
         BUILT.pop(next(iter(BUILT)))
     BUILT[signature] = (key, data, bool(coordinates), straight, bool(moved))
