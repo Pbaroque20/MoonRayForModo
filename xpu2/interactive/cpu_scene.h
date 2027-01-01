@@ -45,6 +45,7 @@
 #include "guide_core.h"
 #include "light_filter_core.h"
 #include "xpu2_geom.h"
+#include "strand_roots.h"
 #include <functional>
 #include <set>
 #include <mutex>
@@ -132,6 +133,11 @@ struct MeshData {std::string name;std::vector<V3> positions;std::vector<Tri> tri
  // (cornerNormals, in world space: given of them, and where among them each of its own is), or its points' own smoothed, over these faces of so many corners.
  struct PolyPose{size_t given=0;std::vector<unsigned> from;std::vector<int> faces;int corners=0;float sign=1.0f;};
  std::shared_ptr<const PolyPose> poly;std::shared_ptr<const std::vector<V3>> cornerNormals;
+ // Of a displaced surface that a deformer bends, every triangle MoonRay made its normals of (those of its other parts, and those of no area): a pose's
+ // are made of the same ones (PoseRecipe::faceAnew).
+ std::shared_ptr<const std::vector<std::array<unsigned,3>>> facesAll;
+ // Fur on a mesh that bends, in a pose of that (posedFrom: as it was prepared): where each strand grows (strand_roots.h), and the skin in that pose.
+ std::shared_ptr<const strand_roots::Roots> rootedBy;std::shared_ptr<const MeshData> rootedIn;
  // Whether the surface is open (an edge with one triangle on it), worked out once (openSurface): -1 not yet.
  mutable signed char openCached=-1;
  // The boxes round parts of it (partBoxes), once they were asked for.
@@ -1014,7 +1020,8 @@ struct SubdSurface{std::vector<V3> positions,normals,dpds,dpdt;std::vector<float
  // A deforming mesh's later time steps on the same tessellation (tessellateSubdivision's laterSteps).
  std::vector<std::vector<V3>> steps,stepNormals,stepDpds,stepDpdt;
  double seconds=0;  // how long it took (MeshData::madeSeconds)
- unsigned long long recipe=0;std::shared_ptr<const std::vector<V3>> cage;};  // MeshData's
+ unsigned long long recipe=0;std::shared_ptr<const std::vector<V3>> cage;  // MeshData's
+ std::shared_ptr<const std::vector<std::array<unsigned,3>>> facesAll;};
 #include "pose_recipe.h"
 inline void primitiveAttributes(const rdl::SceneObject& o,struct MeshData& m,size_t uniformCount,size_t vertexCount,size_t varyingCount,size_t faceVaryingCount,
                                 std::vector<std::pair<std::string,unsigned>>* named);
@@ -1168,7 +1175,7 @@ inline std::shared_ptr<const SubdSurface> tessellateSubdivision(const rdl::Scene
    for(const auto& p:step){const V3 r=xformPointF(wr,rdl::Vec3f(p.x,p.y,p.z));later.insert(later.end(),{r.x,r.y,r.z});}}
   in.stepCount=unsigned(laterSteps->size()+1);in.stepVertices=later.data();}
  // One that a deformer bends: how it comes of its cage kept, for the next pose of a drag (pose_recipe.h).
- const bool bent=!worldVertices&&!laterSteps&&!reference&&!displaceCall.fn&&!displaceCall.with&&!coarseTessellation()&&lib.recipe&&posedNames().has(o.getName());
+ const bool bent=!worldVertices&&!laterSteps&&!reference&&!coarseTessellation()&&lib.recipe&&posedNames().has(o.getName());
  in.recipe=bent?1:0;
  X2SubdOutput out{};char error[512]={0};
  const long long began=nowNs();
@@ -1190,6 +1197,11 @@ inline std::shared_ptr<const SubdSurface> tessellateSubdivision(const rdl::Scene
    s->dpds[i]=vec(out.dpds+3*i);s->dpdt[i]=vec(out.dpdt+3*i);}});
   s->st.assign(out.st,out.st+2*size_t(out.vertexCount));s->quads.assign(out.indices,out.indices+4*size_t(out.quadCount));
   s->controlFace.assign(out.controlFace,out.controlFace+out.quadCount);
+  // (Displaced: the triangles of its quads as MoonRay's displaceMesh takes them for its normals.)
+  if(s->recipe&&(displaceCall.fn||displaceCall.with)){auto all=std::make_shared<std::vector<std::array<unsigned,3>>>();all->reserve(2*size_t(out.quadCount));
+   for(size_t q=0;q<out.quadCount;++q){const unsigned* c=out.indices+4*q;
+    if(c[0]==c[3])all->push_back({c[0],c[1],c[2]});else all->push_back({c[1],c[3],c[0]}),all->push_back({c[1],c[2],c[3]});}
+   s->facesAll=std::move(all);}
   for(unsigned t=1;t<out.stepCount;++t){std::vector<V3> p(n),nn(n),ds(n),dt(n);const size_t at=size_t(t-1)*n*3;
    parallelRange(n,[&](size_t a,size_t b){for(size_t i=a;i<b;++i){p[i]=point(out.stepVertices+at+3*i);nn[i]=vec(out.stepNormals+at+3*i);
     ds[i]=vec(out.stepDpds+at+3*i);dt[i]=vec(out.stepDpdt+at+3*i);}});
@@ -1309,7 +1321,7 @@ inline std::shared_ptr<MeshData> subdivisionMesh(const SubdSurface& s,const std:
  {const auto w=objectToWorld.inverse();const double rows[12]={w[0][0],w[1][0],w[2][0],w[3][0],w[0][1],w[1][1],w[2][1],w[3][1],w[0][2],w[1][2],w[2][2],w[3][2]};
   for(int i=0;i<12;++i)m->worldToObject[i]=float(rows[i]);}
  m->positions=s.positions;m->normals=s.normals;m->normalRate=shade::RateVertex;m->uvs=s.st;m->uvRate=shade::RateVertex;m->dpds=s.dpds;m->dpdt=s.dpdt;m->madeSeconds=s.seconds;
- m->recipe=s.recipe;m->cage=s.cage;
+ m->recipe=s.recipe;m->cage=s.cage;m->facesAll=s.facesAll;
  std::vector<unsigned> triangleQuads,triangleHalves;  // each triangle's quad and which half of it
  for(size_t q=0;q<s.controlFace.size();++q){
   const int f=s.controlFace[q];if(faceMask&&(f<0||size_t(f)>=faceMask->size()||!(*faceMask)[size_t(f)]))continue;
@@ -4570,7 +4582,7 @@ X2_SPLIT_INLINE PlanView prepareOnce(const rdl::SceneContext& context,const Cano
      // (geometryKey). Modo's preview names one wherever the scene's displacement tessellation is fixed, and no
      // subdivision surface or displaced mesh of such a scene had been kept (9Spheres, 2026-11-21).
      // Not one that a deformer bends: each pose is another, met once, and from the disk it comes without its recipe (pose_recipe.h).
-     !(subdivisionOnly&&posedNames().has(o.getName()))){
+     !(subdGeometry&&posedNames().has(o.getName()))){
    cacheKey=geometryKey(o,sig,subdivisionOnly?"subdivision|"+piece.suffix+(polysWanted?"|polyvertices":""):displacementKey,*plan,shareInstance,sv);
    if(auto m=loadGeometry(cacheKey,meshName,keptReads)){m->name=meshName;m->signature=sig;m->displacementKey=displacementKey;if(shareInstance)m->instanced=true;
     data=std::move(m);cacheHit=true;++plan->preparedMeshes;

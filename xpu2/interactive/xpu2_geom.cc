@@ -537,7 +537,7 @@ static int subdTessellateHere(const X2SubdInput* in, X2SubdOutput* out, char* er
         if (keep) {
             auto& nets = keptNets();
             const unsigned before = nets.reused;
-            nets.placing = in->recipe && !displacing && steps == 1 && !in->reference ? ++nets.numbers : 0;
+            nets.placing = in->recipe && steps == 1 && !in->reference ? ++nets.numbers : 0;
             static_cast<geom::internal::KeptMesh*>(impl)->tessellateKept(nets, params, stats);
             out->recipe = std::exchange(nets.placing, 0ull);
             nets.trim();

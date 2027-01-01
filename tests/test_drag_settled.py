@@ -227,7 +227,7 @@ class Wiring(unittest.TestCase):
     def test_the_panel_looks_once_a_followed_drag_is_let_go(self):
         panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
         self.assertIn("self._drag_followed=False;self._drag_settle_later()", panel)
-        self.assertEqual(panel.count('self._drag_followed=True'), 2)
+        self.assertEqual(panel.count('self._drag_followed=True'), 3)      # (a camera's or an object's, a material's, the time's)
         # Sent sampled to the end, not as a step of a drag.
         self.assertIn("scene.pop('_drag',None)", panel.split('def _drag_settled')[1].split('def _drag_settle_said')[0])
 

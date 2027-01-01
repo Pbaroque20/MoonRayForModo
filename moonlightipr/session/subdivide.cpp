@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Raphael Tobar. MoonLightIPR is not affiliated with DreamWorks Animation; see moonlightipr/NOTICE.md.
 #include "subdivide.h"
 
+#include <iterator>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -17,9 +18,28 @@ struct Edge {
     float sharpness = 0.0f;
 };
 
-uint64_t edgeKey(uint32_t a, uint32_t b) {
-    return (uint64_t(std::min(a, b)) << 32) | std::max(a, b);
-}
+// A mesh's edges, the faces beside each, and how sharp each is. An edge is found by the lower of its two vertices, each of which has those it
+// is that of in a chain (held, next): a table of them all took most of a round's time.
+struct Edges {
+    std::vector<Edge> all;
+    std::vector<uint32_t> held, next;
+    explicit Edges(size_t vertices, size_t expected) : held(vertices, UINT32_MAX) { all.reserve(expected), next.reserve(expected); }
+    uint32_t find(uint32_t a, uint32_t b) const {
+        const uint32_t low = std::min(a, b), high = std::max(a, b);
+        uint32_t at = held[low];
+        while (at != UINT32_MAX && all[at].b != high) at = next[at];
+        return at;
+    }
+    uint32_t take(uint32_t a, uint32_t b) {
+        const uint32_t found = find(a, b);
+        if (found != UINT32_MAX) return found;
+        const uint32_t low = std::min(a, b), made = uint32_t(all.size());
+        all.push_back({low, std::max(a, b)});
+        next.push_back(held[low]);
+        held[low] = made;
+        return made;
+    }
+};
 
 void add(float* out, const float* in, float weight = 1.0f) {
     for (int k = 0; k < 3; ++k) out[k] += in[k] * weight;
@@ -143,35 +163,103 @@ void refineUvs(const Cage& cage, const std::vector<uint32_t>& faceStart, const s
     }
 }
 
-// One round: every face becomes one quad per corner.
-Cage refine(const Cage& cage) {
+// What refine makes its points of, a row a point: the faces' middles, the vertices moved, the edges' points. Its own sums below, written out.
+SurfaceRecipe::Round roundOf(const Cage& cage, const std::vector<uint32_t>& faceStart, const std::vector<Edge>& edges, const std::vector<uint32_t>& faceTouch,
+                             const std::vector<uint32_t>& edgeTouch, const std::vector<uint32_t>& sharpTouch, const std::vector<float>& sharpTotal) {
+    const size_t vertexCount = cage.positions.size() / 3, faceCount = cage.faceSizes.size();
+    SurfaceRecipe::Round round;
+    round.before = uint32_t(vertexCount), round.own = uint32_t(vertexCount + edges.size()), round.faces = uint32_t(faceCount);
+    round.first.reserve(size_t(round.points()) + 1), round.shareAt.reserve(round.points());
+    round.of.reserve(cage.corners.size() * 2 + edges.size() * 6 + vertexCount);
+    // A row begins, its shares to be given (row) or those of an alike one (alike: where these begin, by what makes them so; none yet: they are to be given).
+    const auto row = [&] { round.first.push_back(uint32_t(round.of.size())), round.shareAt.push_back(uint32_t(round.share.size())); };
+    std::unordered_map<uint64_t, uint32_t> known;
+    const auto alike = [&](uint64_t what) {
+        const auto found = known.emplace(what, uint32_t(round.share.size()));
+        round.first.push_back(uint32_t(round.of.size())), round.shareAt.push_back(found.first->second);
+        return found.second;
+    };
+    const auto add = [&](uint32_t point, float share) { round.of.push_back(point), round.share.push_back(share); };
+    for (size_t f = 0; f < faceCount; ++f) {
+        const uint32_t size = cage.faceSizes[f];
+        if (alike(size)) round.share.insert(round.share.end(), size, 1.0f / size);
+        round.of.insert(round.of.end(), cage.corners.begin() + faceStart[f], cage.corners.begin() + faceStart[f] + size);
+    }
+    // The faces and the edges about each vertex, one after another.
+    std::vector<uint32_t> faceFrom(vertexCount + 1, 0), edgeFrom(vertexCount + 1, 0), aboutFaces(cage.corners.size()), aboutEdges(edges.size() * 2);
+    for (size_t v = 0; v < vertexCount; ++v) faceFrom[v + 1] = faceFrom[v] + faceTouch[v], edgeFrom[v + 1] = edgeFrom[v] + edgeTouch[v];
+    {
+        std::vector<uint32_t> faceAt(faceFrom.begin(), faceFrom.end() - 1), edgeAt(edgeFrom.begin(), edgeFrom.end() - 1);
+        for (size_t f = 0; f < faceCount; ++f)
+            for (uint32_t i = 0; i < cage.faceSizes[f]; ++i) aboutFaces[faceAt[cage.corners[faceStart[f] + i]]++] = uint32_t(f);
+        for (size_t e = 0; e < edges.size(); ++e) aboutEdges[edgeAt[edges[e].a]++] = uint32_t(e), aboutEdges[edgeAt[edges[e].b]++] = uint32_t(e);
+    }
+    for (size_t v = 0; v < vertexCount; ++v) {
+        if (!edgeTouch[v] || !faceTouch[v]) { row(), add(uint32_t(v), 1.0f); continue; }
+        const float n = float(edgeTouch[v]);
+        const bool creased = sharpTouch[v] >= 2, corner = sharpTouch[v] > 2 || (edgeTouch[v] == 2 && faceTouch[v] == 1);
+        if (!creased) {
+            // Smooth: itself, what its edges lead to, its faces' middles, by how many there are of each.
+            if (alike(uint64_t(1) << 63 | uint64_t(edgeTouch[v]) << 32 | faceTouch[v])) {
+                round.share.push_back((n - 3.0f) / n + 1.0f / n);  // (half of each of its edges' middles is the vertex itself)
+                round.share.insert(round.share.end(), edgeTouch[v], 1.0f / (n * n));
+                round.share.insert(round.share.end(), faceTouch[v], 1.0f / (faceTouch[v] * n));
+            }
+            round.of.push_back(uint32_t(v));
+            for (uint32_t k = edgeFrom[v]; k < edgeFrom[v + 1]; ++k) round.of.push_back(edges[aboutEdges[k]].a == v ? edges[aboutEdges[k]].b : edges[aboutEdges[k]].a);
+            for (uint32_t k = faceFrom[v]; k < faceFrom[v + 1]; ++k) round.of.push_back(round.before + aboutFaces[k]);
+            continue;
+        }
+        row();
+        const float sharp = std::min(sharpTotal[v] / sharpTouch[v], 1.0f), smooth = 1.0f - sharp;
+        add(uint32_t(v), smooth * ((n - 3.0f) / n + 1.0f / n) + sharp * (corner ? 1.0f : 0.75f));
+        for (uint32_t k = edgeFrom[v]; k < edgeFrom[v + 1]; ++k) {
+            const Edge& edge = edges[aboutEdges[k]];
+            const bool marked = edge.faceCount != 2 || edge.sharpness > 0.0f;
+            const float share = smooth / (n * n) + (!corner && marked ? 0.125f * sharp : 0.0f);
+            if (share != 0.0f) add(edge.a == v ? edge.b : edge.a, share);
+        }
+        for (uint32_t k = faceFrom[v]; smooth != 0.0f && k < faceFrom[v + 1]; ++k) add(round.before + aboutFaces[k], smooth / (faceTouch[v] * n));
+    }
+    for (const Edge& edge : edges) {
+        const bool open = edge.faceCount != 2;
+        const float sharp = open ? 1.0f : std::min(edge.sharpness, 1.0f), smooth = 1.0f - sharp;
+        if (sharp == 0.0f) {
+            if (alike(uint64_t(1) << 62)) round.share.insert(round.share.end(), 4, 0.25f);
+            for (uint32_t of : {edge.a, edge.b, round.before + edge.faces[0], round.before + edge.faces[1]}) round.of.push_back(of);
+            continue;
+        }
+        row();
+        add(edge.a, 0.5f * sharp + 0.25f * smooth), add(edge.b, 0.5f * sharp + 0.25f * smooth);
+        if (!open && smooth != 0.0f) add(round.before + edge.faces[0], 0.25f * smooth), add(round.before + edge.faces[1], 0.25f * smooth);
+    }
+    round.first.push_back(uint32_t(round.of.size()));
+    return round;
+}
+
+// One round: every face becomes one quad per corner. made: how its points come of those before, where asked for.
+Cage refine(const Cage& cage, SurfaceRecipe::Round* made = nullptr) {
     const size_t vertexCount = cage.positions.size() / 3, faceCount = cage.faceSizes.size();
     std::vector<uint32_t> faceStart(faceCount + 1, 0);
     for (size_t f = 0; f < faceCount; ++f) faceStart[f + 1] = faceStart[f] + cage.faceSizes[f];
 
     // Edges, the faces beside each, and how sharp each is.
-    std::unordered_map<uint64_t, uint32_t> edgeOf;
-    edgeOf.reserve(cage.corners.size());
-    std::vector<Edge> edges;
+    Edges net(vertexCount, cage.corners.size() / 2 + cage.corners.size() / 8 + 16);
+    std::vector<Edge>& edges = net.all;
     std::vector<uint32_t> cornerEdge(cage.corners.size());
     for (size_t f = 0; f < faceCount; ++f) {
         const uint32_t size = cage.faceSizes[f];
         for (uint32_t i = 0; i < size; ++i) {
-            const uint32_t a = cage.corners[faceStart[f] + i], b = cage.corners[faceStart[f] + (i + 1) % size];
-            auto found = edgeOf.find(edgeKey(a, b));
-            if (found == edgeOf.end()) {
-                found = edgeOf.emplace(edgeKey(a, b), uint32_t(edges.size())).first;
-                edges.push_back({std::min(a, b), std::max(a, b)});
-            }
-            Edge& edge = edges[found->second];
+            const uint32_t found = net.take(cage.corners[faceStart[f] + i], cage.corners[faceStart[f] + (i + 1) % size]);
+            Edge& edge = edges[found];
             if (edge.faceCount < 2) edge.faces[edge.faceCount] = uint32_t(f);
             ++edge.faceCount;
-            cornerEdge[faceStart[f] + i] = found->second;
+            cornerEdge[faceStart[f] + i] = found;
         }
     }
     for (size_t c = 0; c < cage.creaseSharpness.size(); ++c) {
-        const auto found = edgeOf.find(edgeKey(cage.creaseEdges[c * 2], cage.creaseEdges[c * 2 + 1]));
-        if (found != edgeOf.end()) edges[found->second].sharpness = std::max(edges[found->second].sharpness, cage.creaseSharpness[c]);
+        const uint32_t found = net.find(cage.creaseEdges[c * 2], cage.creaseEdges[c * 2 + 1]);
+        if (found != UINT32_MAX) edges[found].sharpness = std::max(edges[found].sharpness, cage.creaseSharpness[c]);
     }
 
     Cage out;
@@ -246,6 +334,8 @@ Cage refine(const Cage& cage) {
         add(q, smooth, 1.0f - sharp);
     }
 
+    if (made) *made = roundOf(cage, faceStart, edges, faceTouch, edgeTouch, sharpTouch, sharpTotal);
+
     // The new quads, and what rides on their corners.
     out.faceSizes.assign(cage.corners.size(), 4);
     out.corners.resize(cage.corners.size() * 4);
@@ -278,7 +368,7 @@ Cage refine(const Cage& cage) {
 
 }
 
-Triangles subdivide(Cage cage, uint32_t levels) {
+Triangles subdivide(Cage cage, uint32_t levels, SurfaceRecipe* recipe) {
     const size_t vertexCount = cage.positions.size() / 3;
     size_t total = 0;
     for (uint32_t size : cage.faceSizes) {
@@ -295,7 +385,8 @@ Triangles subdivide(Cage cage, uint32_t levels) {
     for (const std::vector<float>& set : cage.uvSets)
         if (set.size() != cage.corners.size() * 2) throw std::runtime_error("MoonLightIPR subdivision cage coordinates do not match its corners");
 
-    for (uint32_t level = 0; level < levels; ++level) cage = refine(cage);
+    if (recipe) recipe->cage = uint32_t(vertexCount), recipe->rounds.assign(levels, {});
+    for (uint32_t level = 0; level < levels; ++level) cage = refine(cage, recipe ? &recipe->rounds[level] : nullptr);
 
     // Fans, which for the quads every round leaves are two triangles each.
     Triangles out;
@@ -319,9 +410,25 @@ Triangles subdivide(Cage cage, uint32_t levels) {
     return out;
 }
 
-Triangles split(Triangles mesh, uint32_t levels) {
+namespace {
+
+// A round that leaves the points there are as they are, and after them the middle of each of these pairs.
+SurfaceRecipe::Round middlesOf(size_t before, const std::vector<std::pair<uint32_t, uint32_t>>& pairs) {
+    SurfaceRecipe::Round round;
+    round.before = uint32_t(before), round.own = uint32_t(before + pairs.size()), round.share = {1.0f, 0.5f, 0.5f};
+    round.first.reserve(round.own + 1), round.shareAt.reserve(round.own), round.of.reserve(before + pairs.size() * 2);
+    for (uint32_t v = 0; v < round.before; ++v) round.first.push_back(uint32_t(round.of.size())), round.of.push_back(v), round.shareAt.push_back(0);
+    for (const auto& [a, b] : pairs) round.first.push_back(uint32_t(round.of.size())), round.of.push_back(a), round.of.push_back(b), round.shareAt.push_back(1);
+    round.first.push_back(uint32_t(round.of.size()));
+    return round;
+}
+
+}
+
+Triangles split(Triangles mesh, uint32_t levels, SurfaceRecipe* recipe) {
     for (uint32_t level = 0; level < levels; ++level) {
-        const size_t triangles = mesh.indices.size() / 3;
+        const size_t triangles = mesh.indices.size() / 3, before = mesh.positions.size() / 3;
+        std::vector<std::pair<uint32_t, uint32_t>> pairs;
         std::unordered_map<uint64_t, uint32_t> middles;
         auto middle = [&](uint32_t a, uint32_t b) {
             const uint64_t key = (uint64_t(std::min(a, b)) << 32) | std::max(a, b);
@@ -331,6 +438,7 @@ Triangles split(Triangles mesh, uint32_t levels) {
             for (int axis = 0; axis < 3; ++axis)
                 mesh.positions.push_back(0.5f * (mesh.positions[size_t(a) * 3 + axis] + mesh.positions[size_t(b) * 3 + axis]));
             middles.emplace(key, made);
+            if (recipe) pairs.emplace_back(a, b);
             return made;
         };
         std::vector<uint32_t> indices;
@@ -357,6 +465,7 @@ Triangles split(Triangles mesh, uint32_t levels) {
         mesh.indices = std::move(indices);
         mesh.materialIds = std::move(materials);
         mesh.uvSets = std::move(sets);
+        if (recipe) recipe->rounds.push_back(middlesOf(before, pairs));
     }
     return mesh;
 }
@@ -369,6 +478,7 @@ struct Refined {
     Triangles mesh;
     std::vector<float> extra;
     bool changed = false;
+    std::vector<std::pair<uint32_t, uint32_t>> pairs;   // the new points' (the middle of each)
 };
 
 float edgeLength(const std::vector<float>& p, uint32_t a, uint32_t b) {
@@ -421,6 +531,7 @@ Refined refineOnce(const Triangles& mesh, const std::vector<float>& extra, const
     for (auto& entry : middles) {
         const uint32_t a = uint32_t(entry.first >> 32), b = uint32_t(entry.first & 0xffffffffu);
         entry.second = uint32_t(out.mesh.positions.size() / 3);
+        out.pairs.emplace_back(a, b);
         for (int axis = 0; axis < 3; ++axis) {
             out.mesh.positions.push_back(0.5f * (mesh.positions[size_t(a) * 3 + axis] + mesh.positions[size_t(b) * 3 + axis]));
             if (moving) out.extra.push_back(0.5f * (extra[size_t(a) * 3 + axis] + extra[size_t(b) * 3 + axis]));
@@ -477,22 +588,25 @@ Refined refineOnce(const Triangles& mesh, const std::vector<float>& extra, const
 
 }
 
-Triangles splitByDistance(Triangles mesh, std::vector<float>& extra, const float camera[3], float angle, uint32_t levels, size_t budget) {
+Triangles splitByDistance(Triangles mesh, std::vector<float>& extra, const float camera[3], float angle, uint32_t levels, size_t budget, SurfaceRecipe* recipe) {
     if (!(angle > 0.0f) || !std::isfinite(angle)) throw std::runtime_error("MoonLightIPR's distance split needs an angle above 0");
     // Finer first; widened until the triangles fit the budget.
     for (int attempt = 0; attempt < 12; ++attempt, angle *= 1.5f) {
         Triangles held = mesh;
         std::vector<float> moved = extra;
+        std::vector<SurfaceRecipe::Round> rounds;
         bool fits = true;
         for (uint32_t level = 0; level < levels; ++level) {
             Refined next = refineOnce(held, moved, camera, angle);
             if (!next.changed) break;
+            if (recipe) rounds.push_back(middlesOf(held.positions.size() / 3, next.pairs));
             held = std::move(next.mesh);
             moved = std::move(next.extra);
             if (held.indices.size() / 3 > budget) { fits = false; break; }
         }
         if (fits) {
             extra = std::move(moved);
+            if (recipe) recipe->rounds.insert(recipe->rounds.end(), std::make_move_iterator(rounds.begin()), std::make_move_iterator(rounds.end()));
             return held;
         }
     }

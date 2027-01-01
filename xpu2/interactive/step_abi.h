@@ -165,6 +165,7 @@ struct Bent {
     const float *now = nullptr, *was = nullptr;  // three floats a vertex
     const unsigned* triangles = nullptr;         // three vertices each
     unsigned count = 0;
+    float reach = 0;                             // and how far what grows on them stands off them at the most
     int* least = nullptr;                        // twelve numbers a run, in whole numbers that go up as they do: where it is, least and most; where it was
     rhealight::Bounds *boxNow = nullptr, *boxWas = nullptr;
 };

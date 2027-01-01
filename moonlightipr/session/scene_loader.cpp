@@ -5,6 +5,7 @@
 #include "../src/step_log.h"
 #include "../../vintage/lens_table.h"
 #include "../../rhea/lens_view.h"
+#include "../../xpu2/interactive/strand_roots.h"
 
 #include <algorithm>
 #include <array>
@@ -14,6 +15,7 @@
 #include <sstream>
 #include <cstring>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <set>
 #include <stdexcept>
@@ -30,7 +32,8 @@ const uint32_t MESH_HAS_DATA = 1, MESH_HAS_NORMALS = 2, MESH_HAS_MATERIAL_IDS = 
                MESH_RIBBON = 512,       // and they are lit as flat ribbons that face the ray
                MESH_DISPLACE = 1024,    // its materials displace it: split finer here, then moved by their height
                MESH_HAS_REST = 2048,    // its rest positions follow (form 'c'), for glitter in reference space
-               MESH_HARD_EDGES = 4096;  // its corners' normals as given follow (form 'e'): a displaced mesh's hard edges
+               MESH_HARD_EDGES = 4096,  // its corners' normals as given follow (form 'e'): a displaced mesh's hard edges
+               MESH_BENT = 8192;        // something in Modo bends it (a joint, a morph): a drag's steps may give its points alone (StepPoses)
 const uint32_t SCENE_DENOISE = 1, SCENE_WORKING_SPACE = 2, SCENE_MOTION = 4, SCENE_PRESENCE_SHADOWS = 8, SCENE_FLAT_OUT = 16,
                SCENE_KEEP_FLAKES = 32,     // Keep Metallic Flakes (Renderer::setKeepFlakes)
                SCENE_DRAG = 64,            // a step of a followed drag: shaded as a material preview (Renderer::setDragShading)
@@ -62,6 +65,13 @@ public:
     }
     void floats(float* out, size_t count) { std::memcpy(out, bytes(count * sizeof(float)), count * sizeof(float)); }
     std::string text(size_t count) { return std::string(bytes(count), count); }
+    // Whether these are the next bytes: past them, then.
+    bool next(const char* word) {
+        const size_t count = std::strlen(word);
+        if (count > data.size() - offset || std::memcmp(data.data() + offset, word, count)) return false;
+        offset += count;
+        return true;
+    }
     size_t position() const { return offset; }
     // FNV-1a over a stretch already read, to tell whether a section changed.
     uint64_t hash(size_t from, size_t to) const {
@@ -765,8 +775,61 @@ struct StepCuts {
     }
 };
 
+// What a step says of the meshes that something bends, after its lights and before its cuts (moonlightipr_steps._poses): this word, and of each that
+// has another pose than in the scene its place among that scene's meshes, and its points: a cage's, or, one that comes as triangles, a vertex's
+// each, and their normals where it came with such. The kit looks for the word in the program: one without it has a drag of joints wait until it
+// is let go of.
+const char POSES_WORD[] = "modo-pose-v1";
+struct StepPoses {
+    struct Pose {
+        uint32_t mesh = 0;
+        std::vector<float> points, normals;
+    };
+    std::vector<Pose> poses;
+
+    void read(Reader& in) {
+        if (!in.next(POSES_WORD)) return;
+        poses.resize(in.value<uint32_t>());
+        for (Pose& pose : poses) {
+            pose.mesh = in.value<uint32_t>();
+            const uint32_t count = in.value<uint32_t>(), normals = in.value<uint32_t>();
+            pose.points = in.array<float>(size_t(count) * 3);
+            pose.normals = in.array<float>(normals ? size_t(count) * 3 : 0);
+        }
+    }
+};
+
+// After all else of a scene, where strands grow on meshes that something bends (moonlightipr_scene): this word, and of each such strands' place among the
+// scene's meshes, and of the mesh's they grow on.
+const char ROOTS_WORD[] = "modo-root-v1";
+
+// What is kept of a mesh that something bends, for the poses it is given: the points it was packed with, and their normals where those came with it,
+// which it has again once nothing is said of another pose; and how its surface comes of them (surface_recipe.h; none: they are its vertices).
+struct SceneLoader::Bent {
+    uint32_t mesh = 0;
+    std::vector<float> points, normals;
+    std::shared_ptr<const SurfaceRecipe> recipe;
+    std::vector<uint32_t> indices;  // (its triangles, for a card that has no program for its poses; of strands, how many points each has)
+    bool smooth = false;
+    // The pose it has now, where it is another than that (empty: it is not), and whether its structure was built quickly.
+    std::vector<float> now;
+    bool quick = false;
+    std::shared_ptr<const std::vector<float>> lifts;     // of a displaced one, how far each vertex stands off the smooth surface, along its normal there
+    // Of strands that grow on another such mesh: that one, and where each does, worked out beside the picture as the scene is there.
+    std::shared_ptr<Bent> under;
+    std::shared_future<std::shared_ptr<const strand_roots::Roots>> roots;
+};
+
+// Strands of a scene that grow on such a mesh of it.
+struct SceneLoader::Rooted {
+    std::shared_ptr<Bent> strands;
+    bool away = false;      // (they stand as their skin did in a drag before this scene)
+};
+
 // The scene as it was last applied whole, for a drag's steps to be laid over (SceneLoader::step).
 struct SceneLoader::Whole {
+    std::vector<std::shared_ptr<Bent>> bent;    // a mesh of its each (null: nothing bends it)
+    std::vector<Rooted> rooted;
     uint32_t flags = 0;
     float workingSpace[9] = {};
     bool lens = false, still = true;    // whether nothing of it moves while the shutter is open
@@ -776,7 +839,7 @@ struct SceneLoader::Whole {
     std::string booleans;
     uint32_t lightSets = 1;
     // What the step before put elsewhere, to be put back by one that does not.
-    bool moved = false, lit = false, cut = false;
+    bool moved = false, lit = false, cut = false, posed = false;
 };
 
 bool prepareImage(const std::string& file, bool srgb) {
@@ -843,10 +906,37 @@ void SceneLoader::finish(SceneHead& head) {
     renderer.setCameraMotion(head.flags & SCENE_MOTION ? &head.cameraClose : nullptr);
 }
 
+// A bent mesh in the pose of these points (its own again: Bent::points). passing: a drag's step, another to follow.
+void SceneLoader::pose(Bent& bent, const std::vector<float>& points, const std::vector<float>& normals, bool passing) {
+    const bool home = &points == &bent.points;
+    if (home ? bent.now.empty() && !bent.quick : points == bent.now && (passing || !bent.quick)) return;
+    const float* given = normals.empty() ? nullptr : normals.data();
+    if (!renderer.poseMesh(bent.mesh, bent.recipe, points.data(), points.size() / 3, given, bent.smooth, passing, bent.lifts)) {
+        // (The graphics card has no program for it: worked out here.)
+        std::vector<float> surface = bent.recipe ? bent.recipe->surface(points.data()) : points;
+        if (bent.lifts) {
+            const std::vector<float> out = smoothNormals(surface, bent.indices);
+            for (size_t k = 0; k < surface.size(); ++k) surface[k] += (*bent.lifts)[k / 3] * out[k];
+        }
+        std::vector<float> facing;
+        if (!given && bent.smooth) facing = smoothNormals(surface, bent.indices);
+        renderer.reshapeMesh(bent.mesh, surface.data(), given ? given : facing.empty() ? nullptr : facing.data());
+    }
+    if (home) bent.now.clear();
+    else bent.now = points;
+    bent.quick = passing;
+}
+
+// Strands in the pose that the mesh they grow on has now.
+void SceneLoader::growOn(Rooted& rooted, bool passing) {
+    const std::shared_ptr<const strand_roots::Roots> roots = rooted.strands->roots.get();
+    if (roots) renderer.poseCurves(rooted.strands->mesh, roots, rooted.strands->under->mesh, passing);
+}
+
 // A step of a drag: the scene applied last (apply) with its camera, some of its objects or its lights elsewhere, everything else of it as it
 // is on the card. Its bytes: a head as a scene's; how many placements stand elsewhere than in that scene, each its number and where it
-// stands; whether the lights do, and then all of them; and where its Render Booleans cut elsewhere, their cut faces and their description
-// (StepCuts). Read whole before anything of it is taken up. Throws where the scene is not one it can be laid over: the host sends that whole
+// stands; whether the lights do, and then all of them; the meshes that something bends, where they have another pose (StepPoses); and where its
+// Render Booleans cut elsewhere, their cut faces and their description (StepCuts). Read whole before anything of it is taken up. Throws where the scene is not one it can be laid over: the host sends that whole
 // then.
 SceneSettings SceneLoader::step(const char* data, size_t size) {
     if (!whole || !whole->still) throw std::runtime_error("MoonLightIPR has no scene to lay this step over");
@@ -869,10 +959,20 @@ SceneSettings SceneLoader::step(const char* data, size_t size) {
         if (lights.distant.size() != whole->lights.distant.size() || lights.local.size() != whole->lights.local.size())
             throw std::runtime_error("MoonLightIPR step has other lights than its scene");
     }
+    StepPoses posed;
+    posed.read(in);
+    std::vector<const StepPoses::Pose*> poseOf(whole->bent.size(), nullptr);
+    for (const StepPoses::Pose& pose : posed.poses) {
+        const Bent* bent = pose.mesh < whole->bent.size() ? whole->bent[pose.mesh].get() : nullptr;
+        if (!bent || pose.points.size() != bent->points.size() || pose.normals.size() != bent->normals.size())
+            throw std::runtime_error("MoonLightIPR step gives a pose to a mesh that takes none (modo-pose-v1)");
+        poseOf[pose.mesh] = &pose;
+    }
     StepCuts cuts;
     cuts.read(in);
     if (!in.finished()) throw std::runtime_error("MoonLightIPR step has trailing data");
-    const bool placed = moved || whole->moved || cuts.any || whole->cut;
+    const bool bends = !posed.poses.empty() || whole->posed;
+    const bool placed = moved || whole->moved || cuts.any || whole->cut || bends;
     std::vector<Instance> instances;
     if (placed) instances = whole->instances;
     for (const auto& [at, place] : places)
@@ -884,6 +984,14 @@ SceneSettings SceneLoader::step(const char* data, size_t size) {
     }
     begin(head);
     fitLens(head);
+    // What something bends, in its pose; what the step before bent and this one does not, as it was in the scene.
+    for (size_t m = 0; bends && m < poseOf.size(); ++m)
+        if (Bent* bent = whole->bent[m].get()) {
+            if (poseOf[m]) pose(*bent, poseOf[m]->points, poseOf[m]->normals, (head.flags & SCENE_DRAG) != 0);
+            else pose(*bent, bent->points, bent->normals, false);
+        }
+    for (Rooted& rooted : whole->rooted)
+        if (bends) growOn(rooted, (head.flags & SCENE_DRAG) != 0);
     // The cut faces, each in the memory of one of the step before.
     for (size_t m = 0; m < cuts.meshes.size(); ++m) {
         if (m == passing.size()) passing.push_back({Renderer::NO_MESH, 0});
@@ -921,11 +1029,12 @@ SceneSettings SceneLoader::step(const char* data, size_t size) {
         std::copy(places[k].second.begin(), places[k].second.end(), stood[k].now);
         std::copy(whole->instances[places[k].first].transform, whole->instances[places[k].first].transform + 12, stood[k].home);
     }
-    renderer.setStood(std::move(stood), !lit && !relit && !cuts.any && !whole->cut);
+    renderer.setStood(std::move(stood), !lit && !relit && !cuts.any && !whole->cut && !bends);
     if (cuts.any || whole->cut) renderer.setInstances(instances.data(), instances.size(), cuts.any ? cuts.description : whole->booleans);
     else if (placed) renderer.setInstances(instances.data(), instances.size());
     whole->moved = moved != 0;
     whole->cut = cuts.any;
+    whole->posed = !posed.poses.empty();
     finish(head);
     stepLog()("a step");
     return head.settings;
@@ -1377,9 +1486,11 @@ SceneSettings SceneLoader::apply(const std::string& path) {
 
     // Load new meshes before replacing the instances that will refer to them.
     std::vector<Displacing> displacing;
+    std::vector<std::shared_ptr<Bent>> lifting;     // of each of those, what is kept of it where something bends it
     bool meshMoves = false;     // one changes shape while the shutter is open
     std::vector<uint32_t> meshIndices(in.value<uint32_t>());
     std::vector<std::vector<int32_t>> meshSlots(meshIndices.size());
+    std::vector<std::shared_ptr<Bent>> meshBent(meshIndices.size());
     for (size_t m = 0; m < meshIndices.size(); ++m) {
         uint32_t& meshIndex = meshIndices[m];
         const uint64_t key = in.value<uint64_t>();
@@ -1407,8 +1518,20 @@ SceneSettings SceneLoader::apply(const std::string& path) {
                 desc.strands = strands.data();
                 desc.closePositions = closing.empty() ? nullptr : closing.data();
                 cached = meshes.emplace(key, CachedMesh{renderer.addCurves(desc), 0}).first;
+                if (flags & MESH_BENT) {
+                    // (A strand begins where another's own number does: strands, its second.)
+                    auto bent = std::make_shared<Bent>();
+                    bent->mesh = cached->second.index, bent->points = positions;
+                    for (uint32_t p = 0; p < pointCount; ++p)
+                        if (!p || strands[size_t(p) * 3 + 1] != strands[size_t(p - 1) * 3 + 1]) bent->indices.push_back(1);
+                        else ++bent->indices.back();
+                    cached->second.bent = std::move(bent);
+                }
             }
         } else if (flags & MESH_HAS_DATA) {
+            std::shared_ptr<Bent> bent;
+            std::shared_ptr<SurfaceRecipe> recipe;
+            if ((flags & MESH_BENT) && cached == meshes.end()) bent = std::make_shared<Bent>();
             Triangulated plain;
             uint32_t &vertexCount = plain.vertexCount, &triangleCount = plain.triangleCount;
             std::vector<float> &positions = plain.positions, &normals = plain.normals, &closePositions = plain.closePositions;
@@ -1432,7 +1555,9 @@ SceneSettings SceneLoader::apply(const std::string& path) {
                 cage.creaseEdges = in.array<uint32_t>(size_t(creaseCount) * 2);
                 cage.creaseSharpness = in.array<float>(creaseCount);
                 if (cached == meshes.end()) {
-                    Triangles fine = subdivide(std::move(cage), levels);
+                    if (bent) bent->points = cage.positions, recipe = std::make_shared<SurfaceRecipe>();
+                    Triangles fine = subdivide(std::move(cage), levels, recipe.get());
+                    if (bent) bent->recipe = recipe;
                     positions = std::move(fine.positions);
                     indices = std::move(fine.indices);
                     materialIds = std::move(fine.materialIds);
@@ -1442,6 +1567,10 @@ SceneSettings SceneLoader::apply(const std::string& path) {
                 }
             } else {
                 plain.read(in, flags);
+                if (bent) {
+                    bent->points = positions, bent->normals = normals;
+                    if (flags & MESH_DISPLACE) recipe = std::make_shared<SurfaceRecipe>(), recipe->cage = vertexCount, bent->normals.clear();
+                }
             }
             // A displaced mesh: how often to split it, the material its instances give it, and each displacing
             // material's program (form 'L').
@@ -1497,8 +1626,9 @@ SceneSettings SceneLoader::apply(const std::string& path) {
                 }
                 Triangles fine = byDistance
                     ? splitByDistance(Triangles{std::move(positions), std::move(indices), std::move(materialIds), std::move(uvSets)}, closePositions,
-                                      camera, angle, splits, budget)
-                    : split(Triangles{std::move(positions), std::move(indices), std::move(materialIds), std::move(uvSets)}, splits);
+                                      camera, angle, splits, budget, recipe.get())
+                    : split(Triangles{std::move(positions), std::move(indices), std::move(materialIds), std::move(uvSets)}, splits, recipe.get());
+                if (bent) bent->recipe = recipe;
                 positions = std::move(fine.positions);
                 indices = std::move(fine.indices);
                 materialIds = std::move(fine.materialIds);
@@ -1557,6 +1687,11 @@ SceneSettings SceneLoader::apply(const std::string& path) {
                 desc.closePositions = closePositions.empty() ? nullptr : split ? drawnClosing.data() : closePositions.data();
                 desc.restPositions = !split && restPositions.size() == size_t(vertexCount) * 3 ? restPositions.data() : nullptr;
                 cached = meshes.emplace(key, CachedMesh{renderer.addMesh(desc), 0}).first;
+                if (bent) {
+                    bent->mesh = cached->second.index, bent->smooth = bent->normals.empty() && (flags & MESH_SMOOTH);
+                    if (!renderer.posesMeshes()) bent->indices = indices;
+                    cached->second.bent = bent;
+                }
                 if (flags & MESH_DISPLACE) {
                     Displacing held;
                     held.mesh = cached->second.index;
@@ -1574,13 +1709,14 @@ SceneSettings SceneLoader::apply(const std::string& path) {
                     held.smooth = (flags & MESH_SMOOTH) != 0;
                     held.pointOf = std::move(pointOf);
                     held.drawn = std::move(drawn);
-                    displacing.push_back(std::move(held));
+                    displacing.push_back(std::move(held)), lifting.push_back(bent);
                 }
             }
         }
         if (cached == meshes.end()) throw std::runtime_error("MoonLightIPR scene omits a mesh this session has not loaded");
         cached->second.lastUsed = generation;
         meshIndex = cached->second.index;
+        meshBent[m] = cached->second.bent;
     }
 
     std::vector<Instance> instances(in.value<uint32_t>());
@@ -1653,6 +1789,14 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     const std::string rounds = in.text(roundBytes);
     for (const Instance& instance : instances)
         if ((instance.visibility >> 8) >= setCount) throw std::runtime_error("MoonLightIPR scene instance refers to a missing light set");
+    std::vector<std::pair<uint32_t, uint32_t>> growing;
+    if (in.next(ROOTS_WORD)) {
+        growing.resize(in.value<uint32_t>());
+        for (auto& [strands, skin] : growing) {
+            strands = in.value<uint32_t>(), skin = in.value<uint32_t>();
+            if (strands >= meshIndices.size() || skin >= meshIndices.size()) throw std::runtime_error("MoonLightIPR scene has strands on a mesh that is not there (modo-root-v1)");
+        }
+    }
     if (!in.finished()) throw std::runtime_error("MoonLightIPR scene has trailing data");
     lap("taken apart, new images and meshes loaded");
 
@@ -1678,10 +1822,21 @@ SceneSettings SceneLoader::apply(const std::string& path) {
         } else ++entry;
     }
     for (size_t m = 0; m < meshIndices.size(); ++m) renderer.setMeshUvSlots(meshIndices[m], meshSlots[m].data());
+    // (What a drag's steps bent stands as this scene has it.)
+    std::vector<Rooted> rooted;
+    for (const auto& [strands, skin] : growing) {
+        const std::shared_ptr<Bent>&held = meshBent[strands], &under = meshBent[skin];
+        if (!held || !under || !renderer.posesMeshes()) continue;
+        if (held->under != under) held->under = under, held->roots = {};
+        rooted.push_back({held, !under->now.empty() || under->quick});
+    }
+    for (const std::shared_ptr<Bent>& bent : meshBent)
+        if (bent) pose(*bent, bent->points, bent->normals, false);
     lap("coordinates");
     // Displaced meshes, now their materials can be read: each vertex is looked up on the first triangle that has it,
     // and moved along its smooth normal by the height there times its material's Displacement Distance.
     for (Displacing& held : displacing) {
+        const std::shared_ptr<Bent>& bent = lifting[size_t(&held - displacing.data())];
         const size_t vertexCount = held.positions.size() / 3, triangleCount = held.indices.size() / 3;
         std::vector<uint32_t> primitives(vertexCount, 0xffffffffu);
         std::vector<float> barycentrics(vertexCount * 2, 0.0f);
@@ -1697,6 +1852,7 @@ SceneSettings SceneLoader::apply(const std::string& path) {
             if (primitive == 0xffffffffu) primitive = 0;    // a vertex no triangle uses stays where it is (its height is unused)
         std::vector<float> values(vertexCount * DISPLACE_SLOTS_READ * 3, 0.0f);
         renderer.displacementValues(held.mesh, held.material, primitives.data(), barycentrics.data(), vertexCount, values.data());
+        const std::vector<float> flat = bent ? held.positions : std::vector<float>();
         const std::vector<float> tangents = tangentsOf(held.positions, held.indices, held.uvs);
         const std::vector<float> closingTangents = held.closing.empty() ? std::vector<float>() : tangentsOf(held.closing, held.indices, held.uvs);
         for (size_t v = 0; v < vertexCount; ++v) {
@@ -1710,6 +1866,11 @@ SceneSettings SceneLoader::apply(const std::string& path) {
             // As the shutter closes, the same values by where the surface then faces.
             if (!held.closing.empty())
                 displaced(&held.closing[v * 3], &held.closingDirections[v * 3], &closingTangents[v * 3], found, *program);
+        }
+        if (bent) {
+            auto lifts = std::make_shared<std::vector<float>>(vertexCount);
+            for (size_t k = 0; k < flat.size(); ++k) (*lifts)[k / 3] += (held.positions[k] - flat[k]) * held.directions[k];
+            bent->lifts = std::move(lifts);
         }
         if (const char* dump = std::getenv("MOONLIGHTIPR_DUMP_DISPLACE")) {
             // For tests: the displaced vertices, then the values the displacement pass found, as raw floats.
@@ -1730,6 +1891,21 @@ SceneSettings SceneLoader::apply(const std::string& path) {
         const std::vector<float> shading = held.smooth ? smoothNormals(held.positions, held.indices) : std::vector<float>();
         renderer.reshapeMesh(held.mesh, held.positions.data(), shading.empty() ? nullptr : shading.data(),
                              held.closing.empty() ? nullptr : held.closing.data());
+    }
+    for (Rooted& one : rooted) {
+        Bent& held = *one.strands;
+        if (held.roots.valid()) {
+            if (one.away) growOn(one, false);
+            continue;
+        }
+        // (Of the two as they are now: as they were packed.)
+        auto skin = std::make_shared<std::vector<float>>();
+        auto faces = std::make_shared<std::vector<uint32_t>>();
+        renderer.readMesh(held.under->mesh, *skin, *faces);
+        held.roots = std::async(std::launch::async, [skin, faces, points = held.points, counts = held.indices]() -> std::shared_ptr<const strand_roots::Roots> {
+            auto made = std::make_shared<strand_roots::Roots>(strand_roots::rootsOf(points.data(), 3, counts, skin->data(), skin->size() / 3, faces->data(), faces->size() / 3));
+            return made->points() * 3 == points.size() ? made : nullptr;
+        }).share();
     }
     // Lights before the instances that may be the surface of one.
     renderer.setDistantLights(lights.data(), lights.size());
@@ -1832,6 +2008,8 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     finish(head);
     // Kept for a drag's steps.
     whole = std::make_unique<Whole>();
+    whole->bent = std::move(meshBent);
+    whole->rooted = std::move(rooted);
     whole->flags = sceneFlags;
     std::copy(head.workingSpace, head.workingSpace + 9, whole->workingSpace);
     whole->lens = lens != nullptr;

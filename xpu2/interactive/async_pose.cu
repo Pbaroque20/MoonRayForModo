@@ -30,6 +30,32 @@ extern "C" __global__ void posePoints(PoseArgs a) {
     reinterpret_cast<float4*>(a.points)[i] = make_float4(sum.x, sum.y, sum.z, 0.0f);
 }
 
+// (strand_roots::posed, for a strand's point.)
+extern "C" __global__ void poseStrands(StrandArgs a) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= a.count) return;
+    const unsigned s = a.strand[i], *v = a.corners + 3 * size_t(s);
+    const F3 p = at3(a.skin, v[0]), q = at3(a.skin, v[1]), r = at3(a.skin, v[2]);
+    const F3 side = plus(q, times(p, -1.0f)), other = plus(r, times(p, -1.0f));
+    F3 along{1, 0, 0}, out{0, 0, 1};
+    if (!unit(side, along) || !unit(cross(side, other), out)) along = {1, 0, 0}, out = {0, 0, 1};
+    const F3 across = cross(out, along);
+    const float *w = a.where + 2 * size_t(s), *l = a.local + 3 * size_t(i);
+    const F3 to = plus(plus(p, plus(times(side, w[0]), times(other, w[1]))), plus(plus(times(along, l[0]), times(across, l[1])), times(out, l[2])));
+    reinterpret_cast<float4*>(a.points)[i] = make_float4(to.x, to.y, to.z, a.rest[4 * size_t(i) + 3]);
+}
+extern "C" __global__ void poseBoxes(StrandArgs a) {
+    const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= a.spanCount) return;
+    const float4* p = reinterpret_cast<const float4*>(a.points) + a.spans[3 * size_t(i)];
+    float* to = a.boxes + 6 * size_t(i);
+    for (int k = 0; k < 3; ++k) to[k] = 3.402823466e+38f, to[3 + k] = -3.402823466e+38f;
+    for (unsigned j = 0; j < a.perSpan; ++j) {
+        const float q[3] = {p[j].x, p[j].y, p[j].z};
+        for (int k = 0; k < 3; ++k) to[k] = fminf(to[k], q[k] - p[j].w), to[3 + k] = fmaxf(to[3 + k], q[k] + p[j].w);
+    }
+}
+
 extern "C" __global__ void poseVertices(PoseArgs a) {
     constexpr unsigned Points = 20, Row = 8 * Points + 2;  // (X2_SUBD_ROW)
     const unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
@@ -56,6 +82,23 @@ extern "C" __global__ void poseVertices(PoseArgs a) {
         const bool told = unit(plus(times(byU, w[8 * Points]), times(byV, w[8 * Points + 1])), normal);
         u = s[3], v = s[4];
         if (!told && !unit(cross(u, v), normal)) u = {1, 0, 0}, v = {0, 1, 0}, normal = {0, 0, 1};
+    }
+    if (a.lifts) {
+        // Displaced: moved out of that place, along the directions there, by as much as ever, and facing as it did in them (PoseRecipe::alongOf, by).
+        const float* l = a.lifts + 8 * size_t(i);
+        F3 along = plus(u, times(normal, -(u.x * normal.x + u.y * normal.y + u.z * normal.z)));
+        const float flat = longOf(along);
+        if (flat > 1e-20f) along = times(along, 1.0f / flat);
+        else unit(cross(normal, fabsf(normal.x) < 0.9f ? F3{1, 0, 0} : F3{0, 1, 0}), along);
+        const F3 across = cross(normal, along);
+        put3(a.positions, i, plus(at, plus(plus(times(along, l[0]), times(across, l[1])), times(normal, l[2]))));
+        if (a.normals) put3(a.normals, i, plus(plus(times(along, l[3]), times(across, l[4])), times(normal, l[5])));
+        if (a.dpds && a.dpdt && a.ways) {
+            const float* y = a.ways + 4 * size_t(i);
+            put3(a.dpds, i, plus(plus(times(u, y[0]), times(v, y[1])), times(normal, l[6])));
+            put3(a.dpdt, i, plus(plus(times(u, y[2]), times(v, y[3])), times(normal, l[7])));
+        }
+        return;
     }
     put3(a.positions, i, at);
     if (a.normals) put3(a.normals, i, times(normal, a.side));

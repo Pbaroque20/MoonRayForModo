@@ -4,12 +4,16 @@
 // MoonLightIPR: an approximate GPU preview path tracer for interactive rendering.
 // It reads the scene MoonRay renders, flattened to triangle buffers, and shades it with one
 // fixed uber-shader. Final frames always come from MoonRay.
+#include "surface_recipe.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
 #include <vector>
+
+namespace strand_roots { struct Roots; }    // xpu2/interactive/strand_roots.h
 
 namespace moonlightipr {
 
@@ -615,6 +619,18 @@ public:
     // A mesh's vertices moved where they now are, and its normals (or none, for faceted shading), and where they are as
     // the shutter closes for a mesh that changes shape (or null); its structure is rebuilt.
     void reshapeMesh(uint32_t mesh, const float* positions, const float* normals, const float* closePositions = nullptr);
+    // A mesh that something bends (a joint, a morph) in another pose: its cage's points, or its own where recipe has no rounds or is none,
+    // the surface and, where smooth, its normals worked out on the graphics card; or with normals as given, one a vertex. passing: a drag's
+    // step, its structure built quickly (passingMesh). False where the card has no program for that: the caller works it out (reshapeMesh).
+    // lifts: of a displaced mesh, how far each of its vertices stands off that surface, along the normal it has there.
+    bool poseMesh(uint32_t mesh, const std::shared_ptr<const SurfaceRecipe>& recipe, const float* points, size_t count, const float* normals, bool smooth,
+                  bool passing, const std::shared_ptr<const std::vector<float>>& lifts = nullptr);
+    // Strands that grow on a mesh that bends (skin), in the pose it has now: roots, where each grows, of the two as they were packed. passing, and what
+    // it returns, as poseMesh.
+    bool poseCurves(uint32_t curves, const std::shared_ptr<const strand_roots::Roots>& roots, uint32_t skin, bool passing);
+    bool posesMeshes();     // whether the card has that program
+    // A mesh's vertices and triangles as the card has them now.
+    void readMesh(uint32_t mesh, std::vector<float>& positions, std::vector<uint32_t>& indices);
     void setCamera(const Camera& camera);
     // Motion blur: the camera as it is when the shutter closes, or null if it holds still.
     // Each sample renders the whole scene at one moment between open and close, a different

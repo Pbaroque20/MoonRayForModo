@@ -874,7 +874,7 @@ extern "C" __global__ void stepBentSaid(step::Bent a) {
         side = most(side, to.hi[i] - to.lo[i]), away = most(away, most(fabsf(to.lo[i]), fabsf(to.hi[i])));
     }
     if (to.lo[0] > to.hi[0]) return;  // (nothing of this run lies otherwise)
-    const float more = 1e-4f * side + 1e-5f * away + 1e-6f;
+    const float more = 1e-4f * side + 1e-5f * away + 1e-6f + a.reach;
     for (int i = 0; i < 3; ++i) to.lo[i] -= more, to.hi[i] += more;
 }
 

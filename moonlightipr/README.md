@@ -691,6 +691,24 @@ The camera pulled in Modo's window with *Follow drags* on, a car of 36 million t
 | Read from the card and drawn | 95 ms | 2.2 ms |
 | Pictures a second | 2.0 | 12 to 13 |
 
+### A joint's steps, 2027-01-01
+
+A mesh that a joint, a morph or a falloff bends used to come whole with every step: subdivided by the processor, packed, and its structure built
+anew, 4.6 s for a dragon of a million vertices, so that the picture waited for the mouse to be let go. Subdivision is a fixed mix of the cage's
+points, though, round by round. The session keeps which points and how much of each as it subdivides a mesh that something bends
+(`SurfaceRecipe`, `surface_recipe.h`), and a step brings the cage's points alone (`modo-pose-v1`, 1 MB for that dragon). Three small programs on
+the card make the surface and its normals of them (`posedRound`, `posedFaces`, `posedFacing` in `picture.cu`), and the structure is refitted in
+place, built anew every 32 steps and at the release. Fur turns with the skin it grows on, by the same rule as XPU2's
+(`xpu2/interactive/strand_roots.h`, `posedStrands`).
+
+| The dragon's wing turned, RTX 3090 | Before | Now |
+|---|---|---|
+| A step's cage, subdivided and built | 4.6 s, at the release | 5 ms |
+| From a step to its picture | | 31 ms |
+
+The same pose packed whole is the same picture, 0.00004 apart on average. `MOONRAY_MODO_IPR_POSES=0` has the kit send such meshes whole, at the
+release, as before.
+
 - *Materials without the rows that change nothing* (`moonlightipr_materials.plain_groups`). A Shader
   Tree material in groups came to the card as some twenty rows, all but none to three of them one
   colour over another, and every row is worked out at every hit. A group laid on normally, whole and

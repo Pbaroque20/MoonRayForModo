@@ -16,6 +16,18 @@ struct PoseArgs {
     float *positions, *normals, *dpds, *dpdt;  // three floats a vertex; the last three may be null
     unsigned cageCount, pointCount, vertexCount;
     float side;
+    const float* lifts;  // of a displaced surface, eight numbers a vertex (PoseRecipe::lifts); null of any other
+};
+// Fur on such a mesh: its strands' points from where each grows on the skin as that now is (strand_roots.h), and the boxes round their spans
+// (curve_core.h, spanBounds).
+struct StrandArgs {
+    const unsigned *strand, *corners;     // which strand a point is of; a strand's three vertices of the skin
+    const float *where, *local, *rest;    // how much its root has of the last two; a point's place from there; the points at rest, x, y, z and how thick
+    const float* skin;                    // three floats a vertex, world space
+    float* points;                        // four floats each
+    const unsigned* spans;                // three words each: the first of its points
+    float* boxes;                         // six floats each
+    unsigned count, spanCount, perSpan;
 };
 }  // namespace interactive
 }  // namespace xpu2

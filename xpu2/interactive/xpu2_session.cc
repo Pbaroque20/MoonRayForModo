@@ -1002,9 +1002,15 @@ struct Scene {
     std::map<std::string, Bent> posed;
     cpu::PosedMeshes posedMeshes;
     bool posing = false, passing = false, tellsPoses = false, cardPoses = false;  // cardPoses: the card works poses out itself (async_pose.cu)
-    // The geometries that a deformer bends, as the kit names them.
+    // The geometries that a deformer bends, as the kit names them; and the fur that grows on one (rooted: its geometry, and the skin's).
+    mutable std::map<std::string, std::string> rooted;
     void readPosed() const {
         std::set<std::string> names;
+        rooted.clear();
+        if (source && source->sceneObjectExists("/modo/xpu2/rooted")) {
+            const auto& pairs = source->getSceneObject("/modo/xpu2/rooted")->get<rdl::StringVector>("string_values");
+            for (size_t k = 0; k + 1 < pairs.size(); k += 2) rooted[pairs[k]] = pairs[k + 1];
+        }
         if (source && source->sceneObjectExists("/modo/xpu2/posed"))
             for (const auto& name : source->getSceneObject("/modo/xpu2/posed")->get<rdl::StringVector>("string_values")) names.insert(name);
         cpu::posedNames().are(std::move(names));
@@ -1043,6 +1049,7 @@ struct Scene {
     }
     // The posed geometries' meshes in a plan made of the base plan; false, with why, where one has no recipe to go by.
     bool poseMeshes(cpu::Plan& next, std::string& why) {
+        posedMeshes.idle();
         for (auto& e : next.meshes) {
             const auto found = posed.find(e.owner);
             if (found == posed.end()) continue;
@@ -1052,6 +1059,18 @@ struct Scene {
                 return false;
             }
             e.data = posedMeshes.of(e.data, recipe, found->second.cage, found->second.worldToObject, !(passing && cardPoses), found->second.normals);
+        }
+        // What grows on them turns with them.
+        for (auto& e : next.meshes) {
+            const auto root = rooted.find(e.owner);
+            if (root == rooted.end() || !e.data->curveBasis || !posed.count(root->second)) continue;
+            const auto roots = cpu::rootedStrands().of(e.data);
+            const auto skin = std::find_if(next.meshes.begin(), next.meshes.end(), [&](const auto& s) { return s.owner == root->second && s.data->posedFrom; });
+            if (!roots || skin == next.meshes.end()) {
+                why = e.owner + " grows on a mesh that has another pose, and where is not known";
+                return false;
+            }
+            e.data = posedMeshes.strandsOf(e.data, roots, skin->data, !(passing && cardPoses));
         }
         return true;
     }
@@ -1092,6 +1111,23 @@ struct Scene {
                     std::fflush(stdout);
                 });
             }
+        // And where the fur on them grows.
+        std::set<const cpu::MeshData*> furs;
+        for (const auto& e : full->meshes) {
+            const auto root = full->realtime && e.data && e.data->curveBasis ? rooted.find(e.owner) : rooted.end();
+            if (root == rooted.end()) continue;
+            std::vector<std::shared_ptr<const cpu::MeshData>> skin;
+            for (const auto& s : full->meshes)
+                if (s.owner == root->second && s.data && s.data->recipe) skin.push_back(s.data);
+            if (skin.empty()) continue;
+            furs.insert(e.data.get()), rests.insert(e.data.get());
+            cpu::rootedStrands().soon(e.data, std::move(skin), [name = e.owner, told = tellsPoses] {
+                if (!told) return;
+                std::printf("@@MODO_XPU2 POSES %s\n", name.c_str());
+                std::fflush(stdout);
+            });
+        }
+        cpu::rootedStrands().keep(furs);
         cpu::poseRecipes().keep(recipes);
         posedMeshes.keep(rests);
         std::memcpy(baseW2R, full->world2render, sizeof baseW2R);

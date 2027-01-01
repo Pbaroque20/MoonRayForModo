@@ -300,6 +300,12 @@ public:
             b.least = in<int>(leastOn), b.boxNow = in<rhealight::Bounds>(boundsOn) + of, b.boxWas = b.boxNow + of + bent;
             run(BentNone, step::BentRuns * 12, b);
             for (const unsigned k : m.bent) {
+                // (Fur has no triangles: it lies as far about its skin, which is bent too, as its strands are long.)
+                if (const auto& data = lane.plan_->meshes[k].data; data->curveBasis) {
+                    for (const auto& rooted : {data, lane.before_.plan->meshes[k].data})
+                        if (rooted->rootedBy) b.reach = std::max(b.reach, rooted->rootedBy->reach);
+                    continue;
+                }
                 const mixed::Geometry &is = lane.geometryHost_[k], &was = lane.before_.meshes[k];
                 b.now = &is.vertices->x, b.was = &was.vertices->x, b.triangles = &is.triangles->a, b.count = is.triangleCount;
                 run(Bent, std::min(b.count, step::BentThreads), b);

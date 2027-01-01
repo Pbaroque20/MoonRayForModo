@@ -39,6 +39,15 @@ struct PoseRecipe {
     float side = 1.0f;
     double madeSeconds = 0;
     std::shared_ptr<const MeshData::PolyPose> poly;  // (of a polygon mesh: nothing of the above but how many vertices and points it has)
+    // Of a displaced surface (MeshData::facesAll), Lift numbers a vertex: how far it stands off the smooth one that it was moved from, along that one's
+    // first direction, across it and out of it; the way it faces by the same three; and how far its two derivatives lean out of the smooth surface.
+    // As the surface bends it is moved by as much as ever along the way out of it that there then is. Its normals and derivatives are the graphics
+    // card's so, for a drag's step; here they are made of its triangles again, as MoonRay's displaceMesh makes them (faceAnew).
+    static constexpr unsigned Lift = 8;
+    std::vector<float> lifts;
+    // Which of those triangles each vertex has; and whether its normal is theirs (MoonRay keeps the smooth one where a surface is not displaced).
+    std::vector<unsigned> aboutFirst, about;
+    std::vector<unsigned char> byFaces;
 
     PoseRecipe() = default;
     PoseRecipe(const PoseRecipe&) = delete;
@@ -128,6 +137,66 @@ struct PoseRecipe {
         u = middleU, v = middleV;
         if (!told && !unit(surface::cross(u, v), normal)) u = {1, 0, 0}, v = {0, 1, 0}, normal = {0, 0, 1};
     }
+    // A place's three directions: along the surface's first, out of it, and across both.
+    static V3 alongOf(const V3& u, const V3& normal) {
+        const V3 flat = surface::add(u, surface::mul(normal, -surface::dot(u, normal)));
+        const float length = std::sqrt(surface::dot(flat, flat));
+        if (length > 1e-20f) return surface::mul(flat, 1.0f / length);
+        const V3 any = std::fabs(normal.x) < 0.9f ? V3{1, 0, 0} : V3{0, 1, 0}, side = surface::cross(normal, any);
+        return surface::mul(side, 1.0f / std::sqrt(surface::dot(side, side)));
+    }
+    static V3 by(const V3& along, const V3& across, const V3& out, const float* k) {
+        return surface::add(surface::add(surface::mul(along, k[0]), surface::mul(across, k[1])), surface::mul(out, k[2]));
+    }
+    void triangleList(const std::vector<std::array<unsigned, 3>>& faces, size_t vertices) {
+        aboutFirst.assign(vertices + 1, 0);
+        for (const auto& t : faces)
+            for (const unsigned v : t) ++aboutFirst[v + 1];
+        for (size_t v = 0; v < vertices; ++v) aboutFirst[v + 1] += aboutFirst[v];
+        about.resize(3 * faces.size());
+        std::vector<unsigned> at(aboutFirst.begin(), aboutFirst.end() - 1);
+        for (size_t f = 0; f < faces.size(); ++f)
+            for (const unsigned v : faces[f]) about[at[v]++] = unsigned(f);
+    }
+    // A vertex's normal and derivatives of the triangles about it, by their areas (OpenSubdivMesh::displaceMesh, computeTriangleDerivatives); false
+    // where it has none of any area.
+    bool faced(const MeshData& m, size_t v, V3& normal, V3& ds, V3& dt) const {
+        double n[3] = {0, 0, 0}, s[3] = {0, 0, 0}, t[3] = {0, 0, 0}, all = 0;
+        for (unsigned k = aboutFirst[v]; k < aboutFirst[v + 1]; ++k) {
+            const auto& f = (*m.facesAll)[about[k]];
+            const V3 &p1 = m.positions[f[0]], &p2 = m.positions[f[1]], &p3 = m.positions[f[2]];
+            const float *st1 = m.uvs.data() + 2 * size_t(f[0]), *st2 = m.uvs.data() + 2 * size_t(f[1]), *st3 = m.uvs.data() + 2 * size_t(f[2]);
+            const float a = st2[0] - st1[0], b = st2[1] - st1[1], c = st3[0] - st1[0], d = st3[1] - st1[1];
+            const V3 dp1 = surface::add(p2, surface::mul(p1, -1.0f)), dp2 = surface::add(p3, surface::mul(p1, -1.0f));
+            float det = a * d - c * b;
+            det = conditionOf(a, b, c, d) >= 1000.0f || std::fabs(det) <= 1e-12f ? 1.0f : 1.0f / det;
+            const V3 out = surface::cross(dp1, dp2);
+            const double area = std::sqrt(double(out.x) * out.x + double(out.y) * out.y + double(out.z) * out.z);
+            const V3 bys = surface::mul(surface::add(surface::mul(dp1, d), surface::mul(dp2, -b)), det), byt = surface::mul(surface::add(surface::mul(dp1, -c), surface::mul(dp2, a)), det);
+            n[0] += out.x, n[1] += out.y, n[2] += out.z, all += area;
+            s[0] += area * bys.x, s[1] += area * bys.y, s[2] += area * bys.z, t[0] += area * byt.x, t[1] += area * byt.y, t[2] += area * byt.z;
+        }
+        if (!(all > 0)) return false;
+        const double length = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (!(length > 0)) return normal = {0, 0, 1}, ds = {1, 0, 0}, dt = {0, 1, 0}, true;
+        normal = {float(n[0] / length), float(n[1] / length), float(n[2] / length)};
+        ds = {float(s[0] / all), float(s[1] / all), float(s[2] / all)}, dt = {float(t[0] / all), float(t[1] / all), float(t[2] / all)};
+        return true;
+    }
+    // (MoonRay's tessCondNumber2x2SVD.)
+    static float conditionOf(float a, float b, float c, float d) {
+        const float j = a * a + b * b, l = a * c + b * d, k = c * c + d * d, minus = j - k, plus = j + k, root = std::sqrt(minus * minus + 4 * l * l);
+        const float most = std::sqrt(0.5f * (plus + root)), less = 0.5f * (plus - root), least = less > 0 ? std::sqrt(less) : 0.0f;
+        return most >= least && least > 1e-12f ? most / least : 1000.0f;
+    }
+    // The normals and derivatives of a displaced surface's pose, of its vertices where they now are.
+    void faceAnew(MeshData& m) const {
+        inParts(byFaces.size(), [&](size_t v) {
+            V3 normal, ds, dt;
+            if (!byFaces[v] || !faced(m, v, normal, ds, dt)) return;
+            m.normals[v] = surface::mul(normal, side), m.dpds[v] = ds, m.dpdt[v] = dt;
+        });
+    }
     // each(k) for so many, in parts by several threads where there are many.
     template <class F>
     static void inParts(size_t count, const F& each) {
@@ -162,12 +231,17 @@ struct PoseRecipe {
         surface(cage, [&](unsigned i, const V3& at, const V3& u, const V3& v, const V3& normal) {
             m.positions[i] = at;
             m.normals[i] = surface::mul(normal, side);
+            if (!lifts.empty()) {
+                const V3 along = alongOf(u, normal);
+                m.positions[i] = surface::add(at, by(along, surface::cross(normal, along), normal, lifts.data() + Lift * size_t(i)));
+            }
             if (ways4) {
                 const float* w = ways.data() + 4 * size_t(i);
                 m.dpds[i] = surface::add(surface::mul(u, w[0]), surface::mul(v, w[1]));
                 m.dpdt[i] = surface::add(surface::mul(u, w[2]), surface::mul(v, w[3]));
             }
         });
+        if (!lifts.empty()) faceAnew(m);
     }
     // The recipe of a mesh's tessellation, proven on the cage it was made of: it must give that very surface, else it is not used (null, why).
     static std::shared_ptr<const PoseRecipe> of(const MeshData& m, std::string& why) {
@@ -197,14 +271,36 @@ struct PoseRecipe {
         const V3 across = surface::add(high, surface::mul(low, -1.0f));
         const float apart = 1e-4f * std::max({across.x, across.y, across.z});
         made->ways.resize(4 * n);
+        // A displaced one is not that surface: it is proven by where its vertices were moved to, which is straight out of it, and by its normals, made of its
+        // triangles again. (One whose material moves it to the side cannot be told from a recipe that is another mesh's: not followed.)
+        const bool lifted = m.facesAll && !m.facesAll->empty();
+        if (lifted) {
+            if (m.uvs.size() != 2 * n) return why = "its texture coordinates are not its vertices'", nullptr;
+            made->lifts.resize(Lift * n), made->byFaces.assign(n, 0), made->triangleList(*m.facesAll, n);
+        }
         std::atomic<size_t> off{0}, with{0}, against{0}, bent{0}, narrow{0};
         made->surface(*m.cage, [&](unsigned i, const V3& at, const V3& u, const V3& v, const V3& normal) {
-            const V3 d = surface::add(at, surface::mul(m.positions[i], -1.0f));
+            V3 d = surface::add(at, surface::mul(m.positions[i], -1.0f));
+            V3 facing = normal;
+            if (lifted) {
+                const V3 along = alongOf(u, normal), across = surface::cross(normal, along), moved = surface::mul(d, -1.0f);
+                float* l = made->lifts.data() + Lift * size_t(i);
+                l[0] = surface::dot(moved, along), l[1] = surface::dot(moved, across), l[2] = surface::dot(moved, normal);
+                l[3] = surface::dot(m.normals[i], along), l[4] = surface::dot(m.normals[i], across), l[5] = surface::dot(m.normals[i], normal);
+                l[6] = surface::dot(m.dpds[i], normal), l[7] = surface::dot(m.dpdt[i], normal);
+                d = {l[0], l[1], 0.0f};
+                // (Where it faces as its triangles do, either way, it was displaced; else it is the smooth surface's still.)
+                V3 ds, dt, made_;
+                if (made->faced(m, i, made_, ds, dt)) {
+                    const float own = std::fabs(surface::dot(made_, m.normals[i])), smooth = std::fabs(surface::dot(normal, m.normals[i]));
+                    if (own >= smooth - 1e-6f) made->byFaces[i] = 1, facing = made_;
+                }
+            }
             if (!(std::fabs(d.x) <= apart && std::fabs(d.y) <= apart && std::fabs(d.z) <= apart)) off.fetch_add(1, std::memory_order_relaxed);
             // a and b of w = a u + b v, for w in their plane.
             const double uu = surface::dot(u, u), uv = surface::dot(u, v), vv = surface::dot(v, v), det = uu * vv - uv * uv;
             // (A face narrower than two ways of adding up may lie apart has its normal of that rounding: MoonRay's is as good as any.)
-            const float c = surface::dot(normal, m.normals[i]);
+            const float c = surface::dot(facing, m.normals[i]);
             const bool thin = det < double(apart) * apart * std::max(uu, vv);
             (c > 0.999f ? with : c < -0.999f ? against : thin ? narrow : bent).fetch_add(1, std::memory_order_relaxed);
             float* w = made->ways.data() + 4 * size_t(i);
@@ -287,6 +383,64 @@ inline PoseRecipes& poseRecipes() {
     return *r;
 }
 
+// Where the fur on a mesh that bends grows from (strand_roots.h), made on a thread of its own as soon as both are there: a second for a hundred
+// thousand strands on a dragon.
+class RootedStrands {
+public:
+    using Made = std::shared_ptr<const strand_roots::Roots>;
+    // skin: the meshes they may grow on, all of one geometry (its parts, which have the same vertices). told: called once they are there.
+    void soon(const std::shared_ptr<const MeshData>& strands, std::vector<std::shared_ptr<const MeshData>> skin, std::function<void()> told = {}) {
+        if (!strands || !strands->curveBasis || skin.empty()) return;
+        std::lock_guard<std::mutex> hold(lock_);
+        if (!known_.count(strands))
+            known_[strands] = std::async(std::launch::async, [strands, skin = std::move(skin), told = std::move(told)]() -> Made {
+                try {
+                    const auto began = std::chrono::steady_clock::now();
+                    std::vector<unsigned> counts, faces;
+                    for (const unsigned spans : strands->curveSpanCounts)
+                        counts.push_back(strands->curveBasis == curves::BasisLinear ? spans + 1 : strands->curveBasis == curves::BasisBezier ? 3 * spans + 1 : spans + 3);
+                    for (const auto& part : skin)
+                        if (part->positions.size() == skin[0]->positions.size())
+                            for (const Tri& t : part->triangles) faces.insert(faces.end(), {t.a, t.b, t.c});
+                    auto made = std::make_shared<strand_roots::Roots>(strand_roots::rootsOf(strands->curvePoints.data(), 4, counts, &skin[0]->positions[0].x, skin[0]->positions.size(),
+                                                                                             faces.data(), faces.size() / 3));
+                    if (made->points() * 4 != strands->curvePoints.size()) return nullptr;
+                    std::printf("MoonRay XPU2: %s turns with the skin it grows on: the roots of %zu strands found in %.0f ms\n", strands->name.c_str(), made->strands(),
+                                std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count() * 1000.0);
+                    std::fflush(stdout);
+                    if (told) told();
+                    return made;
+                } catch (const std::exception&) {
+                    return nullptr;
+                }
+            }).share();
+    }
+    // Waited for; null where there are none.
+    Made of(const std::shared_ptr<const MeshData>& strands) {
+        std::shared_future<Made> one;
+        {
+            std::lock_guard<std::mutex> hold(lock_);
+            const auto found = known_.find(strands);
+            if (found == known_.end()) return nullptr;
+            one = found->second;
+        }
+        return one.get();
+    }
+    void keep(const std::set<const MeshData*>& strands) {
+        std::lock_guard<std::mutex> hold(lock_);
+        for (auto i = known_.begin(); i != known_.end();)
+            i = strands.count(i->first.get()) || i->second.wait_for(std::chrono::seconds(0)) != std::future_status::ready ? std::next(i) : known_.erase(i);
+    }
+
+private:
+    std::mutex lock_;
+    std::map<std::shared_ptr<const MeshData>, std::shared_future<Made>> known_;
+};
+inline RootedStrands& rootedStrands() {
+    static auto* r = new RootedStrands;
+    return *r;
+}
+
 // The mesh another is a pose of (MeshData::posedFrom), or itself.
 inline const MeshData* restOf(const MeshData* m) { return m && m->posedFrom ? m->posedFrom.get() : m; }
 
@@ -319,8 +473,45 @@ public:
         ++m->poses;
         return m;
     }
+    // Strands that grow on a skin in another pose (of): theirs is that one's. here: as above.
+    std::shared_ptr<const MeshData> strandsOf(const std::shared_ptr<const MeshData>& rest, const std::shared_ptr<const strand_roots::Roots>& roots,
+                                              const std::shared_ptr<const MeshData>& skin, bool here = true) {
+        std::shared_ptr<MeshData> m;
+        auto& held = held_[rest.get()];
+        for (auto& one : held)
+            if (one.use_count() == 1) {
+                m = one;
+                break;
+            }
+        if (!m) {
+            m = std::make_shared<MeshData>(*rest);
+            m->posedFrom = rest;
+            m->signature.clear(), m->shape.clear(), m->placeable = false;
+            held.push_back(m);
+        }
+        m->parts.clear();
+        m->rootedBy = roots, m->rootedIn = skin, m->laidOut = false;
+        if (here) layOut(*m);
+        ++m->poses;
+        return m;
+    }
+    // The skins that strands no plan has any more were on, let go of for the next poses.
+    void idle() {
+        for (auto& [rest, held] : held_)
+            for (auto& one : held)
+                if (one.use_count() == 1) one->rootedIn.reset();
+    }
     static void layOut(MeshData& m) {
         if (!m.laidOut && m.posedBy) m.posedBy->pose(*m.cage, m);
+        if (!m.laidOut && m.rootedBy && m.rootedIn) {
+            layOut(const_cast<MeshData&>(*m.rootedIn));
+            const float* skin = &m.rootedIn->positions[0].x;
+            PoseRecipe::inParts(m.rootedBy->points(), [&](size_t i) {
+                const strand_roots::F3 p = strand_roots::posed(*m.rootedBy, i, skin);
+                float* to = m.curvePoints.data() + 4 * i;
+                to[0] = p.x, to[1] = p.y, to[2] = p.z;  // (as thick as it was)
+            });
+        }
         m.laidOut = true;
     }
     // Those of these meshes stay.

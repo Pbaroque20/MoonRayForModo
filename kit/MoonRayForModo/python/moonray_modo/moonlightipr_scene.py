@@ -36,6 +36,9 @@ MESH_HAS_REST = 2048
 # Its corners' normals as given follow (form 'e'): a displaced mesh's hard edges, which the session keeps sharp once
 # displaced (welded; the MoonRay Source Override native.displaced_hard_edges).
 MESH_HARD_EDGES = 4096
+# Something in Modo bends it (a joint, a morph, a falloff): the session keeps how its surface comes of its points, and a drag's steps give these
+# alone (moonlightipr_steps._poses). Its key is another than the same mesh's that nothing bends, of which the session has kept nothing.
+MESH_BENT = 8192
 # The most triangles a displaced mesh is split into, to keep the preview quick.
 DISPLACED_TRIANGLES = 400000
 # Whether the last scene packed with coarse detail had a mesh cut coarser than at rest (moonlightipr_detail): the
@@ -809,6 +812,18 @@ def cage_payload(mesh, material_index, slots, warnings):
     return _packed[signature]
 
 
+def pose_points(mesh, by_corner):
+    """The points of a bent mesh, and the normals beside them (empty: the session makes them), as its payload has them: a cage's own (cage_payload), a
+    polygon mesh's (mesh_payload), a corner each where it comes with normals (by_corner)."""
+    if not by_corner:
+        return _numbers(mesh['vertices'], 3), array('f')
+    from .rows import corners as flat_corners
+    held = flat_corners(mesh['faces'])
+    corners = array('I')
+    corners.frombytes(array('i', chain.from_iterable(mesh['faces']) if held is None else held).tobytes())
+    return _by_corner(mesh['vertices'], corners), _numbers(mesh['normals'], 3)
+
+
 def absent(meshes, materials):
     """The materials, and once more, marked (MATERIAL_ABSENT), those of faces left out of the render (face_tags.HIDDEN), which the
     kernel lets every ray by. They stay in their mesh, subdivided, displaced and smoothed with what stands beside them."""
@@ -1031,6 +1046,15 @@ def displacement_inputs(material):
             if isinstance(layer, dict) and layer.get('path'):
                 found.append(['layer', layer.get('path')])
     return json.dumps(found, sort_keys=True, default=str).encode('utf-8')
+
+
+def straight_out(mesh, programs, materials):
+    """Whether a displaced mesh's pose can be told by its cage's points alone: a subdivision surface whose materials (programs, as displaced made them) lift it
+    along its own normals, by no vector (step 1 of a program). Its vertices stand off the surface as far as they did then."""
+    if not mesh.get('subdivision'):
+        return False
+    tags = set(face_tags.run(mesh['face_materials'])[0]) if mesh.get('face_materials') else face_tags.worn(mesh)
+    return not any(step[0] == 1 for tag in tags for step in programs.get(tag if tag in materials else '') or ())
 
 
 def displaced(mesh, key, flags, payload, materials, material_index, warnings, limit=None, camera=None, width=0, moonray_cap=True,
@@ -1915,6 +1939,9 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime, p
     objects = scene.get('production', {}).get('objects', {})
 
     used, meshes, instances, order = set(), [], [], {}
+    # The items something in Modo bends (pose_steps.bent), where the session takes their poses, and the keys their meshes were packed under.
+    bending, packed_under = set(scene.get('_posed') or ()), set()
+    from .pose_steps import item_of
     # (Not an empty cut face's placeholder, there for the scene text's sessions alone: render_booleans._slots.)
     drawn = [m for m in geometry.render_meshes(scene.get('meshes', [])) if not m.get('boolean_empty')] + [fog for fog, _, _ in fogs]
     # How finely each subdivided and displaced mesh is cut: by its size on screen, coarser while the scene is being
@@ -2034,12 +2061,19 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime, p
                                         else sea_camera if sea_camera is not None else scene.get('camera'), width,
                                         not wears_ocean(mesh, materials, seas), even_budget,
                                         None if wears_ocean(mesh, materials, seas) else cap, programs=displacing)
+        if bending and item_of(mesh) in bending and not flags & (MESH_MOVES | MESH_HAS_REST) and not (cut and cut.get('simplify')) \
+                and mesh.get('identity') not in standing and (not flags & MESH_DISPLACE or straight_out(mesh, displacing, materials)
+                                                              and not wears_ocean(mesh, materials, seas)):
+            packed_under.add(key)
+            key, flags = hashlib.blake2b(key + b'bent', digest_size=8).digest(), flags | MESH_BENT
         if key not in order:
             order[key] = len(meshes)
             # Send the data once per session; later scenes refer to it by key.
             meshes.append(key + struct.pack('<I', flags | MESH_HAS_DATA) + slot_map + payload if key not in known
                           else key + struct.pack('<I', flags) + slot_map)
         used.add(key)
+        if flags & MESH_BENT and placed is not None:
+            placed.bends[mesh.get('identity')] = order[key], bool(flags & MESH_HAS_NORMALS)
         material = material_index.get(mesh.get('material', ''), material_index[''])
         # A mesh light is its object's own surface, so the object says which light it is.
         light = -1
@@ -2108,7 +2142,12 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime, p
     # Curves are curves on the GPU too: each strand a run of round segments, in the strands' own material.
     from .moonlightipr_curves import payload as curve_payload
     from .moonlightipr_materials import UV_SLOTS
+    # The fur on what something bends turns with its skin (pose_steps.grown): the session finds where each strand grows.
+    from .pose_steps import grown
+    growing = {id(entry): skin.get('identity') for entry, skin in (grown(scene, bending) if bending else None) or () if skin.get('identity') in (placed.bends if placed else ())}
+    roots = []
     for entry in scene.get('extra_geometry', []):
+        skin = growing.get(id(entry))
         if entry.get('kind') == 'curves' and entry.get('fur_file'):
             # Fur grown into a file for MoonRay: the preview takes a share of its fibres from the file.
             entry = fur_from_file(entry)
@@ -2121,16 +2160,21 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime, p
         # MoonRay's own default strand is a flat ribbon that faces the view; Round tubes is the object's choice.
         ribbon = not entry.get('round')
         key = key if not ribbon else hashlib.blake2b(key + b'ribbon', digest_size=8).digest()
+        if skin is not None and not moves:
+            key = hashlib.blake2b(key + b'bent', digest_size=8).digest()
         if key not in order:
             order[key] = len(meshes)
             flags = (MESH_CURVES | (MESH_HAS_UVS if coordinates else 0) | (MESH_LINEAR if straight else 0) | (MESH_MOVES if moves else 0)
-                     | (MESH_RIBBON if ribbon else 0))
+                     | (MESH_RIBBON if ribbon else 0) | (MESH_BENT if skin is not None and not moves else 0))
             slot_map = [-1] * UV_SLOTS
             if coordinates:
                 slot_map[compiler.slots['']] = 0
             head = key + struct.pack('<I', flags | (0 if key in known else MESH_HAS_DATA)) + struct.pack('<%di' % UV_SLOTS, *slot_map)
             meshes.append(head if key in known else head + payload)
         used.add(key)
+        if skin is not None and not moves:
+            roots.append(struct.pack('<2I', order[key], placed.bends[skin][0]))
+            placed.rooted.add(entry.get('identity'))
         placement = transform(entry.get('matrix') or IDENTITY)
         linked.append((len(instances), entry.get('source_item') or str(entry.get('identity', '')).split('|')[0], [entry.get('material', '')]))
         close = entry.get('matrix_close') or entry.get('matrix') or IDENTITY
@@ -2169,11 +2213,13 @@ def _pack(scene, width, height, environment, known, samples, denoise, runtime, p
         rounding = {name.decode('ascii') for name in re.findall(rb'^(?:mesh|same) (i\d+)', rounds, re.M)}
         standing.update(identity for identity, names in boolean_names.items() if not rounding.isdisjoint(names))
     parts += [struct.pack('<I', len(rounds)), rounds]
+    if roots:
+        parts += [b'modo-root-v1', struct.pack('<I', len(roots))] + roots
     if placed is not None:
         placed.pack(compiler, named, own, local, boolean_names, lamps, standing)
         placed.cut(instances, len(table[1]), material_index, compiler.slots, resting, displaces)
     # Drop cached triangulations of meshes that have left the scene.
-    for identity in [k for k, v in _packed.items() if v[0] not in used]:
+    for identity in [k for k, v in _packed.items() if v[0] not in used and v[0] not in packed_under]:
         del _packed[identity]
     return b''.join(parts), used, list(dict.fromkeys(warnings))
 

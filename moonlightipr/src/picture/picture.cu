@@ -211,6 +211,68 @@ extern "C" __global__ void pictureDrawn(const float4* picture, const uchar4* lat
         make_uchar4((unsigned char)drawn[0], (unsigned char)drawn[1], (unsigned char)drawn[2], 255);
 }
 
+// The surface of a mesh that something bends, from its cage's points (moonlightipr/surface_recipe.h; Renderer::poseMesh). A round of it, a row a
+// thread: a mix of the points before (from) and of this round's faces' middles, which are laid first (to, from own on).
+extern "C" __global__ void posedRound(const unsigned* first, const unsigned* of, const unsigned* shareAt, const float* share, const float* from, float* to,
+                                      unsigned before, unsigned own, unsigned faces, unsigned begin, unsigned count) {
+    const unsigned i = thread();
+    if (i >= count) return;
+    const unsigned row = begin + i, start = first[row], end = first[row + 1];
+    const float* much = share + shareAt[row];
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    for (unsigned k = start; k < end; ++k) {
+        const unsigned at = of[k];
+        const float *p = at < before ? from + size_t(at) * 3 : to + (size_t(own) + (at - before)) * 3, w = much[k - start];
+        x += p[0] * w, y += p[1] * w, z += p[2] * w;
+    }
+    float* sum = to + (row < faces ? size_t(own) + row : size_t(row - faces)) * 3;
+    sum[0] = x, sum[1] = y, sum[2] = z;
+}
+// Its normals, as smooth as scene_loader.cpp's smoothNormals has them: a thread a triangle, which adds its own, as long as it is large, to its three
+// corners'; and a thread a vertex, which has that made one long.
+extern "C" __global__ void posedFaces(const unsigned* indices, const float* points, float* normals, unsigned count) {
+    const unsigned i = thread();
+    if (i >= count) return;
+    const unsigned* v = indices + size_t(i) * 3;
+    const float *p = points + size_t(v[0]) * 3, *q = points + size_t(v[1]) * 3, *r = points + size_t(v[2]) * 3;
+    const float a[3] = {q[0] - p[0], q[1] - p[1], q[2] - p[2]}, b[3] = {r[0] - p[0], r[1] - p[1], r[2] - p[2]};
+    const float n[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]};
+    for (int corner = 0; corner < 3; ++corner)
+        for (int axis = 0; axis < 3; ++axis) atomicAdd(normals + size_t(v[corner]) * 3 + axis, n[axis]);
+}
+extern "C" __global__ void posedFacing(float* normals, unsigned count) {
+    const unsigned i = thread();
+    if (i >= count) return;
+    float* n = normals + size_t(i) * 3;
+    const float length = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (length > 0.0f) n[0] /= length, n[1] /= length, n[2] /= length;
+    else n[1] = 1.0f;
+}
+
+// Of a displaced one: each vertex off the smooth surface by as much as it was, along the normal that has there now.
+extern "C" __global__ void posedLift(const float* lifts, const float* normals, float* points, unsigned count) {
+    const unsigned i = thread();
+    if (i >= count) return;
+    for (int axis = 0; axis < 3; ++axis) points[size_t(i) * 3 + axis] += lifts[i] * normals[size_t(i) * 3 + axis];
+}
+
+// A point of a strand that grows on it, where that is now (xpu2/interactive/strand_roots.h, posed): the three vertices its strand's root lies between, how
+// much of the last two, and its own place from there along that triangle's directions.
+extern "C" __global__ void posedStrands(const unsigned* strand, const unsigned* corners, const float* where, const float* local, const float* skin, float* points, unsigned count) {
+    const unsigned i = thread();
+    if (i >= count) return;
+    const size_t s = strand[i];
+    const unsigned* v = corners + s * 3;
+    const float *p = skin + size_t(v[0]) * 3, *q = skin + size_t(v[1]) * 3, *r = skin + size_t(v[2]) * 3, *w = where + s * 2, *l = local + size_t(i) * 3;
+    const float a[3] = {q[0] - p[0], q[1] - p[1], q[2] - p[2]}, b[3] = {r[0] - p[0], r[1] - p[1], r[2] - p[2]};
+    float n[3] = {a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]}, t[3] = {a[0], a[1], a[2]};
+    const float side = sqrtf(t[0] * t[0] + t[1] * t[1] + t[2] * t[2]), out = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (side > 0.0f && out > 0.0f) for (int k = 0; k < 3; ++k) t[k] /= side, n[k] /= out;
+    else t[0] = 1.0f, t[1] = t[2] = 0.0f, n[0] = n[1] = 0.0f, n[2] = 1.0f;
+    const float c[3] = {n[1] * t[2] - n[2] * t[1], n[2] * t[0] - n[0] * t[2], n[0] * t[1] - n[1] * t[0]};
+    for (int k = 0; k < 3; ++k) points[size_t(i) * 3 + k] = p[k] + a[k] * w[0] + b[k] * w[1] + t[k] * l[0] + c[k] * l[1] + n[k] * l[2];
+}
+
 // How far the mean of a square's even samples lies from the mean of them all, summed over its pixels (Renderer::Impl::converge): a
 // thread a square, those done left as they are.
 extern "C" __global__ void pictureNoise(const float4* all, const float4* even, const unsigned char* done, unsigned width, unsigned height, unsigned square,

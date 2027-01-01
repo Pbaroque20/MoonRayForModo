@@ -959,6 +959,63 @@ def placed_records(scene,snapshot,result,identities,camera):
     return placed
 
 
+def at_time(scene,snapshot,loose=(),cuts=False,poses=()):
+    """The scene sent last (snapshot) where all of it stands at the moment Modo now shows, for the time pulled along the timeline: the camera, every mesh,
+    light and MoonRay item, and the points of what something bends (poses: those mesh items, pose_steps). Nothing else of it is read: what else a moment
+    brings (a colour that is keyed, an image of a sequence, particles, a sea) comes with the reading once the mouse is let go. None where the scene
+    cannot be told so: a dicing camera, whose every place cuts the meshes anew."""
+    from .host import world_matrix
+    from . import places
+    camera=snapshot.get('camera') or {};identity=camera.get('identity')
+    if not identity:return _refused('no camera')
+    try:
+        result=dict(snapshot)
+        entities=snapshot.get('entities') or []
+        lit=[light['identity'] for light in snapshot.get('lights') or [] if light.get('identity') and light.get('kind')!='MeshLight' and light.get('shape') is None]
+        own=[entity['identity'] for entity in entities if entity.get('identity')]
+        asked=places.read(scene,[identity]+lit+own)
+        def where(name):
+            if name not in asked:
+                try:asked[name]=world_matrix(scene.item(name))
+                except (LookupError,RuntimeError):asked[name]=None
+            return asked[name]
+        def moved(record,place):
+            held=record.get('matrix')
+            if place is None or held and len(held)==16 and all(abs(a-b)<=1e-6*max(1.0,abs(b)) for a,b in zip(held,place)):return record
+            return dict(record,matrix=list(place),**({'matrix_close':list(place)} if 'matrix_close' in record else {}))
+        result['camera']=moved(camera,where(identity))
+        if result['camera'] is not camera and snapshot.get('dicing_camera'):return _refused('dicing camera')
+        def stands(light):
+            # (A sun placed by its Sun Position is where the hour has it, which its item does not say.)
+            if light.get('kind')!='DistantLight':return True
+            try:return not scene.item(light['identity']).channel('sunPos').get()
+            except (AttributeError,LookupError,RuntimeError,TypeError):return False
+        lights=[moved(light,where(light['identity'])) if light.get('identity') in lit and stands(light) else light for light in snapshot.get('lights') or []]
+        if any(a is not b for a,b in zip(lights,snapshot.get('lights') or [])):result['lights']=lights
+        from .camera import SPHERICAL,spherical_place
+        def placed(entity):
+            name=str(entity.get('identity') or '')
+            if name==identity+SPHERICAL:return moved(entity,spherical_place(result['camera']['matrix'],entity.get('spherical_vr','min_longitude' not in entity.get('parameters',{}))))
+            return moved(entity,where(name)) if name else entity
+        those=[placed(entity) for entity in entities]
+        if any(a is not b for a,b in zip(those,entities)):result['entities']=those
+        meshes=snapshot.get('meshes') or []
+        result['meshes']=[dict(mesh) for mesh in meshes]
+        refresh_transforms(scene,result,None,loose=loose)
+        if poses:
+            from .pose_steps import posed
+            result['meshes']=posed(scene,result['meshes'],poses)
+            if result['meshes'] is None:return _refused('a pose whose points cannot be had')
+        # (What stands where it stood is the very record it was: a step says nothing of it.)
+        result['meshes']=[held if len(held)==len(now) and all(now.get(key) is value for key,value in held.items()) else now for held,now in zip(meshes,result['meshes'])]
+        if all(a is b for a,b in zip(meshes,result['meshes'])):result['meshes']=meshes
+        if cuts and snapshot.get('render_booleans'):
+            from .render_booleans import followed
+            followed(result,{cutter['identity']:world_matrix(scene.item(cutter['identity'])) for cutter in snapshot['render_booleans']},cuts==COME_AND_GO)
+        return result
+    except (RuntimeError,LookupError,AttributeError,KeyError,TypeError) as exc:return _refused(type(exc).__name__+': '+str(exc))
+
+
 MOVES=('translation','rotation','scale','transform')
 # move_only's cuts, for a renderer whose steps may have cut faces that the scene it holds has not.
 COME_AND_GO='come and go'

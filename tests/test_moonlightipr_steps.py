@@ -286,7 +286,7 @@ class Session(unittest.TestCase):
         word = steps.CUTS.decode('ascii')
         self.assertIn('const char CUTS_WORD[] = "%s";' % word, self.LOADER)
         self.assertIn('that is not %s");' % word, self.LOADER)          # (in the program as it stands here: the kit reads it off the file)
-        self.assertIn('cuts=self.takes_cuts)', self.KIT)
+        self.assertIn('cuts=self.takes_cuts, ', self.KIT)
         self.assertIn("return takes_steps(directory) and os.environ.get('MOONRAY_MODO_IPR_CUTS') != '0' and _knows(directory, moonlightipr_steps.CUTS)", self.KIT)
 
     def test_a_steps_cuts_are_laid_over_the_whole_scene_and_put_back(self):

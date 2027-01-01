@@ -7,11 +7,16 @@ Up to 2026-12-31 the first step of such a drag had the bent meshes read whole, 0
 for the mouse to be let go: then they were read again and tessellated anew, 1.5 s, and the new pose faded in (the user: "it should only read
 that transform hierarchy. there is a lag, and if we can get this as immediate feedback instead of a fade in"). A pose moves points and changes no
 face, no texture coordinate and no material. Modo has worked the points out for its own viewport by the time they are asked for; and XPU2 knows
-from the last tessellation how the surface comes of them (xpu2/interactive/pose_recipe.h)."""
+from the last tessellation how the surface comes of them (xpu2/interactive/pose_recipe.h).
+
+Fur grown on such a mesh turns with its skin (grown, ROOTS): the renderers find where each strand grows and hold it there (strand_roots.h). Up to
+2026-12-31's first poses it stood where it had stood, the skin gone from under it, until the scene was read again."""
 from .scene_moves import ASIDE, WHERE, Places, _bare, _same, supposed
 
 # The scene's note of the meshes a deformer bends, for a renderer that keeps how their surfaces come of their points.
 NOTE = '/modo/xpu2/posed'
+# And of the fur that grows on them: each one's geometry, and after it the mesh it grows on.
+ROOTS = '/modo/xpu2/rooted'
 # An edit that moves no thing, only points: its text may not be empty.
 POINTS_ALONE = '-- points alone\n'
 
@@ -32,6 +37,28 @@ def poseable(mesh):
     return not any(mesh.get(key) for key in ('instances', 'volumetric', 'boolean_face', 'normals', '_ocean_plane'))
 
 
+def grown(scene, items):
+    """The fur that grows on these mesh items, which turns with their skin: [(an entry of extra_geometry, the scene's mesh it grows on)]. None where
+    something else hangs on their points, that a pose of theirs alone would leave behind: curves or points of a mesh itself, or fur whose skin is not in
+    the scene."""
+    from . import face_tags
+    found, skins = [], {}
+    for entry in scene.get('extra_geometry') or ():
+        owner = item_of(entry)
+        if owner not in items:
+            continue
+        if entry.get('kind') != 'curves' or '|fur|' not in str(entry.get('identity', '')):
+            return None
+        if owner not in skins:
+            skins[owner] = [mesh for mesh in scene.get('meshes') or () if item_of(mesh) == owner and poseable(mesh)]
+        worn = entry.get('material', '')
+        skin = next((mesh for mesh in skins[owner] if worn in face_tags.worn(mesh)), None) or next(iter(skins[owner]), None)
+        if skin is None:
+            return None
+        found.append((entry, skin))
+    return found
+
+
 def normals_of(mesh):
     """A normal for each corner of a polygon mesh, made of its points as the scene's text has them made (geometry.prepare, by the adapter over all
     of the machine's threads); None for a cage, and where the text has none either: the renderer smooths it itself then, or not."""
@@ -47,9 +74,16 @@ def normals_of(mesh):
 def note(scene, written):
     """The scene text's lines that name those geometries. written: the meshes as the text has them, each (its number, its record)."""
     from .rdla import string
-    items = set(scene.get('_posed') or ())
-    found = ['/modo/mesh/%d' % number for number, mesh in written if item_of(mesh) in items and poseable(mesh)]
-    return ['UserData("%s") {' % NOTE, '  ["string_key"] = "xpu2_posed",', '  ["string_values"] = {%s},' % ', '.join(map(string, found)), '}'] if found else []
+    items, written = set(scene.get('_posed') or ()), list(written)
+    named = {id(mesh): '/modo/mesh/%d' % number for number, mesh in written if item_of(mesh) in items and poseable(mesh)}
+    if not named:
+        return []
+    said = lambda name, key, values: ['UserData("%s") {' % name, '  ["string_key"] = "%s",' % key, '  ["string_values"] = {%s},' % ', '.join(map(string, values)), '}']
+    # (The text's own records of the meshes, which are the scene's or made of them: by their identities.)
+    by_identity = {str(mesh.get('identity')): named[id(mesh)] for number, mesh in written if id(mesh) in named}
+    rooted = [name for entry, skin in grown(scene, items) or () if str(skin.get('identity')) in by_identity
+              for name in ('/modo/extra/' + entry['identity'], by_identity[str(skin['identity'])])]
+    return said(NOTE, 'xpu2_posed', list(named.values())) + (said(ROOTS, 'xpu2_rooted', rooted) if rooted else [])
 
 
 def followed(session, scene, items):
@@ -62,9 +96,27 @@ def followed(session, scene, items):
     meshes, ready, items = scene.get('meshes') or (), getattr(session, '_poses', ()), set(items)
     if any(str(cut).split('|')[0] in items for cutter in scene.get('render_booleans') or () for cut in cutter.get('cuts') or ()):
         return False
-    numbers = of_meshes(scene, meshes)
+    numbers, furs = of_meshes(scene, meshes), grown(scene, items)
+    if furs is None or not all('/modo/extra/' + entry['identity'] in ready for entry, _ in furs):
+        return False
     those = [index for index, mesh in enumerate(meshes) if item_of(mesh) in items]
     return {item_of(meshes[index]) for index in those} == items and all(poseable(meshes[index]) and '/modo/mesh/%d' % numbers[index] in ready for index in those)
+
+
+def followed_by_moonlightipr(session, scene, items):
+    """The same of MoonLightIPR, in the scene last packed whole for it (moonlightipr_steps.Placed.bends): it keeps how each such mesh's surface comes of its
+    points."""
+    whole, items = getattr(session, 'whole', None), set(items or ())
+    if not items or not scene or whole is None or not getattr(session, 'takes_poses', False):
+        return False
+    if any(str(cut).split('|')[0] in items for cutter in scene.get('render_booleans') or () for cut in cutter.get('cuts') or ()):
+        return False
+    furs = grown(scene, items)
+    if furs is None or not all(entry['identity'] in whole.rooted for entry, _ in furs):
+        return False
+    those = [mesh for mesh in scene.get('meshes') or () if item_of(mesh) in items]
+    return {item_of(mesh) for mesh in those} == items and all(
+        poseable(mesh) and mesh.get('identity') in whole.bends and mesh['identity'] not in whole.lamps and mesh['identity'] not in whole.standing for mesh in those)
 
 
 def read(item, count):

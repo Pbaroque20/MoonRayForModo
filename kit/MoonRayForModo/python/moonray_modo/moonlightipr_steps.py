@@ -6,7 +6,8 @@ again and sent to the graphics card anew, which took far longer than the picture
 
 A step is laid over the scene last packed whole (Placed), which it says again only in what a drag moves; anything else that differs has that
 scene packed whole, as before (step: None). A Render Boolean, or a part it cuts, is moved as well: the holes are cut ray by ray, and the step has
-the few cut faces that are others than that scene's, and what cuts what (_cuts)."""
+the few cut faces that are others than that scene's, and what cuts what (_cuts). And a mesh that a joint, a morph or anything else of Modo's bends is
+given the points it has now, and nothing else of it (_poses): the session knows how its surface comes of them."""
 import struct
 
 # What the session is told of a step by, and what it is known to take steps by: the word stands in its program (moonlightipr_session.cpp).
@@ -14,12 +15,14 @@ WORD = b'modo-step-v1'
 # And the word before what a step says of its Render Booleans, by which one is known to take that (scene_loader.cpp, StepCuts), and to take
 # every step as the bytes it is, after its line, not in hexadecimal: a cut face is long (moonlightipr_session.cpp, Commands::read).
 CUTS = b'modo-cuts-v1'
+# And the word before the poses of what something bends, by which one is known to take those (scene_loader.cpp, StepPoses).
+POSES = b'modo-pose-v1'
 _NOTHING_THERE = 0xffffffff
 
 # What of a scene its head says (moonlightipr_scene._head), beside the camera: a step says all of it again. And how finely its meshes are to
 # be cut, which a step leaves as they are: they are cut anew once the drag is let go of.
 _SAID = {'_drag', '_following', '_moved_alone', '_flat_out', '_moonlightipr_sample_clamp', '_moonlightipr_clamp_depth', '_moonlightipr_roughness_clamp',
-         'region', '_geometry_detail', '_detail_keep', 'motion_steps', 'width', 'height'}
+         'region', '_geometry_detail', '_detail_keep', 'motion_steps', 'width', 'height', '_posed'}
 # Where a mesh stands: all a step may change of one.
 _PLACE = ('matrix', 'matrix_close', 'matrix_frame', 'matrix_steps', 'instances', 'instances_close', 'instances_frame', 'instances_steps')
 _NONE = object()
@@ -34,6 +37,8 @@ class Placed:
         self.id = None              # the scene's own number, once it is sent
         self.refused = False        # the session cannot lay steps over it (something of it moves while the shutter is open)
         self.instances = {}         # {a mesh's identity: the numbers of its placements}
+        self.bends = {}             # {one that something bends: its number among the session's meshes, whether it came with a normal a corner}
+        self.rooted = set()         # the fur, by its identity, that turns with one of those it grows on
         self.lamps = set()          # the meshes that are lights: their light is packed where they stand
         self.standing = set()       # and those packed for where they stand in some other way (a sea's scale, rounded edges)
         self.compiler = self.named = None
@@ -61,29 +66,35 @@ def _same(one, other):
         return False
 
 
-def _moved(before, after):
-    """The numbers of the meshes that stand elsewhere in after than in before, both a scene's meshes; None where they differ in more."""
+def _moved(before, after, bends=()):
+    """The numbers of the meshes that stand elsewhere in after than in before, both a scene's meshes, and of those that have other points, of the ones
+    that may (bends, by their identities); None where they differ in more."""
     if before is after:
-        return []
+        return [], []
     if len(before) != len(after):
         return None
-    moved = []
+    moved, posed = [], []
     for number, (was, now) in enumerate(zip(before, after)):
         if was is now:
             continue
-        elsewhere = False
+        elsewhere = bent = False
         # (Hundreds of meshes at every step, all but a few with the very same values: those are passed over first.)
         differ = [key for key, old in was.items() if now.get(key, _NONE) is not old]
         if len(now) != len(was) or differ:
             for key in differ + [key for key in now if key not in was]:
                 if _same(was.get(key, _NONE), now.get(key, _NONE)):
                     continue
+                if key == 'vertices' and now.get('identity') in bends and len(was[key]) == len(now[key]):
+                    bent = True
+                    continue
                 if key not in _PLACE:
                     return None
                 elsewhere = True
         if elsewhere:
             moved.append(number)
-    return moved
+        if bent:
+            posed.append(number)
+    return moved, posed
 
 
 def _entities(before, after):
@@ -155,9 +166,34 @@ def _cuts(placed, scene):
     return b''.join([CUTS, struct.pack('<I', len(meshes))] + meshes + [struct.pack('<I', len(faces))] + faces + [struct.pack('<I', len(text)), text])
 
 
-def step(placed, snapshot, width, height, environment, samples, denoise, runtime, cuts=False):
+def _poses(placed, meshes, posed):
+    """What a step says of the meshes (posed: their numbers in the scene) that something bends, where they have other points than in the scene
+    packed whole (the session's StepPoses); nothing where none has. None where one's cannot be told."""
+    if not posed:
+        return b''
+    from . import geometry, moonlightipr_scene as whole
+    said = []
+    for number in posed:
+        mesh = meshes[number]
+        # (One that is a light or whose edges are rounded is packed for where its points are.)
+        if mesh['identity'] in placed.lamps or mesh['identity'] in placed.standing:
+            return None
+        at, by_corner = placed.bends[mesh['identity']]
+        if by_corner:
+            # (Its normals, a corner each, as the whole scene's packing has them made: geometry.render_meshes.)
+            mesh = geometry.prepare(mesh)
+            if not mesh.get('normals') or not mesh.get('smooth', True):
+                return None
+        points, normals = whole.pose_points(mesh, by_corner)
+        if not whole._finite(points) or not whole._finite(normals) or (normals and len(normals) != len(points)):
+            return None
+        said += [struct.pack('<3I', at, len(points) // 3, 1 if normals else 0), points.tobytes(), normals.tobytes()]
+    return b''.join([POSES, struct.pack('<I', len(posed))] + said)
+
+
+def step(placed, snapshot, width, height, environment, samples, denoise, runtime, cuts=False, poses=False):
     """The bytes of a scene that is placed's with things elsewhere (SceneLoader::step); None where it is more than that. cuts: the session
-    takes Render Booleans that cut elsewhere (CUTS)."""
+    takes Render Booleans that cut elsewhere (CUTS). poses: and the points of what something bends (POSES)."""
     base = placed.snapshot
     if placed.refused or placed.compiler is None or environment != placed.environment or runtime != placed.runtime or snapshot.get('_draft') or base.get('_draft'):
         return None
@@ -184,8 +220,12 @@ def step(placed, snapshot, width, height, environment, samples, denoise, runtime
             if cut is None:
                 return None
             before, meshes = ([mesh for mesh in held if not mesh.get('boolean_face')] for held in (before, meshes))
-    moved = _moved(before, meshes)
+    moved = _moved(before, meshes, placed.bends if poses else ())
     if moved is None:
+        return None
+    moved, bent = moved
+    bent = _poses(placed, meshes, bent)
+    if bent is None:
         return None
     from . import moonlightipr_scene as whole
     from .entities import checked, preview, replaces_environment
@@ -217,7 +257,7 @@ def step(placed, snapshot, width, height, environment, samples, denoise, runtime
         parts += lights
     else:
         parts.append(struct.pack('<I', 0))
-    return b''.join(parts + [cut])
+    return b''.join(parts + [bent, cut])
 
 
 def _lights(placed, whole, scene, environment):

@@ -2790,7 +2790,11 @@ class Panel(Tools, QtWidgets.QWidget):
             from .pose_steps import posed
             meshes=posed(modo.Scene(),cache['meshes'],bent)
             if meshes is None:self._geometry_cache=None
-            else:cache['meshes']=meshes
+            else:
+                cache['meshes']=meshes
+                # (And the fur on them grown on the new pose: the renderers turned the strands with their skin meanwhile.)
+                from .extra_geometry import regrown
+                cache['extra_geometry'],cache['_extras_told']=regrown(modo.Scene(),cache,bent)
 
     def _capture_read(self,reuse=False,transform_items=None):
         import modo
@@ -3394,7 +3398,11 @@ class Panel(Tools, QtWidgets.QWidget):
             bends=bent(self._geometry_cache)
             if bends:scene=dict(scene,_posed=bends)
         # (MoonLightIPR's: a hazy vintage lens's glow smooth, moonlightipr_scene.SCENE_GLOW.)
-        elif engine=='moonlightipr' and self._following and not output:scene=dict(scene,_following=True)
+        # And the meshes something of Modo's bends, as for XPU2: the session keeps how their surfaces come of their points (moonlightipr_steps._poses).
+        elif engine=='moonlightipr' and self._following and not output:
+            from .pose_steps import bent
+            scene=dict(scene,_following=True);bends=bent(self._geometry_cache)
+            if bends:scene['_posed']=bends
         if not output:
             # Denoised Beauty is offered under XPU2's realtime too (a tester asked for it), and the list there is the
             # beauty and it alone (_limit_buffers), unless XPU2 leaves the scene to MoonRay (a dwVintageCamera's glass that it
@@ -4383,14 +4391,43 @@ class Panel(Tools, QtWidgets.QWidget):
         return self._xpu2_drags() and takes(getattr(self.renderer,'session',None),'cuts')
 
     def _poses_followed(self,reuse):
-        """The mesh items an edit bends, where XPU2 RT takes their points alone (pose_steps: a joint pulled, a morph, a falloff); None for any
-        other edit, and where they are to be read as any edited mesh is."""
+        """The mesh items an edit bends, where XPU2 RT or MoonLightIPR takes their points alone (pose_steps: a joint pulled, a morph, a falloff);
+        None for any other edit, and where they are to be read as any edited mesh is."""
         if not isinstance(reuse,dict) or not reuse.get('placements') or set(reuse)-{'dirty_meshes','placements'}:return None
-        if (self._geometry_cache or {}).get('_evaluated_data') is not None or self._preview_blurred():return None
-        from .pose_steps import bent,followed
+        ipr=self._engine()=='moonlightipr'
+        if (self._geometry_cache or {}).get('_evaluated_data') is not None or self._preview_blurred() and not (ipr and self._shutter_for_vectors_only()):return None
+        from .pose_steps import bent,followed,followed_by_moonlightipr
         items=set(reuse.get('dirty_meshes') or ())
         if not items or not items<=set(bent(self._geometry_cache)):return None
-        return items if followed(getattr(self.renderer,'session',None),getattr(self,'_kept_capture',None),items) else None
+        session=getattr(self.renderer,'moonlightipr' if ipr else 'session',None)
+        return items if (followed_by_moonlightipr if ipr else followed)(session,getattr(self,'_kept_capture',None),items) else None
+
+    def _step_in_time(self,time,ipr):
+        """A step of the time pulled along Modo's timeline: the scene sent last with everything where it stands at that moment, and what its joints bend
+        bent so (incremental.at_time). True where it was taken, or the hand rests on the moment already shown; else the scene is read whole once, as it
+        was for any such drag up to 2026-12-31, and the rest of it waits for the mouse to be let go."""
+        if time==getattr(self,'_scrub_time',None):self._drag_count('nothing told');return True
+        if self._geometry_cache is None or getattr(self,'_kept_capture',None) is None:return False
+        if (self._geometry_cache or {}).get('_evaluated_data') is not None and not self._geometry_cache.get('_item_transforms'):return False
+        import modo
+        from . import drag_timing
+        from .incremental import at_time,REFUSED
+        from .pose_steps import bent
+        began=drag_timing.now()
+        poses=self._poses_followed({'dirty_meshes':set(bent(self._geometry_cache)),'placements':True}) or ()
+        step=at_time(modo.Scene(),self._kept_capture,loose=self._geometry_cache.get('_loose_items') or (),cuts=self._cuts_followed(),poses=poses)
+        if step is None:self._drag_count('waited: '+(REFUSED[0] if REFUSED else 'the time'));return False
+        self._scrub_time=time;self._drag_count('in time')
+        if poses:self._drag_count('of them, poses');self.__dict__.setdefault('_drag_posed',set()).update(poses)
+        self._drag_scene=step;self._detail_kept=True
+        if ipr:self._drag_held=self._drag_followed=True
+        step=dict(step,**{'_drag' if ipr else '_xpu2_drag':True})
+        drag_timing.add('step',drag_timing.now()-began)
+        sending=drag_timing.now();self._drag_count('sent')
+        if self._step_on(step):self._drag_count('went on from the step before')
+        else:self._submit(step,digest=('live-drag',object()));self._step_before=step
+        drag_timing.add('send',drag_timing.now()-sending)
+        return True
 
     def _edit_heard(self):
         """Modo tells of an edit (changes.Changes.heard) while the preview follows the scene: XPU2's picture is out of date with
@@ -4576,6 +4613,10 @@ class Panel(Tools, QtWidgets.QWidget):
             render_alone=changed and time==self._last_time and self._scene_mark()==self._scene_id and scene_settings.render_alone(settings,self._live_settings)
             # The region alone is another (undone in Modo, typed in the Render Settings), and realtime goes on with it: nothing is to be read for it.
             if self.__dict__.pop('_region_told',False) and not (full or changed or new or gone or seen or tree) and items and all(modo.Scene().item(i).type=='polyRender' for i in items):items=set()
+            # The time pulled along the timeline: a step of it is where everything then stands (_step_in_time). Once it is let go the scene is read.
+            if held and (xdrag or ipr) and changed and time!=self._last_time and settings==self._live_settings and self._scene_mark()==self._scene_id \
+                    and not (full or new or gone or seen or tree) and self._step_in_time(time,ipr):return
+            if not held:self._scrub_time=None
             settling=not held and getattr(self,'_live_digest_pending',False)
             # A drag held at its first samples, let go with nothing more told: its scene is sampled to the end all the same.
             released=not held and getattr(self,'_drag_held',False)
@@ -4604,7 +4645,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 adds=self.renderer.moonlightipr.ahead=bool(reuse and not held and (new or seen))
                 self.renderer.added='ahead' if adds else bool(reuse and not held and (gone or tree))
             # A joint pulled, or anything else that bends meshes: their points alone are read and sent, as an object's place is.
-            read_as=reuse;poses=self._poses_followed(reuse) if xdrag and not (new or gone or seen or tree) and (held or getattr(self,'_drag_scene',None) is not None) else None
+            read_as=reuse;poses=self._poses_followed(reuse) if (xdrag or ipr and self._ipr_drags()) and not (new or gone or seen or tree) and (held or getattr(self,'_drag_scene',None) is not None) else None
             if poses:reuse='transforms'
             # (Read whole once in a drag, as anything else is, below: its first move may give a new Render Boolean a place of its own.)
             if cutting and reuse not in (True,'transforms') and getattr(self,'_live_drag_read',False):
@@ -4675,11 +4716,14 @@ class Panel(Tools, QtWidgets.QWidget):
                 if items:
                     from .incremental import move_only
                     step=move_only(modo.Scene(),self._kept_capture,list(items),loose=(self._geometry_cache or {}).get('_loose_items') or (),
-                                   cuts=self._cuts_followed())
+                                   cuts=self._cuts_followed(),poses=poses or ())
                 else:step=self._drag_scene
                 if step is not None:
                     self._drag_count('released as a move alone')
                     if items:self.__dict__.setdefault('_moved_since_read',set()).update(items)
+                    # (What it bent is in its new pose in the reading kept as well, before an edit is read from that: _reading_in_place.)
+                    bends=(self.__dict__.pop('_drag_posed',None) or set())|set(poses or ())
+                    if bends:self.__dict__.setdefault('_posed_since_read',set()).update(bends)
                     # The settings and moment seen, as below for a scene read (nothing changed: the same).
                     self._live_settings=settings;self._last_time=time;self._detail_kept=True
                     self._drag_scene=None;self._drag_held=False;self._live_digest_pending=False

@@ -53,10 +53,15 @@ private:
     void begin(const SceneHead& head);
     void fitLens(SceneHead& head);
     void finish(SceneHead& head);
+    struct Bent;
     struct CachedMesh {
         uint32_t index;
         uint64_t lastUsed;
+        std::shared_ptr<Bent> bent = nullptr;  // (of a mesh that something in Modo bends, or of strands that grow on one: MESH_BENT)
     };
+    struct Rooted;
+    void growOn(Rooted& rooted, bool passing);
+    void pose(Bent& bent, const std::vector<float>& points, const std::vector<float>& normals, bool passing);
     Renderer& renderer;
     // The cut faces of a drag's last step (Renderer::passingMesh), each made again by the next in the memory it has. key: which it is.
     struct Passing {

@@ -5,6 +5,7 @@
 #include "device/shared.h"
 #include "transform_blend.h"
 #include "glitter_host.h"
+#include "../../xpu2/interactive/strand_roots.h"
 #include "card_picture.h"
 #include "layer_use.h"
 #include "ready_kernels.h"
@@ -124,8 +125,27 @@ struct Buffer {
     }
 };
 
+// How a bent mesh's surface comes of its cage, on the card (Renderer::poseMesh): each round's rows, the cage's points, and those between two rounds.
+struct PoseTables {
+    struct Round { Buffer first, of, shareAt, share; };
+    std::shared_ptr<const SurfaceRecipe> recipe;
+    std::vector<std::unique_ptr<Round>> rounds;
+    Buffer points[2];
+    std::shared_ptr<const std::vector<float>> lift;     // (of a displaced mesh)
+    Buffer lifts;
+};
+
+// Where strands grow on a mesh that bends, on the card (Renderer::poseCurves).
+struct StrandTables {
+    std::shared_ptr<const strand_roots::Roots> roots;
+    Buffer strand, corners, where, local;
+};
+
 struct Mesh {
     Buffer positions, normals, indices, materialIds, uvs, accel, widths;
+    std::unique_ptr<StrandTables> grows;    // (of strands that do)
+    std::unique_ptr<PoseTables> pose;       // (none until it is given another pose)
+    uint32_t swayed = 0;                    // how many poses its structure has had, where it is one to be refitted (0: it is not)
     // A mesh that changes shape: each vertex's move from the shutter's opening to its closing (DeviceMesh::motion).
     Buffer motion;
     // Its rest positions (MeshDesc::restPositions), for glitter in reference space; empty where it is its own rest.
@@ -864,7 +884,8 @@ struct Renderer::Impl {
     }
 
     // refit moves an existing structure to the vertices now in the mesh's buffer. passing: it is there for one step of a drag.
-    void buildMesh(Mesh& mesh, size_t vertexCount, size_t triangleCount, bool refit = false, bool passing = false) {
+    // swayed: of a mesh that something bends in a drag: built so that it can be refitted, which the steps after this one are (refit).
+    void buildMesh(Mesh& mesh, size_t vertexCount, size_t triangleCount, bool refit = false, bool passing = false, bool swayed = false) {
         // Rays switch the any-hit test off themselves unless the scene has a partly absent material or a fog, whose
         // edges must each be counted once.
         const unsigned flags = OPTIX_GEOMETRY_FLAG_REQUIRE_SINGLE_ANYHIT_CALL;
@@ -897,7 +918,7 @@ struct Renderer::Impl {
         }
 
         OptixAccelBuildOptions options = {};
-        if (!mesh.close.empty()) {
+        if (!mesh.close.empty() || swayed) {
             // A mesh that changes shape is refitted for every sample, so it is not compacted.
             options.buildFlags = mesh.curves ? CURVE_BUILD_FLAGS : OPTIX_BUILD_FLAG_ALLOW_UPDATE | OPTIX_BUILD_FLAG_PREFER_FAST_TRACE;
             options.operation = refit ? OPTIX_BUILD_OPERATION_UPDATE : OPTIX_BUILD_OPERATION_BUILD;
@@ -3591,6 +3612,106 @@ void Renderer::reshapeMesh(uint32_t index, const float* positions, const float* 
     impl->buildMesh(mesh, mesh.vertexCount, mesh.triangleCount);
     impl->uploadMeshTable();
     impl->restart();
+}
+
+bool Renderer::poseMesh(uint32_t index, const std::shared_ptr<const SurfaceRecipe>& recipe, const float* points, size_t count, const float* normals, bool smooth,
+                        bool passing, const std::shared_ptr<const std::vector<float>>& lifts) {
+    if (index >= impl->meshes.size() || !impl->meshes[index] || impl->meshes[index]->curves) throw std::runtime_error("MoonLightIPR pose refers to a missing mesh");
+    Mesh& mesh = *impl->meshes[index];
+    const bool mixed = recipe && !recipe->rounds.empty();
+    if (!mesh.close.empty() || count != (mixed ? recipe->cage : mesh.vertexCount) || (mixed && recipe->vertices() != mesh.vertexCount) ||
+        (lifts && lifts->size() != mesh.vertexCount))
+        throw std::runtime_error("MoonLightIPR pose is another mesh's");
+    if ((mixed || lifts || (smooth && !normals)) && !impl->pictures.ready()) return false;
+    // (All of it goes by the card's own order of work: what it was told to draw before this has the mesh as it was.)
+    const size_t bytes = mesh.vertexCount * 3 * sizeof(float);
+    if (mixed) {
+        if (!mesh.pose || mesh.pose->recipe != recipe) {
+            auto tables = std::make_unique<PoseTables>();
+            size_t between = size_t(recipe->cage);
+            for (const SurfaceRecipe::Round& round : recipe->rounds) {
+                tables->rounds.push_back(std::make_unique<PoseTables::Round>());
+                PoseTables::Round& to = *tables->rounds.back();
+                to.first.upload(round.first), to.of.upload(round.of), to.shareAt.upload(round.shareAt), to.share.upload(round.share);
+                if (&round != &recipe->rounds.back()) between = std::max(between, size_t(round.points()));
+            }
+            for (Buffer& b : tables->points) b.reserve(between * 3 * sizeof(float));
+            tables->recipe = recipe;
+            mesh.pose = std::move(tables);
+        }
+        PoseTables& pose = *mesh.pose;
+        pose.points[0].upload(points, count * 3 * sizeof(float));
+        for (size_t r = 0; r < recipe->rounds.size(); ++r) {
+            const SurfaceRecipe::Round& round = recipe->rounds[r];
+            const PoseTables::Round& on = *pose.rounds[r];
+            const CUdeviceptr from = pose.points[r & 1].ptr, to = r + 1 == recipe->rounds.size() ? mesh.positions.ptr : pose.points[(r & 1) ^ 1].ptr;
+            for (const auto& [begin, rows] : {std::pair<unsigned, unsigned>(0u, round.faces), std::pair<unsigned, unsigned>(round.faces, round.own)})
+                if (rows) ML_CHECK(impl->pictures.run(CardPicture::PosedRound, rows, on.first.ptr, on.of.ptr, on.shareAt.ptr, on.share.ptr, from, to, unsigned(round.before),
+                                            unsigned(round.own), unsigned(round.faces), begin, rows));
+        }
+    } else mesh.positions.upload(points, bytes);
+    const auto face = [&] {
+        mesh.normals.reserve(bytes);
+        ML_CHECK(cudaMemset(reinterpret_cast<void*>(mesh.normals.ptr), 0, bytes));
+        ML_CHECK(impl->pictures.run(CardPicture::PosedFaces, mesh.triangleCount, mesh.indices.ptr, mesh.positions.ptr, mesh.normals.ptr, unsigned(mesh.triangleCount)));
+        ML_CHECK(impl->pictures.run(CardPicture::PosedFacing, mesh.vertexCount, mesh.normals.ptr, unsigned(mesh.vertexCount)));
+    };
+    if (lifts) {
+        if (!mesh.pose) mesh.pose = std::make_unique<PoseTables>(), mesh.pose->recipe = recipe;
+        if (mesh.pose->lift != lifts) mesh.pose->lifts.upload(*lifts), mesh.pose->lift = lifts;
+        face();
+        ML_CHECK(impl->pictures.run(CardPicture::PosedLift, mesh.vertexCount, mesh.pose->lifts.ptr, mesh.normals.ptr, mesh.positions.ptr, unsigned(mesh.vertexCount)));
+    }
+    if (normals) mesh.normals.upload(normals, bytes);
+    else if (smooth) face();
+    else mesh.normals.release();
+    if (!mesh.hostIndices.empty()) ML_CHECK(cudaMemcpy(mesh.hostPositions.data(), reinterpret_cast<const void*>(mesh.positions.ptr), bytes, cudaMemcpyDeviceToHost));
+    if (stepLog().on) ML_CHECK(cudaDeviceSynchronize()), stepLog()("a pose's surface");
+    // A drag's first step builds its structure, those after it refit that: each part of a limb moves with what is beside it, and so do its boxes. Built
+    // anew every so often all the same, for what has gone far from where it was; and tightly once the mouse is let go.
+    const bool refit = passing && mesh.swayed && mesh.swayed < 32;
+    impl->buildMesh(mesh, mesh.vertexCount, mesh.triangleCount, refit, false, passing);
+    mesh.swayed = passing ? refit ? mesh.swayed + 1 : 1 : 0;
+    impl->tableStale = true;
+    impl->restart();
+    if (stepLog().on) ML_CHECK(cudaDeviceSynchronize()), stepLog()(refit ? "its structure refitted" : "its structure built");
+    return true;
+}
+
+bool Renderer::posesMeshes() { return impl->pictures.ready(); }
+
+void Renderer::readMesh(uint32_t index, std::vector<float>& positions, std::vector<uint32_t>& indices) {
+    if (index >= impl->meshes.size() || !impl->meshes[index]) throw std::runtime_error("MoonLightIPR mesh does not exist");
+    const Mesh& mesh = *impl->meshes[index];
+    positions.resize(mesh.vertexCount * 3), indices.resize(size_t(mesh.triangleCount) * (mesh.curves ? 1 : 3));
+    ML_CHECK(cudaMemcpy(positions.data(), reinterpret_cast<const void*>(mesh.positions.ptr), positions.size() * sizeof(float), cudaMemcpyDeviceToHost));
+    ML_CHECK(cudaMemcpy(indices.data(), reinterpret_cast<const void*>(mesh.indices.ptr), indices.size() * sizeof(uint32_t), cudaMemcpyDeviceToHost));
+}
+
+bool Renderer::poseCurves(uint32_t index, const std::shared_ptr<const strand_roots::Roots>& roots, uint32_t skin, bool passing) {
+    if (index >= impl->meshes.size() || !impl->meshes[index] || !impl->meshes[index]->curves || skin >= impl->meshes.size() || !impl->meshes[skin] || !roots)
+        throw std::runtime_error("MoonLightIPR pose refers to strands that are not there");
+    Mesh &mesh = *impl->meshes[index], &under = *impl->meshes[skin];
+    if (!mesh.close.empty() || roots->points() != mesh.vertexCount) throw std::runtime_error("MoonLightIPR pose is other strands'");
+    for (unsigned corner : roots->corners)
+        if (corner >= under.vertexCount) throw std::runtime_error("MoonLightIPR strands grow on another mesh");
+    if (!impl->pictures.ready()) return false;
+    if (!mesh.grows || mesh.grows->roots != roots) {
+        auto tables = std::make_unique<StrandTables>();
+        tables->strand.upload(roots->strand), tables->corners.upload(roots->corners), tables->where.upload(roots->where), tables->local.upload(roots->local);
+        tables->roots = roots;
+        mesh.grows = std::move(tables);
+    }
+    const StrandTables& on = *mesh.grows;
+    ML_CHECK(impl->pictures.run(CardPicture::PosedStrands, mesh.vertexCount, on.strand.ptr, on.corners.ptr, on.where.ptr, on.local.ptr, under.positions.ptr, mesh.positions.ptr,
+                                unsigned(mesh.vertexCount)));
+    const bool refit = passing && mesh.swayed && mesh.swayed < 32;
+    impl->buildMesh(mesh, mesh.vertexCount, mesh.triangleCount, refit, false, passing);
+    mesh.swayed = passing ? refit ? mesh.swayed + 1 : 1 : 0;
+    impl->tableStale = true;
+    impl->restart();
+    if (stepLog().on) ML_CHECK(cudaDeviceSynchronize()), stepLog()("strands on a pose");
+    return true;
 }
 
 void Renderer::setConvergence(float noise) {

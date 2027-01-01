@@ -79,7 +79,8 @@ TEMPORAL = b'modo-temporal-v1'
 @lru_cache(maxsize=4)
 def _words(path, changed, size):
     program = Path(path).read_bytes()
-    return frozenset(word for word in (FILMS, PREPARES, REGIONS, TEMPORAL, moonlightipr_steps.WORD, moonlightipr_steps.CUTS) if word in program)
+    return frozenset(word for word in (FILMS, PREPARES, REGIONS, TEMPORAL, moonlightipr_steps.WORD, moonlightipr_steps.CUTS, moonlightipr_steps.POSES)
+                     if word in program)
 
 
 def _knows(directory, word):
@@ -111,6 +112,12 @@ def takes_cuts(directory):
     """Whether a drag of Render Booleans, or of a part they cut, goes to it as such steps too (moonlightipr_steps._cuts).
     MOONRAY_MODO_IPR_CUTS=0: not, to compare."""
     return takes_steps(directory) and os.environ.get('MOONRAY_MODO_IPR_CUTS') != '0' and _knows(directory, moonlightipr_steps.CUTS)
+
+
+def takes_poses(directory):
+    """Whether a drag of joints, or of anything that bends meshes, goes to it as such steps too: their points alone (moonlightipr_steps._poses).
+    MOONRAY_MODO_IPR_POSES=0: not, to compare."""
+    return takes_cuts(directory) and os.environ.get('MOONRAY_MODO_IPR_POSES') != '0' and _knows(directory, moonlightipr_steps.POSES)
 
 
 def takes_region(directory):
@@ -270,7 +277,7 @@ class Session(QtCore.QObject):
         self.latest = None; self.sent = None; self.current = None; self.directory = None; self.toon = None; self.glass = None
         self.held_pack = None
         # The scene last sent whole, which a drag's steps are laid over (moonlightipr_steps.Placed), and whether the session takes them.
-        self.whole = None; self.takes_steps = self.takes_cuts = False
+        self.whole = None; self.takes_steps = self.takes_cuts = self.takes_poses = False
         # The steps told and not yet answered, by their number: they are told as they are made, and the session takes the newest.
         self.steps = {}
         # Mesh keys the running process is known to hold; their data is not sent again.
@@ -311,6 +318,8 @@ class Session(QtCore.QObject):
         # Its materials keep their places while the scene is open (text_numbers.places), in the steps of a drag as well (step).
         from . import scene_watch
         snapshot = dict(snapshot, _numbers='scene %s' % scene_watch.identity())
+        # (What something bends is packed for poses where its program takes them.)
+        if '_posed' in snapshot and not takes_poses(directory): del snapshot['_posed']
         request = dict(snapshot=snapshot, directory=Path(directory), width=width, height=height, environment=environment,
                        id=generation, samples=samples, denoise=denoise, runtime=runtime)
         self.latest = self.asked = request
@@ -353,7 +362,7 @@ class Session(QtCore.QObject):
         if not self.clear_to_start():
             self._launch_later(); return
         self.partial = ''; self.sent = None; self.known = set(); self._drop_held(True); self.directory = request['directory']
-        self.whole = None; self.takes_steps = takes_steps(self.directory); self.takes_cuts = takes_cuts(self.directory); self.steps = {}
+        self.whole = None; self.takes_steps = takes_steps(self.directory); self.takes_cuts = takes_cuts(self.directory); self.takes_poses = takes_poses(self.directory); self.steps = {}
         self.toon = native.toon_terminator()
         self.glass = native.glass_alpha()
         self.thin_glass = native.thin_glass_shadows()
@@ -442,7 +451,7 @@ class Session(QtCore.QObject):
         began = drag_timing.now()
         try:
             told = moonlightipr_steps.step(whole, request['snapshot'], request['width'], request['height'], request['environment'],
-                                           request['samples'], request['denoise'], request['runtime'], cuts=self.takes_cuts)
+                                           request['samples'], request['denoise'], request['runtime'], cuts=self.takes_cuts, poses=self.takes_poses)
         except (ValueError, KeyError, TypeError, RuntimeError, OSError):
             told = None     # packed whole, it says what is wrong with it
         if told is None: return False

@@ -1010,8 +1010,13 @@ threads.
   makes those of the new points as the scene's text has them made, by the angle each material smooths to, a normal for each corner
   (`pose_steps.normals_of`), and sends both lists. Where the text has none, XPU2 smooths the points itself as it did at rest. Triangles of no area
   at rest stay left out till the release. A mesh that brings normals of Modo's own (a vertex normal map) is read again at the release.
-- *Not taken so*: a displaced surface, one in motion, an instance's, and a mesh Modo shapes by operations alone. They wait for the release as
-  before.
+- *A displaced surface* (2027-01-01) is the smooth one with each vertex moved off it. How far, and its normal, stay what they were in the
+  directions of the smooth surface there (`PoseRecipe::lifts`, eight numbers a vertex), so that a pose has the bumps it had, turned with the skin.
+  A step does no more. The release makes the normals and the directions along u and v of the triangles themselves, as MoonRay does after it has
+  displaced a mesh (`faceAnew`, `OpenSubdivMesh::displaceMesh`): the same picture as one tessellated in that pose. Only a displacement straight
+  out of the surface is taken so, and a recipe that does not give back the mesh it was made of is not used, as ever.
+- *Not taken so*: one in motion, an instance's, a displaced mesh of plain polygons, and a mesh Modo shapes by operations alone. They wait for the
+  release as before.
 
 **It goes the way of an object that moves** (`Scene::onlyPlacementsDirty`): the plan is the last full one with the bent meshes' data in the new
 pose. `PosedMeshes` uses two or three copies of each mesh in turn, so that what a pose does not change is copied once. In a drag's steps the
@@ -1023,6 +1028,15 @@ tessellation, no new scene, the picture on screen stands.
 sends the cage's points, 1 MB for the dragon where its surface is 60. Triangles and texture coordinates stay, and the mesh's own tree is built
 anew in place, quickly during a drag and tightly at the release, which has the processor's numbers. The two agree but for the last bit: frames of
 the dragon differ by a few millionths on average. Without the program (`posesHere`) the processor does it, as above.
+
+**What grows on it turns with it** (2027-01-01, `strand_roots.h`). Modo's fur is strands of its own in the scene, grown on the skin as that was read,
+and a pose that came without them left them standing in the air. Each strand is held by the triangle of its skin that its root lies next to: where
+on it, and every point of the strand in that triangle's own directions, along one side, across it and out of it. The next pose has the strand as
+long as it was and leaning as it did (`poseStrands`; `RootedStrands` beside the recipes, worked out on a thread as they are: 150,000 strands on
+1.4 million triangles in 0.9 s). The boxes that the card's tree of them is made of follow (`poseBoxes`). The kit says which fur grows on which mesh
+(`/modo/xpu2/rooted`, pairs of names), XPU2 which it can turn, with the meshes' own word (`POSES`). Rhea has boxes round the skin that bent, as far
+out as its longest strand reaches (`Bent::reach`). Curves that are a mesh's own (a line, a spline) are bent by the joint itself, and not by a skin:
+such a mesh waits for the release.
 
 `XPU2_SESSION_POSES=0`: every pose tessellated anew, as any edited mesh. In a drag of four seconds in
 Modo's window (the dragon again: two meshes, a million vertices) the first two steps copy the meshes, 40 and 33 ms; after them nothing is left

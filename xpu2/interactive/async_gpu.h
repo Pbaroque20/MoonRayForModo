@@ -491,7 +491,7 @@ public:
         if (!plan_ || !scene_.traversable || plan->meshes.size() != plan_->meshes.size() || instances_.size() != plan->meshes.size() ||
             meshAttributesHost_.size() != plan->meshes.size() || geometryHost_.size() != plan->meshes.size())
             return false;
-        std::vector<unsigned> moved, posed;
+        std::vector<unsigned> moved, posed, rooted;  // (rooted: fur, in the pose of its skin)
         for (unsigned i = 0; i < plan->meshes.size(); ++i) {
             const auto &x = plan_->meshes[i], &y = plan->meshes[i];
             if (x.visibility != y.visibility || x.volume != y.volume || x.singleSided != y.singleSided ||
@@ -499,10 +499,10 @@ public:
                 return false;
             if (x.data != y.data) {
                 const cpu::MeshData* rest = cpu::restOf(y.data.get());
-                if (rest != cpu::restOf(x.data.get()) || standIn(x) || standIn(y) || x.instance || y.instance || y.volume >= 0 || y.data->points || y.data->curveBasis ||
-                    !y.data->steps.empty())
+                if (rest != cpu::restOf(x.data.get()) || standIn(x) || standIn(y) || x.instance || y.instance || y.volume >= 0 || y.data->points ||
+                    !y.data->steps.empty() || !y.data->curveSteps.empty())
                     return false;
-                posed.push_back(i);
+                (y.data->curveBasis ? rooted : posed).push_back(i);
                 continue;
             }
             if (x.instance == y.instance && std::memcmp(x.objectToWorld, y.objectToWorld, sizeof x.objectToWorld) == 0) continue;
@@ -527,17 +527,18 @@ public:
             moved.push_back(i);
         }
         for (unsigned i : moved) placeOnCard(i, plan->meshes[i]);
+        for (unsigned i : rooted) strandsOnCard(i, plan->meshes[i].data, passing);
         if (!posed.empty()) {
             // (The pose before leaves the cache: its buffers wait for the next but one.)
             for (unsigned i : posed)
                 if (const auto& gone = was->meshes[i].data; gone->posedFrom && !sent.count(gone.get())) meshCache_.erase(gone.get());
             scene_.geometry = upload(geometryHost_.data(), geometryHost_.size() * sizeof(mixed::Geometry));
         }
-        if (!moved.empty()) {
+        if (!moved.empty() || !rooted.empty()) {
             buildTops(*plan);
             scene_.meshAttributes = upload(meshAttributesHost_.data(), meshAttributesHost_.size() * sizeof(shade::MeshAttributes));
         }
-        posesMade_ = sent.size();
+        posesMade_ = sent.size() + rooted.size();
         uploadLights(*plan, deviceLights);
         // Other booleans or rounding: their tables, and the surfaces' any-hit flags again (buildTops).
         // The same booleans (cpu_scene.h keeps them while the kit's text is the same) are sent again only where the
@@ -546,7 +547,7 @@ public:
         const bool reflag = otherBooleans || plan->rounds.get() != roundsSent_;
         if (otherBooleans) uploadBooleans(*plan);
         if (plan->rounds.get() != roundsSent_) uploadRounds(*plan);
-        if (reflag && moved.empty()) buildTops(*plan);
+        if (reflag && moved.empty() && rooted.empty()) buildTops(*plan);
         updateVolumes(*plan);
         uploadConfig(plan);
         if (resized) resizeFilms(*plan);
@@ -1662,7 +1663,7 @@ public:
         }
         // Meshes the new plan no longer has leave the cache (their buffers with them once the scene lets go).
         meshCache_ = std::move(nextCache);
-        poseRooms_.clear(), poseTables_.clear();
+        poseRooms_.clear(), poseTables_.clear(), strandRooms_.clear(), strandTables_.clear();
         instances_ = instances;
         meshAttributesHost_ = meshAttributes;
         geometryHost_ = geometry;
@@ -4802,12 +4803,22 @@ private:
     // The poses' own program (async_pose.cu) and what each recipe is on the card, some 70 MB for a dragon: sent once, as its first pose comes.
     struct PoseProgram {
         CUmodule module = nullptr;
-        CUfunction points = nullptr, vertices = nullptr;
+        CUfunction points = nullptr, vertices = nullptr, strands = nullptr, boxes = nullptr;
         bool never = false;
     } poseProgram_;
+    // Fur in a pose: the memory it has, and where it grows on the card, sent once.
+    struct StrandRoom {
+        B points, boxes, tree, temporary;
+    };
+    std::map<const cpu::MeshData*, StrandRoom> strandRooms_;
+    struct StrandTables {
+        std::shared_ptr<const strand_roots::Roots> of;
+        B strand, corners, where, local, rest;
+    };
+    std::map<const strand_roots::Roots*, StrandTables> strandTables_;
     struct PoseTables {
         std::shared_ptr<const cpu::PoseRecipe> of;
-        B mixFirst, mixOf, mixWeight, patches, vertexPatch, vertexRow, rows, ways, points, cage;
+        B mixFirst, mixOf, mixWeight, patches, vertexPatch, vertexRow, rows, ways, lifts, points, cage;
     };
     std::map<const cpu::PoseRecipe*, PoseTables> poseTables_;
 
@@ -4820,8 +4831,9 @@ public:
         if (options_.posePtx.empty()) return false;
         if (driver.cuModuleLoadData_p(&p.module, options_.posePtx.c_str()) != CUDA_SUCCESS) return p.module = nullptr, false;
         if (driver.cuModuleGetFunction_p(&p.points, p.module, "posePoints") != CUDA_SUCCESS ||
-            driver.cuModuleGetFunction_p(&p.vertices, p.module, "poseVertices") != CUDA_SUCCESS)
-            p.points = p.vertices = nullptr;
+            driver.cuModuleGetFunction_p(&p.vertices, p.module, "poseVertices") != CUDA_SUCCESS ||
+            driver.cuModuleGetFunction_p(&p.strands, p.module, "poseStrands") != CUDA_SUCCESS || driver.cuModuleGetFunction_p(&p.boxes, p.module, "poseBoxes") != CUDA_SUCCESS)
+            p.points = p.vertices = p.strands = p.boxes = nullptr;
         return p.vertices != nullptr;
     }
 
@@ -4845,6 +4857,7 @@ private:
             once(t.patches, r.patches, size_t(r.patchCount) * cpu::PoseRecipe::Points * sizeof(unsigned));
             once(t.vertexPatch, r.vertexPatch, size_t(r.vertexCount) * sizeof(unsigned)), once(t.vertexRow, r.vertexRow, size_t(r.vertexCount) * sizeof(unsigned));
             once(t.rows, r.rows, size_t(r.rowCount) * X2_SUBD_ROW * sizeof(float)), once(t.ways, by.ways.data(), by.ways.size() * sizeof(float));
+            if (!by.lifts.empty()) once(t.lifts, by.lifts.data(), by.lifts.size() * sizeof(float));
             t.points = device(size_t(r.pointCount) * 4 * sizeof(float)), t.cage = device(size_t(r.cageCount) * sizeof(surface::V3));
             t.of = m.posedBy;
         }
@@ -4866,7 +4879,7 @@ private:
         args.patches = whole(t.patches), args.vertexPatch = whole(t.vertexPatch), args.vertexRow = whole(t.vertexRow), args.rows = in(t.rows), args.ways = in(t.ways);
         args.points = in(t.points), args.positions = in(room.vertices), args.normals = a.normals ? in(room.normals) : nullptr;
         args.dpds = ways ? in(room.dpds) : nullptr, args.dpdt = ways ? in(room.dpdt) : nullptr;
-        args.cageCount = r.cageCount, args.pointCount = r.pointCount, args.vertexCount = r.vertexCount, args.side = by.side;
+        args.cageCount = r.cageCount, args.pointCount = r.pointCount, args.vertexCount = r.vertexCount, args.side = by.side, args.lifts = in(t.lifts);
         void* given[] = {&args};
         constexpr unsigned Threads = 128;
         gpu::launched("a mesh's pose");
@@ -4874,6 +4887,71 @@ private:
         gpu::launched("a mesh's pose");
         gpu::Driver::check(driver.cuLaunchKernel_p(poseProgram_.vertices, (r.vertexCount + Threads - 1) / Threads, 1, 1, Threads, 1, 1, 0, stream_, given, nullptr));
         return true;
+    }
+    // Fur in the pose of its skin, which is on the card by now (poseOnCard); or as it was prepared, where the skin is so again. Its boxes are the card's in any case.
+    void strandsOnCard(unsigned i, const std::shared_ptr<const cpu::MeshData>& data, bool passing) {
+        const cpu::MeshData& m = *data;
+        StrandRoom& room = strandRooms_[data.get()];
+        shade::MeshAttributes& a = meshAttributesHost_[i];
+        const size_t count = m.curvePoints.size() / 4, spans = m.curveSpans.size() / 3;
+        const auto sized = [&](B& b, size_t bytes) {
+            if (!b || b->bytes < bytes) b = device(std::max<size_t>(bytes, 16));
+        };
+        gpu::Allocating what("fur in another pose");
+        sized(room.points, count * 4 * sizeof(float)), sized(room.boxes, spans * sizeof(OptixAabb));
+        const auto skin = m.rootedIn ? meshCache_.find(m.rootedIn.get()) : meshCache_.end();
+        const bool program = posesHere(), here = program && !m.laidOut && m.rootedBy && skin != meshCache_.end();
+        const auto in = [](const B& b) { return reinterpret_cast<float*>(b->pointer); };
+        const auto whole = [](const B& b) { return reinterpret_cast<const unsigned*>(b->pointer); };
+        StrandArgs args{};
+        args.points = in(room.points), args.boxes = in(room.boxes), args.spans = a.curve.spans;
+        args.count = unsigned(count), args.spanCount = unsigned(spans), args.perSpan = m.curveBasis == curves::BasisLinear ? 2u : 4u;
+        void* given[] = {&args};
+        constexpr unsigned Threads = 128;
+        if (here) {
+            const strand_roots::Roots& r = *m.rootedBy;
+            StrandTables& t = strandTables_[&r];
+            if (!t.of) {
+                const auto once = [&](B& to, const void* from, size_t bytes) { to = device(std::max<size_t>(bytes, 16)), sendLarge(to, from, bytes); };
+                once(t.strand, r.strand.data(), r.strand.size() * 4), once(t.corners, r.corners.data(), r.corners.size() * 4);
+                once(t.where, r.where.data(), r.where.size() * 4), once(t.local, r.local.data(), r.local.size() * 4);
+                once(t.rest, m.posedFrom->curvePoints.data(), m.posedFrom->curvePoints.size() * 4);
+                t.of = m.rootedBy;
+            }
+            args.strand = whole(t.strand), args.corners = whole(t.corners), args.where = in(t.where), args.local = in(t.local), args.rest = in(t.rest);
+            args.skin = &skin->second.geometry.vertices->x;
+            gpu::launched("fur in another pose");
+            gpu::Driver::check(driver.cuLaunchKernel_p(poseProgram_.strands, (args.count + Threads - 1) / Threads, 1, 1, Threads, 1, 1, 0, stream_, given, nullptr));
+        } else {
+            cpu::PosedMeshes::layOut(const_cast<cpu::MeshData&>(m));
+            sendLarge(room.points, m.curvePoints.data(), m.curvePoints.size() * sizeof(float));
+        }
+        if (program) {
+            gpu::launched("fur in another pose");
+            gpu::Driver::check(driver.cuLaunchKernel_p(poseProgram_.boxes, (args.spanCount + Threads - 1) / Threads, 1, 1, Threads, 1, 1, 0, stream_, given, nullptr));
+        } else {
+            const curves::Set host = cpu::curveSet(m);
+            std::vector<OptixAabb> boxes(spans);
+            for (U32 k = 0; k < host.spanCount; ++k) curves::spanBounds(host, k, &boxes[k].minX, &boxes[k].maxX);
+            sendLarge(room.boxes, boxes.data(), boxes.size() * sizeof(OptixAabb));
+        }
+        OptixBuildInput input{};
+        const unsigned flag = OPTIX_GEOMETRY_FLAG_DISABLE_ANYHIT;
+        const CUdeviceptr at = room.boxes->pointer;
+        input.type = OPTIX_BUILD_INPUT_TYPE_CUSTOM_PRIMITIVES;
+        auto& custom = input.customPrimitiveArray;
+        custom.aabbBuffers = &at, custom.numPrimitives = unsigned(spans), custom.strideInBytes = sizeof(OptixAabb), custom.flags = &flag, custom.numSbtRecords = 1;
+        OptixAccelBuildOptions options{};
+        options.buildFlags = passing ? OPTIX_BUILD_FLAG_PREFER_FAST_BUILD : OPTIX_BUILD_FLAG_PREFER_FAST_TRACE;
+        options.operation = OPTIX_BUILD_OPERATION_BUILD;
+        OptixAccelBufferSizes sizes{};
+        ox(optixAccelComputeMemoryUsage(optix_, &options, &input, 1, &sizes));
+        sized(room.temporary, sizes.tempSizeInBytes), sized(room.tree, sizes.outputSizeInBytes);
+        ox(optixAccelBuild(optix_, stream_, &options, &input, 1, room.temporary->pointer, room.temporary->bytes, room.tree->pointer, room.tree->bytes,
+                           &instances_[i].traversableHandle, nullptr, 0));
+        a.curve.points = reinterpret_cast<const float*>(room.points->pointer);
+        for (int k = 0; k < 12; ++k) a.worldToObject[k] = m.worldToObject[k];
+        placedKeep_[i] = {room.points, room.boxes, room.tree};
     }
     void poseOnCard(const std::shared_ptr<const cpu::MeshData>& data, bool passing) {
         const cpu::MeshData& m = *data;

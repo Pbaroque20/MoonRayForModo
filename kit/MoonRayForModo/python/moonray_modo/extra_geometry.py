@@ -990,6 +990,16 @@ def collect(scene,warnings,controls,tubes=None,kept=None,told=None):
     return result
 
 
+def regrown(scene,reading,items):
+    """A reading's curves, points and fur, and what was said of each item's, with those of these items anew, as Modo now has their meshes: of a joint
+    pulled the preview has only the skin's new points, and turns the strands with it (pose_steps.grown)."""
+    had,told=reading.get('extra_geometry') or [],reading.get('_extras_told')
+    if told is None or not any(owner(entry) in items for entry in had):return had,told
+    from . import properties
+    said={}
+    return collect(scene,[],properties.scene_settings().get('production',{}),kept=Kept(had,told,items),told=said),said
+
+
 def _of_mesh(scene,item,warnings,settings,tubes):
     """One mesh item's (collect)."""
     import lx,modo,lxu.utils
