@@ -3252,3 +3252,70 @@ more than three in four are, XPU2 takes the picture as a whole again.
 
 Not so: an environment, a portal, more than eight lamps at once, and a lamp pulled again before the store has learned of it where it is; those are
 drawn as in 60. `XPU2_SESSION_RHEA_STAYS_LAMPS=0`: every lamp is.
+
+
+## 75. The view that a pull is held against, drawn as the mouse goes down (2027-01-01)
+
+Each picture of a pull is held against Rhea's view as it was before (73). That one was drawn with the pull's first step, before the step's own:
+for the coffee maker's lamp 107 of its 209 ms, where the steps after it take 40. The hand has nothing to go by until that first picture is there.
+
+But the hand needs a tenth of a second and more from pressing the button to moving anything, and what has to be drawn is known by then: the view
+as it is. The kit tells of the press (it has since 61), and now of whether something may be pulled by it: one of Modo's transform tools is on and
+something is selected, or the press is on one of the handles in the preview, and Alt, which turns the view, is not held (`panel._may_pull`; an
+event beside the press's own, `session_channel.Channel.press`). The session draws that view at once (`stillAhead`), and the pull's first step
+finds it there, if the scene is still the one it was drawn of (`still.ahead`). Anything else that comes lets it go. Any other click leaves the
+card to Modo's own view, which a click that selects something waits for.
+
+**At rest** there is nothing more to it. **While XPU2 refines the picture**, which is most of the time, the frame has to stop for it, as it would
+for the first step. Where the button is let go and nothing was pulled, the frame goes on: its film is taken up with every sample it has, by the
+way that the rest of a picture goes on once what was pulled in it is done (73). What is on the screen stays there meanwhile. It is XPU2's picture
+and not the view drawn ahead, which is why that one is dropped before the frame begins again. Three such clicks in the middle of a frame of the
+Cobra, and the finished picture was the one without them, to the last digit.
+
+**Two waits that this brought to light**, both for a pull that begins as a picture has just been finished. The picture's output files were
+written first, 0.6 s at 1280 x 720 and 1.2 s at 1920 x 1080, and a step that came then waited for them. They are given up for it now, as they are
+for *Stop*, and written with the next picture, or again once the mouse is let go. And the session, keeping the card awake for one press, did not
+listen for the next.
+
+**A Render Boolean** gets another view ready (`cutsAhead`). Its steps take the light of every place that shows what it showed from the step
+before (66), and the first had none to take it from: half of that step was the light of the whole view. So the view as it is is drawn with its
+light kept. The kit tells of such a press apart from others (`_cut`): a cutter is selected, or something that one cuts.
+
+**What else the first step paid for.** In the session, memory: with it the finished picture and the one on screen go, with all their outputs, and
+were given back to Windows, 8 to 26 ms at 1280 x 720. Their memory stays for the next ones now, as the warp's did (`Realtime::picturesGone`); the
+release's first picture, which had to ask for it again, comes 16 ms sooner, and each step of a pulled colour 6. In the kit, four things:
+
+- A mesh's texture coordinates are an object of their own in the scene's text, named after it. The check whether a step moves one thing and
+  nothing else (`scene_moves.supposed`) took any such name for something that goes with the mesh, a light's filter being one, and every mesh with
+  texture coordinates had the scene written and compared whole at its first pull: 80 ms of Modo's thread on the car.
+- A session's first pull asked Modo for all items one by one, loaded the plug-in that answers for all at once and three modules, and gathered the
+  names in the scene's parts. All of this is found while nothing is pulled (`incremental.ready`, at the first look that has nothing to do after
+  each reading).
+- That check read the scene's text through for each of a cutter's cut faces, 3 MB of it 56 times, before it said that a Render Boolean is no such
+  thing: 60 ms. It looks at all else that may be another first, and reads the text once for each name. And each step of a cutter looked for the
+  program that works the cut faces out on the disk once for every one of them, 8 ms.
+- Each first step read the scene's settings ten times over, and worked out what other processes are started with. They are read once (`_submit`),
+  and the rest is looked at with the scene that is sent once the mouse is let go.
+
+**Measured** (RTX 3090, outside Modo, the button down 0.2 s before the first move; both ways by turns on one build):
+
+| the first step of a pull | the view drawn with it | drawn ahead | the steps after it |
+|---|---|---|---|
+| AC Cobra at 1280 x 720, a wiper: the first pull after the scene was opened | 270 ms | 90 | 42 to 69 |
+| the same, a later one | 131 and 156 | 60 | 42 to 44 |
+| coffee maker at 661 x 826: its lamp | 96 | 48 | 35 to 37 |
+| its jug | 171 | 72 | 46 to 54 |
+| its jug through the vintage lens, the first pull and a later one | 117 and 139 | 97 and 70 | 45 to 81 |
+| the car's wiper, as the last picture's files were being written | 449 | 71 | 44 to 46 |
+| a Render Boolean on the model of 30 parts (66), 1920 x 1598 | 306 | 134 | 138 to 170 |
+
+The finished pictures are the same.
+
+**In Modo's window**, the button down 0.2 s before the first move, the first picture after that move: of the car's wiper at 1920 x 1080 88 ms at
+a session's first pull, 94 and 97 at the next ones (520, and 289 to 332, before all of this; with all but the view drawn ahead 308, 242 and 263).
+The kit's first look takes 17 to 21 ms of it (25 to 38, and 115 the first time). Of a Render Boolean 0.28 to 0.51 s, 0.4 on average (0.53 to 0.71
+with its light not ready): where XPU2 is still refining the picture as the button goes down, the piece of work that the card has in hand, 0.23 s
+of that model's materials, is waited for. MoonLightIPR shows the wiper's first picture after 61 to 70 ms (64 to 80). A hand on Modo's own rotate
+tool, at a dragon's shoulder: the kit tells of the press by itself, and the view is there at the first step of each pull.
+
+`XPU2_SESSION_RHEA_VIEW_AHEAD=0`: drawn with the first step, as before.

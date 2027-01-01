@@ -16,6 +16,7 @@
 
   ![A light pulled in RT: the coffee maker's vents, seams and coffee smeared before, as they were now](images/light-pulled.jpg)
   <p align="right"><i>A light beside the machine is being pulled: before, and now. Coffee maker by cekuhnen, CC BY.</i></p>
+- **A pull answers at once:** press the mouse to pull an object, and Rhea gets ready while your hand is still on its way. With the AC Cobra at 1920 × 1080 on an RTX 3090, the first picture comes about 0.1 seconds after you begin to move, where it took 0.3, and half a second for the first pull after opening a scene. With a Render Boolean in a heavy model it takes about 0.4 seconds instead of 0.6. It also no longer matters when you pull: if XPU2 had just finished a picture, the pull used to wait until that picture's files were written, up to a second at that size.
 - **A heavy scene starts with a clean picture in RT:** with Rhea, the first picture used to give way to coloured blocks for about two seconds, until XPU2 had been to every pixel. Rhea's picture stays now until XPU2 has a whole one, which then fades in over it.
   ![One second into RT with the AC Cobra: coloured blocks before, a clean picture now](images/clean-start.jpg)
   <p align="right"><i>One second after the first picture: before, and now.</i></p>

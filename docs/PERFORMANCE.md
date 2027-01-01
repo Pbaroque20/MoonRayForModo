@@ -42,7 +42,7 @@ MoonRay itself (XPU, Vector, Scalar) follows no drag: it renders once you let go
 | The setting on | 11 to 17 | 9 to 11 |
 | The setting on, RT off | 40 to 43 | |
 
-**The first picture of a drag** comes after 70 to 80 ms, of a Render Boolean on the model of 30 parts after 0.9 s, then 0.6 (1.9 and 0.7 before the evening of December 31).
+**The first picture of a drag** of the camera or a lamp comes after 70 to 80 ms. Of an object pulled, one of the AC Cobra's wipers at 1920 x 1080, it comes 90 to 100 ms after you begin to move in XPU2's RT with Rhea (290 to 330 before January 1, and 520 for the first pull after opening a scene), 60 to 70 in MoonLightIPR. Of a Render Boolean on the model of 30 parts: after about 0.4 s (0.6 to 0.9 before). XPU2 gets ready as the mouse goes down, so a hand that moves at once waits a little longer.
 
 **The shorter the picture's sides, the more pictures:** the AC Cobra's camera takes Rhea 49 ms a step at 1080 x 608, outside Modo, and 91 at 1920 x 1080 in its window.
 
@@ -95,8 +95,8 @@ The middle column is what that part takes today, so that it is the most that cou
 | Where | What it takes today | What it would need |
 |---|---|---|
 | **Rhea: the light of each detail point** | 38 of the 59 ms of a step on the AC Cobra at 1920 x 1080 (outside Modo): 440,000 points, each shaded anew. 15 of them are materials with textures, 11 for what you see directly and 4 for reflections; the rest is tracing, and looking up the light | Points of the last picture used again where the same surface is still seen. Measured on December 31: for the directly seen ones a third of those 11 ms at the most, with their textures up to half a pixel off, and sharp reflections would trail a step behind |
-| **The first step of a pull, Rhea** | 0.1 to 0.25 s, where the steps after it take 0.04 to 0.06: the view is drawn once as it was, for the others to be held against, and once as it is now | The first of the two drawn as the mouse goes down, where the kit can tell that it is not the camera that will move |
-| **The first step of a drag of a Render Boolean** | 0.6 s, about half of it the light of the whole view, which the steps after it use again | That light ready before the drag begins |
+| **The first step of a pull, Rhea**, done January 1 | 0.06 s, as the steps after it (0.1 to 0.25 before). It was the view drawn once as it was, for the others to be held against, and memory given back to Windows | The view drawn as the mouse goes down, where the kit can tell that something may be pulled |
+| **The first step of a drag of a Render Boolean**, done January 1 | 0.18 to 0.27 s, as the next ones (0.33 to 0.45 before) | The light of the whole view, which the steps after it use again, ready as the mouse goes down. In a heavy model the card may still have 0.2 s of other work in hand then |
 | **XPU2: getting ready for a cut** | 26 of the 119 ms of a step, 9 of them the plan of the whole scene (14 before the evening of December 31) | The rest of the plan brought up to date as well: what has not changed is taken over from the step before, but still looked through |
 | **MoonLightIPR: joints**, done January 1 | 31 ms from a step to its picture, a dragon of a million triangles; they waited until the mouse was let go | The way XPU2 has for them since December 31: the points alone, the surface worked out on the graphics card |
 

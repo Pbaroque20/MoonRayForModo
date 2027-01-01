@@ -195,13 +195,7 @@ public:
     // back and asked for again at every step, 23 MB of it took 5 ms), and the lamps that stand still are seen where they were
     // (LampsSeen): 18 ms more with the user's three softboxes (rhea/DESIGN.md 61).
     void startAnew(bool step = false) {
-        Warped next;
-        if (step) {
-            next.w.swap(warped.w), next.depth.swap(warped.depth), next.state.swap(warped.state), next.from.swap(warped.from);
-            next.color.swap(warped.color), next.doubt.swap(warped.doubt);
-        }
-        away = false;  // (and with it a picture that the card alone has)
-        last = Shown{}, warped = std::move(next), lastKind = 0, lastLaid = Laid{};
+        picturesGone(step);
         mesh.clear();
         store.clear(), taught = 0;
         objectWarp.guessStale = objectWarp.plainStale = true;
@@ -302,7 +296,7 @@ public:
     // after that picture, or where a value is pulled once for all its steps; before it where the store holds the old look
     // itself (store.showsColourOf).
     void materialsEdited() {
-        last = Shown{}, warped = Warped{}, lastKind = 0, lastLaid = Laid{};
+        picturesGone(true);
         mesh.clear();
         objectWarp.plainStale = true, objectWarp.standing.seen = false;
         forgetSeen();
@@ -312,13 +306,8 @@ public:
     // and the cut faces: those have none where they come to be, and are lit by rays, as all is that the store does not know
     // (DESIGN.md 59). b: the plan with the cuts. step: of a drag, through which what else was told of the surfaces stands too.
     void cutsEdited(const cpu::Plan& b, bool step = false) {
-        // (The picture's memory kept for the next one's: given back and asked for anew it took 15 ms of each step.)
-        Warped next;
-        next.w.swap(warped.w), next.depth.swap(warped.depth), next.state.swap(warped.state), next.from.swap(warped.from);
-        next.color.swap(warped.color), next.doubt.swap(warped.doubt);
-        away = false;  // (and with it a picture that the card alone has)
         objectWarp.keepsAnswers = !op.light ? 0 : objectWarp.answersKept() && !movedSince(b) ? 2 : step ? 1 : 0;
-        last = Shown{}, warped = std::move(next), lastKind = 0, lastLaid = Laid{};
+        picturesGone(true);
         mesh.clear();
         forgetSeen();
         if (!step) objectWarp.guessStale = objectWarp.plainStale = objectWarp.lampsStale = true, objectWarp.standing.seen = false;
@@ -336,12 +325,8 @@ public:
     // these change of it is told by rays, in the scene as it is and as it was (ObjectWarp::standing, here). What was worked out for places that had
     // no light goes: some are elsewhere at each step.
     void thingsMoved() {
-        Warped next;
-        next.w.swap(warped.w), next.depth.swap(warped.depth), next.state.swap(warped.state), next.from.swap(warped.from);
-        next.color.swap(warped.color), next.doubt.swap(warped.doubt);
-        away = false;
         objectWarp.keepsAnswers = 0, objectWarp.guessStale = true;
-        last = Shown{}, warped = std::move(next), lastKind = 0, lastLaid = Laid{};
+        picturesGone(true);
         mesh.clear();
         forgetSeen();
     }
@@ -1674,7 +1659,7 @@ public:
             const float d = stride && o.depthMin >= 0 ? keptScreen.picture.aov[i * stride + size_t(o.depthMin)] : 0.0f;
             if (d > 0 && std::isfinite(d)) warped.depth[i] = d, warped.w[i] = nv.wOf(d);
         }
-        warped.screen = keptScreen.picture;
+        copied(keptScreen.picture, warped.screen);
         warped.stride = stride, warped.view = nv, warped.outputs = o, warped.meshed = false;
         objectDrawn = false;
         warped.valid = true;
@@ -1778,6 +1763,21 @@ public:
     }
 
 private:
+    // The last picture and its warp let go of: the scene shows something else now. kept: their memory stays for the next ones. Given back and asked for anew,
+    // the warp's 23 MB took 5 ms of each step of a drag (15 of a larger one), and what a frame at rest leaves, the last picture with its outputs and the one
+    // that was on screen, 8 to 26 ms of a pull's first step at 1280 x 720 (DESIGN.md 75).
+    void picturesGone(bool kept) {
+        away = false;  // (and with it a picture that the card alone has)
+        lastKind = 0, lastLaid = Laid{};
+        if (!kept) {
+            last = Shown{}, warped = Warped{};
+            return;
+        }
+        const auto emptied = [](async::RenderResult& r) { r.rgba.clear(), r.counts.clear(), r.aov.clear(); };
+        last.valid = false, last.W = last.H = 0, last.view = View{}, last.depth.clear(), last.depthFar.clear();
+        warped.valid = warped.meshed = false, warped.view = View{}, warped.stride = 0, warped.outputs = RealtimeOutputs{};
+        emptied(last.result), emptied(warped.screen);
+    }
     // A picture with its samples and outputs, copied on every thread: 50 MB at 800 x 1000, 130 at 1920 x 1080, two or three times over
     // before the next command was read, 30 ms and more on one.
     void copied(const async::RenderResult& from, async::RenderResult& to) const {

@@ -604,7 +604,7 @@ class Kept(unittest.TestCase):
         # Where they are made, and where a step laid on what was there is that from then on, on every thread; and a stop is looked for as the learning reads
         # what each pixel is made of.
         realtime = source('rhea/rhea_realtime.h')
-        self.assertEqual(realtime.count('copied('), 5)
+        self.assertEqual(realtime.count('copied('), 6)
         matter = realtime.split('    template <class Left> void lightMatterOf(')[1].split('\n    }\n')[0]
         self.assertIn('if (left(y)) return;', matter)
         # And as its cells are made ready to be looked up: those not come to are made with the next picture's, none forgotten.
@@ -648,7 +648,24 @@ class Kept(unittest.TestCase):
         self.assertIn('rheaView.startAnew(rheaDragStep);', source('xpu2/interactive/xpu2_session.cc'))
         anew = source('rhea/rhea_realtime.h').split('    void startAnew(bool step = false) {')[1].split('\n    }\n')[0]
         self.assertIn('objectWarp.lampsStale = objectWarp.lampsStale || !step;', anew)
-        self.assertIn('next.color.swap(warped.color)', anew)
+        self.assertIn('picturesGone(step);', anew)
+
+    def test_the_memory_of_the_last_picture_stays_through_a_pull(self):
+        """Given back to Windows with the first step, and asked for again at the release: 8 to 26 ms, and 16 (2027-01-01)."""
+        realtime = source('rhea/rhea_realtime.h')
+        gone = realtime.split('    void picturesGone(bool kept) {')[1].split('\n    }\n')[0]
+        whole, kept = gone.split('            return;\n')
+        self.assertIn('last = Shown{}, warped = Warped{};', whole)
+        # Nothing of what they were is left to be taken for a picture of the scene as it is now ...
+        for held in ('last.valid = false', 'warped.valid = warped.meshed = false', 'last.depth.clear()', 'last.depthFar.clear()', 'emptied(last.result), emptied(warped.screen);',
+                     'r.rgba.clear(), r.counts.clear(), r.aov.clear();'):
+            self.assertIn(held, kept)
+        self.assertIn('away = false;', whole)
+        # ... and nothing of it is given back.
+        for lets in ('Shown{}', 'Warped{}', 'shrink_to_fit', 'std::move', 'swap('):
+            self.assertNotIn(lets, kept)
+        for edit in ('thingsMoved()', 'materialsEdited()', 'cutsEdited(const cpu::Plan& b, bool step = false)'):
+            self.assertIn('picturesGone(true);', realtime.split('    void %s {' % edit)[1].split('\n    }\n')[0], edit)
 
 
 if __name__ == '__main__':
