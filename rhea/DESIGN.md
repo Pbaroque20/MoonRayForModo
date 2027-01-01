@@ -2967,7 +2967,7 @@ that all of Windows' programs have (`@@MODO_SESSION TAKEN`), how long it took it
 all this 10 to 40 ms late, once Modo's thread comes to it, and timed by when it heard, MoonLightIPR fell from 28 pictures of the AC Cobra a
 second to 23, each step a little too late. A shorter step than those before it is believed at once, a longer one by halves: the first of a drag
 takes twice as long as the others, and a look that comes too soon costs nothing. `tests/test_drag_pace.py` has a hand, a renderer and a kit that
-is hard of hearing, by a clock of their own.
+is hard of hearing, by a clock of their own. (Since January 1 each look asks for what the renderer has said: section 77.)
 
 In Modo's window, an RTX 3090 and a processor of 2013:
 
@@ -3460,3 +3460,66 @@ with that asleep for half a second, 16 more pictures were shown and were there i
 Windows has the input of two threads go together where the window of one is in the other's. So it is made while nobody pulls (`Live.ready`), is
 disabled, so that no input is ever for it, and its thread never asks for any. Where it is not there yet, or the window that holds the preview
 would paint over its parts, a drag has it above, as before. `MOONRAY_MODO_LIVE_WINDOW=above`: always so; `0`: no such window at all.
+
+## 77. What a step costs Modo's thread (2027-01-01)
+
+The user's own pulls of the dragon's head in Modo's view had 6 to 7 poses a second in the preview, where section 76's tests had 16 to 17. My
+guess was their layout: with the preview docked in Modo's main window, Modo would put that whole window together anew at each step. The user:
+"see if this is the case".
+
+It is not. Tried in a test Modo with a copy of their saved layout (the preview docked above a *Shaded* view with the skeleton), and in the same
+one with the preview in a window of its own over the same place: a step of Modo's takes 57.6 ms docked and 58.6 not, and 24 either way with RT
+off. Modo does put its whole window on the screen once a step (1.1 times docked, 1.05 not), for its own 3D view is drawn through it; Qt's part in
+that is too small to be found among 1600 looks at the thread. Two other things made the difference. The head seen from near, with the 130 items
+it carries and the skeleton about it, takes 64 to 70 ms a step where the shoulder seen from afar takes 48. And my test suite had run beside their
+pulls: at idle priority, but on the other half of each of the processor's cores, which makes everything 1.45 times as long. (So no suite while
+they try something.)
+
+Of each such step 31 ms are Modo's own, as with RT off. The kit had 26, all of it Python but for the skins. Where they went, found by looking at
+the thread's Python from beside (`pylooks`), and what became of it:
+
+| | Before | Now |
+|---|---|---|
+| The skins, asked for one by one, every joint of each | 5.7 ms | 1.9 |
+| The handles in the preview's picture, which follow the joint | 4.9 | 1.7 |
+| Timers made for the next look (`QTimer.singleShot`) | 1.8 | 0.3 |
+| What was asked again at each look: whether XPU2 follows, whether the camera blurs what moves, where it stands | 2.5 | 0.2 |
+| The renderer's words, and the step handed to it | 2.9 | 1.7 |
+| Every event of Modo's through two filters in Python | 1.1 | 0.1 |
+| The panel's own clock (settings, memory, the numbers on the picture) | 0.9 | none |
+| In all | 26.2 | 10.9 |
+
+- *The skins* (`MR_skins_points`, native-modo/skin.cpp). The bending was never the cost: 2.3 ms on one thread for 80,000 points, 1.2 by AVX, to
+  the last bit the same. Asking Modo where 250 joints stand was 2.1 ms, for the body and for the teeth and claws each, and waiting for threads
+  that had begun late beside a busy renderer another 2.2. Now all the meshes of a step are asked for in one call, each joint once; from a pull's
+  second step on, the joints that it moves alone (`incremental.pull_of`: known where nothing drives them but the joints above them); and
+  whichever of the system's threads is free helps, none that has not begun is waited for. Held against asking for every joint in 48 steps of
+  eight joints: the same points to the last bit, and 5.5e-8 of the mesh's size off Modo's own, as before.
+- *The handles.* Forty questions of Modo ten times a second (its tool, the selection, the action center, the work plane) are asked once while a
+  button is down; the rings' 300 places are worked out without a list and four loops for each, 1.47 ms before and 0.30 now, at the same places to
+  1e-10 of a pixel.
+- *Timers.* PySide makes a timer and ties it up at each `singleShot`, half a millisecond. Two are kept instead and started again.
+- *Filters.* A filter of events on Qt's application has PySide make Python objects of every event of everything there is, 45 a step. What the kit
+  wants to hear of is the mouse, which Qt hands to the window first: the filters are at Modo's windows now (`drag_turns.Ears`).
+- *The step's memory.* Windows clears each page of a new shared memory as it is written to, which took as long as writing the skin there. A
+  drag's steps use those again that the session has read (`persistent.Room`).
+- *The viewport's camera* was looked at in each step, in case the mouse navigates it. Where a step was made of something else and all that it
+  reaches is known, it stands.
+- *What the renderer says.* A step goes out once the one before it has been taken up. The renderer says so at once, but Qt reads what a program
+  says only where its thread waits for something to do, and in a quick pull it never does: the next move of the mouse, or the next timer, is
+  there before. So Modo's thread heard of it up to 80 ms late, and the renderer, done with a step after 30, was left without one: with the steps
+  cheaper than before, a pull by the handles sent 55 and had 35 shown. (Tried without Modo: a thread that has always something to do hears
+  nothing of a program for as long as that lasts, 1.5 s in the trial.) Each look at a pull asks first now what there is (`drag_pace.hear`,
+  QProcess' `waitForReadyRead(0)`, 0.04 ms where there is nothing), from a timer's slot alone, as what it hears may end the following.
+
+In Modo's window, the user's layout, the head seen from near, an RTX 3090 and a processor of 2013:
+
+| The dragon's head | Before | Now |
+|---|---|---|
+| A step of Modo's, pulled in its own view beside XPU2's RT (RT off: 31 ms) | 64 to 70 ms | 47 |
+| XPU2's RT, poses a second meanwhile | 11 to 12 | 16 to 17 |
+| The same by the preview's handles | 12 to 18 | 20 to 23 |
+| MoonLightIPR, poses a second beside Modo's view | 10 to 13, 8 to 9 of them shown | 16 to 17 |
+| The same by the preview's handles | 11 to 15 | 23 |
+| Its shoulder seen from afar, the preview in a window of its own: a step of Modo's beside XPU2's RT (RT off: 18 ms) | 48 ms | 33 |
+| Poses a second meanwhile, and by the preview's handles | 18, 20 | 25 to 26, 27 to 28 |

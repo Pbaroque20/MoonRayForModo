@@ -39,7 +39,9 @@ makes itself (`PROBE_MADE=1`) of what is awkward. `hidden.h` tells the polygons 
 its own view never asks of it; where the joints stand is 1 ms. Each point goes with the weighted mean of its joints' moves from the setup to now. Taken
 so are meshes whose every deformer is a General Influence by a weight map, all in one normalizing folder, none of their settings keyed, as imported
 characters are; of any other mesh, and while the setup is being edited, Modo is asked as before. A skin is used only once it has given back Modo's own
-points, and is held against them again at each release. `MOONRAY_MODO_SKINS=0`: Modo is always asked.
+points, and is held against them again at each release. `MOONRAY_MODO_SKINS=0`: Modo is always asked. `MR_skins_points` gives those of several meshes in one
+call, each joint asked for once whichever of them it bends, and in the steps of one pull after its first the joints that it moves alone
+([rhea/DESIGN.md](../rhea/DESIGN.md), 77).
 
 Modo's own view draws the bent mesh anew at each step of a hand in it, half a second for that dragon with no preview open (2027-01-01): bending it is
 a twentieth of that, the rest are the view's buffers ([rhea/DESIGN.md](../rhea/DESIGN.md), 76), which leaves a preview no room to follow. Its preference *Defer Meshop

@@ -9,6 +9,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -110,6 +111,33 @@ class Looks(unittest.TestCase):
                 before = drag_pace.time.perf_counter()
                 said = drag_pace.here(float(subprocess.run([str(program)], env=env, capture_output=True, text=True, check=True).stdout))
                 self.assertTrue(before - .001 <= said <= drag_pace.time.perf_counter() + .001, (before, said))
+
+    def test_what_the_renderer_said_is_asked_for(self):
+        """Qt hands it over only where its thread waits for something to do, and in a quick pull it never does."""
+        class Process:
+            Running = 2
+
+            def __init__(self, state, says=True):
+                self.held, self.says, self.asked = state, says, []
+
+            def state(self):
+                if self.held is None:
+                    raise RuntimeError('Internal C++ object already deleted.')
+                return self.held
+
+            def waitForReadyRead(self, milliseconds):
+                self.asked.append(milliseconds)
+                return self.says
+
+        process = Process(2)
+        self.assertTrue(drag_pace.hear(SimpleNamespace(process=process)))
+        self.assertEqual(process.asked, [0])                # (never waited for)
+        self.assertFalse(drag_pace.hear(SimpleNamespace(process=Process(2, says=False))))
+        for process in (Process(0), Process(1), Process(None)):
+            self.assertFalse(drag_pace.hear(SimpleNamespace(process=process)))
+            self.assertEqual(process.asked, [])
+        self.assertFalse(drag_pace.hear(SimpleNamespace()))
+        self.assertFalse(drag_pace.hear(None))
 
     def test_what_it_was_taken_sooner_by_is_given_back(self):
         pace = drag_pace.Pace(lambda: 0.0)

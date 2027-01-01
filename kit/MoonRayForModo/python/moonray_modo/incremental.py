@@ -2,6 +2,7 @@
 # Copyright 2026 Raphael Tobar
 """Conservative edit classification; unknown dependencies force a full capture."""
 import importlib
+import itertools
 
 from . import shapes
 # What every reading reads anew, nothing of the meshes or the materials made from it: an edit of one has the rest kept (classify). (A cylinder,
@@ -773,15 +774,40 @@ def reach(scene,identities,known=None):
     return found
 
 
-def refresh_transforms(scene,snapshot,identities=None,loose=(),found=None):
+def all_told(known,identities):
+    """Whether a drag's steps so far (known) found all that a move of these reaches. Not where an expression or a modifier may carry it further, to the camera
+    as well."""
+    found=(known or {}).get(('reach',frozenset(identities)))
+    return bool(found) and found[2] is not None
+
+
+_PULLS=itertools.count(1)
+
+
+def pull_of(known,identities):
+    """For the steps of one drag: a number of its own, and all that it moves, one to a line (skins.at_once). None where that cannot be told."""
+    if not all_told(known,identities):return None
+    key=('pull',frozenset(identities))
+    if key not in known:known[key]=(next(_PULLS),'\n'.join(sorted(known['reach',key[1]][0])).encode('utf-8'))
+    return known[key]
+
+
+def refresh_transforms(scene,snapshot,identities=None,loose=(),found=None,known=None):
     """Each mesh of a snapshot where its item now stands (those of identities, the moved transforms, or every one where
     what follows a move cannot be told), an instance where its own item does. Copies that stand with no item of their
-    own (loose: standing) keep the places they were read with: they are read again from Modo. found: what those reach, where it is known (reach)."""
+    own (loose: standing) keep the places they were read with: they are read again from Modo. found: what those reach, where it is known (reach). known: as
+    there, of a drag: whom its steps ask."""
     from .host import world_matrix
     from .ocean_plane import lift
     from . import places
     targets=transform_targets(scene,identities) if found is None else found[2]
-    whom=_LAST['whom'] or _standing(snapshot,loose) if targets is None else sorted(targets)
+    if targets is None:whom=_LAST['whom'] or _standing(snapshot,loose)
+    else:
+        # Of all that a move carries, what something of the scene stands with: a head's sixty joints are no part of it, and were asked for at each step.
+        key=('whom',frozenset(targets));whom=(known or {}).get(key)
+        if whom is None:
+            whom=sorted(targets.intersection(_standing(snapshot,loose)))
+            if known is not None:known[key]=whom
     asked=places.read(scene,whom) if len(whom)>1 else {}
     taken,took=_LAST['took'],{};_LAST['took']=took
 
@@ -1198,10 +1224,10 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
         # (With a Render Boolean alone, every mesh all the same where Modo may move more than can be told: found.)
         if targets or (cutters and found[2] is None):
             result['meshes']=[dict(mesh) for mesh in meshes]
-            refresh_transforms(scene,result,identities,loose=loose,found=found if identities else None)
+            refresh_transforms(scene,result,identities,loose=loose,found=found if identities else None,known=known)
         if poses:
             from .pose_steps import posed
-            result['meshes']=posed(scene,result.get('meshes') or (),poses,quick=quick)
+            result['meshes']=posed(scene,result.get('meshes') or (),poses,quick=quick,pull=pull_of(known,identities) if quick else None)
             if result['meshes'] is None:return _refused('a pose whose points cannot be had')
         if cuts and snapshot.get('render_booleans') and (cutters or any((mesh.get('source_item') or mesh['identity'].split('|')[0]) in targets for mesh in meshes)):
             from .render_booleans import followed

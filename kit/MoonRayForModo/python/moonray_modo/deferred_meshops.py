@@ -21,6 +21,7 @@ import time
 from PySide2 import QtCore
 
 from . import interaction
+from .drag_turns import Ears
 
 # A step of a pull that is worth putting off, in seconds, and how many of them there have to be: one alone may be Modo's first look at something.
 SLOW, STEPS = .15, 2
@@ -146,7 +147,7 @@ class Watch(QtCore.QObject):
         super().__init__()
         self.clock, self.pressed, self.ours, self.redraws, self.timing, self.slow = clock, False, False, False, None, set()
         # (let_go, told: when the button was found up, and when Modo was handed that: moves of the mouse may wait before it.)
-        self.put_off, self.let_go, self.told, self.heard, self.filtering, self.left_out = False, None, None, clock(), False, 0
+        self.put_off, self.let_go, self.told, self.heard, self.filtering, self.left_out, self.ears = False, None, None, clock(), False, 0, Ears(self)
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(LOOK_MS)
         self.timer.timeout.connect(self.look)
@@ -206,8 +207,8 @@ class Watch(QtCore.QObject):
     def _filter(self, on):
         """Whether what Modo is handed is looked at (eventFilter)."""
         if on != self.filtering:
-            self.filtering, application = on, QtCore.QCoreApplication.instance()
-            (application.installEventFilter if on else application.removeEventFilter)(self)
+            self.filtering = on
+            (self.ears.open if on else self.ears.close)()
 
     def eventFilter(self, target, event):
         """Each move of the mouse, while a pull is timed: Modo is done with the one before it. (Windows gives a timer its turn only when no move waits.) And

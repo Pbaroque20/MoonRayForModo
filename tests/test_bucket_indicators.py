@@ -396,6 +396,21 @@ class BucketIndicators(unittest.TestCase):
         self.assertEqual(reports[2:], [self.tile, self.work])
         self.assertEqual(''.join(calls[-2:]), msg)
 
+    def test_a_drags_own_lines_are_logged_and_looked_through_no_further(self):
+        from moonray_modo import render
+        calls, looked = [], []
+        state = SimpleNamespace(bucket_partial='', closed=False, canceled=False, phase='render', session_serial=1, using_session=True, _logged=calls.append,
+                                session=SimpleNamespace(), backend_log='', progress_state=SimpleNamespace(feed=looked.append), pool_warnings=0, backend_status='')
+        told = '@@MODO_SESSION TAKEN 7 12.5\n@@MODO_SESSION STEP 7 30.2 0.1\n@@MODO_LIVE 7 3 456 456\n'
+        with mock.patch.object(render.native, 'execution_status', lambda text: looked.append('status')):
+            render.Renderer._consume_log(state, told)
+            self.assertEqual((calls, looked, state.backend_log), ([told], [], told))
+            # (One of another kind among them, or half of one: all of it is.)
+            render.Renderer._consume_log(state, told + 'MoonRay XPU2: finished in 2.0 s\n')
+            self.assertEqual(len(looked), 2)
+            render.Renderer._consume_log(state, told + '@@MODO_SESS')
+            self.assertEqual(len(looked), 4)
+
 
 if __name__ == '__main__':
     unittest.main()

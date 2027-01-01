@@ -39,6 +39,19 @@ def here(at):
     return None if _AHEAD[0] is None else at - _AHEAD[0]
 
 
+def hear(session):
+    """What a renderer's session has said by now is read, and acted on. Windows hands it to Modo's thread only once that waits for something to do, and in a
+    quick pull the next move of the mouse is there before it has to: that a step had been taken up, upon which the newest one goes out to the renderer, was heard
+    up to 80 ms late, and the renderer, done with it after 30, was left without one (2027-01-01). Costs a few millionths of a second where there is nothing."""
+    process = getattr(session, 'process', None)
+    if process is None:
+        return False
+    try:
+        return process.state() == process.Running and bool(process.waitForReadyRead(0))
+    except RuntimeError:        # (the session is gone, and Qt's object with it)
+        return False
+
+
 class Pace:
     def __init__(self, clock=time.perf_counter):
         self.clock = clock

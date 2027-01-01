@@ -345,6 +345,30 @@ class Steps(unittest.TestCase):
         self.assertLess(events.index('self.transform_tool.event_of(event)'), events.index('self._click_select(event)'))
         self.assertIn('self.transform.paint(painter)', (package / 'viewer.py').read_text(encoding='utf-8'))
 
+    def test_modo_is_asked_once_while_a_button_is_down(self):
+        """Which tool is on, what it moves, the action center and the work plane: forty questions ten times a second, while a joint was pulled in Modo's own
+        view (2027-01-01)."""
+        import ast
+        from types import SimpleNamespace
+        tree = ast.parse((ROOT / 'kit/MoonRayForModo/python/moonray_modo/transform_tool.py').read_text(encoding='utf-8'))
+        asked = next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == '_asked')
+        said, state = [], {'down': False, 'tool': 'TransformRotate', 'items': ['joint']}
+        names = dict(interaction=SimpleNamespace(dragging=lambda: state['down']), active_tool=lambda: said.append('tool') or state['tool'], items_selected=lambda: said.append('items') or state['items'],
+                     action_center=SimpleNamespace(active=lambda on: said.append('center') or ('pivot', 'parent')), on=None, work_plane=lambda: said.append('plane'))
+        exec(compile(ast.Module(body=[asked], type_ignores=[]), 'transform_tool.py', 'exec'), names)
+        tool = SimpleNamespace(kept=None)
+        look = lambda: names['_asked'](tool)
+        whole = ('TransformRotate', ['joint'], ('pivot', 'parent'), None)
+        self.assertEqual([look(), look(), len(said)], [whole, whole, 8])
+        # Pressed: asked anew, as what is selected may be another by it, and then no more.
+        said.clear()
+        state['down'], state['items'] = True, ['jaw']
+        self.assertEqual([look()[1] for _ in range(9)], [['jaw']] * 9)
+        self.assertEqual(said, ['tool', 'items', 'center', 'plane'])
+        state['down'], state['tool'] = False, None
+        self.assertEqual(look(), (None, None, None, None))
+        self.assertIsNone(tool.kept)
+
     def test_the_preview_waits_from_the_press_on(self):
         """The first step of a drag does not wait for samples the graphics card has in hand: they are held as the button goes down,
         and go on where it was let go with nothing moved."""

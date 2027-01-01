@@ -23,6 +23,8 @@ SQUARE = (0.28, 0.46)
 AXES = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 # With Ctrl held: whole tenths of a unit's digit, whole steps of so many degrees, whole tenths.
 TURN_STEP, SCALE_STEP = 15.0, 0.1
+# The places round a ring: each the cosine and the sine of its angle.
+ROUND = tuple((math.cos(2.0 * math.pi * k / 96.0), math.sin(2.0 * math.pi * k / 96.0)) for k in range(97))
 
 
 def add(a, b, by=1.0):
@@ -176,13 +178,13 @@ def handles(frame, kinds):
             about = frame.rings[axis]
             a = unit(cross(about, min(AXES, key=lambda e: abs(dot(e, about)))))
             b = cross(about, a)
-            line, runs = [], []
-            for k in range(97):
-                angle = 2.0 * math.pi * k / 96.0
-                way = add([c * math.cos(angle) for c in a], b, math.sin(angle))
-                place = frame.at(add(frame.centre, way, radius))
+            line, runs, whole = [], [], abs(dot(about, toward)) > 0.98
+            (ax, ay, az), (bx, by, bz), (mx, my, mz), (tx, ty, tz), at = a, b, frame.centre, toward, frame.at
+            for cos, sin in ROUND:
+                x, y, z = ax * cos + bx * sin, ay * cos + by * sin, az * cos + bz * sin
                 # (The half of it that faces the eye; all of one seen from its front.)
-                if place and (dot(way, toward) >= edge or abs(dot(about, toward)) > 0.98):
+                place = at((mx + x * radius, my + y * radius, mz + z * radius)) if whole or x * tx + y * ty + z * tz >= edge else None
+                if place:
                     line.append(place)
                 elif line:
                     runs.append(line)
@@ -195,7 +197,7 @@ def handles(frame, kinds):
                 if len(run) > 3:
                     out.append(Handle(ROTATE, (axis,), line=run))
         wide = (RING if several else REACH) + 12.0
-        out.append(Handle(ROTATE, (), line=[(middle[0] + wide * math.cos(math.pi * k / 48.0), middle[1] + wide * math.sin(math.pi * k / 48.0)) for k in range(97)]))
+        out.append(Handle(ROTATE, (), line=[(middle[0] + wide * cos, middle[1] + wide * sin) for cos, sin in ROUND]))
     return out
 
 

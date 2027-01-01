@@ -147,6 +147,14 @@ def _complete(request):
     return bool(prepared.get('binary') or prepared.get('split')) or '-- rdlb' not in request['text']
 
 
+class Room(mmap.mmap):
+    """Shared memory that a session reads a step from, by its name."""
+
+
+# So many of a drag's are kept for the steps to come, none larger than that.
+SPARE,SPARE_MOST=4,64*1024*1024
+
+
 def _put(payload,out):
     """A scene's binary file (rdlb.Pieces, or its bytes) into a file, or into the memory XPU2 reads."""
     if hasattr(payload,'write_to'):payload.write_to(out)
@@ -581,14 +589,33 @@ class Session(QtCore.QObject):
         """The geometry's binary scene (rdlb.py): in shared memory where XPU2 is to read it (modo-memory-rdlb), else a
         file beside the text."""
         if memory and payload:
-            name='Local\\MoonRayForModoScene_%d_%s'%(os.getpid(),uuid.uuid4().hex)
-            mapping=mmap.mmap(-1,len(payload),tagname=name,access=mmap.ACCESS_WRITE)
+            size=len(payload);mapping=self._room(size,bool(request.get('drag')))
             _put(payload,mapping)
             self.mappings.setdefault(request['id'],[]).append(mapping)
-            return 'modo-memory-rdlb:%d:%s'%(len(payload),name)
+            return 'modo-memory-rdlb:%d:%s'%(size,mapping.name)
         binary=self.root/('%d.full.rdlb'%request['id'])
         with open(str(binary),'wb') as out:_put(payload,out)
         return binary
+
+    def _room(self,size,step):
+        """Shared memory of that size. For a drag's step, that of one before it which the session has read by now: Windows clears each page of a new one as it
+        is written to, which took as long as writing a dragon's skin there."""
+        if not step:self._none_spare()
+        spare=self.__dict__.setdefault('_spare',[])
+        mapping=next((room for room in spare if len(room)==size),None)
+        if mapping is not None:spare.remove(mapping);mapping.seek(0);return mapping
+        name='Local\\MoonRayForModoScene_%d_%s'%(os.getpid(),uuid.uuid4().hex)
+        mapping=Room(-1,size,tagname=name,access=mmap.ACCESS_WRITE);mapping.name=name;mapping.step=step and size<=SPARE_MOST
+        return mapping
+
+    def _let_go(self,mapping):
+        """One that the session has read."""
+        spare=self.__dict__.setdefault('_spare',[])
+        if getattr(mapping,'step',False) and len(spare)<SPARE and not self.closed:spare.append(mapping)
+        else:mapping.close()
+
+    def _none_spare(self):
+        for mapping in self.__dict__.pop('_spare',()):mapping.close()
 
     def _write_again(self,request):
         """A request's scene written again whole on a thread of its own, its binary file with it, then started or sent."""
@@ -613,7 +640,7 @@ class Session(QtCore.QObject):
     def _release_mappings(self):
         for mappings in self.mappings.values():
             for mapping in mappings:mapping.close()
-        self.mappings.clear()
+        self.mappings.clear();self._none_spare()
         if self.command_channel:self.command_channel.close();self.command_channel=None
 
     def _launch(self):
@@ -906,7 +933,7 @@ class Session(QtCore.QObject):
                 if self.applied.pop('undone',False):self.undo=''
                 for identity in list(self.mappings):
                     if identity<=generation:
-                        for mapping in self.mappings.pop(identity):mapping.close()
+                        for mapping in self.mappings.pop(identity):self._let_go(mapping)
                 self.acknowledged.emit(generation)
                 try:self._dispatch()
                 except (OSError,ValueError) as exc:

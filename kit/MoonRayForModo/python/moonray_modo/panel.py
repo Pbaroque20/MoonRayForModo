@@ -246,6 +246,7 @@ class Panel(Tools, QtWidgets.QWidget):
         self.timer = QtCore.QTimer(self)
         self.timer.timeout.connect(self._out_of_commands(self._live_tick))
         self._look_now=self._out_of_commands(self._look_at_once);self._look_added_now=self._out_of_commands(self._look_at_added)
+        self._look_timer=self._shot(self._look_now)
         self.refine_timer=QtCore.QTimer(self);self.refine_timer.setSingleShot(True);self.refine_timer.setInterval(750)
         self.refine_timer.timeout.connect(self._out_of_commands(self._refine_ipr))
         # MoonLightIPR's meshes cut finer once the scene has been left alone this long (moonlightipr_detail).
@@ -262,7 +263,7 @@ class Panel(Tools, QtWidgets.QWidget):
         from .deferred_meshops import passed_over
         from . import drag_timing
         self.turns=Turns(self,busy=host.command_running,moved=self._mouse_moved,over=passed_over,apart=lambda seconds:drag_timing.add('move',seconds))
-        self._move_waits=False;self._move_done=self._out_of_commands(self._look_after_a_move)
+        self._move_waits=False;self._move_done=self._out_of_commands(self._look_after_a_move);self._move_timer=self._shot(self._move_done)
         # A joint is being pulled in Modo's own view, and the preview waits for it to be let go (_live_tick).
         self.left_to_modo=False
         self._due_by=ALMOST
@@ -1996,6 +1997,12 @@ class Panel(Tools, QtWidgets.QWidget):
             self._files_notice=said
             self._set_notices(getattr(self,'_notices_given',[]))
 
+    def _shot(self,slot):
+        """A timer that calls slot once each time it is started. (QTimer.singleShot has PySide make a timer and tie it up each time, half a millisecond of
+        Modo's thread, two or three times a step of a drag.)"""
+        timer=QtCore.QTimer(self);timer.setSingleShot(True);timer.setTimerType(QtCore.Qt.PreciseTimer);timer.timeout.connect(slot)
+        return timer
+
     def _out_of_commands(self, slot):
         """slot, for a timer, run only once Modo is out of any command (host.command_running): a command that opens a
         dialog or a menu runs Qt's event loop inside itself, where the timers fire, and the scene was read or written
@@ -2022,7 +2029,8 @@ class Panel(Tools, QtWidgets.QWidget):
 
     def _poll(self):
         """Follow the scene's settings, which are edited in Modo's properties, not here."""
-        if self.disposed:return
+        # (Nor while something of the scene is pulled, which has the mouse: looked at once it is let go.)
+        if self.disposed or self._steps_on():return
         try:self._watch_room()
         except Exception:pass
         self._watch_files()
@@ -3056,8 +3064,11 @@ class Panel(Tools, QtWidgets.QWidget):
         """Whether XPU2 RT follows a drag of the viewport's camera step by step (Preview preferences, XPU2 RT follows
         drags, opt-in): realtime with MoonRay's engine where XPU2 renders it. Each step is rendered as it comes, Rhea's
         persistent probes carrying from one to the next; nothing is held at a first sample as MoonLightIPR holds it."""
-        if not self.preferences.get('xpu2/follow_drags'):return False
         if self.preview_engine.currentData()!='moonray' or not self.ipr_mode.isChecked():return False
+        return self._in_this_pull('XPU2 follows it',self._xpu2_follows)
+
+    def _xpu2_follows(self):
+        if not self.preferences.get('xpu2/follow_drags'):return False
         try:
             from . import native
             return bool(native.xpu2())
@@ -3301,7 +3312,7 @@ class Panel(Tools, QtWidgets.QWidget):
         self._readings=getattr(self,'_readings',0)+1;self._kept_reading=self._readings
         self._ipr_refine_scene=scene
         self._detail_kept=self._detail_fine=self._detail_recut=self._held=False
-        self._set_rendering(True)
+        if not getattr(self,'_rendering',False):self._set_rendering(True)      # (else it says so already, in a dozen places)
         self.last_digest=('live-drag',object())
         return True
 
@@ -4182,6 +4193,19 @@ class Panel(Tools, QtWidgets.QWidget):
         from . import drag_timing
         drag_timing.log('MoonLightIPR drag settled: '+text)
 
+    def _in_this_pull(self,what,ask):
+        """What each look at a drag asks anew and no drag changes (whether XPU2 follows it, whether the camera blurs what moves): asked once in every one,
+        from its first look to its end (_drag_note). Asked ten times a step, they took Modo's thread 2 ms of each (2027-01-01)."""
+        known=self.__dict__.get('_known_in_pull')
+        if known is None:return ask()
+        if what not in known:known[what]=ask()
+        return known[what]
+
+    def _steps_on(self):
+        """Whether a drag is under way whose steps go one from another: an object, a joint, a light or the camera pulled. It has the mouse, and no setting is
+        changed with it."""
+        return bool((getattr(self,'_drag_steps',None) or {}).get('went on from the step before'))
+
     def _drag_count(self,what):
         report=getattr(self,'_drag_steps',None)
         if report is not None:report[what]=report.get(what,0)+1
@@ -4250,13 +4274,14 @@ class Panel(Tools, QtWidgets.QWidget):
         if held:
             if report is None:
                 self._drag_steps={'began':clock.monotonic(),'frames':getattr(self.renderer,'frames_shown',0)};self._drag_ticks=[];self._drag_kind=kind
+                self._known_in_pull={}
                 self.pace.begin()
                 from . import drag_timing
                 drag_timing.begin()
             else:report['looked']=report.get('looked',0)+1
             return
         if report is None:return
-        self._drag_steps=None
+        self._drag_steps=self._known_in_pull=None
         # Where that work went, part by part, and each picture's way to the screen (drag_timing): over with a click as well, and with a
         # press that ends the following itself (RT Off, Stop, Draft, Lock), after which no look finds the mouse let go. Left on, a whole
         # Render was taken for the steps of a drag (_image_shown), and MoonLightIPR's count beside it stayed at the first sample (the
@@ -4491,7 +4516,9 @@ class Panel(Tools, QtWidgets.QWidget):
         """The mesh items an edit bends, where XPU2 RT or MoonLightIPR takes their points alone (pose_steps); None for any other edit, and where they are
         to be read as any edited mesh is."""
         items=self._bends(reuse);ipr=self._engine()=='moonlightipr'
-        if not items or (self._geometry_cache or {}).get('_evaluated_data') is not None or self._preview_blurred() and not (ipr and self._shutter_for_vectors_only()):return None
+        # (The camera rendered through may be another at another time, or blur by a key.)
+        if not items or (self._geometry_cache or {}).get('_evaluated_data') is not None or (self._in_this_pull(('blurred',self._last_time),self._preview_blurred)
+                and not (ipr and self._shutter_for_vectors_only())):return None
         from .pose_steps import followed,followed_by_moonlightipr
         session=getattr(self.renderer,'moonlightipr' if ipr else 'session',None)
         return items if (followed_by_moonlightipr if ipr else followed)(session,getattr(self,'_kept_capture',None),items) else None
@@ -4616,7 +4643,7 @@ class Panel(Tools, QtWidgets.QWidget):
         # (One that waits already is as good, but where this one is due sooner.)
         if self._look_waits is not None and self._look_waits<=due+.002:return
         self._look_waits=due
-        QtCore.QTimer.singleShot(max(0,round(1000*(due-time.perf_counter()))),self._look_now)
+        self._look_timer.start(max(0,round(1000*(due-time.perf_counter()))))
 
     def _mouse_moved(self):
         """The mouse moved while it is down (drag_turns): once Modo is done with that, what it moved is looked at. Of a viewport navigated Modo tells
@@ -4626,17 +4653,24 @@ class Panel(Tools, QtWidgets.QWidget):
         # (A heavy character in Modo's own view, which is long at drawing it between two moves.)
         if not settling() or self.transform_tool.pull is not None:self._look_soon();return
         self._move_waits=True
-        QtCore.QTimer.singleShot(0,self._move_done)
+        self._move_timer.start(0)
 
     def _look_after_a_move(self):
         """Modo has just moved what is pulled, and draws its own view next, 20 ms and more: where the renderer is about to be done with its step by then, it is
         looked at here. After that view it had waited for its next one."""
         self._move_waits=False
+        self._hear()
         if self.pace.due()<=FIRST and not self.left_to_modo:
             self._due_by=FIRST
             try:self._look_now()
             finally:self._due_by=ALMOST
         else:self._look_soon()
+
+    def _hear(self):
+        """What the renderer has said by now is read and acted on, before the drag is looked at (drag_pace.hear): only from a timer's slot, as what it says may
+        end the following."""
+        from .drag_pace import hear
+        hear(getattr(self.renderer,'moonlightipr' if self._engine()=='moonlightipr' else 'session',None))
 
     def _renderer_took(self,generation,at=None):
         """The renderer has taken up the drag's newest step (at: when, by the system's clock, where it says so): the next look is timed by it."""
@@ -4653,6 +4687,7 @@ class Panel(Tools, QtWidgets.QWidget):
         self._look_waits=None
         from .interaction import dragging
         if self.disposed or not getattr(self,'_following',False) or not dragging():return
+        self._hear()
         # (Set before the renderer said that it is at a step: taken when that one is about to be done. Each of these went through all that comes
         # before a look, 160 times a second under MoonLightIPR.)
         if getattr(self,'_drag_steps',None) is not None and self.pace.due()>self._due_by:self._look_soon();return
@@ -4735,7 +4770,9 @@ class Panel(Tools, QtWidgets.QWidget):
             # once the mouse is let go, so where it stands is looked at while MoonLightIPR follows a drag.
             from . import drag_timing
             looked=drag_timing.now()
-            polled=self._camera_moved() if held and (ipr or xdrag) and not full else set()
+            # (Where its steps are of something else, the viewport's camera stands: the mouse is not navigating it. One that hangs from what is pulled goes
+            # with it, move_only.)
+            polled=self._camera_moved() if held and (ipr or xdrag) and not full and 'of things' not in (self.__dict__.get('_known_in_pull') or ()) else set()
             # The camera this drag has moved (a viewport navigated through it), kept to the release: every step of the drag
             # carries where it now stands, not only those whose poll found it moved further. A step told of something else
             # (the camera item's own notice, a light) was built on the capture kept from the drag's start, its camera where
@@ -4772,7 +4809,7 @@ class Panel(Tools, QtWidgets.QWidget):
             full=full or asset_changed
             # A drag whose steps go one from another (an object, a light or the camera pulled) has the mouse: no setting is changed
             # with it, and one that is all the same is seen at the release. Read at every look, they were 3 of its 8 ms.
-            chained=held and (xdrag or ipr) and self._live_settings is not None and (getattr(self,'_drag_steps',None) or {}).get('went on from the step before')
+            chained=held and (xdrag or ipr) and self._live_settings is not None and self._steps_on()
             settings=self._live_settings if chained else self._followed_settings()
             changed=settings!=self._live_settings or time!=self._last_time or self._scene_mark()!=self._scene_id
             # Of the settings only the render's own (its samples, its bounces): nothing of the scene is read by them, and they go into the
@@ -4972,7 +5009,7 @@ class Panel(Tools, QtWidgets.QWidget):
             stepping=drag_timing.now()
             if held and (ipr or xdrag) and reuse in (True,'transforms') and not (new or gone or seen) and getattr(self,'_kept_capture',None) is not None:
                 # Only where things stand made new in the scene sent last: the camera and meshes a drag moves.
-                from .incremental import move_only
+                from .incremental import all_told,move_only
                 others=[identity for identity in items if identity not in carried]
                 fast=move_only(modo.Scene(),self._kept_capture,others,
                                camera_moved=bool(carried),camera_matrix=getattr(self,'_camera_place',None) if carried else None,loose=(self._geometry_cache or {}).get('_loose_items') or (),
@@ -4986,6 +5023,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 # the drag (2026-12-14).
                 if fast is not None and not camera_alone and xdrag:camera_alone=_camera_alone(fast,self._kept_capture)
                 if fast is not None:
+                    if others and not carried and all_told(self._drag_reshaped,others) and self.__dict__.get('_known_in_pull') is not None:self._known_in_pull['of things']=True
                     moved.update(told);self._moves_only=getattr(self,'_moves_only',0)+1;self._drag_count('moves only')
                     if poses:self._drag_poses(poses);self.__dict__.setdefault('_drag_posed',set()).update(poses)
                 else:

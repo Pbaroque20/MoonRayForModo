@@ -14,6 +14,7 @@ from PySide2 import QtCore, QtGui, QtWidgets
 
 from . import action_center
 from . import transform_widget as widget
+from . import interaction
 from .interaction import Paced
 from .transform_widget import Drag, read
 
@@ -164,6 +165,7 @@ class TransformTool(QtCore.QObject):
         self.found, self.stood, self.pointer = [], None, None
         self.paced = Paced(self._step, STEP_MS, QtCore.QTimer.singleShot)
         self.drawn = None, None, None      # what the handles were drawn from, their picture and where it lies
+        self.kept = None                    # what Modo answered (_asked) while a button was down
         self.view.transform = self
         self.timer = QtCore.QTimer(self)
         self.timer.setInterval(LOOK_MS)
@@ -179,9 +181,9 @@ class TransformTool(QtCore.QObject):
         stood, begun = None, time.monotonic()
         try:
             if self.wanted() and not self._other():
-                tool = active_tool()
+                tool, *by = self._asked()
                 if tool:
-                    stood = self._standing(tool)
+                    stood = self._standing(tool, *by)
         except Exception as exc:
             self.panel.status.setText('The transform widget: %s' % exc)
         if stood != self.stood:
@@ -200,8 +202,19 @@ class TransformTool(QtCore.QObject):
         view = self.view
         return bool(view.aiming or view.region_tool or view.compare.mode is not None or view.compare.diagnostic is not None)
 
-    def _standing(self, tool):
-        items = items_selected()
+    def _asked(self):
+        """Modo's tool, what it moves, its action center and its work plane: forty questions, 3 ms of Modo's thread. While a button is held down none of them has
+        another answer, and they are asked once: something pulled in Modo's own view has the handles follow it ten times a second."""
+        down = interaction.dragging()
+        if down and self.kept is not None:
+            return self.kept
+        tool = active_tool()
+        items = items_selected() if tool else None
+        asked = (tool, items, action_center.active(on), work_plane()) if items else (tool, None, None, None)
+        self.kept = asked if down else None
+        return asked
+
+    def _standing(self, tool, items, center, plane):
         if not items:
             return None
         scene = self.panel._picked_scene()
@@ -212,7 +225,7 @@ class TransformTool(QtCore.QObject):
         camera = {key: camera[key] for key in CAMERA if key in camera}
         matrix = [float(v) for v in camera['matrix']]
         self.seen = camera, scene['width'], scene['height'], (area.x(), area.y(), area.width(), area.height())
-        self.stand = action_center.stand(action_center.active(on), [held(item) for item in items], [widget.unit(matrix[k:k + 3]) for k in (0, 4, 8)], work_plane())
+        self.stand = action_center.stand(center, [held(item) for item in items], [widget.unit(matrix[k:k + 3]) for k in (0, 4, 8)], plane)
         # What all that comes to: the same as the last time, nothing is drawn anew.
         return tool, tuple(item.id for item in items), self.stand.key(), repr(self.seen)
 

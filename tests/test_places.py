@@ -93,6 +93,28 @@ class Steps(unittest.TestCase):
         self.assertEqual(one, [], 'none by itself')
         self.assertEqual([sorted(whom) for whom in asked], [['body', 'door', 'ghost', 'wheel']] * 4)
 
+    def test_of_what_a_move_carries_those_in_the_scene_alone(self):
+        """A joint of a dragon's head carries sixty more, none of which the scene has: each step asked for all of them, 0.8 ms (2027-01-01)."""
+        asked, walked = [], []
+        host = types.ModuleType('moonray_modo.host')
+        host.world_matrix = lambda item: self.fail('asked by itself: %s' % item)
+        joints = {'joint %d' % k for k in range(60)}
+        meshes = [{'identity': name + '|True', 'source_item': name, 'matrix': HERE} for name in ('body', 'eye', 'tooth')]
+        standing = incremental._standing
+        known = {}
+        with mock.patch.dict(sys.modules, {'moonray_modo.host': host}), mock.patch.object(places, 'read', lambda scene, whom: asked.append(whom) or {name: THERE for name in whom}), \
+                mock.patch.object(incremental, '_standing', lambda *a: walked.append(1) or standing(*a)), mock.patch.dict(incremental._LAST, {'whom': (), 'took': {}}):
+            for _ in range(3):
+                snapshot = {'meshes': [dict(mesh) for mesh in meshes]}
+                incremental.refresh_transforms(object(), snapshot, {'turn'}, found=({'turn'}, set(), joints | {'eye', 'tooth'}), known=known)
+                self.assertEqual([mesh['matrix'] for mesh in snapshot['meshes']], [HERE, THERE, THERE])
+            self.assertEqual((asked, len(walked)), ([['eye', 'tooth']] * 3, 1), 'and the scene gone through once in a drag')
+            # A joint that carries nothing of the scene but what it bends: nobody is asked.
+            asked.clear()
+            snapshot = {'meshes': [dict(mesh) for mesh in meshes]}
+            incremental.refresh_transforms(object(), snapshot, {'turn'}, found=({'turn'}, set(), joints), known={})
+            self.assertEqual((asked, [mesh['matrix'] for mesh in snapshot['meshes']]), ([], [HERE] * 3))
+
     def test_found_out_while_nothing_is_pulled(self):
         """The first pull of a session had Modo wait while its items were asked one by one, the plug-in and three modules were loaded and the scene's names
         were gathered (2027-01-01)."""

@@ -148,12 +148,99 @@ class Held(unittest.TestCase):
         self.assertIsNone(skins.points(self.scene, 'skin', 3))
 
 
+    def test_several_meshes_are_asked_for_in_one_call(self):
+        """A dragon's body and its teeth and claws hang on the same joints, each of which was asked for once for either."""
+        teeth = {'identity': 'teeth|True|map1', 'source_item': 'teeth', 'vertices': made([0.0] * 6), 'faces': []}
+        body = dict(teeth, identity='skin|True|map1', source_item='skin')
+        for item in ('skin', 'teeth'):
+            self.assertTrue(skins.prepared(self.scene, item, self.read))
+        calls, pulls = [], []
+
+        def together(library, held, scene, pull=None):
+            calls.append(len(held))
+            pulls.append(pull)
+            return [made([7.0] * 6) for _ in held]
+        step = lambda quick=True: pose_steps.posed(self.scene, [body, teeth], {'skin', 'teeth'}, self.read, quick=quick)
+        with mock.patch.object(skins, '_together', together):
+            self.assertEqual([tuple(mesh['vertices'][0]) for mesh in step()], [(7.0, 7.0, 7.0)] * 2)
+            self.assertEqual((calls, self.asked), ([2], []))
+            # Another number of points is another mesh, and one without a skin is Modo's to say.
+            self.assertEqual(sorted(skins.at_once(self.scene, {'skin': 2, 'teeth': 3, 'claws': 2})), ['skin'])
+            step(False)
+            self.assertEqual(calls, [2, 1], 'and the release asks Modo')
+            # What the pull moves goes with it, for its other joints not to be asked for again.
+            pose_steps.posed(self.scene, [body, teeth], {'skin', 'teeth'}, self.read, quick=True, pull=(5, b'head\njaw'))
+            self.assertEqual(pulls, [None, None, (5, b'head\njaw')])
+        # A plug-in from before it gives them one by one.
+        step()
+        self.assertEqual(self.asked, [1.0, 1.0])
+
+
+    def test_what_a_pull_moves_and_its_number(self):
+        from moonray_modo import incremental
+        turn, both, known = {'turn'}, {'turn', 'shift'}, {}
+        self.assertIsNone(incremental.pull_of(None, turn))
+        known['reach', frozenset(turn)] = {'turn', 'jaw', 'head'}, set(), {'head', 'jaw'}
+        known['reach', frozenset(both)] = {'turn', 'shift', 'jaw', 'head'}, set(), None
+        first = incremental.pull_of(known, turn)
+        self.assertEqual((first[1], incremental.pull_of(known, {'turn'})), (b'head\njaw\nturn', first))
+        self.assertIsNone(incremental.pull_of(known, both), 'an expression may move any joint')
+        # The next drag is another (the panel lets go of what was known of this one), of the same joint as well: what stood may have moved since.
+        again = incremental.pull_of({('reach', frozenset(turn)): known['reach', frozenset(turn)]}, turn)
+        self.assertEqual((again[1], again[0] != first[0], first[0] > 0), (first[1], True, True))
+
+
+ADAPTER = ROOT / 'kit/MoonRayForModo/bin/MoonRayGeometry.lx'
+
+
+class Bent(unittest.TestCase):
+    """The two ways of bending, and the one shared among threads, held against one another and against the sum written out here."""
+    @unittest.skipUnless(ADAPTER.is_file(), 'needs the plug-in in the kit')
+    def test_the_same_points_to_the_last_bit(self):
+        import ctypes
+        import random
+        try:
+            call = ctypes.CDLL(str(ADAPTER)).MR_skin_try
+        except (OSError, AttributeError) as exc:
+            self.skipTest('a plug-in from before it: %s' % exc)
+        call.argtypes = [ctypes.c_int, ctypes.c_int] + [ctypes.c_void_p] * 4 + [ctypes.c_int] + [ctypes.c_void_p] * 2
+        chance, points, joints = random.Random(3), 2600, 40
+        base = array('f', (chance.uniform(-20, 20) for _ in range(3 * points)))
+        moves = array('d', (chance.uniform(-2, 2) if k % 4 < 3 else 0.0 for k in range(16 * joints)))
+        first, of, share = array('I', [0]), array('H'), array('f')
+        for _ in range(points):
+            those = [chance.uniform(.01, 1) for _ in range(chance.choice((0, 1, 2, 4, 15)))]
+            for weight in those:
+                of.append(chance.randrange(joints))
+                share.append(weight / sum(those))
+            first.append(len(of))
+        at = lambda held: held.buffer_info()[0]
+
+        def bent(way):
+            out = array('f', bytes(12 * points))
+            return out if call(way, points, at(base), at(first), at(of), at(share), joints, at(moves), at(out)) else None
+        plain = bent(0)
+        for p in chance.sample(range(points), 60):
+            m, x = [0.0] * 12, base[3 * p:3 * p + 3]
+            for k in range(first[p], first[p + 1]):
+                for i in range(12):
+                    m[i] += share[k] * moves[16 * of[k] + i // 3 * 4 + i % 3]
+            wanted = [x[0] * m[i] + x[1] * m[3 + i] + x[2] * m[6 + i] + m[9 + i] for i in range(3)] if first[p + 1] > first[p] else x
+            self.assertEqual(plain[3 * p:3 * p + 3], array('f', wanted))
+        for way in (1, 2):
+            other = bent(way)
+            if other is not None:       # (a processor without AVX)
+                self.assertEqual(other.tobytes(), plain.tobytes(), way)
+
+
 class Wired(unittest.TestCase):
     def test_what_the_plug_in_takes(self):
         for line in ('"genInfluence"', 'wordOf(channels, deformer, "type") != "mapWeight"', 'typeOf(service, above) != "deformGroup"', 'std::fabs(sum - 1.0) > 2e-3', '"an influence that is keyed"', '"a folder that is keyed"'):
             self.assertIn(line, SKIN)
         # (A number, not one of Modo's results: LXe_TRUE is 0, and by it every channel that nothing keys was taken for keyed.)
         self.assertIn('channels.IsAnimated(item, int(channel)) != 0', SKIN)
+        # (None of the system's threads that has not begun yet is waited for.)
+        self.assertIn('WaitForThreadpoolWorkCallbacks(help, TRUE)', SKIN)
         # (Neither made nor asked while the setup is being edited.)
         self.assertEqual(SKIN.count('if (scene.SetupMode() == LXe_TRUE) throw'), 2)
         self.assertIn("str(root/'native-modo/skin.cpp')", (ROOT / 'tools/build_modo_bridge.py').read_text(encoding='utf-8'))

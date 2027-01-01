@@ -21,6 +21,8 @@ MOONLIGHTIPR_SAMPLES = 256
 # then nothing more until the next step, so that each step is shown at once and Modo is left its drag; once the mouse is
 # let go, the scene is sampled to the end as any other.
 DRAG_SAMPLES = 1
+# How the lines begin that a renderer's session says of a drag's steps and its pictures (_consume_log).
+STEPS_ALONE = ('@@MODO_SESSION ', '@@MODO_LIVE ', '@@MODO_SHARED ')
 # How long after an Alt-click a new MoonLightIPR picture refines rather than holding at its first samples (Hold at first
 # samples): the detail pass comes a second after an edit, and a click in the 3D view may be taken for a move.
 REFINE_KEEP = 2.0
@@ -1758,6 +1760,10 @@ class Renderer(QtCore.QObject):
         # Worker-only updates need no log, progress or execution-mode rescan.
         if has_reports and reports_only:return
         self._logged(text)
+        # (Nor does what a session says of a drag's steps and their pictures, three or four times each: it tells of nothing that is looked for below, which
+        # reads through the last 16 KB again.)
+        if not self.bucket_partial and text.endswith('\n') and all(line.startswith(STEPS_ALONE) for line in lines if line):
+            self.backend_log=(self.backend_log+text)[-16384:];return
         # (A small render the Diagnostics asked for, of a picture that is finished: nothing it says is of the picture.)
         if self.__dict__.get('using_session') and self.session.__dict__.get('measuring'):return
         if self.phase=='render' and getattr(self,'safe_files',None) and self.active and not self.closed and not self.canceled:

@@ -38,13 +38,15 @@ def projector(camera, width, height):
     tall = half * height / max(1, width)
     focal = float(camera.get('focal_mm') or 50.0)
     axes = [m[0:3], m[4:7], m[8:11]]
-    lengths = [math.sqrt(sum(v * v for v in a)) or 1.0 for a in axes]
-    place = m[12:15]
+    # (Written out: a list and four small loops for each point, 300 of which the transform handles are, took Modo's thread 2 ms ten times a second.)
+    (ax, ay, az), (bx, by, bz), (cx, cy, cz) = axes
+    al, bl, cl = (length * length for length in (math.sqrt(sum(v * v for v in a)) or 1.0 for a in axes))
+    px, py, pz = m[12:15]
     ox, oy = float(offset[0]), float(offset[1])
 
     def project(p):
-        d = [p[0] - place[0], p[1] - place[1], p[2] - place[2]]
-        lx, ly, lz = (sum(d[k] * axes[a][k] for k in range(3)) / (lengths[a] * lengths[a]) for a in range(3))
+        dx, dy, dz = p[0] - px, p[1] - py, p[2] - pz
+        lx, ly, lz = (dx * ax + dy * ay + dz * az) / al, (dx * bx + dy * by + dz * bz) / bl, (dx * cx + dy * cy + dz * cz) / cl
         if orthographic:
             x, y = lx, ly
         else:

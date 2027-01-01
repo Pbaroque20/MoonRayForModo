@@ -19,19 +19,29 @@ class Drag(unittest.TestCase):
         core = types.ModuleType('PySide2.QtCore')
         core.QObject = type('QObject', (), {'__init__': lambda self, parent=None: None})
         core.QEvent = types.SimpleNamespace(MouseMove=MOVE)
-        application = types.SimpleNamespace(installEventFilter=self.filters.append, removeEventFilter=self.filters.remove)
+
+        def closed(one):
+            if self.gone:
+                raise RuntimeError('Internal C++ object (PySide2.QtGui.QWindow) already deleted.')
+            self.filters.remove(one)
+        # (Modo's window alone is listened at, which Qt hands the mouse's events first: nothing that goes to what is in it, or to one that nobody sees.)
+        self.gone = False
+        gui = types.ModuleType('PySide2.QtGui')
+        gui.QGuiApplication = types.SimpleNamespace(allWindows=lambda: [
+            types.SimpleNamespace(isVisible=lambda: True, installEventFilter=self.filters.append, removeEventFilter=closed),
+            types.SimpleNamespace(isVisible=lambda: False, installEventFilter=lambda one: self.fail('an unseen window'))])
 
         def posted():
             self.given.append(round(self.clock - 100.0, 3))
             self.within()
         # (No processEvents: with or without the mouse's moves it takes them off Windows' queue, and Modo was handed each of them later.)
-        core.QCoreApplication = types.SimpleNamespace(instance=lambda: application, sendPostedEvents=posted)
+        core.QCoreApplication = types.SimpleNamespace(sendPostedEvents=posted)
         qt = types.ModuleType('PySide2')
-        qt.QtCore = core
+        qt.QtCore, qt.QtGui = core, gui
         self.within = lambda: None
         spec = importlib.util.spec_from_file_location('drag_turns_alone', PATH)
         module = importlib.util.module_from_spec(spec)
-        with mock.patch.dict(sys.modules, {'PySide2': qt, 'PySide2.QtCore': core}):
+        with mock.patch.dict(sys.modules, {'PySide2': qt, 'PySide2.QtCore': core, 'PySide2.QtGui': gui}):
             spec.loader.exec_module(module)
         self.busy = self.over = False
         self.apart = []
@@ -81,21 +91,20 @@ class Drag(unittest.TestCase):
         self.assertEqual((told, self.given), ([.2, .25], [.2, .25]))
 
     def test_how_long_modo_takes_over_a_move(self):
-        """From one move that Modo is handed to the next (the user's own pulls took it 120 ms each where a test's took 53, 2027-01-01): told once a move, not
-        for each widget it goes through."""
-        window, widget = types.SimpleNamespace(isWindowType=lambda: True), types.SimpleNamespace(isWindowType=lambda: False)
-        event = types.SimpleNamespace(type=lambda: MOVE)
+        """From one move that Modo is handed to the next (the user's own pulls took it 120 ms each where a test's took 53, 2027-01-01)."""
         self.turns.watch(True)
-        for _ in range(3):
-            self.clock += .12
-            for target in (window, widget, widget):
-                self.turns.eventFilter(target, event)
+        self.moves(3, .12)
         self.assertEqual(self.apart, [.12, .12])
         self.turns.watch(False)                     # (the next pull begins anew)
         self.turns.watch(True)
-        self.clock += 5
-        self.turns.eventFilter(window, event)
+        self.moves(1, 5)
         self.assertEqual(self.apart, [.12, .12])
+
+    def test_a_window_closed_in_the_middle_of_a_pull(self):
+        self.turns.watch(True)
+        self.gone = True
+        self.turns.watch(False)
+        self.assertEqual((self.turns.on, self.turns.ears.windows), (False, []))
 
     def test_not_where_they_do(self):
         self.turns.watch(True)

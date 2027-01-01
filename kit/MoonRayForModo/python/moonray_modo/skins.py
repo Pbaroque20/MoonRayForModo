@@ -43,6 +43,9 @@ def _library():
         library.MR_skin_points.restype = ctypes.c_longlong
         library.MR_skin_apart.argtypes, library.MR_skin_apart.restype = library.MR_skin_points.argtypes, ctypes.c_double
         library.MR_skin_free.argtypes, library.MR_skin_free.restype = [ctypes.c_void_p], None
+        if hasattr(library, 'MR_skins_points'):
+            library.MR_skins_points.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_double, ctypes.c_void_p, ctypes.c_longlong, ctypes.c_char_p]
+            library.MR_skins_points.restype = ctypes.c_int
     return library
 
 
@@ -130,14 +133,35 @@ def why(item):
     return held if isinstance(held, str) else ''
 
 
-def _points(library, skin, scene):
-    import lx
-    held = array('f', bytes(12 * skin.points))
-    if library.MR_skin_points(skin.held, lx.object.Scene(scene).__peekobj__(), _now(), held.buffer_info()[0]) != skin.points:
-        return None
+def _room(skin):
+    return array('f', (0.0,)) * (3 * skin.points)
+
+
+def _rows(held):
     from .mesh_reader import Mesh
     from .rows import mark
     return Mesh.rows(held, mark(held))
+
+
+def _points(library, skin, scene):
+    import lx
+    held = _room(skin)
+    if library.MR_skin_points(skin.held, lx.object.Scene(scene).__peekobj__(), _now(), held.buffer_info()[0]) != skin.points:
+        return None
+    return _rows(held)
+
+
+def _together(library, skins, scene, pull=None):
+    """The points of several skins, each joint asked for once whichever of them it bends; None where the plug-in gives them one by one alone. pull: as at_once
+    has it."""
+    import lx
+    if not hasattr(library, 'MR_skins_points'):
+        return None
+    held, many = [_room(skin) for skin in skins], len(skins)
+    whose, outs = (ctypes.c_void_p * many)(*(skin.held for skin in skins)), (ctypes.c_void_p * many)(*(run.buffer_info()[0] for run in held))
+    if library.MR_skins_points(many, whose, lx.object.Scene(scene).__peekobj__(), _now(), outs, *(pull or (0, None))) != many:
+        return None
+    return [_rows(run) for run in held]
 
 
 def points(scene, item, count):
@@ -149,6 +173,20 @@ def points(scene, item, count):
         return _points(_library(), skin, scene)
     except (ImportError, AttributeError, RuntimeError, OSError, TypeError):
         return None
+
+
+def at_once(scene, wanted, pull=None):
+    """Several mesh items' points ({item: how many}) as points gives each, in one call: {item: its points}, of those that have a skin of so many; {} where
+    they are to be asked for one by one. pull: for a step of one, its number and the items that it moves, one to a line (incremental.pull_of): the other joints
+    stand where its first step found them, and are not asked for again."""
+    those = [(item, _MADE[item]) for item, count in wanted.items() if isinstance(_MADE.get(item), Skin) and _MADE[item].points == count]
+    if not those:
+        return {}
+    try:
+        found = _together(_library(), [skin for _, skin in those], scene, pull)
+    except (ImportError, AttributeError, RuntimeError, OSError, TypeError):
+        return {}
+    return {item: points for (item, _), points in zip(those, found)} if found else {}
 
 
 def held_against(scene, item, his):

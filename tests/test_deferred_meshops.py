@@ -36,9 +36,13 @@ def qt(application):
     core.QObject, core.QTimer, core.QEvent = QObject, QTimer, types.SimpleNamespace(MouseMove=MOVE, MouseButtonRelease=LET_GO)
     core.QCoreApplication = types.SimpleNamespace(instance=lambda: application)
     core.QThread = types.SimpleNamespace(currentThread=lambda: thread)
+    gui = types.ModuleType('PySide2.QtGui')
+    # (Modo's window, which is handed what the mouse does; and one that nobody sees.)
+    gui.QGuiApplication = types.SimpleNamespace(allWindows=lambda: [types.SimpleNamespace(isVisible=lambda seen=seen: seen, installEventFilter=application.installEventFilter,
+                                                                                         removeEventFilter=application.removeEventFilter) for seen in (True, False)])
     package = types.ModuleType('PySide2')
-    package.QtCore = core
-    return {'PySide2': package, 'PySide2.QtCore': core}
+    package.QtCore, package.QtGui = core, gui
+    return {'PySide2': package, 'PySide2.QtCore': core, 'PySide2.QtGui': gui}
 
 
 class Modo:
@@ -57,12 +61,13 @@ class Modo:
         interaction.dragging, interaction.in_modo, host.command_running = lambda: self.down, lambda: True, lambda: self.busy
         package.interaction, package.host = interaction, host
         modules = dict(qt(self.application), moonray_modo=package, **{'moonray_modo.interaction': interaction, 'moonray_modo.host': host})
-        spec = importlib.util.spec_from_file_location('moonray_modo.deferred_meshops', KIT / 'python/moonray_modo/deferred_meshops.py')
-        self.module = importlib.util.module_from_spec(spec)
         patched = mock.patch.dict(sys.modules, modules)
         patched.start()
         test.addCleanup(patched.stop)
-        spec.loader.exec_module(self.module)
+        for name in ('drag_turns', 'deferred_meshops'):
+            spec = importlib.util.spec_from_file_location('moonray_modo.' + name, KIT / ('python/moonray_modo/%s.py' % name))
+            self.module = sys.modules['moonray_modo.' + name] = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(self.module)
         self.module.pulled, self.module.wanted, self.module.deferring = lambda: self.shapes, lambda: self.wanted, lambda: self.on
         self.module.defer, self.module.said = self.defer, self.said.append
         self.here = False

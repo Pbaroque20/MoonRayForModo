@@ -347,22 +347,33 @@ class Looked(unittest.TestCase):
         """Not at the timer's next turn, and no sooner than the renderer has use for it (drag_pace); once however much is told."""
         from moonray_modo import interaction
         asked, clock, ticks = [], [50.0], []
-        qt = SimpleNamespace(QTimer=SimpleNamespace(singleShot=lambda ms, slot: asked.append((ms, slot))))
-        soon, due = function('panel.py', '_look_soon', QtCore=qt), [0.0]
+        soon, due = function('panel.py', '_look_soon'), [0.0]
         now = function('panel.py', '_look_at_once')
-        panel = SimpleNamespace(disposed=False, _following=True, left_to_modo=False, _due_by=0.004, _xpu2_drags=lambda: True, _look_now='the look', _look_waits=None, pace=SimpleNamespace(due=lambda: due[0]), timer=SimpleNamespace(isActive=lambda: True, start=lambda: ticks.append('timer')),
-                                _live_tick=lambda: ticks.append('look'), _engine=lambda: 'moonray', _ipr_drags=lambda: False)
-        with mock.patch('time.perf_counter', lambda: clock[0]), mock.patch.object(interaction, 'dragging', lambda: True):
+        panel = SimpleNamespace(disposed=False, _following=True, left_to_modo=False, _due_by=0.004, _xpu2_drags=lambda: True, _look_timer=SimpleNamespace(start=asked.append), _look_waits=None, pace=SimpleNamespace(due=lambda: due[0]), timer=SimpleNamespace(isActive=lambda: True, start=lambda: ticks.append('timer')),
+                                _live_tick=lambda: ticks.append('look'), _engine=lambda: 'moonray', _ipr_drags=lambda: False,
+                                renderer=SimpleNamespace(session='XPU2', moonlightipr='MoonLightIPR'))
+        panel._hear = lambda: function('panel.py', '_hear')(panel)
+        from moonray_modo import drag_pace
+        heard = []
+        with mock.patch('time.perf_counter', lambda: clock[0]), mock.patch.object(interaction, 'dragging', lambda: True), mock.patch.object(
+                drag_pace, 'hear', lambda session: heard.append((session, len(ticks)))):
             soon(panel), soon(panel)
-            self.assertEqual(asked, [(0, 'the look')])
+            self.assertEqual(asked, [0])
             now(panel)
             self.assertEqual((ticks, panel._look_waits), (['timer', 'look'], None))
+            # (What the renderer has said meanwhile is heard before anything of the look.)
+            self.assertEqual(heard, [('XPU2', 0)])
+            panel._engine = lambda: 'moonlightipr'
+            panel._ipr_drags, kept = lambda: True, list(ticks)
+            now(panel)
+            self.assertEqual(heard[1:], [('MoonLightIPR', 2)])
+            panel._engine, ticks[:] = lambda: 'moonray', kept
             due[0] = 0.020
             soon(panel), soon(panel)
-            self.assertEqual(asked[1:], [(20, 'the look')])
+            self.assertEqual(asked[1:], [20])
             due[0] = 0.0                    # the renderer is done sooner than thought
             soon(panel)
-            self.assertEqual(asked[2:], [(0, 'the look')])
+            self.assertEqual(asked[2:], [0])
             asked.pop()
             # One that comes while the renderer is at a step, which it said since: no look yet, but one as it is about to be done.
             due[0], panel._drag_steps, panel._look_soon = 0.015, {}, lambda: ticks.append('soon')
@@ -396,11 +407,12 @@ class Looked(unittest.TestCase):
         Modo's view, 2027-01-01). Before it, there is nothing new to see."""
         done, due, waiting = [], [0.0], []
         panel = SimpleNamespace(_drag_steps={}, left_to_modo=False, pace=SimpleNamespace(due=lambda: due[0]), _due_by=0.004, _look_soon=lambda: done.append('soon'),
-                                _move_waits=False, transform_tool=SimpleNamespace(pull=None))
+                                _move_waits=False, transform_tool=SimpleNamespace(pull=None), _hear=lambda: heard.append(list(done)))
+        heard = []
         panel._look_now = lambda: done.append(('now', panel._due_by))
         panel._move_done = lambda: function('panel.py', '_look_after_a_move', FIRST=.020, ALMOST=.004)(panel)
-        core = SimpleNamespace(QTimer=SimpleNamespace(singleShot=lambda ms, do: waiting.append((ms, do))))
-        moved, heavy = function('panel.py', '_mouse_moved', QtCore=core), [True]
+        panel._move_timer = SimpleNamespace(start=lambda ms: waiting.append((ms, panel._move_done)))
+        moved, heavy = function('panel.py', '_mouse_moved'), [True]
         fake = types.ModuleType('moonray_modo.deferred_meshops')
         fake.settling = lambda: heavy[0]
         patched = mock.patch.dict(sys.modules, {'moonray_modo.deferred_meshops': fake})
@@ -412,6 +424,8 @@ class Looked(unittest.TestCase):
                 moved(panel)
             self.assertEqual((done, [ms for ms, _ in waiting]), ([], [0]))
             waiting.pop()[1]()
+            self.assertEqual(heard, [[]])                   # (the renderer's words first: how long until it is done is reckoned by them)
+            heard.clear()
             self.assertEqual((done, panel._due_by, panel._move_waits), ([expected], .004, False))
             done.clear()
         # Anything else pulled, and by the handles in the preview's picture, is looked at when its step is due: early, a step only waits at the renderer.
@@ -422,6 +436,14 @@ class Looked(unittest.TestCase):
         panel._drag_steps = None                            # (no drag is followed)
         moved(panel)
         self.assertEqual((done, waiting), ([], []))
+
+    def test_no_timer_is_made_for_a_look(self):
+        """QTimer.singleShot had PySide make one and tie it up each time: 1.5 ms of each step of a joint."""
+        text = source('kit/MoonRayForModo/python/moonray_modo/panel.py')
+        for name, until in (('_look_soon', '_mouse_moved'), ('_mouse_moved', '_look_after_a_move'), ('_look_at_once', '_look_every')):
+            self.assertNotIn('singleShot(', text[text.index('    def %s(' % name):text.index('    def %s(' % until)], name)
+        self.assertIn('self._look_timer=self._shot(self._look_now)', text)
+        self.assertIn('self._move_timer=self._shot(self._move_done)', text)
 
     def test_its_pictures_are_painted_as_they_come(self):
         for followed in (True, False):
@@ -464,8 +486,86 @@ class ModosThread(unittest.TestCase):
 
     def test_no_setting_is_read_while_steps_go_one_from_another(self):
         panel = source('kit/MoonRayForModo/python/moonray_modo/panel.py')
-        self.assertIn("chained=held and (xdrag or ipr) and self._live_settings is not None and (getattr(self,'_drag_steps',None) or {}).get('went on from the step before')", panel)
+        self.assertIn('chained=held and (xdrag or ipr) and self._live_settings is not None and self._steps_on()', panel)
         self.assertIn('settings=self._live_settings if chained else self._followed_settings()', panel)
+        on = function('panel.py', '_steps_on')
+        for steps, so in ((None, False), ({}, False), ({'looked': 9, 'sent': 1}, False), ({'sent': 2, 'went on from the step before': 1}, True)):
+            self.assertIs(on(SimpleNamespace(_drag_steps=steps)), so)
+        # Nor does the panel's own clock go round meanwhile, 3 ms four times a second.
+        polls = panel[panel.index('    def _poll(self):'):]
+        self.assertLess(polls.index('if self.disposed or self._steps_on():return'), polls.index('self._watch_room()'))
+
+    @unittest.skipUnless(os.name == 'nt', "Windows' shared memory")
+    def test_a_steps_memory_is_used_again_once_it_was_read(self):
+        """A dragon's skin is a megabyte at each step, and Windows cleared every page of a new one first."""
+        import mmap
+        import uuid
+        text = source('kit/MoonRayForModo/python/moonray_modo/persistent.py')
+        names = {'mmap': mmap, 'os': os, 'uuid': uuid}
+        exec(compile(text[text.index('class Room('):text.index('def _put(')], 'persistent.py', 'exec'), names)
+        session = SimpleNamespace(closed=False)
+        for name in ('_room', '_let_go', '_none_spare'):
+            setattr(session, name, types.MethodType(function('persistent.py', name, **names), session))
+        first, second = session._room(4096, True), session._room(4096, True)
+        self.assertNotEqual(first.name, second.name, 'the one before it is being read yet')
+        first.write(b'a' * 4096)
+        session._let_go(first)
+        # Another size is another memory.
+        other = session._room(8192, True)
+        self.assertEqual(len(other), 8192)
+        again = session._room(4096, True)
+        self.assertIs(again, first)
+        again.write(b'b' * 4096)            # (from its beginning)
+        with mmap.mmap(-1, 4096, tagname=first.name, access=mmap.ACCESS_READ) as read:
+            self.assertEqual(read[:], b'b' * 4096, 'read by its name, as before')
+        # No more of them than a few, and none once a scene goes whole.
+        for room in [again, second, other] + [session._room(64, True) for _ in range(6)]:
+            session._let_go(room)
+        self.assertEqual(len(session._spare), names['SPARE'])
+        held = list(session._spare)
+        whole = session._room(4096, False)
+        self.assertTrue(all(room.closed for room in held))
+        session._let_go(whole)
+        self.assertTrue(whole.closed)
+        session.closed, last = True, session._room(64, True)
+        session._let_go(last)
+        self.assertTrue(last.closed)
+        # Given back where the session says that it has made the change, by when it has let go of the memory (readBinaryMemory).
+        self.assertIn('for mapping in self.mappings.pop(identity):self._let_go(mapping)', text)
+        self.assertIn('self.mappings.clear();self._none_spare()', text)
+
+    def test_what_no_drag_changes_is_asked_once_in_each(self):
+        """Whether XPU2 follows it and whether its camera blurs: ten times a step, 2 ms of Modo's thread (2027-01-01)."""
+        asked = []
+        ask = function('panel.py', '_in_this_pull')
+        panel = SimpleNamespace(renderer=SimpleNamespace(frames_shown=0), _drag_live=lambda held: None, pace=SimpleNamespace(begin=lambda: None))
+        note = lambda held: function('panel.py', '_drag_note')(panel, held)
+        question = lambda: ask(panel, 'follows', lambda: asked.append(len(asked)) or len(asked))
+        self.assertEqual([question(), question()], [1, 2], 'at rest each time')
+        for begun in (3, 4):
+            note(True)
+            self.assertEqual([question() for _ in range(4)], [begun] * 4)
+            note(True)                  # (a look of it)
+            self.assertEqual(question(), begun)
+            note(False)
+        self.assertEqual(question(), 5)
+        text = source('kit/MoonRayForModo/python/moonray_modo/panel.py')
+        self.assertIn("return self._in_this_pull('XPU2 follows it',self._xpu2_follows)", text)
+        # (Another camera may be rendered through at another time.)
+        self.assertIn("self._in_this_pull(('blurred',self._last_time),self._preview_blurred)", text)
+
+    def test_the_viewports_camera_is_not_looked_at_while_something_else_is_pulled(self):
+        text = source('kit/MoonRayForModo/python/moonray_modo/panel.py')
+        tick = text[text.index('    def _live_tick('):]
+        self.assertIn("polled=self._camera_moved() if held and (ipr or xdrag) and not full and 'of things' not in (self.__dict__.get('_known_in_pull') or ()) else set()", tick)
+        # Said once a step of something was made that is no viewport navigated.
+        self.assertIn("if others and not carried and all_told(self._drag_reshaped,others) and self.__dict__.get('_known_in_pull') is not None:"
+                      "self._known_in_pull['of things']=True", tick)
+        self.assertLess(tick.index("self.__dict__.get('_known_in_pull') or ()"), tick.index("self._known_in_pull['of things']=True"))
+        # (An expression may carry a camera with it that stood at the first step.)
+        from moonray_modo.incremental import all_told
+        reached = lambda targets: {('reach', frozenset(['turn'])): ({'turn'}, set(), targets)}
+        self.assertEqual([all_told(known, ['turn']) for known in (None, {}, reached(None), reached(set()), reached({'eye'}))], [False, False, False, True, True])
 
     def picture(self, followed, size=(800, 1000), whole=object(), draft=False):
         """A picture shown in the window: what was asked for beside it."""
