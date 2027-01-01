@@ -3877,6 +3877,9 @@ int session(const Args& args, const fs::path& directory) {
     // XPU2_SESSION_RHEA_STAYS_LAMPS=0: a lamp pulled draws all of the view anew at each step, as before.
     const bool rheaStaysLamps = envOn("XPU2_SESSION_RHEA_STAYS_LAMPS", true);
     const bool rheaStays = envOn("XPU2_SESSION_RHEA_STAYS", true);
+    // And what one command moves, a value typed in or an Undo: a pull of one step, let go of at once. Every light the store had learned was let go of for it.
+    // XPU2_SESSION_RHEA_STAYS_AT_ONCE=0: so, as any other edit has it.
+    const bool rheaStaysAtOnce = envOn("XPU2_SESSION_RHEA_STAYS_AT_ONCE", true);
     // And of that view only the points are shaded again that what moved can have to do with. XPU2_SESSION_RHEA_TRAILS=0: all of them, as before.
     const bool rheaTrails = envOn("XPU2_SESSION_RHEA_TRAILS", true);
     // And so through a lens with depth of field; off, such a view is drawn whole.
@@ -5384,12 +5387,14 @@ int session(const Args& args, const fs::path& directory) {
                         return kind == "EnvLight" || kind == "PortalLight";
                     });
                 };
-                if (rheaStays && rheaWanted && fresh && rheaDragStep && !still.on && !still.refused && scene.plan && scene.plan->realtime && scene.placementOnly &&
+                // (Lamps that are moved at once have a way of their own: lampsAlone.)
+                const bool movedAtOnce = !rheaDragStep && rheaStaysAtOnce && scene.toldThings && !scene.toldLights;
+                if (rheaStays && rheaWanted && fresh && (rheaDragStep || movedAtOnce) && !still.on && !still.refused && scene.plan && scene.plan->realtime && scene.placementOnly &&
                     !scene.toldCamera && (!scene.toldLights || (rheaStaysLamps && rheaLightStands && !scene.toldThings && lampsTold()))) {
                     if (stillThere() && stillMay() && stillUnder()) {
                         std::printf("MoonRay XPU2: Rhea: the picture stands while this is pulled: the view as it was is there\n");
                         stillIs(scene.toldLights);
-                    } else still.refused = !stillBegins(scene.toldLights);
+                    } else still.refused = !stillBegins(scene.toldLights) && rheaDragStep;  // (to the end of the drag)
                 }
                 stillAheadGone();
                 rhea::stepLaps()("view it stands in");
@@ -5436,7 +5441,7 @@ int session(const Args& args, const fs::path& directory) {
                 // Drawn in one go, as a drag's step is: a material's edit, whose three rings had it whole in half a second, not a quarter;
                 // and a drag's release. The picture on screen is all but the same then, and its rings, from the middle out over the
                 // coarse picture, had all beside the middle blurred for a moment and took 0.2 s where the step before took 0.05.
-                const bool rheaAtOnce = rheaKeeps || rheaCuts || rheaObjects || scene.lampsEdit || (rheaWasDragging && !rheaDragStep);
+                const bool rheaAtOnce = rheaKeeps || rheaCuts || rheaObjects || rheaMoves || scene.lampsEdit || (rheaWasDragging && !rheaDragStep);
                 bool rheaKeyLater = rheaKeeps;
                 // Realtime turned on again where it stood (the kit lets go of the dicing camera, nothing the picture shows): drawn
                 // from the store at once, as a store taken back is; XPU2's first samples took half a second to come.
@@ -5678,7 +5683,7 @@ int session(const Args& args, const fs::path& directory) {
                         // (Drawn as others are from here on, to the drag's end: the light learned anew, all of the picture XPU2's again.)
                         std::printf("MoonRay XPU2: Rhea: the picture does not stand: this is drawn whole\n");
                         const bool lamps = still.lamps;  // (what stands of the light then: stillOver)
-                        stillOver(), still.refused = true, unfinished.known = unfinished.rest = false, filmGone();
+                        stillOver(), still.refused = rheaDragStep, unfinished.known = unfinished.rest = false, filmGone();
                         if (!lamps) rheaPutBy(), rheaView.reset();
                         rheaPassing = rheaDragStep;
                     }

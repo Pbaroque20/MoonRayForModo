@@ -99,10 +99,19 @@ class ViewAhead(unittest.TestCase):
 
     def test_the_first_step_takes_it_and_anything_else_lets_it_go(self):
         frame = between('                if (!rheaDragStep) still.refused = false;', '                scene.prepare();')
-        self.ordered(frame, 'if (stillThere() && stillMay() && stillUnder()) {', 'stillIs(scene.toldLights);', '} else still.refused = !stillBegins(scene.toldLights);', 'stillAheadGone();')
+        self.ordered(frame, 'if (stillThere() && stillMay() && stillUnder()) {', 'stillIs(scene.toldLights);', '} else still.refused = !stillBegins(scene.toldLights) && rheaDragStep;', 'stillAheadGone();')
         gone = between('    const auto stillAheadGone = [&] {', '    const auto pullHeard = [&]() -> bool {')
         self.assertIn('if (std::exchange(still.ahead, nullptr)) stillLets();', gone)
         self.assertNotIn('dropWarp', gone)      # (the next frame may go on from what there is)
+
+    def test_what_one_command_moves_is_a_pull_of_one_step(self):
+        """Undo, or a value typed in: every light the store had learned was let go of for it, 51 s of Sponza's (2027-01-01)."""
+        frame = between('                if (!rheaDragStep) still.refused = false;', '                scene.prepare();')
+        self.assertIn('const bool movedAtOnce = !rheaDragStep && rheaStaysAtOnce && scene.toldThings && !scene.toldLights;', frame)
+        self.assertIn('fresh && (rheaDragStep || movedAtOnce) && !still.on && !still.refused && scene.plan && scene.plan->realtime && scene.placementOnly &&', frame)
+        # Where it cannot be, a drag is drawn whole to its end; the next command is asked again.
+        self.assertEqual(SESSION.count('still.refused = rheaDragStep,'), 1)
+        self.assertNotIn('still.refused = true', SESSION)
 
     def test_a_frame_stops_for_it_and_goes_on_from_what_it_has(self):
         self.assertIn('watch.stop = [&] { return pullHeard() || waiting(); };', SESSION)

@@ -232,7 +232,7 @@ class Session(unittest.TestCase):
         self.assertIn('const double seconds = rheaKeeps || rheaCuts || rheaObjects || rheaMoves || scene.lampsEdit ? rheaEditFade : rheaCacheFade; fresh && rheaWanted && seconds > 0', text)
         self.assertIn('const bool ringsShown = !(rheaDragStep || atOnce) || ', text)
         # And a drag's release (its rings, over the coarse picture, blurred what lies beside the middle for a moment).
-        self.assertIn('const bool rheaAtOnce = rheaKeeps || rheaCuts || rheaObjects || scene.lampsEdit || (rheaWasDragging && !rheaDragStep);', text)
+        self.assertIn('const bool rheaAtOnce = rheaKeeps || rheaCuts || rheaObjects || rheaMoves || scene.lampsEdit || (rheaWasDragging && !rheaDragStep);', text)
         self.assertLess(text.index('const bool rheaAtOnce = '), text.index('rheaWasDragging = rheaDragStep;'))
         self.assertIn('const bool ringsShown = !(rheaDragStep || rheaAtOnce) || ', text)
         self.assertIn('rheaEarlyDone = rheaEarlyPhaseOne(rheaAtOnce);', text)

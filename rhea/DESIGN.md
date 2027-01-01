@@ -3379,3 +3379,7 @@ screen for two seconds.
 picture 118 to 129 ms after the first move, and 141 to 242 with the view drawn at the press. The Lamborghini, its preview at 3840 x 2160: 165 and
 172 ms, for 403 before. In the middle of a session's first frame, where the view is drawn at the press as before, it still takes 1.1 to 1.5 s
 there.
+
+**What one command moves** (Undo, a value typed in, a nudge) is a pull of one step that is let go of at once, and is drawn as one now
+(`movedAtOnce`). As any other edit it had let go of all the light that the store had learned: 51 s of Sponza's, for a lamp that was put back to
+where it had been. `XPU2_SESSION_RHEA_STAYS_AT_ONCE=0`: so.
