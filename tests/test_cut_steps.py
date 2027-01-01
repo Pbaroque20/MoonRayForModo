@@ -404,7 +404,7 @@ class Wired(unittest.TestCase):
         # Rhea learned all its light anew for each cut, three of the four or five seconds until one was seen (rhea/DESIGN.md 66).
         cuts = self.SESSION[self.SESSION.index('if (rheaCuts) {'):]
         self.assertIn('rheaView.cutsEdited(*scene.plan, rheaDragStep);', cuts[:900])
-        self.assertIn('if (rheaWanted && fresh && !scene.cameraFrom && !rheaKeeps && !rheaCuts && !rheaObjects) {', self.SESSION)      # (where it is let go of)
+        self.assertIn('if (rheaWanted && fresh && !scene.cameraFrom && !rheaKeeps && !rheaCuts && !rheaObjects && !rheaMoves) {', self.SESSION)      # (where it is let go of)
         self.assertIn('gpu->updateCuts(scene.plan)', self.SESSION)
         realtime = (ROOT / 'rhea/rhea_realtime.h').read_text(encoding='utf-8')
         edited = realtime[realtime.index('void cutsEdited('):]

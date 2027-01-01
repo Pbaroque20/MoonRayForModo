@@ -874,7 +874,8 @@ struct CpuBackend {
         const U32 m = plan.meshes[geom].material;
         return m < plan.materialRecords.size() ? plan.materialRecords[m].offset : ~0u;
     }
-    // Overlapping dielectrics (dielectric_core.h): a mesh's material's identity, priority and index.
+    // Overlapping dielectrics (dielectric_core.h): whether the scene has any, and a mesh's material's identity, priority and index.
+    bool overlapping() const { return (s.plan->modoSwitches & 64u) != 0; }
     bool dielectricOf(U32 geom, U32& id, int& priority, float& ior) const {
         const auto& plan = *s.plan;
         if (geom >= plan.meshes.size()) return false;

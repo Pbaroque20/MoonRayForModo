@@ -183,7 +183,7 @@ class Session(unittest.TestCase):
         # keeps it all, the last picture kept to move. So does an edit of materials alone, but for the cells of the objects
         # that wear them (rheaKeeps); of Render Booleans' cuts, but for what they show (rheaCuts); and something made or taken away, but for
         # its own (rheaObjects).
-        self.assertIn('if (rheaWanted && fresh && !scene.cameraFrom && !rheaKeeps && !rheaCuts && !rheaObjects) {', text)
+        self.assertIn('if (rheaWanted && fresh && !scene.cameraFrom && !rheaKeeps && !rheaCuts && !rheaObjects && !rheaMoves) {', text)
         self.assertIn('rheaView.store.forget(of, rheaKeptWeight);', text)
         self.assertIn('if (!scene.cameraEdit) {', text)
         # (Its store set aside under the scene's key first: Rhea's radiance cache, rhea/rhea_cache.h, test_rhea_cache.)
@@ -206,7 +206,7 @@ class Session(unittest.TestCase):
         self.assertIn('if (!rheaPassing && rheaCache.on() &&', text)
         self.assertIn('if (rheaPassing || rheaKeyLater) rheaView.storeOptions();', text)
         self.assertIn('rheaPassing = false, rheaKeyLater = true;', text)
-        self.assertIn('const bool rheaMoveHeld = (rheaFilling || rheaView.stood) && (scene.placementEdit || rheaCuts) && rheaMoveWait > 0;', text)
+        self.assertIn('const bool rheaMoveHeld = (rheaFilling || rheaView.stood || still.on) && (scene.placementEdit || rheaCuts) && rheaMoveWait > 0;', text)
         self.assertIn('if (rheaEarlyDone && rheaDragStep && rheaDragAlone && (!rheaFilling || rheaMoveHeld)) {', text)
 
     def test_a_materials_value_pulled_lets_the_light_cache_go_once(self):
@@ -229,7 +229,7 @@ class Session(unittest.TestCase):
         text = (ROOT / 'xpu2/interactive/xpu2_session.cc').read_text(encoding='utf-8')
         fade = text[text.index('const double rheaEditFade = [] {'):][:260]
         self.assertIn('return v ? std::clamp(std::atof(v), 0.0, 10.0) : 0.0;', fade)
-        self.assertIn('const double seconds = rheaKeeps || rheaCuts || rheaObjects || scene.lampsEdit ? rheaEditFade : rheaCacheFade; fresh && rheaWanted && seconds > 0', text)
+        self.assertIn('const double seconds = rheaKeeps || rheaCuts || rheaObjects || rheaMoves || scene.lampsEdit ? rheaEditFade : rheaCacheFade; fresh && rheaWanted && seconds > 0', text)
         self.assertIn('const bool ringsShown = !(rheaDragStep || atOnce) || ', text)
         # And a drag's release (its rings, over the coarse picture, blurred what lies beside the middle for a moment).
         self.assertIn('const bool rheaAtOnce = rheaKeeps || rheaCuts || rheaObjects || scene.lampsEdit || (rheaWasDragging && !rheaDragStep);', text)

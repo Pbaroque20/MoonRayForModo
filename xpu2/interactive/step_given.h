@@ -39,6 +39,15 @@ struct Given {
     };
     std::function<void(std::vector<Seen>&)> lamps;
     std::function<void()> whileGrid;
+    // The picture that was on the screen before something in the view was changed, for this one to be laid on (rhea/DESIGN.md 73): its four floats a pixel,
+    // and a number of it (0: none). first: nothing has changed yet, and this view is what the next ones are told by: it is not painted.
+    struct Under {
+        const float* rgba = nullptr;
+        std::uint64_t number = 0;
+        bool first = false;
+        unsigned meshes = 0;  // how many the scene has
+    } under;
+    bool trails = true;  // and its points are asked for again only where what moved comes by a way that their light came along (rhealight::Trails)
     // The cells as the card found them (step_abi.h CellBits): the details' list in the order they are to be asked for, and how many points that
     // is; and for each cell where the environment shows at a corner its block of colours, counted from one, and how many blocks.
     std::function<size_t(const unsigned char* cells, const unsigned short* ranks, const unsigned char* kinds, std::vector<Detail>& details, unsigned* behindAt, size_t& blocks)> cells;
@@ -52,6 +61,8 @@ struct Made {
     const std::uint8_t* drawn = nullptr;  // ready to draw, rows top to bottom, there until the next
     Counts counts;
     size_t details = 0, stood = 0;        // the details' points; how many of all points were not shaded again
+    unsigned legs = 0, legsMost = 0;      // the ways kept of this view's light (Given::trails), and room for how many
+    bool laid = false;                    // it is laid on the picture under it
     const char* why = nullptr;            // not drawn: what of it is the processor's
     bool never = false;                   // and will be for as long as the materials are these
 };

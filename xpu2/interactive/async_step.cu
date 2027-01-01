@@ -125,6 +125,33 @@ extern "C" __global__ void stepAsks(Args a) {
     to.x = float(x) + 0.5f, to.y = float(y) + 0.5f, to.how = (phaseOf(x, y) & rhealight::PhaseBits) | 1u << rhealight::MoreShift;
 }
 
+STEP_IN unsigned char touchedOf(const Lit& l) {
+    return (unsigned char)((l.flags >> step::TouchedShift & step::TouchedBits) | (l.flags & rhealight::Near ? step::TouchedNear : 0u) | (l.flags & rhealight::Moving ? step::TouchedMoving : 0u));
+}
+// A point's colour with the light it had before something moved, where that came with it (rhealight::Stood): of one the store knows in the estimate's place,
+// of one that is estimated in the store's.
+STEP_IN void stoodColour(const Lit& l, const float* soft, float* rgb) {
+    const float* light = l.flags & rhealight::Seen ? l.fit : l.lit;
+    for (int c = 0; c < 3; ++c) rgb[c] = l.mul[c] * light[c] + (l.add[c] + l.tint[c] * soft[c]);
+}
+STEP_IN unsigned char leftOf(const Lit& l) {
+    float now = 0, was = 0;
+    const float much[3] = {0.2126f, 0.7152f, 0.0722f}, *is = l.flags & rhealight::Seen ? l.lit : l.fit, *stood = l.flags & rhealight::Seen ? l.fit : l.lit;
+    for (int c = 0; c < 3; ++c) {
+        const float rest = l.add[c] + l.tint[c] * l.wide[c];
+        now += much[c] * (l.mul[c] * is[c] + rest), was += much[c] * (l.mul[c] * stood[c] + rest);
+    }
+    return (unsigned char)held(128.5f + 24.0f * log2f(most(now, 1e-6f) / most(was, 1e-6f)), 1.0f, 255.0f);
+}
+
+// And what is asked of them besides in a view from where the camera stays while things are pulled (Args::trails).
+extern "C" __global__ void stepStays(Args a) {
+    const unsigned q = self();
+    if (q >= a.gw * a.gh) return;
+    const bool own = !(a.gridLit[q].flags & (rhealight::Touched | rhealight::Mirrors | rhealight::Near));
+    a.asks[q].how = (a.asks[q].how & 0xffffu) | (!a.trails ? 0u : rhealight::OfGrid | (a.trails == 1 ? rhealight::Leaves : own ? rhealight::MayStay : 0u));
+}
+
 // Its nodes, from their points shaded (takeLit, WideLight::set).
 extern "C" __global__ void stepNodes(Args a) {
     const unsigned k = self();
@@ -142,6 +169,9 @@ extern "C" __global__ void stepNodes(Args a) {
         const F3 c = cameraOf(a, three(l.point)), n = toward(a, three(l.normal), c);
         o.kind = 1, o.obj = l.geom + 1, o.depth = -c.z, o.w = liftedOf(a, -c.z), o.n[0] = n.x, o.n[1] = n.y, o.n[2] = n.z;
         o.seen = (l.flags & rhealight::Seen) != 0, o.guessed = (l.flags & rhealight::Guessed) != 0, o.sure = o.seen && !(l.flags & rhealight::Kept);
+        o.touched = touchedOf(l);
+        if (l.flags & rhealight::Stood) o.left = leftOf(l), o.touched |= step::TouchedStood;
+        if (o.touched & (step::TouchedNear | 2u)) atomicAdd(&a.counts->beside, 1u);
         o.conf = o.seen ? l.conf : 0.0f;
         atomicAdd(&a.counts->surfaces, 1u);
         if (!o.seen) atomicAdd(&a.counts->unseen, 1u), atomicAdd(&a.counts->unknown, 1u);
@@ -243,6 +273,7 @@ extern "C" __global__ void stepGuessed(Args a) {
     if (l.geom == ~0u || l.geom + 1 != a.nodes[k].obj) return;
     Lit& own = a.gridLit[placeOf(a, k)];
     for (int c = 0; c < 3; ++c) own.fit[c] = l.fit[c];
+    own.flags &= ~rhealight::Stood, a.nodes[k].touched &= ~step::TouchedStood;  // (what stood there lay in its place)
 }
 
 // A point's colour from its parts (lightColour). share: of the store's own light (less than none: all of it).
@@ -263,7 +294,11 @@ extern "C" __global__ void stepColours(Args a) {
         const Four s = broad ? a.broad[a.pass & 1u][k] : Four{l.wide[0], l.wide[1], l.wide[2], 0};
         const float soft[3] = {s.x, s.y, s.z};
         coloured(l, o.seen, o.share, soft, o.rgb);
-        for (int c = 0; c < 3; ++c) o.even[c] = root(o.rgb[c] - l.tint[c] * soft[c]);
+        for (int c = 0; c < 3; ++c) o.even[c] = root(o.rgb[c] - l.tint[c] * soft[c]), o.once[c] = o.rgb[c];
+        if (o.touched & step::TouchedStood) {
+            if (o.seen) coloured(l, true, -1.0f, soft, o.rgb);
+            stoodColour(l, soft, o.once);
+        }
         if (l.rough > 0) {
             to.w = o.w, to.rough = l.rough, to.obj = o.obj, to.back[0] = l.backX, to.back[1] = l.backY, to.back[2] = l.backZ;
             for (int c = 0; c < 3; ++c) to.soft[c] = soft[c];
@@ -288,6 +323,18 @@ STEP_IN bool smooth(const Args& a, const Node& p, const Node& q, const Node& r, 
             if (!(most(most(p.even[c], q.even[c]), most(r.even[c], s.even[c])) - least(least(p.even[c], q.even[c]), least(r.even[c], s.even[c])) <= a.contrast)) return false;
     return true;
 }
+// Whether what moved has left more of its light in one place than in another, about a cell of one surface. A wiper's shadow is narrower than a cell, and
+// was dashes along those nodes that it fell on.
+STEP_IN bool uneven(const Args& a, unsigned i, unsigned j, unsigned obj) {
+    int lo = 255, hi = 0;
+    for (unsigned y = j ? j - 1 : 0; y < a.gh && y <= j + 2; ++y)
+        for (unsigned x = i ? i - 1 : 0; x < a.gw && x <= i + 2; ++x) {
+            const Node& o = a.nodes[y * a.gw + x];
+            if (o.kind != 1 || o.obj != obj) continue;
+            lo = o.left < lo ? o.left : lo, hi = o.left > hi ? o.left : hi;
+        }
+    return hi - lo > 1;
+}
 extern "C" __global__ void stepCells(Args a) {
     const unsigned at = self();
     if (at >= a.cw * a.ch) return;
@@ -299,8 +346,9 @@ extern "C" __global__ void stepCells(Args a) {
     unsigned sky = 0;
     for (int q = 0; q < 4; ++q) sky += four[q].kind == 2;
     unsigned to = (sky ? step::CellSky : 0u) | (sky == 4 ? step::CellAllSky : 0u);
-    if (!smooth(a, four[0], four[1], four[2], four[3])) {
-        unsigned how = 5, rank = ~0u;
+    const bool even = smooth(a, four[0], four[1], four[2], four[3]), near = (four[0].touched | four[1].touched | four[2].touched | four[3].touched) & (step::TouchedNear | 2u);
+    if (!even || (near && a.counts->beside <= step::NearMost) || (four[0].kind == 1 && uneven(a, i, j, four[0].obj))) {
+        unsigned how = even ? 7 : 5, rank = ~0u;
         for (int q = 0; q < 4; ++q) {
             const Node& o = four[q];
             if (o.kind == 1 && o.share >= 0 && o.share < 0.999f) how = 3;
@@ -339,6 +387,12 @@ extern "C" __global__ void stepDetails(Args a) {
     to.x = float(x) + 0.5f, to.y = float(y) + 0.5f;
     to.how = (phaseOf(x, y) & rhealight::PhaseBits) | 1u << rhealight::MoreShift | (a.soft ? rhealight::UseSoft : 0u) |
              (a.soft && how == 3 ? rhealight::WantGuess : how == 5 ? rhealight::Sure : 0u);
+    if (!a.trails) return;
+    // (One that is there from before, where nothing was another: and nothing is at the nodes about it, whose broad reflections it shows.)
+    const Node* c = a.nodes + d.cell / a.cw * a.gw + d.cell % a.cw;
+    const unsigned p = y * a.w + x;
+    if (a.trails == 1) to.how |= rhealight::Leaves;
+    else if ((a.kept[p] & step::KeptIs) && !a.touched[p] && !(c[0].touched | c[1].touched | c[a.gw].touched | c[a.gw + 1].touched)) to.how |= rhealight::MayStay;
 }
 STEP_IN void shown(const Args& a, unsigned p, unsigned obj, F3 n, float w) { a.shows[p] = obj, a.facing[p] = Four{n.x, n.y, n.z, obj ? w : -1.0f}; }
 // The environment's colour at a pixel, where the processor has worked its cell out; false: it has not.
@@ -356,6 +410,7 @@ extern "C" __global__ void stepSmooth(Args a) {
     const unsigned x = p % a.w, y = p / a.w, i = x / a.step, j = y / a.step, cell = a.cells[j * a.cw + i];
     if (cell & step::CellBits) return;
     if (a.kept) a.kept[p] = 0;
+    if (a.touched) a.touched[p] = 0;
     if (cell & step::CellAllSky) {
         Four to;
         behind(a, x, y, to);
@@ -365,6 +420,14 @@ extern "C" __global__ void stepSmooth(Args a) {
     }
     const Node* c = a.nodes + j * a.gw + i;
     const Node &e = c[0], &f = c[1], &g = c[a.gw], &o = c[a.gw + 1];
+    unsigned how = 0;
+    bool stood = false;
+    if (a.touched) {
+        // (What it had before is told where it is of every node that has changed at all.)
+        const auto told = [](const Node& q) { return !(q.touched & 3u) || (q.touched & step::TouchedStood); };
+        how = (e.touched | f.touched | g.touched | o.touched) & ~step::TouchedStood, stood = (how & 3u) && told(e) && told(f) && told(g) && told(o);
+        a.touched[p] = (unsigned char)(how | (how & (2u | step::TouchedNear) ? step::TouchedMaybe : 0u) | (stood ? step::TouchedStood : 0u));
+    }
     const unsigned x0 = i * a.step, y0 = j * a.step;
     const float broad = float(x0 + a.step < a.w - 1 ? x0 + a.step : a.w - 1) - float(x0), tall = float(y0 + a.step < a.h - 1 ? y0 + a.step : a.h - 1) - float(y0);
     const float tx = broad > 0 ? held(float(x - x0) / broad, 0.0f, 1.0f) : 0.0f, ty = tall > 0 ? held(float(y - y0) / tall, 0.0f, 1.0f) : 0.0f;
@@ -374,6 +437,8 @@ extern "C" __global__ void stepSmooth(Args a) {
     };
     a.bare[p] = Four{between(e.rgb[0], f.rgb[0], g.rgb[0], o.rgb[0]), between(e.rgb[1], f.rgb[1], g.rgb[1], o.rgb[1]),
                         between(e.rgb[2], f.rgb[2], g.rgb[2], o.rgb[2]), between(e.conf, f.conf, g.conf, o.conf)};
+    if (stood) a.onto[p] = Four{between(e.once[0], f.once[0], g.once[0], o.once[0]), between(e.once[1], f.once[1], g.once[1], o.once[1]), between(e.once[2], f.once[2], g.once[2], o.once[2]), 1.0f};
+    if (a.clear) a.clear[p] = 0;
     const Node& near = c[(2 * (x - x0) >= a.step ? 1 : 0) + (2 * (y - y0) >= a.step ? a.gw : 0)];
     shown(a, p, near.obj, three(near.n), near.w);
 }
@@ -383,7 +448,25 @@ extern "C" __global__ void stepLay(Args a) {
     if (at >= a.count) return;
     const Lit l = a.lit[at];
     const unsigned x = unsigned(a.asks[at].x), y = unsigned(a.asks[at].y), p = y * a.w + x, how = a.asks[at].how, was = a.kept ? a.kept[p] : 0u;
+    if (l.flags == rhealight::Same) {
+        atomicAdd(&a.counts->still, 1u);
+        if (a.shows[p] && !(was & step::KeptSeen)) atomicAdd(&a.counts->unknown, 1u);
+        return;
+    }
     if (a.kept) a.kept[p] = (how & step::KeptHow) | againOf(l) << step::KeptAgain | (l.flags & rhealight::Seen ? step::KeptSeen : 0u) | step::KeptIs;
+    bool stood = a.touched && (l.flags & rhealight::Stood);
+    if (a.clear) a.clear[p] = l.geom != step::NoRay && l.geom != ~0u && !(l.mul[0] + l.mul[1] + l.mul[2] > 0);
+    if (a.touched) {
+        // (Its broad reflections are the nodes' about it: where those are another for what moved, so is it, and by more than its own light.)
+        const Node* c = a.nodes + y / a.step * a.gw + x / a.step;
+        bool broad = false;
+        for (int q = 0; q < 4 && a.soft && l.rough > 0; ++q) {
+            const Node& o = c[(q & 1) + (q & 2 ? a.gw : 0)];
+            broad = broad || (o.kind == 1 && o.obj == l.geom + 1 && (o.touched & 1u) && !(o.touched & step::TouchedStood));
+        }
+        stood = stood && !broad;
+        a.touched[p] = (unsigned char)(touchedOf(l) | (stood ? step::TouchedStood : 0u) | (broad ? 1u : 0u));
+    }
     if (l.geom == step::NoRay || l.geom == ~0u) {
         if (l.geom == step::NoRay) atomicAdd(&a.counts->noRay, 1u);
         Four to;
@@ -407,6 +490,10 @@ extern "C" __global__ void stepLay(Args a) {
     }
     Four to;
     float rgb[3];
+    if (stood) {
+        stoodColour(l, l.wide, rgb);
+        a.onto[p] = Four{rgb[0], rgb[1], rgb[2], 1.0f}, share = -1;
+    }
     coloured(l, seen, share >= 0 ? seen ? share : 0.0f : -1.0f, l.wide, rgb);
     to.x = rgb[0], to.y = rgb[1], to.z = rgb[2], to.w = seen ? l.conf : 0.0f;
     if (!seen) atomicAdd(&a.counts->unknown, 1u);
@@ -438,13 +525,34 @@ STEP_IN void over(const Args& a, unsigned x, unsigned y, bool surface, float dep
     const int k = int(at) < step::GlassSteps - 1 ? int(at) : step::GlassSteps - 1;
     for (int c = 0; c < 3; ++c) rgb[c] *= a.through[k][c] + (at - float(k)) * (a.through[k + 1][c] - a.through[k][c]);
 }
+// A pixel of a mirror or of glass that is under a third as light as both beside it, of the same: a ray that grazes the edge of what is seen there shows what
+// lies past it, and no outline's rays are sent for that. A wheel behind the windscreen had black dots all along its rim. It takes the mean of those two.
+STEP_IN bool lone(const Args& a, unsigned p, float* rgb) {
+    const unsigned x = p % a.w, y = p / a.w;
+    const auto light = [&](unsigned q) { return 0.2126f * a.bare[q].x + 0.7152f * a.bare[q].y + 0.0722f * a.bare[q].z; };
+    const float own = light(p);
+    for (int down = 0; down < 2; ++down) {
+        if (down ? !(y > 0 && y + 1 < a.h) : !(x > 0 && x + 1 < a.w)) continue;
+        const unsigned to = down ? a.w : 1, u = p - to, v = p + to;
+        if (a.shows[u] != a.shows[p] || a.shows[v] != a.shows[p] || !(own < 0.33f * least(light(u), light(v)))) continue;
+        const Four m = a.bare[u], n = a.bare[v];
+        rgb[0] = 0.5f * (m.x + n.x), rgb[1] = 0.5f * (m.y + n.y), rgb[2] = 0.5f * (m.z + n.z);
+        return true;
+    }
+    return false;
+}
 extern "C" __global__ void stepOver(Args a) {
     const unsigned p = self();
     if (p >= a.w * a.h) return;
     const Four had = a.bare[p];
     float rgb[3] = {had.x, had.y, had.z};
+    if (a.clear && a.clear[p]) lone(a, p, rgb);
     over(a, p % a.w, p / a.w, a.shows[p] != 0, a.shows[p] ? depthOf(a, a.facing[p].w) : 0.0f, rgb);
     a.picture[p] = Four{rgb[0], rgb[1], rgb[2], had.w};
+    if (!a.touched || !(a.touched[p] & step::TouchedStood)) return;
+    float once[3] = {a.onto[p].x, a.onto[p].y, a.onto[p].z};
+    over(a, p % a.w, p / a.w, true, depthOf(a, a.facing[p].w), once);
+    a.onto[p] = Four{once[0], once[1], once[2], 1.0f};
 }
 
 // --- Its outlines (coverEdges) ----------------------------------------------------------------------------------------------
@@ -570,8 +678,204 @@ extern "C" __global__ void stepOutlinesIn(Args a) {
     if (e >= a.count) return;
     const Four sum = a.mixed[e];
     Four& to = a.picture[a.edges[e]];
+    if (a.touched) a.touched[a.edges[e]] &= ~step::TouchedStood;  // (what it had before is mixed as well: in the view as it was)
     const float rays = float(a.rays);
     to.x = sum.x / rays, to.y = sum.y / rays, to.z = sum.z / rays;
+}
+
+// --- Laid on the picture that was there (rhea/DESIGN.md 73) ---------------------------------------------------------------------
+STEP_IN unsigned faceOf(Four f) {  // (to be told whether it is the same one, and no more)
+    unsigned h = bitsOf(f.x) * 0x9e3779b1u;
+    h = (h ^ h >> 15 ^ bitsOf(f.y)) * 0x85ebca77u, h = (h ^ h >> 13 ^ bitsOf(f.z)) * 0xc2b2ae3du, h = (h ^ h >> 16 ^ bitsOf(f.w)) * 0x27d4eb2fu;
+    return h ^ h >> 15;
+}
+// The view as Rhea draws it before anything changes, and what each of its pixels shows.
+extern "C" __global__ void stepWas(Args a) {
+    const unsigned p = self();
+    if (p >= a.w * a.h) return;
+    const Four c = a.picture[p];
+    a.was[3 * p] = c.x, a.was[3 * p + 1] = c.y, a.was[3 * p + 2] = c.z;
+    a.wasShows[p] = a.shows[p], a.wasFaces[p] = faceOf(a.facing[p]);
+    if (a.shows[p] > a.meshes) return;
+    float* to = a.tones + 6 * size_t(a.shows[p]);
+    for (int k = 0; k < 3; ++k) atomicAdd(&to[k], held(a.under[3 * p + k], 0.0f, 4.0f)), atomicAdd(&to[3 + k], held(a.was[3 * p + k], 0.0f, 4.0f));
+}
+// Whether a pixel shows another place than it did: something that moved, or a part that bent of something, now or then.
+STEP_IN bool elsewhere(const Args& a, unsigned p) {
+    const unsigned is = a.shows[p], was = a.wasShows[p];
+    if (is != was) return true;
+    const unsigned how = is && is <= a.meshes ? a.moved[is - 1] : 0u;
+    return how == 1 || (how == 2 && faceOf(a.facing[p]) != a.wasFaces[p]);
+}
+// Her colour where another thing is seen than was, in the picture's own tone: as light, and of the tint, that the picture is beside hers where both show what
+// looks like it near by and nothing is another (16 pixels to either side). Where there is none, a thing in a place of its own, by no more than a quarter
+// lighter or darker, as all of it was: of its colours that says nothing, whose parts can be of any (the plate a coffee jug had stood on, which is red for
+// the light that comes through it, turned orange by the tone of its rim).
+// (Her cabin is greyer than XPU2's, her mirror brighter: what a wheel had hidden stood in it as a grey band, and the mirror turned light with a wiper in it.)
+// The pixels of a cell go by the same ones of each cell about it, and by a few of them little: each by its own, one in sixteen that could be gone by gave
+// every cell about it a dot in its place.
+// moving: of something that moved, seen in a mirror or behind glass: of what lies about it nothing is like it, and what looks so gave it patches.
+STEP_IN void toneOf(const Args& a, int x, int y, unsigned obj, const float* is, bool moving, float* tone) {
+    constexpr float Dark = 2e-3f;
+    float sum[2][3] = {{0, 0, 0}, {0, 0, 0}}, all = 0;
+    for (int dy = -4; dy <= 4; ++dy)
+        for (int dx = -4; dx <= 4; ++dx) {
+            const int xx = (x & ~3) + 2 + 4 * dx, yy = (y & ~3) + 2 + 4 * dy;
+            if (xx < 0 || yy < 0 || xx >= int(a.w) || yy >= int(a.h)) continue;
+            const size_t q = size_t(yy) * a.w + size_t(xx);
+            if (a.shows[q] != obj || a.wasShows[q] != obj) continue;
+            const float *was = a.was + 3 * q, *under = a.under + 3 * q, now[3] = {a.picture[q].x, a.picture[q].y, a.picture[q].z};
+            float off = 0, apart = 0;
+            for (int k = 0; k < 3; ++k) {
+                const float stops = log2f((most(is[k], 0.0f) + Dark) / (most(was[k], 0.0f) + Dark));
+                off += stops * stops, apart = most(apart, fabsf(now[k] - was[k]) - 0.05f * was[k]);
+            }
+            if (apart > 1e-4f) continue;
+            const float weight = moving ? 1.0f : expf(-off);
+            for (int k = 0; k < 3; ++k) sum[0][k] += weight * held(under[k], 0.0f, 4.0f), sum[1][k] += weight * held(was[k], 0.0f, 4.0f);
+            all += weight;
+        }
+    const float* whole = obj <= a.meshes ? a.tones + 6 * size_t(obj) : nullptr;
+    const float near = held((all - 1.0f) / 7.0f, 0.0f, 1.0f), light = whole ? 0.2126f * whole[3] + 0.7152f * whole[4] + 0.0722f * whole[5] : 0.0f;
+    const float own = light > 0.01f ? held((0.2126f * whole[0] + 0.7152f * whole[1] + 0.0722f * whole[2]) / light, 0.8f, 1.25f) : 1.0f;
+    for (int k = 0; k < 3; ++k) {
+        const float by = sum[1][k] > 1e-5f * all ? sum[0][k] / sum[1][k] : 1.0f;
+        tone[k] = near * held(by, 0.25f, 4.0f) + (1.0f - near) * own;
+    }
+}
+// How far a pixel of hers is from what it was: a part of the larger of the two, in the channel where it is the most.
+STEP_IN float apartAt(const Args& a, unsigned p) {
+    const Four c = a.picture[p];
+    const float is[3] = {c.x, c.y, c.z}, *was = a.was + 3 * size_t(p);
+    float apart = 0;
+    for (int k = 0; k < 3; ++k)
+        if (is[k] != was[k]) apart = most(apart, fabsf(is[k] - was[k]) / most(1e-6f, most(is[k], was[k])));
+    return apart;
+}
+STEP_IN float eased(float v, float from, float to) {
+    const float t = held((v - from) / (to - from), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+// How far the picture about a pixel is off that tone, in stops, over five by five of the same surface: in the soft rim of a shadow that fell there, which
+// hers has with a hard edge, and along the edge of what was seen there.
+STEP_IN float offTone(const Args& a, int x, int y, unsigned obj, const float* tone) {
+    float sum[2][3] = {{0, 0, 0}, {0, 0, 0}}, off = 0, all = 0;
+    for (int dy = -2; dy <= 2; ++dy)
+        for (int dx = -2; dx <= 2; ++dx) {
+            const int xx = x + dx, yy = y + dy;
+            if (xx < 0 || yy < 0 || xx >= int(a.w) || yy >= int(a.h)) continue;
+            const size_t q = size_t(yy) * a.w + size_t(xx);
+            if (a.wasShows[q] != obj) continue;
+            for (int k = 0; k < 3; ++k) sum[0][k] += held(a.under[3 * q + k], 0.0f, 4.0f), sum[1][k] += held(a.was[3 * q + k], 0.0f, 4.0f);
+            all += 1;
+        }
+    // (What is next to black in both is no shadow's rim.)
+    for (int k = 0; k < 3; ++k)
+        if (most(sum[0][k], sum[1][k] * tone[k]) > 4e-3f * all) off = most(off, fabsf(log2f(most(sum[0][k], 1e-3f * all) / most(sum[1][k] * tone[k], 1e-3f * all))));
+    return off;
+}
+// Each pixel: the picture's own where nothing that moved comes near what is seen there; by as much more or less as hers is now where the light is
+// another; and hers where another place is seen, and beside that, for an outline's pixel has some of both. So it is in a reflection that is clearly
+// another: the picture's has what moved in it, as sharp as it was, and hers of then is not that to the pixel.
+extern "C" __global__ void stepOnto(Args a) {
+    const unsigned p = self();
+    if (p >= a.w * a.h) return;
+    const int x = int(p % a.w), y = int(p / a.w);
+    bool other = false;
+    for (int dy = -1; dy <= 1 && !other; ++dy)
+        for (int dx = -1; dx <= 1; ++dx) {
+            const int xx = x + dx, yy = y + dy;
+            if (xx >= 0 && yy >= 0 && xx < int(a.w) && yy < int(a.h) && elsewhere(a, unsigned(yy) * a.w + unsigned(xx))) other = true;
+        }
+    const Four c = a.picture[p];
+    float tone[3];
+    if (other) {
+        const float hers[3] = {c.x, c.y, c.z};
+        toneOf(a, x, y, a.shows[p], hers, a.touched[p] & step::TouchedMoving, tone);
+        a.onto[p] = Four{c.x * tone[0], c.y * tone[1], c.z * tone[2], c.w}, a.other[p] = 2;
+        atomicAdd(&a.counts->others, 1u);
+        return;
+    }
+    const unsigned how = a.touched[p];
+    const Four once = a.onto[p];
+    const float is[3] = {c.x, c.y, c.z}, stood[3] = {once.x, once.y, once.z}, *was = how & step::TouchedStood ? stood : a.was + 3 * size_t(p), *under = a.under + 3 * size_t(p);
+    float to[3] = {under[0], under[1], under[2]}, apart = 0;
+    bool same = true, seen = how & step::TouchedMaybe;  // (XPU2 is to look)
+    for (int k = 0; k < 3 && how; ++k) {
+        if (is[k] == was[k]) continue;
+        // (Less of it in the same measure, so that a shadow keeps what is drawn in the picture; more of it as much as there is.)
+        to[k] = is[k] < was[k] ? under[k] * most(is[k], 0.0f) / was[k] : under[k] + (is[k] - was[k]);
+        same = false, apart = most(apart, fabsf(is[k] - was[k]) / most(1e-6f, most(is[k], was[k])));
+    }
+    // (What is seen in a mirror or through glass is another where it is beside this pixel too: the finished picture's outline of it lies over both.)
+    float mirrored = 0;
+    for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx) {
+            const int xx = x + dx, yy = y + dy;
+            if (xx < 0 || yy < 0 || xx >= int(a.w) || yy >= int(a.h)) continue;
+            const unsigned q = unsigned(yy) * a.w + unsigned(xx);
+            if (a.touched[q] & 2u) mirrored = most(mirrored, apartAt(a, q));
+        }
+    float take = eased(mirrored, 0.1f, 0.4f);
+    if (take > 0 || (how & step::TouchedNear)) {
+        toneOf(a, x, y, a.shows[p], is, how & step::TouchedMoving, tone);
+        if (take < 1 && (how & step::TouchedNear)) take = most(take, eased(offTone(a, x, y, a.shows[p], tone), 0.4f, 1.0f));
+        for (int k = 0; k < 3; ++k) to[k] += take * (is[k] * tone[k] - to[k]);
+    }
+    for (int k = 0; k < 3; ++k) seen = seen || fabsf(to[k] - under[k]) > step::SeenFrom * most(fabsf(under[k]), fabsf(to[k]));
+    a.onto[p] = Four{to[0], to[1], to[2], 1.0f}, a.other[p] = seen ? 2 : same ? 0 : 1;
+    if (seen || !same) atomicAdd(seen ? &a.counts->others : &a.counts->shifted, 1u);
+}
+
+// --- Where something lies that has another pose -------------------------------------------------------------------------------------
+STEP_IN int ordered(float v) {
+    const int i = __float_as_int(v);
+    return i ^ (i >> 31 & 0x7fffffff);
+}
+extern "C" __global__ void stepBentNone(step::Bent a) {
+    const unsigned t = self();
+    if (t < step::BentRuns * 12) a.least[t] = ordered(t / 3 % 2 ? -__int_as_float(0x7f800000) : __int_as_float(0x7f800000));
+}
+extern "C" __global__ void stepBent(step::Bent a) {
+    const unsigned t = self(), threads = a.count < step::BentThreads ? a.count : step::BentThreads;
+    if (t >= threads) return;
+    const unsigned from = unsigned((unsigned long long)a.count * t / threads), to = unsigned((unsigned long long)a.count * (t + 1) / threads);
+    float lo[2][3], hi[2][3];
+    bool any = false;
+    for (unsigned k = from; k < to; ++k) {
+        const unsigned* of = a.triangles + 3 * size_t(k);
+        bool other = false;
+        for (int c = 0; c < 3 && !other; ++c)
+            for (int i = 0; i < 3; ++i) other = other || a.now[3 * size_t(of[c]) + i] != a.was[3 * size_t(of[c]) + i];
+        if (!other) continue;
+        for (int c = 0; c < 3; ++c)
+            for (int i = 0; i < 3; ++i) {
+                const float v[2] = {a.now[3 * size_t(of[c]) + i], a.was[3 * size_t(of[c]) + i]};
+                for (int q = 0; q < 2; ++q) {
+                    if (!any && !c) lo[q][i] = hi[q][i] = v[q];
+                    else lo[q][i] = least(lo[q][i], v[q]), hi[q][i] = most(hi[q][i], v[q]);
+                }
+            }
+        any = true;
+    }
+    if (!any) return;
+    int* box = a.least + 12 * size_t((unsigned long long)t * step::BentRuns / threads);
+    for (int q = 0; q < 2; ++q)
+        for (int i = 0; i < 3; ++i) atomicMin(box + 6 * q + i, ordered(lo[q][i])), atomicMax(box + 6 * q + 3 + i, ordered(hi[q][i]));
+}
+extern "C" __global__ void stepBentSaid(step::Bent a) {
+    const unsigned t = self();
+    if (t >= step::BentRuns * 2) return;
+    const int* from = a.least + 12 * (t / 2) + 6 * (t & 1);
+    rhealight::Bounds& to = (t & 1 ? a.boxWas : a.boxNow)[t / 2];
+    float side = 0, away = 0;
+    for (int i = 0; i < 3; ++i) {
+        to.lo[i] = __int_as_float(ordered(__int_as_float(from[i]))), to.hi[i] = __int_as_float(ordered(__int_as_float(from[3 + i])));
+        side = most(side, to.hi[i] - to.lo[i]), away = most(away, most(fabsf(to.lo[i]), fabsf(to.hi[i])));
+    }
+    if (to.lo[0] > to.hi[0]) return;  // (nothing of this run lies otherwise)
+    const float more = 1e-4f * side + 1e-5f * away + 1e-6f;
+    for (int i = 0; i < 3; ++i) to.lo[i] -= more, to.hi[i] += more;
 }
 
 // --- What leaves the card ---------------------------------------------------------------------------------------------------

@@ -81,7 +81,7 @@ class SampledInputs(unittest.TestCase):
         kernel = (ROOT / 'moonlightipr/src/device/kernel.cu').read_text(encoding='utf-8')
         asked = kernel[kernel.index('ML_INLINE void absent('):]
         asked = asked[:asked.index('// What is there of the surface:')]
-        self.assertIn('optixGetWorldRayDirection() * optixGetRayTmax(), 0.0f, nullptr, true);', asked)
+        self.assertIn('optixGetWorldRayDirection() * optixGetRayTmax(), 0.0f, nullptr, true, LAYER_FOR_PRESENCE);', asked)
         layers = kernel[kernel.index('ML_INLINE MappedSlots evalLayers('):kernel.index('ML_INLINE void absent(')]
         self.assertIn('const bool met = surface || (asked && !mesh.curves);', layers)
         self.assertIn('if (!met) continue;', layers)

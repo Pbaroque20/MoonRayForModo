@@ -312,6 +312,50 @@ public:
         cutsEdited(b);
         objectWarp.keepsAnswers = 0;
     }
+    // Things in the view pulled, or bent, the camera where it is and the lamps as they were (DESIGN.md 73): the light of every place stands, and what
+    // these change of it is told by rays, in the scene as it is and as it was (ObjectWarp::standing, here). What was worked out for places that had
+    // no light goes: some are elsewhere at each step.
+    void thingsMoved() {
+        Warped next;
+        next.w.swap(warped.w), next.depth.swap(warped.depth), next.state.swap(warped.state), next.from.swap(warped.from);
+        next.color.swap(warped.color), next.doubt.swap(warped.doubt);
+        away = false;
+        objectWarp.keepsAnswers = 0, objectWarp.guessStale = true;
+        last = Shown{}, warped = std::move(next), lastKind = 0, lastLaid = Laid{};
+        mesh.clear();
+        forgetSeen();
+    }
+    // What is on the screen for this view, where it is known (keepScreen); null: it is not.
+    const async::RenderResult* onScreen(const cpu::Plan& b) const {
+        return keptScreen.valid && keptScreen.w == b.width && keptScreen.h == b.height && sameCamera(keptScreen.camera, b.camera) &&
+                       keptScreen.picture.rgba.size() == size_t(b.width) * b.height * 4
+                   ? &keptScreen.picture
+                   : nullptr;
+    }
+    // The last step's picture, which was laid on that (ObjectWarp::laid), as what is on the screen now: with the samples each pixel had where nothing
+    // is to be seen to have changed, and none of XPU2's where something did (others: a pixel each, 2 there).
+    bool laidOnScreen(const cpu::Plan& b, const std::vector<std::uint8_t>& others) {
+        layDepths(), home();
+        const size_t n = size_t(b.width) * b.height;
+        if (!onScreen(b) || !warped.valid || others.size() != n || warped.color.size() != n * 3 || warped.depth.size() != n) return false;
+        async::RenderResult& to = keptScreen.picture;
+        if (to.counts.size() != n) to.counts.assign(n, 1u);
+        const size_t stride = to.aov.size() / n;
+        const RealtimeOutputs o = outputsOf(b);
+        parallel(std::max(1u, op.threads), b.height, [&](size_t y) {
+            for (size_t i = y * b.width; i < (y + 1) * b.width; ++i) {
+                std::copy_n(&warped.color[i * 3], 3, &to.rgba[i * 4]);
+                if (others[i] < 2) continue;
+                to.counts[i] = 1, to.rgba[i * 4 + 3] = warped.depth[i] > 0 ? 1.0f : 0.0f;
+                if (!stride) continue;
+                std::fill_n(&to.aov[i * stride], stride, 0.0f);
+                if (o.depthMin >= 0) to.aov[i * stride + size_t(o.depthMin)] = warped.depth[i];
+                if (o.depthMax >= 0) to.aov[i * stride + size_t(o.depthMax)] = warped.depth[i];
+            }
+        });
+        copied(to, warped.screen);
+        return true;
+    }
     // XPU2 at rest (DESIGN.md 24): Rhea draws the camera's moves, XPU2 the camera at rest. Whether the plan's camera, or
     // the picture's size, is another than the one last seen (see): a camera move.
     bool movedSince(const cpu::Plan& b) const {
@@ -1558,6 +1602,15 @@ public:
     void keepScreenPublished(const cpu::Plan& b) {
         if (lastKind == 1) layDepths(), keepScreen(b, warpPicture);
         else if (lastKind == 2) keepScreen(b, shownCopy);
+    }
+    // The same without its outputs, for a drag that begins: 4 ms of 1920 x 1080, where they took it ten.
+    void keepScreenAlone(const cpu::Plan& b) {
+        if (lastKind == 1) layDepths();
+        async::RenderResult& from = lastKind == 1 ? warpPicture : shownCopy;
+        std::vector<float> outputs;
+        outputs.swap(from.aov);
+        keepScreenPublished(b);
+        outputs.swap(from.aov);
     }
     // The kept screen as this frame's warp, where it is of this camera and size: true where it is.
     bool screenWarp(const cpu::Plan& b) {

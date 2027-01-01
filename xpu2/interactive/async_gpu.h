@@ -554,6 +554,163 @@ public:
         return true;
     }
     size_t placementsMoved_ = 0, posesMade_ = 0;  // what the last such edit moved, and the meshes it posed
+    // The scene as the card has it now, held for as long as things in it are pulled (rhea/DESIGN.md 73): Rhea's light asks it what they change. Nothing is
+    // copied: each step makes trees and tables of its own, and these stay. False: there is no scene to hold.
+    bool keepBefore() {
+        letBefore();
+        if (!plan_ || !scene_.traversable || !scene_.geometry || !scene_.meshAttributes || geometryHost_.size() != plan_->meshes.size()) return false;
+        before_.plan = plan_, before_.top = scene_.traversable, before_.geometry = scene_.geometry, before_.attributes = scene_.meshAttributes;
+        before_.meshes = geometryHost_, before_.keep = tops_;
+        for (const auto& [mesh, entry] : meshCache_) before_.keep.insert(before_.keep.end(), entry.keep.begin(), entry.keep.end());
+        for (const auto& [mesh, placed] : placedKeep_) before_.keep.insert(before_.keep.end(), placed.begin(), placed.end());
+        return true;
+    }
+    void letBefore() {
+        for (B& b : before_.keep) rheaOutgrown_.push_back(std::move(b));  // (given back when nothing is out that could read them)
+        for (B* b : {&before_.geometry, &before_.attributes})
+            if (*b) rheaOutgrown_.push_back(std::move(*b));
+        before_ = Before{}, things_ = Things{};
+    }
+    bool hasBefore() const { return before_.plan != nullptr; }
+    // What is another of its things since: a byte a mesh (0 it stands, 1 it moved, 2 it has another pose), the boxes round those that moved, where they
+    // are and where they were, at most so many of each, and which meshes have another pose: where these lie the card alone knows (StepCard::things).
+    struct Moved {
+        std::vector<unsigned char> which;
+        std::vector<rhealight::Bounds> now, was;
+        std::vector<unsigned> bent;
+    };
+    bool movedSince(Moved& to, size_t most) {
+        to = Moved{};
+        if (!before_.plan || !plan_ || before_.plan->meshes.size() != plan_->meshes.size()) return false;
+        to.which.assign(plan_->meshes.size(), 0);
+        std::vector<unsigned> which;
+        for (unsigned i = 0; i < plan_->meshes.size(); ++i) {
+            const cpu::Mesh &x = before_.plan->meshes[i], &y = plan_->meshes[i];
+            const bool bent = x.data != y.data;
+            if (!bent && x.instance == y.instance && std::memcmp(x.objectToWorld, y.objectToWorld, sizeof x.objectToWorld) == 0) continue;
+            if (y.volume >= 0) return false;  // (fog or smoke that moves: Rhea's picture has none of it to tell by)
+            if (bent) to.which[i] = 2, to.bent.push_back(i);
+            else to.which[i] = 1, which.push_back(i);
+        }
+        // (A few things have a box for each part of them: round a wiper that lies aslant one box is nearly all air.)
+        const unsigned parts = which.empty() ? 1u : std::max(1u, unsigned(most / which.size()));
+        for (const unsigned i : which) boxesOf(plan_->meshes[i], parts, to.now), boxesOf(before_.plan->meshes[i], parts, to.was);
+        // Those that lie together have one box: the largest parted in two at the middle of its longest side, until there are as many as there is room for.
+        const auto join = [](rhealight::Bounds& a, const rhealight::Bounds& b) {
+            for (int k = 0; k < 3; ++k) a.lo[k] = std::min(a.lo[k], b.lo[k]), a.hi[k] = std::max(a.hi[k], b.hi[k]);
+        };
+        struct Lot {
+            std::vector<unsigned> of;
+            rhealight::Bounds now, was;
+            bool whole = false;
+        };
+        const auto lotOf = [&](std::vector<unsigned> of) {
+            Lot l;
+            l.now = to.now[of[0]], l.was = to.was[of[0]], l.whole = of.size() < 2;
+            for (const unsigned k : of) join(l.now, to.now[k]), join(l.was, to.was[k]);
+            l.of = std::move(of);
+            return l;
+        };
+        const auto side = [](const rhealight::Bounds& b, int k) { return b.hi[k] - b.lo[k]; };
+        const auto longest = [&](const rhealight::Bounds& b) { return side(b, 0) >= side(b, 1) ? side(b, 0) >= side(b, 2) ? 0 : 2 : side(b, 1) >= side(b, 2) ? 1 : 2; };
+        std::vector<Lot> lots;
+        if (!to.now.empty() && most) {
+            std::vector<unsigned> all(to.now.size());
+            std::iota(all.begin(), all.end(), 0u);
+            lots.push_back(lotOf(std::move(all)));
+        }
+        while (!lots.empty() && lots.size() < most) {
+            size_t at = lots.size();
+            for (size_t k = 0; k < lots.size(); ++k)
+                if (!lots[k].whole && (at == lots.size() || side(lots[k].now, longest(lots[k].now)) > side(lots[at].now, longest(lots[at].now)))) at = k;
+            if (at == lots.size()) break;
+            const int axis = longest(lots[at].now);
+            const float middle = lots[at].now.lo[axis] + lots[at].now.hi[axis];
+            std::vector<unsigned> low, high;
+            for (const unsigned k : lots[at].of) (to.now[k].lo[axis] + to.now[k].hi[axis] < middle ? low : high).push_back(k);
+            if (low.empty() || high.empty()) {
+                lots[at].whole = true;
+                continue;
+            }
+            lots[at] = lotOf(std::move(low)), lots.push_back(lotOf(std::move(high)));
+        }
+        to.now.clear(), to.was.clear();
+        for (const Lot& l : lots) to.now.push_back(l.now), to.was.push_back(l.was);
+        return true;
+    }
+    // The boxes round so many parts of a mesh in its own space, as they lie along its longest side; one that holds nothing is not among them.
+    static std::vector<std::array<float, 6>> partsOf(const cpu::MeshData& d, unsigned many) {
+        constexpr float None = std::numeric_limits<float>::infinity();
+        const std::array<float, 6> none{None, None, None, -None, -None, -None};
+        const auto take = [](std::array<float, 6>& to, const float* p, float round) {
+            for (int k = 0; k < 3; ++k) to[k] = std::min(to[k], p[k] - round), to[k + 3] = std::max(to[k + 3], p[k] + round);
+        };
+        // (each(a part's points, how many, how round): a triangle's, a curve's span's or a point's own)
+        const auto pieces = [&d](const auto& each) {
+            const float* points[4];
+            float round[4] = {0, 0, 0, 0};
+            if (d.curveBasis) {
+                const size_t all = d.curvePoints.size() / 4;
+                for (size_t k = 0; k < all; ++k) {
+                    // (From one control point to the next three, whichever span they are of: none of a span's lies outside.)
+                    const size_t last = std::min(all, k + 4);
+                    for (size_t j = k; j < last; ++j) points[j - k] = &d.curvePoints[4 * j], round[j - k] = d.curvePoints[4 * j + 3];
+                    each(points, last - k, round);
+                }
+            } else if (!d.pointRadius.empty() || d.triangles.empty())
+                for (size_t k = 0; k < d.positions.size(); ++k) points[0] = &d.positions[k].x, round[0] = k < d.pointRadius.size() ? d.pointRadius[k] : 0.0f, each(points, size_t(1), round);
+            else
+                for (const cpu::Tri& t : d.triangles) points[0] = &d.positions[t.a].x, points[1] = &d.positions[t.b].x, points[2] = &d.positions[t.c].x, each(points, size_t(3), round);
+        };
+        std::array<float, 6> all = none;
+        pieces([&](const float* const* p, size_t n, const float* round) {
+            for (size_t k = 0; k < n; ++k) take(all, p[k], round[k]);
+        });
+        if (many < 2 || !(all[0] <= all[3])) return {all};
+        int axis = 0;
+        for (int k = 1; k < 3; ++k)
+            if (all[k + 3] - all[k] > all[axis + 3] - all[axis]) axis = k;
+        const float per = float(many) / std::max(all[axis + 3] - all[axis], 1e-30f);
+        std::vector<std::array<float, 6>> out(many, none);
+        pieces([&](const float* const* p, size_t n, const float* round) {
+            float middle = 0;
+            for (size_t k = 0; k < n; ++k) middle += p[k][axis] / float(n);
+            auto& to = out[size_t(std::clamp((middle - all[axis]) * per, 0.0f, float(many - 1)))];
+            for (size_t k = 0; k < n; ++k) take(to, p[k], round[k]);
+        });
+        out.erase(std::remove_if(out.begin(), out.end(), [](const auto& b) { return !(b[0] <= b[3]); }), out.end());
+        return out;
+    }
+    // The boxes round so many parts of a mesh where it stands, a little larger than they are, for what a hit on it may be off by.
+    void boxesOf(const cpu::Mesh& m, unsigned many, std::vector<rhealight::Bounds>& to) {
+        const auto entry = meshCache_.find(m.data.get());
+        std::vector<std::array<float, 6>> made;
+        auto& own = entry != meshCache_.end() ? entry->second.boxes : made;
+        if (own.empty() || (entry != meshCache_.end() && entry->second.boxesOf != many)) {
+            own = partsOf(*m.data, many);
+            if (entry != meshCache_.end()) entry->second.boxesOf = many;
+        }
+        for (const auto& box : own) to.push_back(placed(box, m));
+    }
+    static rhealight::Bounds placed(const std::array<float, 6>& own, const cpu::Mesh& m) {
+        constexpr float None = std::numeric_limits<float>::infinity();
+        rhealight::Bounds b;
+        for (int k = 0; k < 3; ++k) b.lo[k] = own[k], b.hi[k] = own[k + 3];
+        if (m.instance && own[0] <= own[3]) {
+            const float* t = m.objectToWorld;
+            for (int i = 0; i < 3; ++i) b.lo[i] = None, b.hi[i] = -None;
+            for (int k = 0; k < 8; ++k)
+                for (int i = 0; i < 3; ++i) {
+                    const float at = own[k & 1 ? 3 : 0] * t[i] + own[k & 2 ? 4 : 1] * t[3 + i] + own[k & 4 ? 5 : 2] * t[6 + i] + t[9 + i];
+                    b.lo[i] = std::min(b.lo[i], at), b.hi[i] = std::max(b.hi[i], at);
+                }
+        }
+        float side = 0, away = 0;
+        for (int i = 0; i < 3; ++i) side = std::max(side, b.hi[i] - b.lo[i]), away = std::max({away, std::fabs(b.lo[i]), std::fabs(b.hi[i])});
+        const float more = 1e-4f * side + 1e-5f * away + 1e-6f;
+        for (int i = 0; i < 3; ++i) b.lo[i] -= more, b.hi[i] += more;
+        return b;
+    }
     // A plan's lights with their tables' places on the card; false where one of them is not there.
     bool lightsHere(const cpu::Plan& plan, std::vector<lights::Light>& deviceLights) const {
         deviceLights = plan.lights;
@@ -3317,6 +3474,7 @@ public:
     // back says no more than that the launch is over. soft: the grid's nodes whose smoothed light they take (0: none).
     struct RheaPlace {
         CUdeviceptr asks = 0, out = 0, soft = 0;
+        rhealight::Trails trails;  // (on the card)
     };
     const void* rheaLaunch(const rhealight::Job& job, const rhealight::Ask* asks, size_t count, bool hitsAlone, const std::function<void()>& meanwhile,
                            const RheaTaking& taking, const RheaPlace* place = nullptr) {
@@ -3419,8 +3577,20 @@ public:
         const bool ahead = job.s.tolds && !hitsAlone;
         if (ahead) {
             const size_t bytes = size_t(job.s.tolds) * sizeof(rhealight::Told);
-            const bool full = r.done && static_cast<const U32*>(r.countsHost->host())[3] > job.s.tolds / 2, moved = r.toldMade != job.toldMade;
-            const bool kept = moved && !full && job.toldKept && job.s.keep > 0 && r.told && r.told->bytes >= bytes;
+            const bool full = r.done && static_cast<const U32*>(r.countsHost->host())[3] > job.s.tolds / 2;
+            bool moved = r.toldMade != job.toldMade, first = false;
+            // (What was told as a view was drawn before anything of it moved stays as it is while that goes on: Settings::once.)
+            if (!job.here) {
+                if (r.once) rheaOutgrown_.push_back(std::move(r.once)), r.once = nullptr;
+                r.onceMade = 0;
+            } else if (!job.s.boundsAll) r.onceMade = job.toldMade + 1, r.onceThere = false;
+            else if (r.onceMade && !r.onceThere) {
+                r.onceThere = r.told && r.told->bytes >= bytes && r.toldMade + 1 == r.onceMade;
+                if (r.onceThere) std::swap(r.told, r.once), r.toldMade = 0, r.keeps = false;
+                else r.onceMade = 0;
+                moved = true, first = true;
+            }
+            const bool kept = moved && !first && !full && job.toldKept && job.s.keep > 0 && r.told && r.told->bytes >= bytes;
             if (kept) std::swap(r.told, r.before);  // (what was told until something moved)
             if (room(r.told, bytes) || moved || full) {
                 gpu::Driver::check(driver.cuMemsetD8Async_p(r.told->pointer, 0, bytes, stream_));
@@ -3429,6 +3599,7 @@ public:
             }
             L.s.told = reinterpret_cast<rhealight::Told*>(r.told->pointer);
             L.s.before = r.keeps ? reinterpret_cast<const rhealight::Told*>(r.before->pointer) : nullptr;
+            L.s.once = job.here && job.s.boundsAll && r.onceMade && r.onceThere ? reinterpret_cast<const rhealight::Told*>(r.once->pointer) : nullptr;
             L.s.toldUsed = reinterpret_cast<U32*>(r.counts->pointer) + 3;
             room(r.own, count * sizeof(rhealight::Own));
             L.own = reinterpret_cast<rhealight::Own*>(r.own->pointer);
@@ -3478,6 +3649,16 @@ public:
         } else if (!job.stoodMade)
             for (B* b : {&r.stood, &r.stoodGrads, &r.goneTold})  // (that light let go: 300 MB for the coffee maker)
                 if (*b) rheaOutgrown_.push_back(std::move(*b)), *b = nullptr, r.stoodMade = r.goneMade = 0;
+        // Or the store's own light as it stands, and what things that moved changed of it, asked of the scene as it was too (rhea/DESIGN.md 73).
+        L.s.bounds = nullptr, L.s.moved = nullptr;
+        if (job.here) L.s.stood = L.s.store, L.s.store.slots = nullptr, L.s.store.grads = nullptr, L.s.store.extras = nullptr;
+        if (job.here && job.s.boundsAll && job.s.boundsAll == things_.all && before_.plan) {
+            L.s.bounds = reinterpret_cast<const rhealight::Bounds*>(things_.bounds), L.s.moved = reinterpret_cast<const unsigned char*>(things_.which);
+            L.before.top = U64(before_.top), L.before.geometry = reinterpret_cast<const void*>(before_.geometry->pointer);
+            L.before.attributes = reinterpret_cast<const void*>(before_.attributes->pointer);
+        } else
+            L.s.boundsNow = L.s.boundsAll = 0;
+        L.s.trails = place ? place->trails : rhealight::Trails{};
         if (place) L.s.soft = reinterpret_cast<const rhealight::Soft*>(place->soft);
         else if (job.s.soft) {
             const size_t bytes = size_t(job.s.softW) * size_t(job.s.softH) * sizeof(rhealight::Soft);
@@ -4503,8 +4684,22 @@ private:
         mixed::Geometry geometry{};
         shade::MeshAttributes attributes{};
         MeshMotion motion{};
+        std::vector<std::array<float, 6>> boxes;  // round so many parts of it in its own space, once they were asked for (boxesOf)
+        unsigned boxesOf = 0;
     };
     std::map<const cpu::MeshData*, MeshEntry> meshCache_;
+    // The scene before a drag (keepBefore), and where what moved since is told of on the card (StepCard::things): the boxes, a byte a mesh.
+    struct Before {
+        cpu::PlanView plan;
+        OptixTraversableHandle top = 0;
+        B geometry, attributes;
+        std::vector<mixed::Geometry> meshes;
+        std::vector<B> keep;
+    } before_;
+    struct Things {
+        CUdeviceptr bounds = 0, which = 0;
+        unsigned now = 0, all = 0;
+    } things_;
     size_t movedLightsScratch_ = 0;
     U32 movedLightSlots_ = 0;
     // A moving mesh's time steps on the device (MeshMotion): tables of device pointers to arrays there, kept with it.
@@ -6053,8 +6248,11 @@ private:
         std::string failure;
         double seconds = 0, linkSeconds = 0;
         // A launch's buffers each way, the view's tables on the card and which making each is of; what a launch counts.
-        B asksHost, asks, litHost, lit, launch, camera, facings, sky, plain, guess, soft, angles, angled, counts, countsHost, told, before, own;
+        B asksHost, asks, litHost, lit, launch, camera, facings, sky, plain, guess, soft, angles, angled, counts, countsHost, told, before, once, own;
         bool keeps = false;  // before: the table until something moved
+        // once: the table of a view drawn before anything of it moved (Settings::once), of which making, counted from one; and whether it lies there.
+        U64 onceMade = 0;
+        bool onceThere = false;
         // The light that stands while lamps change (rheaStands): its cells, those lamps as they were, what is told of them.
         B stood, stoodGrads, gone, goneTold;
         U64 facingsMade = 0, skyMade = 0, guessMade = 0, plainMade = 0, softMade = 0, anglesMade = 0, toldMade = 0, stoodMade = 0, goneMade = 0;

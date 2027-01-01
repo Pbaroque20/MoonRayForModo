@@ -24,9 +24,10 @@ public:
     bool ready() {
         if (tried) return kernel[Home] != nullptr;
         tried = true;
-        static const char* const names[Kernels] = {"stepAsks", "stepStood", "stepTaken", "stepStand", "stepNodes", "stepBroad", "stepFade", "stepShares", "stepGuessed", "stepColours",
+        static const char* const names[Kernels] = {"stepAsks", "stepStays", "stepStood", "stepTaken", "stepStand", "stepNodes", "stepBroad", "stepFade", "stepShares", "stepGuessed", "stepColours",
                                                    "stepCells", "stepNear", "stepDetails", "stepSmooth", "stepLay", "stepSkies", "stepOver", "stepOutlines", "stepOutlineAsks",
-                                                   "stepOutlined", "stepLostAsks", "stepLost", "stepLostSky", "stepMixedIn", "stepOutlinesIn", "stepPaint", "stepHome"};
+                                                   "stepOutlined", "stepLostAsks", "stepLost", "stepLostSky", "stepMixedIn", "stepOutlinesIn", "stepWas", "stepOnto", "stepBentNone",
+                                                   "stepBent", "stepBentSaid", "stepPaint", "stepHome"};
         if (lane.options_.stepPtx.empty()) return false;
         const auto began = std::chrono::steady_clock::now();
         if (lane.driver.cuModuleLoadData_p(&module, lane.options_.stepPtx.c_str()) != CUDA_SUCCESS) return module = nullptr, false;
@@ -45,6 +46,7 @@ public:
         const size_t pixels = size_t(w) * h, points = pixels / 4, sky = pixels / 2 * 3 * sizeof(float), cells = (gw - 1) * (gh - 1);
         fits([&] {
             memoryFor(gw * gh, cells, pixels);
+            room(bare, pixels * sizeof(step::Four)), room(clearOn, pixels);
             room(asks, points * sizeof(rhealight::Ask)), room(lit, points * sizeof(rhealight::Lit)), room(list, points * 4), room(behind, sky), room(behindAt, cells * 4);
             room(edgeAsks, points / 2 * sizeof(rhealight::Ask)), room(met, points / 2 * sizeof(rhealight::Met)), room(mixed, points / 8 * sizeof(step::Four));
             room(lost, points / 2 * 4), room(lostSky, points / 2 * 4), room(detailsOn, cells * sizeof(step::Detail));
@@ -74,7 +76,7 @@ private:
         } catch (const std::runtime_error& e) {
             if (std::string(e.what()).compare(0, 12, "CUDA error 2") != 0 || std::isdigit((unsigned char)(e.what()[12]))) throw;
         }
-        noRoom = true, drawnHere = false, gridW = keptW = 0;
+        noRoom = true, drawnHere = laid_ = false, gridW = keptW = 0, underIs = wasIs = trailsIs = 0;
         for (B* b : buffers()) b->reset();
         lampsAre.clear();
         return false;
@@ -97,7 +99,15 @@ private:
         });
         const bool stands = g.keeps == 2 && keptW == a.w && keptH == a.h && keptStep == a.step;
         keptW = 0;  // (till this one is whole)
-        if (g.keeps) room(kept, pixels * 4);
+        a.trails = trailsFor(g, a, nodes, pixels), trailed = a.trails != 0;
+        if (g.keeps || a.trails) room(kept, pixels * 4);
+        if (g.under.number) room(touchedOn, pixels), room(ontoOn, pixels * sizeof(step::Four));
+        if (a.trails || marked)
+            on([&] {
+                given(a), a.asks = in<rhealight::Ask>(gridAsks);
+                run(Stays, nodes, a);
+                marked = a.trails != 0;
+            });
         a.turn = ++turn;
         if (!stands) {
             g.turn(a.step);
@@ -171,6 +181,7 @@ private:
         lap("chosen");
         if (stands) room(allAsks, std::max<size_t>(count, 1) * sizeof(rhealight::Ask)), room(met, std::max<size_t>(count, 1) * sizeof(rhealight::Met));
         given(a);
+        a.kept = g.keeps || a.trails ? in<unsigned>(kept) : nullptr, a.touched = g.under.number ? in<unsigned char>(touchedOn) : nullptr;
         on([&] {
             lane.copyIn(behindAt, behindAtHost->host(), cells * 4), lane.copyIn(detailsOn, detailsHost->host(), details.size() * sizeof(step::Detail));
             a.asks = in<rhealight::Ask>(stands ? allAsks : asks), a.count = unsigned(details.size());
@@ -195,9 +206,11 @@ private:
         made.details = count, made.stood = (count - fresh) + (stands ? nodes - told_->asked : 0);
         lap("light 2");
         // (The colours without the lamps and the lens, where there are any or the next step goes on from them, apart from the picture itself.)
-        const bool apart = g.keeps || a.lampCount || a.glass;
-        if (apart) room(bare, pixels * sizeof(step::Four));
-        a.bare = in<step::Four>(apart ? bare : picture), a.kept = g.keeps ? in<unsigned>(kept) : nullptr;
+        // (And its lone pixels in mirrors and behind glass are seen to on the way from one to the other.)
+        constexpr bool apart = true;
+        room(bare, pixels * sizeof(step::Four)), room(clearOn, pixels);
+        a.clear = in<unsigned char>(clearOn);
+        a.bare = in<step::Four>(apart ? bare : picture), a.onto = g.under.number ? in<step::Four>(ontoOn) : nullptr;
         on([&] {
             if (blocks) lane.copyIn(behind, behindHost->host(), behindBytes);
             a.lit = in<rhealight::Lit>(lit), a.asks = in<rhealight::Ask>(asks), a.count = unsigned(fresh);
@@ -205,6 +218,7 @@ private:
             told();
         });
         if (refused(made)) return false;
+        made.stood += told_->still;
         if (const size_t skyless = told_->skyless) {
             lane.ensure(listHost, skyless * 4), lane.ensure(skiesHost, skyless * 12), room(skies, skyless * 12);
             on([&] { lane.copyOut(listHost, list, skyless * 4), wait(); });
@@ -228,8 +242,9 @@ private:
             if (!outlines(g, a, edges)) return false;
         }
         lap("outlines");
+        if (!under(g, a, pixels, made)) return false;
         on([&] {
-            if (g.table.size) {
+            if (g.table.size && !g.under.first) {
                 run(Paint, pixels, a);
                 lane.copyOut(drawnHost, drawn, pixels * 4);
             }
@@ -237,7 +252,12 @@ private:
         });
         lap("painted");
         if (g.keeps) keptW = a.w, keptH = a.h, keptStep = a.step;
-        made.counts = *told_, made.drawn = g.table.size ? as<std::uint8_t>(drawnHost) : nullptr;
+        if (a.trails == 1) {
+            lane.ensure(usedHost, 4);
+            on([&] { lane.copyOut(usedHost, usedOn, 4), wait(); });
+            trailsIs = g.under.number, made.legs = *as<unsigned>(usedHost), made.legsMost = trailsAt.most;
+        }
+        made.counts = *told_, made.drawn = g.table.size && !g.under.first ? as<std::uint8_t>(drawnHost) : nullptr;
         last = a, drawnHere = true;
         return true;
     }
@@ -258,11 +278,117 @@ public:
         return true;
     }
 
+    // What moved since the lane was told to hold the scene (GpuLane::keepBefore), put where the light's launches and the pictures find it: how many boxes
+    // there are round where things are (now), and with those round where they were (all; 0: nothing moved); which: a byte a mesh, as Args::moved.
+    // False: it cannot be told.
+    bool things(unsigned& now, unsigned& all, std::vector<unsigned char>& which) {
+        now = all = 0;
+        GpuLane::Moved m;
+        if (!ready() || !lane.movedSince(m, rhealight::MovedMost / 2)) return false;
+        // (With something bent among them, whose boxes take half the room, the others lie in fewer.)
+        if (!m.bent.empty() && m.now.size() > rhealight::MovedMost / 2 - step::BentRuns) lane.movedSince(m, rhealight::MovedMost / 2 - step::BentRuns);
+        const unsigned of = unsigned(m.now.size()), bent = m.bent.empty() ? 0u : step::BentRuns;
+        now = of + bent, all = 2 * now;
+        std::vector<rhealight::Bounds> boxes(all);
+        std::copy(m.now.begin(), m.now.end(), boxes.begin()), std::copy(m.was.begin(), m.was.end(), boxes.begin() + of + bent);
+        if (!fits([&] { return room(boundsOn, rhealight::MovedMost * sizeof(rhealight::Bounds)), room(movedOn, m.which.size()), room(leastOn, step::BentRuns * 12 * 4), true; })) return false;
+        on([&] {
+            lane.copyIn(movedOn, m.which.data(), m.which.size());
+            if (all) lane.copyIn(boundsOn, boxes.data(), boxes.size() * sizeof(rhealight::Bounds));
+            if (!bent) return;
+            step::Bent b;
+            b.least = in<int>(leastOn), b.boxNow = in<rhealight::Bounds>(boundsOn) + of, b.boxWas = b.boxNow + of + bent;
+            run(BentNone, step::BentRuns * 12, b);
+            for (const unsigned k : m.bent) {
+                const mixed::Geometry &is = lane.geometryHost_[k], &was = lane.before_.meshes[k];
+                b.now = &is.vertices->x, b.was = &was.vertices->x, b.triangles = &is.triangles->a, b.count = is.triangleCount;
+                run(Bent, std::min(b.count, step::BentThreads), b);
+            }
+            run(BentSaid, step::BentRuns * 2, b);
+        });
+        meshes_ = unsigned(m.which.size());
+        lane.things_ = {boundsOn->pointer, movedOn->pointer, now, all};
+        which = std::move(m.which);
+        return true;
+    }
+    // How far each pixel of the last picture is another than the one it was laid on (Args::other); false: it was laid on none.
+    bool others(std::vector<std::uint8_t>& to) {
+        if (!laid_) return false;
+        const size_t pixels = size_t(last.w) * last.h;
+        lane.ensure(otherHost, pixels);
+        on([&] { lane.copyOut(otherHost, otherOn, pixels), wait(); });
+        to.assign(as<std::uint8_t>(otherHost), as<std::uint8_t>(otherHost) + pixels);
+        return true;
+    }
+    // The picture under the last ones let go of, and the scene it was of.
+    void letUnder() {
+        underIs = wasIs = trailsIs = 0, laid_ = false, meshes_ = 0;
+        lane.letBefore();
+    }
+
 private:
+    // Whether the view's points leave the ways their light came along (1: the one before anything moves), or stay by them (2: the next ones); 0: neither.
+    int trailsFor(const step::Given& g, const step::Args& a, size_t nodes, size_t pixels) {
+        if (!g.trails || !g.under.number || g.keeps || !g.job->here || !g.job->s.tolds) return trailsIs = 0;
+        if (!g.under.first) return trailsIs == g.under.number && trailsAt.wide == a.w && trailsAt.first == pixels ? 2 : 0;
+        trailsIs = 0;
+        // (The Cobra's view has three a point and a point for every fourth pixel. No more than a quarter of what the card has left: a point whose ways found
+        // no room is looked at each time.)
+        size_t most = pixels + 4 * nodes, left = 0, all = 0;
+        if (const size_t have = legsOn ? legsOn->bytes / sizeof(rhealight::Leg) : 0; have < most && lane.memoryInfo(left, all))
+            most = std::max(have, std::min(most, left / 4 / sizeof(rhealight::Leg)));
+        if (most < 2 * nodes) return 0;
+        try {
+            room(lastOn, (pixels + nodes) * 4), room(legsOn, most * sizeof(rhealight::Leg)), room(usedOn, 4);
+        } catch (const std::runtime_error&) {
+            for (B* b : {&lastOn, &legsOn, &usedOn}) b->reset();
+            return 0;
+        }
+        on([&] { clear(lastOn, (pixels + nodes) * 4), clear(usedOn, 4); });
+        trailsAt = {in<unsigned>(lastOn), in<rhealight::Leg>(legsOn), in<unsigned>(usedOn), unsigned(most), a.w, unsigned(pixels)};
+        return 1;
+    }
+    // The view laid on the picture under it (Given::under), or kept as what the next ones are told by; where that is not there, as it is.
+    bool under(step::Given& g, step::Args& a, size_t pixels, step::Made& made) {
+        laid_ = false;
+        if (!g.under.number) return true;
+        if (g.under.first) {
+            room(wasOn, pixels * 12), room(wasShows, pixels * 4), room(wasFaces, pixels * 4), room(underOn, pixels * 12);
+            if (underIs != g.under.number) {
+                lane.ensure(underHost, pixels * 12);
+                float* to = as<float>(underHost);
+                const auto row = [&](size_t y) {
+                    for (size_t i = y * a.w; i < (y + 1) * a.w; ++i)
+                        for (int c = 0; c < 3; ++c) to[3 * i + c] = std::isfinite(g.under.rgba[4 * i + c]) ? g.under.rgba[4 * i + c] : 0.0f;
+                };
+                if (lane.rheaFills) lane.rheaFills(a.h, row);
+                else
+                    for (size_t y = 0; y < a.h; ++y) row(y);
+            }
+            const size_t tones = (size_t(g.under.meshes) + 1) * 6 * sizeof(float);
+            room(tonesOn, tones);
+            a.was = in<float>(wasOn), a.wasShows = in<unsigned>(wasShows), a.wasFaces = in<unsigned>(wasFaces), a.under = in<float>(underOn);
+            a.tones = in<float>(tonesOn), a.meshes = g.under.meshes;
+            on([&] {
+                if (underIs != g.under.number) lane.copyIn(underOn, underHost->host(), pixels * 12);
+                clear(tonesOn, tones);
+                run(Was, pixels, a);
+            });
+            underIs = wasIs = g.under.number, underW = a.w, underH = a.h;
+            return true;
+        }
+        if (wasIs != g.under.number || underW != a.w || underH != a.h || !movedOn) return true;
+        room(otherOn, pixels);
+        a.under = in<float>(underOn), a.was = in<float>(wasOn), a.wasShows = in<unsigned>(wasShows), a.wasFaces = in<unsigned>(wasFaces), a.onto = in<step::Four>(ontoOn);
+        a.other = in<unsigned char>(otherOn), a.moved = in<unsigned char>(movedOn), a.meshes = meshes_, a.tones = in<float>(tonesOn);
+        on([&] { run(Onto, pixels, a); });
+        a.picture = a.onto;  // (what is painted, and what is brought home)
+        return laid_ = made.laid = true;
+    }
     using B = gpu::B;
     GpuLane& lane;
-    enum Kernel { Asks, Stood, Taken, Stand, Nodes, Broad, Fade, Shares, Guessed, Colours, Cells, Near, Details, Smooth, Lay, Skies, Over, Outlines, OutlineAsks, Outlined, LostAsks, Lost, LostSky,
-                  MixedIn, OutlinesIn, Paint, Home, Kernels };
+    enum Kernel { Asks, Stays, Stood, Taken, Stand, Nodes, Broad, Fade, Shares, Guessed, Colours, Cells, Near, Details, Smooth, Lay, Skies, Over, Outlines, OutlineAsks, Outlined, LostAsks, Lost, LostSky,
+                  MixedIn, OutlinesIn, Was, Onto, BentNone, Bent, BentSaid, Paint, Home, Kernels };
     CUmodule module = nullptr;
     CUfunction kernel[Kernels] = {};
     bool tried = false;
@@ -273,10 +399,11 @@ private:
         const GpuLane::Beside beside(lane);
         f();
     }
-    void run(Kernel k, size_t threads, const step::Args& a) {
+    template <class T>
+    void run(Kernel k, size_t threads, const T& a) {
         if (!threads) return;
         constexpr unsigned Block = 256;
-        void* given[] = {const_cast<step::Args*>(&a)};
+        void* given[] = {const_cast<T*>(&a)};
         gpu::launched("Rhea's picture");
         gpu::Driver::check(lane.driver.cuLaunchKernel_p(kernel[k], unsigned((threads + Block - 1) / Block), 1, 1, Block, 1, 1, 0, lane.stream_, given, nullptr));
     }
@@ -300,7 +427,7 @@ private:
         return made.never;
     }
     bool light(const rhealight::Job& job, const B& from, const B& to, size_t count, const B* soft, bool hitsAlone, const std::function<void()>& meanwhile) {
-        const GpuLane::RheaPlace place{from->pointer, to->pointer, soft ? (*soft)->pointer : 0};
+        const GpuLane::RheaPlace place{from->pointer, to->pointer, soft ? (*soft)->pointer : 0, trailed && !hitsAlone ? trailsAt : rhealight::Trails{}};
         return lane.rheaLaunch(job, nullptr, count, hitsAlone, meanwhile, {}, &place) != nullptr;
     }
 
@@ -385,12 +512,20 @@ private:
     // --- The card's memory ---
     B gridAsks, gridLit, nodesOn, ways, roughs, broad[2], fadeAt[2], list, softs, cellsOn, kinds, nearCells, cellRanks, detailsOn, behindAt, behind, skies, asks, lit, edgeAsks, met,
         picture, bare, kept, allAsks, facing, shows, edgesOn, lost, lostSky, mixed, drawn, homeOn, counts, ranks, beside, table, lampsOn;
-    B cellsHost, ranksHost, kindsHost, detailsHost, behindAtHost, behindHost, listHost, edgesHost, skiesHost, countsHost, drawnHost, homeHost;
+    B underOn, wasOn, wasShows, wasFaces, touchedOn, ontoOn, otherOn, movedOn, boundsOn, leastOn, lastOn, legsOn, usedOn, tonesOn, clearOn;
+    B cellsHost, ranksHost, kindsHost, detailsHost, behindAtHost, behindHost, listHost, edgesHost, skiesHost, countsHost, drawnHost, homeHost, underHost, otherHost, usedHost;
     std::vector<step::Detail> details;
     unsigned gridW = 0, gridH = 0, gridStep = 0;
     unsigned keptW = 0, keptH = 0, keptStep = 0, turn = 0;  // the view whose answers are kept (0: none)
     step::Args last;
     bool drawnHere = false;
+    std::uint64_t underIs = 0, wasIs = 0;    // the picture under this one that is on the card, and whose view was drawn for it (0: none)
+    unsigned underW = 0, underH = 0, meshes_ = 0;
+    bool laid_ = false;
+    // The ways that view's light came along, where they were kept; whether the view drawn now has to do with them, and the grid's points say so.
+    std::uint64_t trailsIs = 0;
+    rhealight::Trails trailsAt;
+    bool trailed = false, marked = false;
     std::vector<std::uint16_t> ranksAre;
     std::vector<step::Beside> besideAre;
     std::uint64_t tableIs = 0;
@@ -426,7 +561,8 @@ private:
     }
     std::vector<B*> buffers() {
         return {&gridAsks, &gridLit, &nodesOn, &ways, &roughs, &broad[0], &broad[1], &fadeAt[0], &fadeAt[1], &list, &softs, &cellsOn, &kinds, &nearCells, &cellRanks, &detailsOn, &behindAt, &behind, &skies,
-                &asks, &lit, &edgeAsks, &met, &picture, &bare, &kept, &allAsks, &facing, &shows, &edgesOn, &lost, &lostSky, &mixed, &drawn, &homeOn, &counts, &ranks, &beside, &table, &lampsOn};
+                &asks, &lit, &edgeAsks, &met, &picture, &bare, &kept, &allAsks, &facing, &shows, &edgesOn, &lost, &lostSky, &mixed, &drawn, &homeOn, &counts, &ranks, &beside, &table, &lampsOn,
+                &underOn, &wasOn, &wasShows, &wasFaces, &touchedOn, &ontoOn, &otherOn, &movedOn, &boundsOn, &leastOn, &lastOn, &legsOn, &usedOn, &tonesOn, &clearOn};
     }
     // Where all of it lies now.
     void given(step::Args& a) {

@@ -790,7 +790,7 @@ class Shadows(unittest.TestCase):
         self.assertEqual(code(XPU2 / 'async_rhea.cu').count('backend.trace('), 2)
         # What a ray about the normal meets is looked up in the store at a few sizes, not at all of them: nothing found is the
         # longest there is to look for (a drag of Sponza's camera, 157 ms a step so, 145 to 152 with this, 149 without shadows).
-        self.assertIn('cellNear(s, hit.point, hit.normal, ray.direction,', core)
+        self.assertIn('cellNear(s, s.store, hit.point, hit.normal, ray.direction,', core)
 
 
 if __name__ == '__main__':

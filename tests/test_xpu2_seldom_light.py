@@ -342,7 +342,7 @@ class SeldomLight(unittest.TestCase):
 
     def test_the_renderer_gives_the_samples_and_the_halves_with_and_without_a_budget(self):
         source = (ROOT / 'xpu2/interactive/async_render.h').read_text(encoding='utf-8')
-        self.assertIn('cells.update(e, plan.sampleBudget ? &budget : nullptr, &planned, spread, halves.data())', source)
+        self.assertIn('cells.update(e, budget ? &left : nullptr, &planned, spread, halves.data())', source)
 
     def test_every_device_mix_is_judged_by_all_its_samples(self):
         render = (ROOT / 'xpu2/interactive/async_render.h').read_text(encoding='utf-8')

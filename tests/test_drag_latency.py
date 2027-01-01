@@ -347,7 +347,7 @@ class ModosThread(unittest.TestCase):
     def test_no_setting_is_read_while_steps_go_one_from_another(self):
         panel = source('kit/MoonRayForModo/python/moonray_modo/panel.py')
         self.assertIn("chained=held and (xdrag or ipr) and self._live_settings is not None and (getattr(self,'_drag_steps',None) or {}).get('went on from the step before')", panel)
-        self.assertIn('settings=self._live_settings if chained else {k:v for k,v in self._settings_values().items()', panel)
+        self.assertIn('settings=self._live_settings if chained else self._followed_settings()', panel)
 
     def picture(self, followed, size=(800, 1000), whole=object(), draft=False):
         """A picture shown in the window: what was asked for beside it."""
@@ -530,9 +530,10 @@ class Kept(unittest.TestCase):
         self.assertIn('const bool stepWaits = cut && x.cancelled && command.enabled() && command.step();', session)
         self.assertIn('if (cut && !stepWaits) rheaView.screenAsWarp();', session)
         self.assertIn('if (stepWaits) rheaView.dropScreen();\n                    else if (cut) rheaView.keepScreenPublished(*scene.plan);', session)
-        # Where they are made, on every thread; and a stop is looked for as the learning reads what each pixel is made of.
+        # Where they are made, and where a step laid on what was there is that from then on, on every thread; and a stop is looked for as the learning reads
+        # what each pixel is made of.
         realtime = source('rhea/rhea_realtime.h')
-        self.assertEqual(realtime.count('copied('), 4)
+        self.assertEqual(realtime.count('copied('), 5)
         matter = realtime.split('    template <class Left> void lightMatterOf(')[1].split('\n    }\n')[0]
         self.assertIn('if (left(y)) return;', matter)
         # And as its cells are made ready to be looked up: those not come to are made with the next picture's, none forgotten.
@@ -560,7 +561,7 @@ class Kept(unittest.TestCase):
         self.assertIn('if (!waiting()) rheaStoreAhead(false);\n                            if (!rheaCardLeft.empty()) storeDue = true;', session)
         self.assertIn('rheaView.taught >= 1.25 * rheaCardTaught) rheaSendStore(&rheaStops, patient);', session)
         # A drag's first step goes by what the card has, where that is most of it; the rest goes behind its picture.
-        self.assertIn('rheaCardSent = rheaFirstStep && rheaCardMost() ? 0 : rheaSendStore();', session)
+        self.assertIn('rheaCardSent = still.on || ((rheaFirstStep || still.begins) && rheaCardMost()) ? 0 : rheaSendStore();', session)
         self.assertLess(session.index('rheaFirstStep = rheaDragStep && !rheaWasDragging;'), session.index('if (here && !(rheaFirstStep && rheaCardMost())) rheaSendStore();'))
         self.assertIn('gpu->rheaFills = [](size_t n, const std::function<void(size_t)>& fill) { rhea::parallel(8, n, fill); };', session)
         # In the middle of a sending too, a cell not come to yet being there as it was the time before; not where one began it anew.

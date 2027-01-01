@@ -86,6 +86,8 @@ class ProgramOfItsOwn(unittest.TestCase):
         core = code(text(XPU2 / 'rhea_light_core.h'))
         self.assertEqual(core.count('backend.trace('), 2)
         self.assertEqual(core.count('backend.visible('), 2)
+        # (And one each for what is asked of the scene as it was beside the one that is: tests/test_rhea_stands.py.)
+        self.assertEqual((core.count('backend.traceIn('), core.count('backend.openIn(')), (1, 1))
         self.assertEqual(code(text(XPU2 / 'async_rhea.cu')).count('backend.trace('), 2)      # their first hits, the outlines' rays
 
     def test_the_processor_goes_on_where_the_card_cannot(self):

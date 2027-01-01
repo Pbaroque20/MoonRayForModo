@@ -28,10 +28,15 @@ static unsigned atomicAdd(unsigned* p, unsigned v) { const unsigned had = *p; *p
 static float atomicAdd(float* p, float v) { const float had = *p; *p += v; return had; }
 static unsigned __float_as_uint(float v) { unsigned u; std::memcpy(&u, &v, 4); return u; }
 static float __uint_as_float(unsigned u) { float v; std::memcpy(&v, &u, 4); return v; }
+static int __float_as_int(float v) { int u; std::memcpy(&u, &v, 4); return u; }
+static float __int_as_float(int u) { float v; std::memcpy(&v, &u, 4); return v; }
+static int atomicMin(int* p, int v) { const int had = *p; *p = std::min(had, v); return had; }
+static int atomicMax(int* p, int v) { const int had = *p; *p = std::max(had, v); return had; }
 #include "async_step.cu"
 #include "wide_light.h"
 #include "display_lut.h"
-static void run(void (*kernel)(Args), size_t threads, const Args& a) { for (size_t k = 0; k < threads; ++k) blockIdx.x = unsigned(k), kernel(a); }
+template <class T>
+static void run(void (*kernel)(T), size_t threads, const T& a) { for (size_t k = 0; k < threads; ++k) blockIdx.x = unsigned(k), kernel(a); }
 static int bad = 0;
 static void expect(bool right, const char* what) { if (!right) ++bad, std::printf("WRONG: %s\n", what); }
 
@@ -312,8 +317,255 @@ static void view() {
     run(stepHome, pixels, a);
     expect(home[0] == picture[0].x && home[3] == picture[0].w && home[4] == -1.0f, "home");
 }
+// A view laid on the picture that was there (rhea/DESIGN.md 73).
+static void laid() {
+    const unsigned w = 40, h = 24, n = w * h;
+    std::mt19937 at(11);
+    std::uniform_real_distribution<float> u(0.01f, 2.0f);
+    std::vector<Four> picture(n), facing(n), onto(n);
+    std::vector<unsigned> shows(n), wasShows(n), wasFaces(n);
+    std::vector<float> under(3 * n), was(3 * n);
+    std::vector<unsigned char> other(n, 9), moved = {0, 1, 2}, touched(n, 1);  // the first stands, the second moved, the third bent
+    step::Counts counts;
+    Args a;
+    a.w = w, a.h = h, a.picture = picture.data(), a.facing = facing.data(), a.shows = shows.data(), a.under = under.data(), a.was = was.data(), a.wasShows = wasShows.data();
+    a.wasFaces = wasFaces.data(), a.moved = moved.data(), a.meshes = 3, a.onto = onto.data(), a.other = other.data(), a.counts = &counts, a.touched = touched.data();
+    std::vector<float> tones(4 * 6);
+    a.tones = tones.data();
+    for (unsigned p = 0; p < n; ++p) {
+        picture[p] = Four{u(at), u(at), u(at), 1}, facing[p] = Four{u(at), u(at), u(at), u(at)}, shows[p] = p % w < 30 ? 1u : 3u;
+        for (int c = 0; c < 3; ++c) under[3 * p + c] = u(at);
+    }
+    run(stepWas, n, a);
+    run(stepOnto, n, a);
+    bool same = !counts.others && !counts.shifted;
+    for (unsigned p = 0; p < n; ++p) same = same && !other[p] && onto[p].x == under[3 * p] && onto[p].y == under[3 * p + 1] && onto[p].z == under[3 * p + 2];
+    expect(same, "with nothing another, the picture to the bit");
+    for (size_t k = 0; k < under.size(); ++k) under[k] = 0.85f * was[k];  // (the picture darker than Rhea's from here on)
+    tones.assign(tones.size(), 0.0f), run(stepWas, n, a);
+    const auto pixel = [&](unsigned x, unsigned y) { return y * w + x; };
+    const Four before = picture[pixel(5, 5)];
+    picture[pixel(5, 5)].x *= 0.25f;                                                    // a shadow on it
+    picture[pixel(9, 5)].y += 3.0f;                                                     // the light it kept out
+    picture[pixel(13, 5)].z = std::nextafter(picture[pixel(13, 5)].z, 9.0f);            // next to nothing
+    shows[pixel(20, 12)] = 2;                                                           // what moved is there now
+    facing[pixel(35, 5)].x += 1e-3f;                                                    // a part that bent of the third
+    picture[pixel(2, 20)].x *= 0.5f, touched[pixel(2, 20)] = 0;                         // an estimate, another at each drawing: nothing moved near it
+    picture[pixel(6, 20)].x = 20.0f, touched[pixel(6, 20)] = 3;                         // what moved, seen in a mirror now
+    touched[pixel(10, 20)] = 3 | step::TouchedMaybe;                                    // and where it may be, between the places looked at
+    run(stepOnto, n, a);
+    expect(onto[pixel(5, 5)].x == under[3 * pixel(5, 5)] * picture[pixel(5, 5)].x / before.x && onto[pixel(5, 5)].y == under[3 * pixel(5, 5) + 1] && other[pixel(5, 5)] == 2, "darker in the same measure");
+    expect(std::fabs(onto[pixel(9, 5)].y - under[3 * pixel(9, 5) + 1] - 3.0f) < 1e-5f && other[pixel(9, 5)] == 2, "brighter by as much");
+    expect(other[pixel(13, 5)] == 1, "what is not seen is known all the same");
+    expect(!other[pixel(2, 20)] && onto[pixel(2, 20)].x == under[3 * pixel(2, 20)], "the picture's own where nothing came near");
+    expect(other[pixel(6, 20)] == 2 && std::fabs(onto[pixel(6, 20)].x - 17.0f) < 0.1f, "a reflection that is clearly another is Rhea's, as light as the picture");
+    expect(other[pixel(10, 20)] == 2 && onto[pixel(10, 20)].x == under[3 * pixel(10, 20)], "and one that may be is XPU2's to look at");
+    unsigned about = 0, others = 0;
+    for (unsigned p = 0; p < n; ++p) {
+        const int dx[2] = {int(p % w) - 20, int(p % w) - 35}, dy[2] = {int(p / w) - 12, int(p / w) - 5};
+        const bool near = (std::abs(dx[0]) <= 1 && std::abs(dy[0]) <= 1) || (std::abs(dx[1]) <= 1 && std::abs(dy[1]) <= 1);
+        const float tone = p == pixel(20, 12) ? 1.0f : 0.85f;  // (of what has come from nowhere nothing tells how light it is)
+        if (near) ++about, expect(other[p] == 2 && std::fabs(onto[p].x - tone * picture[p].x) < 0.01f * picture[p].x && std::fabs(onto[p].z - tone * picture[p].z) < 0.01f * picture[p].z, "Rhea's own where another place is seen, and beside it, as light as the picture");
+        others += other[p] == 2;
+    }
+    expect(about == 18 && others == 22 && counts.others == 22 && counts.shifted == 1, "and nowhere else");
+}
+// What a thing had hidden behind a pane, a seat and the dark beside it, in the tone that the picture has them in and not in Rhea's; and that thing where it is.
+static void tones() {
+    const unsigned w = 80, h = 40, n = w * h;
+    std::vector<Four> picture(n), facing(n, Four{0, 0, 1, 1}), onto(n);
+    std::vector<unsigned> shows(n, 1), wasShows(n), wasFaces(n);
+    std::vector<float> under(3 * n), was(3 * n), all(3 * 6);
+    std::vector<unsigned char> other(n), moved = {0, 1}, touched(n);
+    step::Counts counts;
+    Args a;
+    a.w = w, a.h = h, a.picture = picture.data(), a.facing = facing.data(), a.shows = shows.data(), a.under = under.data(), a.was = was.data(), a.wasShows = wasShows.data();
+    a.wasFaces = wasFaces.data(), a.moved = moved.data(), a.meshes = 2, a.onto = onto.data(), a.other = other.data(), a.counts = &counts, a.touched = touched.data(), a.tones = all.data();
+    const float seat[3] = {0.3f, 0.4f, 0.6f}, dark[3] = {0.04f, 0.05f, 0.09f}, bar[3] = {0.8f, 0.85f, 0.7f};
+    const auto draw = [&](unsigned from, bool finished) {
+        for (unsigned p = 0; p < n; ++p) {
+            const unsigned x = p % w;
+            const bool in = x >= from && x < from + 7;
+            const float hers = in ? 0.9f : x < 40 ? 0.5f : 0.05f;
+            picture[p] = Four{hers, hers, hers, 1};
+            if (finished) for (int k = 0; k < 3; ++k) under[3 * p + k] = (in ? bar : x < 40 ? seat : dark)[k];
+        }
+    };
+    draw(20, true), run(stepWas, n, a), draw(50, false);
+    for (unsigned p = 0; p < n; ++p) touched[p] = (p % w >= 20 && p % w < 27) || (p % w >= 50 && p % w < 57) ? 3 : 0;
+    run(stepOnto, n, a);
+    float most = 0;
+    for (unsigned y = 0; y < h; ++y)
+        for (unsigned x = 20; x < 27; ++x) {
+            const Four o = onto[y * w + x];
+            most = std::max({most, std::fabs(o.x / seat[0] - 1), std::fabs(o.y / seat[1] - 1), std::fabs(o.z / seat[2] - 1)});
+        }
+    std::printf("a seat seen again: at most %.3f off its tone; the bar that hid it %.2f %.2f %.2f\n", most, onto[20 * w + 53].x, onto[20 * w + 53].y, onto[20 * w + 53].z);
+    expect(most < 0.06f, "in the picture's tone");
+    expect(onto[20 * w + 53].x > 0.45f && onto[20 * w + 53].x < 1.0f && onto[20 * w + 10].x == under[3 * (20 * w + 10)], "and what has come there");
+}
+// What comes to light of a thing that nothing alike is seen of: lighter or darker as all of it was, by a quarter at the most, and of no other colour.
+static void uncovered() {
+    const unsigned w = 60, h = 30, n = w * h;
+    std::vector<Four> picture(n, Four{0.4f, 0.2f, 0.05f, 1}), facing(n, Four{0, 0, 1, 1}), onto(n);  // (the rim of a plate, and something on it)
+    std::vector<unsigned> shows(n), wasShows(n), wasFaces(n);
+    std::vector<float> under(3 * n), was(3 * n), all(3 * 6);
+    std::vector<unsigned char> other(n), moved = {0, 1}, touched(n);
+    step::Counts counts;
+    Args a;
+    a.w = w, a.h = h, a.picture = picture.data(), a.facing = facing.data(), a.shows = shows.data(), a.under = under.data(), a.was = was.data(), a.wasShows = wasShows.data();
+    a.wasFaces = wasFaces.data(), a.moved = moved.data(), a.meshes = 2, a.onto = onto.data(), a.other = other.data(), a.counts = &counts, a.touched = touched.data(), a.tones = all.data();
+    for (unsigned p = 0; p < n; ++p) shows[p] = p % w < 12 ? 1u : 2u, under[3 * p] = 0.56f, under[3 * p + 1] = 0.34f, under[3 * p + 2] = 0.055f;
+    run(stepWas, n, a);
+    for (unsigned p = 0; p < n; ++p)
+        if (p % w >= 12) shows[p] = 1, picture[p] = Four{0.4f, 0.004f, 0.004f, 1};  // (red: the light that comes through what had stood there)
+    run(stepOnto, n, a);
+    int wrong = 0;
+    for (unsigned y = 0; y < h; ++y)
+        for (unsigned x = 30; x < w; ++x) {
+            const Four c = onto[y * w + x];
+            wrong += std::fabs(c.x - 0.5f) > 1e-4f || std::fabs(c.y - 0.005f) > 1e-5f || std::fabs(c.z - 0.005f) > 1e-5f;
+        }
+    expect(!wrong, "a quarter lighter, and as red as it is");
+}
+// What a mirror or glass shows by single rays: a lone dark pixel of it takes the mean of those beside it, one of a surface with a colour of its own stays.
+static void specks() {
+    const unsigned w = 12, h = 6, n = w * h;
+    std::vector<Four> bare(n, Four{0.6f, 0.6f, 0.6f, 1}), picture(n), facing(n, Four{0, 0, 1, 1});
+    std::vector<unsigned> shows(n, 1);
+    std::vector<unsigned char> clear(n, 1);
+    Args a;
+    a.w = w, a.h = h, a.bare = bare.data(), a.picture = picture.data(), a.facing = facing.data(), a.shows = shows.data(), a.clear = clear.data();
+    const auto dark = [&](unsigned x, unsigned y) { bare[y * w + x] = Four{0.01f, 0.02f, 0.03f, 1}; return y * w + x; };
+    const unsigned lone = dark(2, 2), line = dark(6, 1), solid = dark(9, 4), edge = dark(0, 0);
+    dark(6, 2), dark(6, 3), clear[solid] = 0;
+    const unsigned patch = dark(4, 4);
+    dark(5, 4), dark(4, 5), dark(5, 5);
+    run(stepOver, n, a);
+    expect(picture[lone].x == 0.6f && picture[line].z == 0.6f, "a lone one, and a line of them, as light as what lies beside");
+    expect(picture[solid].x == 0.01f && picture[edge].x == 0.01f && picture[patch].y == 0.02f, "and no other");
+}
+// A shadow that moves over a wall with a faint pattern, drawn on the finished picture of that wall: the picture with the shadow on it, and the pattern as it
+// was. A narrow one is followed pixel by pixel wherever it lies, along the grid's rows between two of them as well; a wide one along its edge. trails: and
+// what it has nothing to do with is not shaded again (Args::trails), till it comes there, and once more when it has gone on.
+static void shadow(bool trails) {
+    for (const int shape : {0, 1, 2}) {  // a narrow one aslant, a narrow one along the rows, half the wall
+        Args a;
+        a.w = 251, a.h = 247, a.step = 4, a.gw = (a.w - 1) / 4 + 2, a.gh = (a.h - 1) / 4 + 2, a.cw = a.gw - 1, a.ch = a.gh - 1;
+        for (int k = 0; k < 3; ++k) a.axes[k][k] = 1;
+        a.jump = 0.03f, a.crease = 0.8f, a.contrast = 0.12f;
+        const size_t nodes = a.gw * a.gh, cells = a.cw * a.ch, pixels = a.w * a.h;
+        const auto wall = [](unsigned x, unsigned y, int c) { return 0.4f + 0.02f * float((x * 7 + y * 13) % 5) + 0.1f * c; };
+        float by = 0;
+        const auto away = [&](float x, float y) { return shape == 0 ? std::fabs(0.8f * x - 0.6f * y - 30.0f - by) : shape == 1 ? std::fabs(y - 122.5f - by) : std::max(0.0f, y - 100.0f - by); };
+        bool moved = false;
+        size_t stood = 0;
+        const auto light = [&](const Ask& q) {
+            Lit l;
+            if ((q.how & rhealight::MayStay) && shape != 2 && away(q.x, q.y) >= 9) return ++stood, l.flags = rhealight::Same, l;
+            l.geom = 0, l.point[2] = -5, l.normal[2] = 1, l.conf = 1, l.flags = rhealight::Seen | rhealight::Found;
+            const bool dark = moved && away(q.x, q.y) < (shape == 2 ? 1.0f : 0.8f);
+            if (moved) l.flags |= rhealight::Stood | (dark ? rhealight::Touched : 0u) | (shape == 2 || away(q.x, q.y) < 9 ? rhealight::Near : 0u);
+            for (int c = 0; c < 3; ++c) l.mul[c] = wall(unsigned(q.x), unsigned(q.y), c), l.fit[c] = 2, l.lit[c] = dark ? 0.6f : 2.0f;
+            return l;
+        };
+        std::vector<Ask> gridAsks(nodes), asks(pixels);
+        std::vector<Lit> grid(nodes), lit(pixels);
+        std::vector<Node> nodesAre(nodes);
+        std::vector<Four> bare(pixels), picture(pixels), facing(pixels), onto(pixels);
+        std::vector<float> fade(nodes), was(3 * pixels), under(3 * pixels);
+        std::vector<unsigned> shows(pixels), wasShows(pixels), wasFaces(pixels), behindAt(cells), kept(pixels);
+        std::vector<unsigned char> cell(cells), kinds(nodes), touched(pixels), other(pixels), stays = {0};
+        std::vector<unsigned short> cellRanks(cells), ranks = {0, 0};
+        std::vector<float> tones(2 * 6);
+        a.tones = tones.data();
+        step::Counts counts;
+        a.gridLit = grid.data(), a.nodes = nodesAre.data(), a.fadeAt[0] = fade.data(), a.cells = cell.data(), a.kinds = kinds.data(), a.cellRanks = cellRanks.data(), a.ranks = ranks.data(), a.rankCount = 2;
+        a.bare = bare.data(), a.picture = picture.data(), a.facing = facing.data(), a.shows = shows.data(), a.counts = &counts, a.behindAt = behindAt.data(), a.touched = touched.data();
+        a.was = was.data(), a.wasShows = wasShows.data(), a.wasFaces = wasFaces.data(), a.under = under.data(), a.onto = onto.data(), a.other = other.data(), a.moved = stays.data(), a.meshes = 1;
+        a.glass = 1, a.slopeMost = 1;  // (a lens before it that lets half of it through)
+        for (auto& k : a.through) k[0] = k[1] = k[2] = 0.5f;
+        a.asks = gridAsks.data(), run(stepAsks, nodes, a);
+        for (size_t p = 0; p < pixels; ++p)
+            for (int c = 0; c < 3; ++c) under[3 * p + c] = wall(unsigned(p % a.w), unsigned(p / a.w), c);
+        size_t points = 0;
+        if (trails) a.kept = kept.data();
+        for (const int turn : {0, 1, 2, 3}) {
+            const bool second = turn;
+            moved = second, by = turn == 2 ? 31.0f : turn == 3 ? 33.0f : 0.0f, counts = step::Counts{}, a.trails = trails ? 1 + second : 0, stood = 0;
+            a.asks = gridAsks.data(), run(stepStays, nodes, a);
+            for (size_t k = 0; k < nodes; ++k) {
+                expect(bool(gridAsks[k].how & rhealight::Leaves) == (trails && !second) && bool(gridAsks[k].how & rhealight::OfGrid) == trails, "how the grid is asked for");
+                if (const Lit l = light(gridAsks[k]); l.flags != rhealight::Same) grid[k] = l;  // (else what it was lies there)
+            }
+            run(stepNodes, nodes, a), run(stepShares, nodes, a), run(stepColours, nodes, a), run(stepCells, cells, a);
+            std::vector<step::Detail> details;
+            points = 0;
+            for (unsigned c = 0; c < cells; ++c) {
+                const unsigned x0 = c % a.cw * 4, y0 = c / a.cw * 4;
+                if (x0 >= a.w || y0 >= a.h || !(cell[c] & step::CellBits)) continue;
+                details.push_back({c, unsigned(points)}), points += size_t(std::min(4u, a.w - x0)) * std::min(4u, a.h - y0);
+            }
+            a.asks = asks.data(), a.details = details.data(), a.count = unsigned(details.size());
+            run(stepDetails, details.size() * 16, a);
+            for (size_t k = 0; k < points; ++k) lit[k] = light(asks[k]);
+            a.lit = lit.data(), a.count = unsigned(points);
+            run(stepSmooth, pixels, a), run(stepLay, points, a), run(stepOver, pixels, a);
+            second ? run(stepOnto, pixels, a) : run(stepWas, pixels, a);
+            if (!second) {
+                expect(!points, "a faint pattern is no detail");
+                continue;
+            }
+            size_t off = 0, told = 0, dark = 0;
+            for (size_t p = 0; p < pixels; ++p) {
+                const float x = float(p % a.w) + 0.5f, y = float(p / a.w) + 0.5f;
+                const bool in = away(x, y) < (shape == 2 ? 1.0f : 0.8f);
+                const float want = under[3 * p] * (in ? 0.3f : 1.0f);
+                dark += in, off += std::fabs(onto[p].x - want) > 0.002f * want, told += in && other[p] != 2;
+            }
+            std::printf("a shadow on a wall: %zu of its %zu pixels not as they should be, %zu asked for one by one, %u nodes near, %zu stayed\n", off, dark, points, counts.beside, stood);
+            expect(!off && !told, "the picture with the shadow on it");
+            expect(points >= 250 && points < pixels / 8, "and no more asked for than it takes");
+            expect((counts.beside > step::NearMost) == (shape == 2), "a narrow one's is near few places");
+            expect(trails && shape != 2 ? stood > 0.7 * nodes : !stood, "what it has nothing to do with stays");
+        }
+    }
+}
+// The boxes round what bent of a mesh.
+static void bent() {
+    const unsigned count = 5000;
+    std::mt19937 at(5);
+    std::uniform_real_distribution<float> u(-3.0f, 3.0f);
+    std::vector<float> now(9 * count), was;
+    std::vector<unsigned> triangles(3 * count);
+    for (float& v : now) v = u(at);
+    for (unsigned k = 0; k < 3 * count; ++k) triangles[k] = k;
+    was = now;
+    for (unsigned k = 1200; k < 1900; ++k) now[9 * k + 4] += 0.5f;  // (a corner of each of these)
+    std::vector<int> least(step::BentRuns * 12);
+    std::vector<rhealight::Bounds> is(step::BentRuns), had(step::BentRuns);
+    step::Bent a;
+    a.now = now.data(), a.was = was.data(), a.triangles = triangles.data(), a.count = count, a.least = least.data(), a.boxNow = is.data(), a.boxWas = had.data();
+    run(stepBentNone, step::BentRuns * 12, a), run(stepBent, count, a), run(stepBentSaid, step::BentRuns * 2, a);
+    for (unsigned r = 0; r < step::BentRuns; ++r) {
+        float lo[2][3], hi[2][3];
+        for (auto* v : {lo[0], lo[1]}) std::fill_n(v, 3, 1e30f);
+        for (auto* v : {hi[0], hi[1]}) std::fill_n(v, 3, -1e30f);
+        for (unsigned k = 1200; k < 1900; ++k)
+            if (size_t(k) * step::BentRuns / count == r)
+                for (int c = 0; c < 9; ++c) {
+                    lo[0][c % 3] = std::min(lo[0][c % 3], now[9 * k + c]), hi[0][c % 3] = std::max(hi[0][c % 3], now[9 * k + c]);
+                    lo[1][c % 3] = std::min(lo[1][c % 3], was[9 * k + c]), hi[1][c % 3] = std::max(hi[1][c % 3], was[9 * k + c]);
+                }
+        for (int q = 0; q < 2; ++q) {
+            const rhealight::Bounds& b = q ? had[r] : is[r];
+            if (lo[q][0] > hi[q][0]) { expect(b.lo[0] > b.hi[0], "no box round what lies where it lay"); continue; }
+            for (int i = 0; i < 3; ++i) expect(b.lo[i] < lo[q][i] && b.lo[i] > lo[q][i] - 0.01f && b.hi[i] > hi[q][i] && b.hi[i] < hi[q][i] + 0.01f, "a box round a run of what bent");
+        }
+    }
+}
 int main(int, char** given) {
-    broad(), paint(given[1]), view();
+    broad(), paint(given[1]), view(), laid(), tones(), uncovered(), specks(), shadow(false), shadow(true), bent();
     std::printf("%s\n", bad ? "BAD" : "ALL RIGHT");
     return bad != 0;
 }
@@ -341,7 +593,7 @@ class Kernels(unittest.TestCase):
 
 class Wired(unittest.TestCase):
     def test_every_kernel_is_asked_for_by_its_name(self):
-        made = re.findall(r'__global__ void (\w+)\(Args a\)', text(XPU2 / 'async_step.cu'))
+        made = re.findall(r'__global__ void (\w+)\((?:Args|step::Bent) a\)', text(XPU2 / 'async_step.cu'))
         host = text(XPU2 / 'step_card.h')
         names = re.search(r'names\[Kernels\] = \{(.*?)\};', host, re.S).group(1)
         self.assertEqual(sorted(made), sorted(re.findall(r'"(\w+)"', names)))
@@ -351,7 +603,7 @@ class Wired(unittest.TestCase):
 
     def test_all_of_its_memory_is_given_back_where_the_card_is_full(self):
         host = text(XPU2 / 'step_card.h')
-        kept = re.search(r'    B (gridAsks,.*?);', host, re.S).group(1)
+        kept = ', '.join(re.search(r'    B (%s,.*?);' % first, host, re.S).group(1) for first in ('gridAsks', 'underOn'))
         names = re.sub(r'(\w+)\[2\]', r'\1[0], \1[1]', kept)
         given = re.search(r'return \{(&gridAsks.*?)\};', host, re.S).group(1)
         self.assertEqual(sorted(re.findall(r'[\w\[\]]+', names)), sorted(re.findall(r'&([\w\[\]]+)', given)))

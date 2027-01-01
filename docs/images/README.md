@@ -200,6 +200,11 @@ then the machine, a third of a second after each click. Cut to the picture and m
 
 Drawn with the stand-in scene of `tools/check_takes.py`.
 
+## Only what you pull (`only-what-changes.jpg`)
+
+The AC Cobra in XPU2's RT with Rhea, 1280 x 720, its steering wheel turned by 24 degrees in six steps, outside Modo; the sixth step's picture. On the left
+with `XPU2_SESSION_RHEA_STAYS=0`, as it was before, on the right as it is now. Cut to 1120 x 630 and made smaller. Nothing of it is touched up.
+
 ## Glass in a drag (`glass-in-drags.jpg`)
 
 The coffee maker (cekuhnen, CC BY) in MoonLightIPR's realtime, in the preview window in Modo at 800 x 1000: the same moment of its camera's

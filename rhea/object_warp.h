@@ -372,39 +372,108 @@ public:
     // After an edit of materials alone (Realtime::materialsEdited): the cells of the objects that wear them let go (gone: a
     // flag each, by the object's number plus one), and the others' weight held to `most` a cell, so that light the edit
     // changed on them, what it bounces there, gives way to the next pictures' soon. The light alone (op.lightOnly) has
-    // nothing of an object's own material in it: only its cells of its colour as seen go (SeenAs).
-    void forget(const std::vector<std::uint8_t>& gone, double most) {
+    // nothing of an object's own material in it: only its cells of its colour as seen go (SeenAs). moved: these things stand elsewhere now, and
+    // all of their cells go, the light where they were with them.
+    // On every thread, and every cell stays where it lies but those next to one that goes: laid out anew and published again, as it was, 724,000
+    // cells took 0.7 s of the first picture after a thing was let go of. The cells as lookups read them (shown) lie slot for slot as the light's:
+    // a mean is the same for less of each of its sums, so that they are held to less with them.
+    void forget(const std::vector<std::uint8_t>& gone, double most, bool moved = false) {
         auto goes = [&](std::uint32_t obj) {
             const std::uint32_t k = obj & ~SeenAs;
-            return k < gone.size() && gone[k] && (!op.lightOnly || (obj & SeenAs));
+            return k < gone.size() && gone[k] && (moved || !op.lightOnly || (obj & SeenAs));
         };
+        const bool beside = op.lightOnly && !light.slots.empty() && !light.regrown && shown.slots.size() == light.slots.size() &&
+                            shown.grads.size() == light.slots.size() && noise.size() == light.slots.size();
         for (Table* t : {&light, &fine}) {
             if (t->slots.empty()) continue;
-            for (size_t i = 0; i < t->slots.size(); ++i) {
-                Table::Entry& e = t->slots[i];
-                if (!e.full) continue;
-                if (goes(e.obj)) {
-                    e.full = 0, --t->used;
-                    continue;
+            Table* const as = beside && t == &light ? &shown : nullptr;
+            constexpr size_t Part = Table::PageSlots * 4;  // (a page's mark is one thread's own)
+            const size_t size = t->slots.size(), pages = size / Table::PageSlots + 1;
+            for (Table* o : {t, as})
+                if (o && o->dirty.size() < pages) o->dirty.resize(pages, 0);
+            std::vector<std::vector<std::uint32_t>> those((size + Part - 1) / Part);
+            parallel(std::max(1u, op.threads), those.size(), [&](size_t part) {
+                for (size_t i = part * Part; i < std::min(size, (part + 1) * Part); ++i) {
+                    Table::Entry& e = t->slots[i];
+                    if (!e.full) continue;
+                    if (goes(e.obj)) {
+                        those[part].push_back(std::uint32_t(i));
+                        continue;
+                    }
+                    const double w = e.v[VW];
+                    if (!(w > most) || !(most > 0)) continue;
+                    const float by = float(most / w);
+                    // The variance beside the light alone is its weight's square's (publish): scaled as such.
+                    for (int q = 0; q < NB; ++q) e.v[q] *= op.lightOnly && q == 3 ? by * by : by;
+                    if (t->extras.size() == size)
+                        for (float& v : t->extras[i].v) v *= by;
+                    if (t->grads.size() == size)
+                        for (float& v : t->grads[i].s) v *= by;
+                    t->touch(i);
+                    if (!as) continue;
+                    for (float& v : as->slots[i].v) v *= by;
+                    for (float& v : as->grads[i].s) v *= by;
+                    as->touch(i);
                 }
-                const double w = e.v[VW];
-                if (!(w > most) || !(most > 0)) continue;
-                const float by = float(most / w);
-                // The variance beside the light alone is its weight's square's (publish): scaled as such.
-                for (int q = 0; q < NB; ++q) e.v[q] *= op.lightOnly && q == 3 ? by * by : by;
-                if (t->extras.size() == t->slots.size())
-                    for (float& v : t->extras[i].v) v *= by;
-                if (t->grads.size() == t->slots.size())
-                    for (float& v : t->grads[i].s) v *= by;
-            }
-            t->grow(t->slots.size());  // every cell where a search finds it again
+            });
+            takeOut(*t, as, those, goes);
         }
         for (auto it = facings.begin(); it != facings.end();) it = goes(it->first) ? facings.erase(it) : std::next(it);
         for (Coming& c : coming)
             for (auto& row : c.rows) row.erase(std::remove_if(row.begin(), row.end(), [&](const Add& e) { return goes(e.obj); }), row.end());
-        shown.clear(), noise.clear();
         generation = freshGeneration();
+        if (beside) return sumFacings();
+        shown.clear(), noise.clear();
         if (op.lightOnly) publish();
+    }
+    // Cells taken out of a table (those: their slots, in parts) as a search needs it, which goes on from a cell's own place to the first empty one: the run of
+    // full slots about each is emptied, and what stays of it laid in again. as: the table that lies slot for slot as that (and noise).
+    template <class T, class Goes>
+    void takeOut(T& t, T* as, const std::vector<std::vector<std::uint32_t>>& those, const Goes& goes) {
+        struct Held {
+            Table::Entry cell, shown;
+            Table::Extra more;
+            Table::Grad slope, shownSlope;
+            Noise noise;
+            std::uint8_t changed = 0;
+        };
+        const size_t size = t.slots.size(), mask = size - 1;
+        const bool extras = t.extras.size() == size, grads = t.grads.size() == size, changed = t.changed.size() == size;
+        std::vector<Held> run;
+        for (const std::vector<std::uint32_t>& part : those)
+            for (const std::uint32_t i : part) {
+                if (!t.slots[i].full || !goes(t.slots[i].obj)) continue;  // (its run has been laid anew)
+                size_t from = i, to = i;
+                while (t.slots[(from - 1) & mask].full) from = (from - 1) & mask;
+                while (t.slots[(to + 1) & mask].full) to = (to + 1) & mask;
+                run.clear();
+                for (size_t k = from;; k = (k + 1) & mask) {
+                    if (goes(t.slots[k].obj)) --t.used;
+                    else {
+                        Held h;
+                        h.cell = t.slots[k];
+                        if (extras) h.more = t.extras[k];
+                        if (grads) h.slope = t.grads[k];
+                        if (changed) h.changed = t.changed[k];
+                        if (as) h.shown = as->slots[k], h.shownSlope = as->grads[k], h.noise = noise[k];
+                        run.push_back(h);
+                    }
+                    t.slots[k] = Table::Entry{}, t.touch(k);
+                    if (as) as->slots[k] = Table::Entry{}, as->touch(k);
+                    if (k == to) break;
+                }
+                for (const Held& h : run) {
+                    const Table::Entry& e = h.cell;
+                    size_t k = Table::hashOf(e.x, e.y, e.z, e.level, e.bin, e.obj) & mask;
+                    while (t.slots[k].full) k = (k + 1) & mask;
+                    t.slots[k] = e;
+                    if (extras) t.extras[k] = h.more;
+                    if (grads) t.grads[k] = h.slope;
+                    if (changed) t.changed[k] = h.changed;
+                    if (as) as->slots[k] = h.shown, as->grads[k] = h.shownSlope, noise[k] = h.noise;
+                }
+            }
+        if (as) as->used = t.used;
     }
     // Something added to the scene or taken from it: each object's cells under the number it has now, by its number before plus one: its number
     // now plus one, or 0 for one that is gone, or is another there, whose cells go. shaded: the objects (as now is) whose material is another,
@@ -1418,6 +1487,12 @@ private:
                 }
             });
         }
+        sumFacings();
+        publishSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        return !off.load();
+    }
+    // Each object's light by the way it faces as lookups read it, and that of all of them.
+    void sumFacings() {
         Facing all;
         for (auto& [obj, f] : facings) {
             if (!obj) continue;
@@ -1426,8 +1501,6 @@ private:
         }
         all.make();
         facings[0] = all;
-        publishSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
-        return !off.load();
     }
     // A cell's least-squares slope from its sums, a channel's three (a cell unit each way), as cellColour works it out.
     static void slopeOf(const float* gs, double W, const double mean[3], const double pc[3], double out[9]) {
@@ -1997,7 +2070,17 @@ public:
         std::vector<unsigned> goneAs, fresh;  // which of the scene's lights each of those is now (what it lights), and which are others now, or new
         std::uint64_t made = 0, told = 0;
         bool seen = true;  // no material was edited since: the colours some objects were seen in are still theirs
+        // Or the store's own light where it lies on the card, while things in the view are pulled (rhea/DESIGN.md 73), and how many boxes there are
+        // round these (StepCard::things): where they are, and with those where they were. None yet: the view as it stands.
+        bool here = false;
+        unsigned boundsNow = 0, boundsAll = 0;
     } standing;
+    // The picture that was on the screen before they were pulled, for a view drawn on the card to be laid on (step_given.h). laid: the last one was.
+    xpu2::interactive::step::Given::Under under;
+    bool laid = false;
+    // Its points asked for again only where what moved comes by a way that their light came along (step_given.h); the ways kept, and room for how many.
+    bool trails = true;
+    unsigned legs = 0, legsMost = 0, nearMoved = 0;  // (nearMoved: the last view's nodes that what moved may shade, or be seen in)
     // Render Booleans pulled with the camera still (rhea/DESIGN.md 66): what the card said of each place is kept from one step's picture to
     // the next (Answers), and a place that shows what it showed is not shaded again. Set before a picture for it alone; 0: nothing is
     // kept, and what was goes; 1: kept from this picture on; 2: and what the last one kept stands.
@@ -2046,7 +2129,7 @@ public:
         const size_t n = size_t(w) * h;
         answering_ = std::exchange(keepsAnswers, 0), answersTaken = 0;
         if (!answering_ && answered_) letGoAnswers();
-        rays = edgeRays = 0, stages = 0, unknown = 0, firstSeconds = 0, firstLooks = 0, painted = false;
+        rays = edgeRays = 0, stages = 0, unknown = 0, firstSeconds = 0, firstLooks = 0, painted = laid = false;
         coarseRaySeconds = coarsePictureSeconds = ringRaySeconds = ringPictureSeconds = fxaaSeconds = stageSeconds = coverSeconds = 0;
         covered = coverShaded = stepShaded = stepTaken = 0, lightGridSeconds = edgeShadeSeconds = 0;
         if (op.light && scene.plan) roughSky.update(*scene.plan, std::max(1u, op.threads), op.lightShadows);
@@ -4755,7 +4838,7 @@ private:
                 glass->through(t * t, a.through[k]);
             }
         }
-        g.table = cardTable;
+        g.table = cardTable, g.under = under, g.trails = trails;
         // (A Render Boolean's drag: the answers of the step before stand there where that one was drawn there.)
         g.keeps = answering_ == 2 && !(answered_ && answersOnCard_) ? 1 : answering_;
         job_.s.soft = nullptr, job_.s.softW = int(a.gw), job_.s.softH = int(a.gh), job_.s.softStep = float(a.step);  // (where they lie, the card knows)
@@ -4871,10 +4954,10 @@ private:
             return false;
         }
         const st::Counts& c = made.counts;
-        onCard = true, drawnOnCard = made.drawn, ++cardSteps;
+        onCard = true, drawnOnCard = made.drawn, laid = made.laid, ++cardSteps;
         for (Answers& o : answers_)
             if (!o.blocks.empty()) o.letGo();
-        answered_ = answersOnCard_ = answering_ != 0, answersTaken = made.stood;
+        answered_ = answersOnCard_ = answering_ != 0, answersTaken = made.stood, legs = made.legs, legsMost = made.legsMost, nearMoved = made.counts.beside;
         const size_t points = size_t(a.gw) * a.gh + made.details;
         rays = points, edgeRays = made.details, unknown = points ? double(c.unknown) / double(points) : 0.0, coarseOnly = coarseUp = firstLooks = 0;
         lightPoints = points + c.guesses + c.lost, lightCalls = 2 + (c.guesses ? 1 : 0) + (c.lost ? 1 : 0), covered = c.edges, coverShaded = c.lost + c.lostSky;
@@ -4939,6 +5022,9 @@ private:
             s.stoodSeen = standing.seen ? 1 : 0;
             job_.stoodMade = standing.made, job_.goneMade = standing.told;
         }
+        // (Or the store's own, as it lies: the card alone has the scene as it was as well.)
+        job_.here = standing.here && asksAhead() && !op.lightCore && !store.cardSlots().empty();
+        s.boundsNow = job_.here ? standing.boundsNow : 0, s.boundsAll = job_.here ? standing.boundsAll : 0;
         s.flat = float(nv.flatBy());
         // Each object's light by the way it faces: two an object, its light and its colour as seen.
         facingNow_.assign((plan.meshes.size() + 1) * 2, rl::Facing{});
@@ -5155,8 +5241,8 @@ private:
             std::uint64_t rays = 0, matters = 0;
             unsigned longest = 0;
             void add(const xpu2::interactive::rhealight::Lit& l) {
-                const unsigned n = (l.flags >> xpu2::interactive::rhealight::RaysShift) & 255u;
-                rays += n, matters += (l.flags >> xpu2::interactive::rhealight::MatterShift) & 255u, longest = std::max(longest, n);
+                const unsigned n = (l.flags >> xpu2::interactive::rhealight::RaysShift) & xpu2::interactive::rhealight::RaysBits;
+                rays += n, matters += (l.flags >> xpu2::interactive::rhealight::MatterShift) & xpu2::interactive::rhealight::MatterBits, longest = std::max(longest, n);
             }
         };
         std::mutex lock;

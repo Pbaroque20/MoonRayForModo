@@ -72,7 +72,7 @@ class APictureNobodyWaitsFor(unittest.TestCase):
 
     def test_let_go(self):
         text = source('xpu2_session.cc')
-        frames = part(text, 'async::RenderResult x = renderer->render(o);', 'const bool cut = completion && (x.cancelled || fadeQuit);')
+        frames = part(text, 'async::RenderResult x = renderer->render(o);', 'const bool cut = (completion || parts) && (x.cancelled || fadeQuit);')
         self.assertIn('if (x.drained && !x.failed && waiting()) x.cancelled = true;', frames)
         # After what a stopped frame's launches are left for, before the learning and once more after it.
         self.assertEqual([m.group(0) for m in re.finditer(r'rheaHarvestPlan = scene\.plan;|unwanted\(\);|rheaView\.learn\(', frames)],

@@ -3081,3 +3081,108 @@ MoonLightIPR has the same from its squares of eight pixels (moonlightipr/README.
 
 **Proven** on the Cobra at 1280 x 720, a region of 7 % drawn into the finished picture: the next picture 0.27 s after it, the region cleaner from
 picture to picture, and around it not one number another.
+
+## 73. Only what changed (2026-12-31)
+
+The user: "we need to also have Rhea update smarter. Instead of a radial update from center, it should update only those regions that are
+actually dirty. so a full camera drag would have the whole frame updated, but a deformation/joint change shouldn't do this". A thing pulled or a
+joint turned let go of all the light the store had learned, so that the whole picture was Rhea's estimate at each step, and XPU2's to refine from
+the middle out once the mouse was up, for a wing that lies in a tenth of it.
+
+**The picture stands, and the light does.** With the camera where it is, what was on the screen stays there, and the store keeps what it knows.
+Three things are to be found out at each step: what the thing that is pulled changes of the light of a place, where the picture is another for
+it, and which points need not be looked at at all.
+
+**What it changes of the light** (`rhea_light_core.h` spotMoved, farMoved, movedLight). The card has the scene as it was when the drag began
+beside the one that is (`GpuLane::keepBefore`; nothing is copied, a step makes trees and tables of its own and the old ones are held). Round what
+moved lie boxes, where it is and where it was, up to eight of each: of a few things several each, one round each part of them as they lie along
+their longest side (`partsOf`; round a wiper that lies aslant one box is nearly all air), of many that lie together one (`movedSince`), of a mesh
+that bends four round the runs of its triangles that lie otherwise (`stepBent`, on the card, which alone knows where they lie). A place that has
+light from the store asks for no more than what is another:
+
+- Of its lamps only those that one of the boxes may stand before, or did (`mayStandBefore`). Each of their rays is asked for only where it comes
+  by a box, in the scene whose box that is, and in the other where it found something in its way. What is told is the difference.
+- The light from about it goes by rays to the boxes themselves, each box by how much of that light it may take, each ray by how likely it was:
+  what such a ray meets in one scene less what it meets in the other (`comesAlong`). Where all of them together could change less than a part in
+  a hundred, which nobody sees, nothing is asked, so that most of a picture sends no ray at all beside the view's own. How much that could be is
+  told by each box's faces as they are seen from the place (`shownOf`): by the ball round a box a third of the Cobra's picture was near a wiper,
+  by the boxes a fiftieth is.
+
+The cubes that this is told in are those of a pulled lamp's (60), with kinds of their own. What moved has no light of its own there and is lit by
+rays, as anything the store does not know; a part of a mesh that bends which lies where it lay is not that (`standsHere`).
+
+**Where the picture is another** (`stepWas`, `stepOnto`). As the drag begins Rhea draws the view once as it is, which is kept and not shown. Each
+step's picture is held against that one. Each point says whether what moved has to do with it (`Touched`), in a reflection or through glass
+(`Mirrors`), and whether it may stand between the place and a lamp (`Near`).
+
+- Without the first the pixel is the screen's own. (Held against each other alone the two differed wherever a light is estimated, which is
+  another at each drawing: the Cobra's seats, behind its windscreen, shimmered as a wiper was pulled.)
+- With it, it is the screen's in the measure that Rhea's is less than it was, or more by as much as hers is more: a shadow keeps what XPU2 has
+  drawn in the picture. A point whose own light alone is another brings what it was (`Stood`), for a pixel drawn between four nodes then may be
+  looked at by itself now, and a pattern on the surface told by the two of them would be drawn twice.
+- In a reflection that is clearly another it goes over into Rhea's: the picture's has the thing in it, as sharp as it was. The pixels beside such
+  a one go with it, for the finished picture's outline of a thing lies over both.
+- Where another place is seen (the thing itself, or what it lay before) it is Rhea's, and a pixel about that, for an outline's pixel has some of
+  both. What moved says so of itself, whatever it is made of (`standsHere`): one that only glows, or is black, has no light to tell by, and left
+  pieces of itself behind.
+
+What is Rhea's in it comes in the picture's own tone (`toneOf`): as light, and of the tint, that the picture is beside hers where both show what
+looks like it within 16 pixels and nothing is another, the pixels of a cell by the same ones. Where there is none of that, a thing in a place of
+its own, it is lighter or darker by as much as all of that object was (`tones`, a sum an object made with the first view), by a quarter at the
+most and with no say in its colours: an object's parts can be of any, and the plate a coffee jug had stood on, red for the light that comes
+through it, turned orange by the tone of its rim. Her cabin is greyer than XPU2's and her mirror brighter: what the steering wheel had hidden
+stood in the seat as a grey band, and the rear-view mirror turned light as a wiper came into it. And where a shadow may have been (`Near`) and
+the picture about a pixel lies off that tone, it is the soft rim of one that hers has with a hard edge: hers then too (`offTone`).
+
+A wiper's shadow is narrower than the four pixels between two nodes, and was dashes along those it fell on. With no more than `NearMost` nodes
+that what moved may shade, or be seen in, every pixel of their cells is looked at; of a larger thing's shadow those where it ends, told by how
+much of their light the nodes about a cell have left (`uneven`).
+
+**Which points need not be looked at** (`Trails`). In that first view each point leaves the ways that its light came along: from the eye, from
+there by its mirror, through glass and on, and what each of them came to. As long as what moved comes by none of them, could not stand before a
+lamp of any place they came to, and could not change the light from about it by more than is looked at, the point shows what it did (`stays`): no
+ray is sent, no material read, nothing looked up. One that was touched and is no more is looked at once again. So a step costs what the thing
+touches of the picture, not the picture. 48 bytes a way, 781,000 of them for the Cobra at 1280 x 720, 37 MB; a card with no room for them does
+without.
+
+**What is estimated stands too** (`Settings::once`). Of much that is seen behind glass or in a mirror the store knows nothing, and a few rays
+tell of its light (59): another number at each drawing. Held against each other, two drawings of a wall behind a glass block had patches of light
+on it, and the floor before it a pale square. So what was told as the first view was drawn stays as it is, in a table of its own on the card
+(`RheaPlace::once`), for as long as the thing is pulled; such a place asks for no more than one that the store knows, what is another of it, and
+a point of it brings the light it had as well (`Stood`, in the store's place).
+
+Three things that are seen in such places alone. What was told of by fewer than 24 rays, and came to less than a third of its object's own light
+by the way it faces, is lit in part by that (`estimated`): where the wheel's rim turns away from the eye two or three rays had come to nothing. A
+pixel there under a third as light as both beside it, of the same thing, takes their mean (`lone`): a ray that grazes an edge behind glass shows
+what lies past it, and no outline's rays are sent for that. And a broad reflection goes by five ways over its lobe, the same five for each pixel
+(`Point::Fan`): by the mirror's way alone, which is enough for what a mirror shows of it, the wheel's rim was all that the flaked paint of the
+dashboard under it had to reflect, and took the blue out of it.
+
+**Overlapping dielectrics** hold in Rhea's own rays as they do in the path tracer's (`overlapAt`, `dielectric_core.h`): a way keeps which media
+it is inside of, two at the most, each by a mesh that wears it. Water that reaches into the wall of its glass showed the whole of itself there
+while anything was pulled, and ended where it should when the mouse was up.
+
+**Let go**, XPU2 has the tiles to do where a pixel is to be seen to be another, by more than a part in a hundred, or may be (`TouchedMaybe`: what
+is narrow may lie between two nodes, where the pixels there were not looked at one by one), and the tiles beside those: a frame of parts of the
+picture (72), over what is on the screen. The rest stays as it is, with the samples it has. What it was not done with when the drag began it
+still is not. The store keeps its light but for the cells of what moved, and all of it counts for less beside what is found from here on, as
+after a Render Boolean's edit (66): the next camera drag begins with a warm cache. The cells are taken out where they lie, only the runs of full
+slots that lose one laid in again, and the rest held to less on every thread (`ObjectStore::forget`, `takeOut`): laid out anew and published
+again, as it was, a store of 724,000 cells held the first picture after the release up for 0.72 s, and now for 0.018.
+
+**Drawn whole as before** is a view with depth of field (what lies out of focus is spread over pixels that Rhea's picture says nothing of), one
+where fog or smoke moves, a lamp pulled, a view the processor draws, and any but the beauty. Tried for the first of these and left out: as far
+about what moved as the nearer of the two things seen there is out of focus, by the lens and its depth, the picture drawn anew as well. In the
+coffee maker, whose two lamps are as large as the machine, nearly every place lies where the jug may stand before one of them, so that XPU2 had
+all of it to refine all the same, and about the blurred edge of a lamp the tone is no longer that of what is seen there.
+
+| The AC Cobra's wiper pulled, on an RTX 3090, outside Modo | The whole view, as before | What changes |
+|---|---|---|
+| a step's picture, 1280 x 720 | 58 to 87 ms | 29 to 32 ms |
+| a step's picture, 1920 x 1080 | 73 ms | 45 ms |
+| done after the release, 1280 x 720 | 9.0 s | 4.3 s |
+| of the 14,400 tiles XPU2 has to refine | all | 1,593 |
+
+`XPU2_SESSION_RHEA_STAYS=0`: all of the picture at each step, as before; `XPU2_SESSION_RHEA_TRAILS=0`: the picture stands, and every point of the
+view is looked at. `tests/test_rhea_stands.py` has a plate moved over a floor; `tests/test_rhea_step_card.py` the kernels, and a shadow that
+moves over a faint pattern.

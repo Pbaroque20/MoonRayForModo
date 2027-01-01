@@ -26,13 +26,24 @@ struct alignas(16) Node {
     float share = -1;                      // how much of the store's own light it shows (-1: all of it)
     unsigned short rank = 0;               // its material's place among them (ObjectWarp::rankMeshes)
     unsigned char kind = 0;                // 1 a surface, 2 the environment, 3 the camera has no ray there
-    unsigned char sure = 0, seen = 0, guessed = 0, pad[2] = {0, 0};
+    unsigned char sure = 0, seen = 0, guessed = 0, touched = 0;  // touched: TouchedBits of its light
+    unsigned char left = 128;  // how much of its colour what moved has left it, by steps of three parts in a hundred (128: all of it)
+    float once[3] = {0, 0, 0}, pad = 0;    // its colour before anything moved, where touched has TouchedStood; else as it is
 };
-static_assert(sizeof(Four) == 16 && sizeof(Node) == 64);
+// Whether something that moved may have changed what is seen at a place (1), and by a reflection or through glass (2): rhealight::Touched, Mirrors.
+// And whether that may stand, or have stood, before a lamp that shines there (8, rhealight::Near); of a pixel (Args::touched) also whether it is told with it
+// what it had before (4, rhealight::Stood).
+// Of a pixel drawn between four nodes, whether one of them has 2 or 8: what is narrow may lie between them, and has not been looked for (16).
+// What is seen in it, in a mirror or behind glass, is a thing that moved (32, rhealight::Moving).
+constexpr unsigned TouchedShift = 6, TouchedBits = 3, TouchedStood = 4, TouchedNear = 8, TouchedMaybe = 16, TouchedMoving = 32;
+// With no more nodes than this that what moved may shade, or be seen in, all their cells' pixels are asked for one by one: a wiper's shadow, and its
+// reflection in the paint, are narrower than a cell, and fall between the nodes where they lie along them. A large one's shadow is asked for so along its edge.
+constexpr unsigned NearMost = 4000;
+static_assert(sizeof(Four) == 16 && sizeof(Node) == 80);
 
 constexpr unsigned NoRay = 0xfffffffeu;  // rhealight::NoRay (Lit::geom, Met::obj)
 // A cell of the grid, as the card tells of it: 0 smooth, or past the picture; else its pixels a ray each, and how those are asked for (3 beside what
-// the store has not seen, 5 all about it known, 1 neither). Above that, whether the environment shows at one of its corners, and at all four.
+// the store has not seen, 5 all about it known, 7 where the shadow of something that moved ends or may be, or its reflection, 1 none of these). Above that, whether the environment shows at one of its corners, and at all four.
 constexpr unsigned CellBits = 7u, CellSky = 16u, CellAllSky = 32u;
 // The cells whose pixels a ray each, in the order they are asked for: the cell, and its first point's place in the call.
 struct Detail {
@@ -65,6 +76,10 @@ struct Counts {
     unsigned lostSky = 0;   // and those that meet nothing where none does
     unsigned asked = 0;     // the grid's points shaded again, of a view whose answers are kept (Given::keeps),
     unsigned askedMore = 0; // and the details'
+    unsigned others = 0;    // pixels that are to be seen to be another than on the picture they are laid on (Args::under)
+    unsigned shifted = 0;   // and those that differ by less than that
+    unsigned beside = 0;    // the grid's nodes that what moved may shade, or be seen in (TouchedNear, 2)
+    unsigned still = 0;     // the details' points that stayed as they were (Args::trails)
 };
 // A pixel whose answer is kept (Args::kept): how it was asked for, whether one in so many of its like is asked for again all the same (0: none),
 // whether the store knew its light, and that it is one. Settles, in a point asked for: the same as before, its new answer to go half into the old.
@@ -125,6 +140,33 @@ struct Args {
     float* home = nullptr;                 // five floats a pixel: its colour, its trust, its lifted depth
     Counts* counts = nullptr;
     unsigned pass = 0, count = 0;          // the kernel's own: which pass it is, how many there are
+    // The picture that was on the screen before something in the view was changed, and the view as Rhea drew it then (rhea/DESIGN.md 73): what it
+    // draws of it now is laid on that picture where the two of hers differ. Three floats a pixel each; of hers, what a pixel showed, and its
+    // facing and depth in one number.
+    const float* under = nullptr;
+    float* was = nullptr;
+    unsigned *wasShows = nullptr, *wasFaces = nullptr;
+    float* tones = nullptr;                // an object each (0: the environment): what that picture had of it in all, and what hers had, three floats each
+    int trails = 0;                        // 1: its points leave the ways their light came along (rhealight::Trails); 2: those that have stay unless what moved comes by
+    const unsigned char* moved = nullptr;  // a mesh each: 0 it stands, 1 it moved, 2 it has another pose
+    unsigned meshes = 0;
+    unsigned char* touched = nullptr;      // a pixel each: TouchedBits and those after them
+    unsigned char* clear = nullptr;        // a pixel each: whether its surface has no colour of its own (a mirror, glass): what it shows comes by single rays
+    Four* onto = nullptr;                  // (until that is laid: what a pixel had before, where TouchedStood says so)
+    unsigned char* other = nullptr;        // a pixel each: 0 it is that picture's, 1 all but, 2 another
+};
+// How far a pixel may be off the picture it is laid on and count as that: a part in a hundred is not seen.
+constexpr float SeenFrom = 0.01f;
+
+// The boxes round a mesh in another pose, of the parts of it that lie otherwise (stepBent): its triangles as they are and as they were, a few runs of
+// them in a box each, by threads that take as many one after another.
+constexpr unsigned BentRuns = 4, BentThreads = 16384;
+struct Bent {
+    const float *now = nullptr, *was = nullptr;  // three floats a vertex
+    const unsigned* triangles = nullptr;         // three vertices each
+    unsigned count = 0;
+    int* least = nullptr;                        // twelve numbers a run, in whole numbers that go up as they do: where it is, least and most; where it was
+    rhealight::Bounds *boxNow = nullptr, *boxWas = nullptr;
 };
 
 }  // namespace step

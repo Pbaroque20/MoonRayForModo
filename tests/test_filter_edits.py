@@ -18,8 +18,9 @@ from moonray_modo import entities, film_told, incremental  # noqa: E402
 from test_filter_over_denoised import functions  # noqa: E402
 
 
-def scene(**kinds):
-    items = {name: SimpleNamespace(id=name, type=kind, itemGraph=lambda graph: SimpleNamespace(forward=lambda: [])) for name, kind in kinds.items()}
+def scene(wears='', **kinds):
+    items = {name: SimpleNamespace(id=name, type=kind, itemGraph=lambda graph: SimpleNamespace(forward=lambda: []),
+                                   channel=lambda name: SimpleNamespace(get=lambda: wears)) for name, kind in kinds.items()}
     return SimpleNamespace(item=lambda identity: items[identity], items=lambda *a, **k: [])
 
 
@@ -40,10 +41,13 @@ class Filters(unittest.TestCase):
         self.assertEqual(self.judged('film', 'paint', film=film, paint='advancedMaterial'), 'materials')
         self.assertIs(self.judged('film', 'group', film=film, group='groupLocator'), False)
 
-    def test_what_makes_geometry_is_read_whole(self):
+    def test_what_makes_geometry_is_read_by_itself(self):
+        # MoonRay's own balls and boxes, a *dwOcean: records of their own, no mesh's (2026-12-31). One that wears a material which nothing wore when
+        # the scene was read has it read whole: that is not in the reading.
         for name, held in entities.catalog().items():
             if held.get('category') == 'geometry':
-                self.assertIs(self.judged('it', it=entities.item_type(name)), False, name)
+                self.assertIs(self.judged('it', it=entities.item_type(name)), True, name)
+                self.assertIs(self.judged('it', wears='new', it=entities.item_type(name)), False, name)
 
     def test_a_volume_s_edit_keeps_them_too(self):
         # Read at each reading as the filters are, nothing of the meshes made from it: a fog, a cloud and a rain held against a whole reading
