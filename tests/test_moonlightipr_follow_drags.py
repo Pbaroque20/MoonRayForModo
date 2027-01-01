@@ -283,7 +283,7 @@ class TemporalDenoiser(unittest.TestCase):
 
     def test_it_begins_afresh_where_more_is_another_than_the_view(self):
         loader = (ROOT / 'moonlightipr/session/scene_loader.cpp').read_text(encoding='utf-8')
-        self.assertIn('renderer.setStood(std::move(stood), !lit && !relit && !cuts.any && !whole->cut);', loader)
+        self.assertIn('renderer.setStood(std::move(stood), !lit && !relit && !cuts.any && !whole->cut && !bends);', loader)
         self.assertIn('renderer.setStood({}, false);', loader)
         for where in ('if (!on) impl->before.there = false;', 'if (!alike) impl->before.there = false;', 'impl->quarter = on;\n    impl->before.there = false;',
                       'impl->dropFollower();\n    impl->updateCamera();'):

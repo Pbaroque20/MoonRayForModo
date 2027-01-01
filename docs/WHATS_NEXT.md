@@ -13,6 +13,9 @@
 - **Only what you pull is drawn anew:** pull a part of a model in XPU2's RT with Rhea, or turn a joint, and the picture you had stays where it is. Only what changes in it is drawn: the part itself, its shadow and its reflections. Before, the whole view turned into Rhea's preview with every drag and was refined from the middle outwards once you let go. Now the rest stays as clean as it was, and only those places are refined: a wiper pulled over the AC Cobra's windscreen is done about 4 seconds after you let go, where the whole view took about 15 (1920 × 1080, RTX 3090). If XPU2 was not done with the picture when you began, it does the changed places first and then goes on with the rest from where it was. The same goes for a light you pull: what it doesn't light stays as it is. And it goes for a view with depth of field, where the background stays as soft as it was.
   ![The steering wheel turned in RT: the whole car in Rhea's preview before, only the wheel and its reflection drawn anew now](images/only-what-changes.jpg)
   <p align="right"><i>The steering wheel is being turned: before, and now.</i></p>
+
+  ![A light pulled in RT: the coffee maker's vents, seams and coffee smeared before, as they were now](images/light-pulled.jpg)
+  <p align="right"><i>A light beside the machine is being pulled: before, and now. Coffee maker by cekuhnen, CC BY.</i></p>
 - **A heavy scene starts with a clean picture in RT:** with Rhea, the first picture used to give way to coloured blocks for about two seconds, until XPU2 had been to every pixel. Rhea's picture stays now until XPU2 has a whole one, which then fades in over it.
   ![One second into RT with the AC Cobra: coloured blocks before, a clean picture now](images/clean-start.jpg)
   <p align="right"><i>One second after the first picture: before, and now.</i></p>

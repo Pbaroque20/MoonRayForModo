@@ -226,3 +226,8 @@ XPU2 at 1920 x 1080 in 46.6 s. The same scene took 188 s at 3840 x 2160.
 A cylinder of Modo's (2 m high, 48 sides) bent by a morph map, its material's *ProjectTriplanarMap* showing a checker on X and Z
 at a scale of 2.6, sent through the kit and rendered by MoonRay on the processor at 560 x 520: on the left without
 *use reference space* (vectorized), on the right with it (scalar). Cut to the bent column.
+
+## A light pulled (`light-pulled.jpg`)
+
+The coffee maker (cekuhnen, CC BY) in XPU2's RT with Rhea at 661 x 826 on an RTX 3090, outside Modo, its sphere light pulled 24 cm in six steps: the
+sixth step's picture as the whole view was drawn at each (`XPU2_SESSION_RHEA_STAYS_LAMPS=0`), and with the picture standing. Cut to the machine.
