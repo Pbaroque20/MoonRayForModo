@@ -88,7 +88,7 @@ class Followed(unittest.TestCase):
         patched = mock.patch.dict(sys.modules, self.modo.modules)
         patched.start()
         self.addCleanup(patched.stop)
-        for name, held in (('quit_release', {'listen': lambda listener: setattr(self.modo, 'listener', listener)}),
+        for name, held in (('quit_release', {'listen': lambda listener, **asked: setattr(self.modo, 'listener', listener)}),
                            ('scene_watch', {'watch': self.closed.append, 'key': lambda scene: scene})):
             stand_in = types.ModuleType('moonray_modo.' + name)
             stand_in.__dict__.update(held)

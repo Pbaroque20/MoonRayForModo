@@ -21,24 +21,109 @@ tools/probe_quit_release.py with PROBE_QUIT_EXTRA, the 0.5.5.1 kit). They are de
 No Qt object of Modo's may be asked for anything on the way (its parent, its windows): that alone wraps it, and the
 mark PySide leaves on a wrapped object crashed Modo at the very end (see windows)."""
 import atexit
+import os
 
-_LISTENERS = []     # (listener, the COM object Modo was given) pairs, in the order added
+_LISTENERS = []     # what listens, in the order added (_Heard)
 _FORGET = []        # callables run as Modo quits, such as a notifier's clients.clear
 _hooked = [False]
+_up = [False]       # whether doors were opened once: a listener that comes later goes behind its own at once
 released = [False]
 destroyed = []      # the windows' class names, as windows() destroyed them
 
+# What Modo tells a listener of, of a scene's items and of its own commands, each in the order that the plug-in's door has them in (native-modo/doorman.cpp).
+ITEMS = ('SceneCreate', 'SceneDestroy', 'SceneFilename', 'SceneClear', 'ItemPreChange', 'ItemPostDelete', 'ItemAdd', 'ItemRemove', 'ItemParent', 'ItemChild',
+         'ItemAddChannel', 'ItemLocal', 'ItemName', 'ItemSource', 'ItemPackage', 'ChannelValue', 'LinkAdd', 'LinkRemBefore', 'LinkRemAfter', 'LinkSet', 'ChanLinkAdd',
+         'ChanLinkRemBefore', 'ChanLinkRemAfter', 'ChanLinkSet', 'ItemTag', 'ItemRemoveChannel', 'ItemChannelName', 'ItemChannelDefault', 'ItemChannelMinMax',
+         'ItemChannelType')
+COMMANDS = ('SystemReady', 'UndoLockout', 'CommandAdded', 'AliasAdded', 'AliasRemoved', 'ExecutePre', 'ExecuteResult', 'ExecutePost', 'BlockBegin', 'BlockEnd',
+            'BlockEndedPostMode', 'RefireBegin', 'RefireEnd', 'RefiringNext', 'PostModeBegin', 'PostModeEnd', 'PostModeRestart', 'PostModeUndoNext', 'UserUndo', 'UserRedo')
 
-def listen(listener):
+
+class _Heard:
+    """A listener as Modo has it: itself (com, the COM object Modo was given), or behind a door of the plug-in's."""
+    def __init__(self, listener, com, kinds, names):
+        self.listener, self.com, self.kinds, self.names, self.door, self.commands, self.tried = listener, com, tuple(kinds), tuple(names), None, 0, False
+
+
+def listen(listener, kinds=(), names=()):
     """lx.service.Listener().AddListener for good: through one COM object kept for it, as Modo's SDK asks (Modo's Python
     makes a new one at every call, so removing by the listener itself names one Modo never had). The COM object, which
-    RemoveListener takes; raises as AddListener does."""
+    RemoveListener takes; raises as AddListener does.
+
+    kinds, names: what it waits for, where that is not all: the types of the items whose channels it asks about; the commands of Modo's, one that ends in * for
+    all that begin so. It is told of no others once there are doors."""
     import lx
     com = lx.object.Unknown(listener)
     lx.service.Listener().AddListener(com)
-    _LISTENERS.append((listener, com))
+    _LISTENERS.append(_Heard(listener, com, kinds, names))
     hook()
+    if _up[0]:
+        doors()
     return com
+
+
+def _events(listener):
+    """Whether it listens to Modo's commands, and a bit for each event that it does something at: those of its own class, where Modo's (lxifc) do nothing.
+    None for a listener of another kind."""
+    for commands, prefix, events in ((0, 'sil_', ITEMS), (1, 'cmdsysevent_', COMMANDS)):
+        if hasattr(type(listener), prefix + events[0]):
+            own = [vars(kind) for kind in type(listener).__mro__ if kind.__module__ != 'lxifc']
+            return commands, sum(1 << place for place, event in enumerate(events) if any(prefix + event in names for names in own))
+    return None
+
+
+def doors():
+    """Each listener that stands behind none yet put behind a door of the plug-in's, which hands on what it asked for and nothing else. Modo tells every listener
+    of every channel that changes and every command that is run: with a dozen of the kit's in Python, 25 to 40 ms at each step of 400 items moved, in any scene
+    (2027-01-01). Once Modo is up (moonray_entities), and its plug-ins with it; the listeners stay as they are where there is no such plug-in, or with
+    MOONRAY_MODO_DOORS=0. How many stand behind one."""
+    _up[0] = True
+    waiting = [heard for heard in _LISTENERS if heard.door is None and not heard.tried]
+    if waiting and not released[0] and os.environ.get('MOONRAY_MODO_DOORS') != '0':
+        try:
+            import ctypes
+            import lx
+            from . import mesh_reader
+            call = mesh_reader.bridge().MR_doorman
+            call.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_ulonglong, ctypes.c_void_p, ctypes.c_int, ctypes.c_char_p]
+            call.restype = ctypes.c_void_p
+            service, types = lx.service.Listener(), lx.service.Scene()
+        except (ImportError, AttributeError, RuntimeError):
+            waiting = []
+        for heard in waiting:
+            heard.tried, asked, kinds = True, _events(heard.listener), []
+            if asked is None:
+                continue
+            for name in heard.kinds:
+                try:
+                    kinds.append(types.ItemTypeLookup(name))
+                except (RuntimeError, LookupError):
+                    kinds = []          # (a type Modo does not know: then it is told of all, as before)
+                    break
+            try:
+                door = call(heard.com.__peekobj__(), asked[0], asked[1], (ctypes.c_int * len(kinds))(*kinds), len(kinds), '\n'.join(heard.names).encode('utf-8'))
+            except (AttributeError, ctypes.ArgumentError):
+                door = None
+            if not door:
+                continue
+            heard.door, heard.commands = door, asked[0]
+            try:
+                service.RemoveListener(heard.com)
+            except (RuntimeError, LookupError):
+                pass
+    return sum(heard.door is not None for heard in _LISTENERS)
+
+
+def _taken_out(heard, service):
+    if heard.door is not None:
+        import ctypes
+        from . import mesh_reader
+        out = mesh_reader.bridge().MR_doorman_out
+        out.argtypes, out.restype = [ctypes.c_void_p, ctypes.c_int], None
+        out(heard.door, heard.commands)
+        heard.door = None
+    elif service is not None:
+        service.RemoveListener(heard.com)
 
 
 def forget(clear):
@@ -72,12 +157,10 @@ def release():
     except Exception:
         service = None
     while _LISTENERS:
-        listener, com = _LISTENERS.pop()
-        if service is not None:
-            try:
-                service.RemoveListener(com)
-            except Exception:
-                pass
+        try:
+            _taken_out(_LISTENERS.pop(), service)
+        except Exception:
+            pass
     while _FORGET:
         clear = _FORGET.pop()
         try:

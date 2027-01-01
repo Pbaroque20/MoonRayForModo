@@ -202,7 +202,7 @@ def watch_hiding(from_the_start=False):
     try:
         held=Listener()
         from . import quit_release,scene_watch
-        _HIDING.update(listener=held,com=quit_release.listen(held))
+        _HIDING.update(listener=held,com=quit_release.listen(held,names=HIDE_COMMANDS))
         if from_the_start:
             _HID={}
             # A scene made where one was closed is another scene.

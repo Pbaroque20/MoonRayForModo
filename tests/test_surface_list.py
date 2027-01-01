@@ -223,7 +223,7 @@ class Hiding(unittest.TestCase):
         self.scene, self.closed, self.heard = 1, [], []
         watch.key = lambda scene: scene
         watch.watch = self.closed.append
-        quit_release.listen = lambda listener: self.heard.append(listener) or object()
+        quit_release.listen = lambda listener, **asked: self.heard.append(listener) or object()
         modo, lx = types.ModuleType('modo'), types.ModuleType('lx')
         modo.Scene = lambda: types.SimpleNamespace(scene=self.scene)
         lx.object = types.SimpleNamespace(Command=lambda command: types.SimpleNamespace(Name=lambda: command),

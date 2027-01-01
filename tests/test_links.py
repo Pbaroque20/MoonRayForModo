@@ -145,7 +145,7 @@ class Wiring(unittest.TestCase):
         self.assertIn('QtCore.QTimer.singleShot(0, after_save)', source)
         self.assertIn('if _WRITING[0] or isSandboxed:', source)
         # Its listener is taken out as Modo quits (quit_release), as every listener of the kit's.
-        self.assertIn('quit_release.listen(held)', source)
+        self.assertIn("quit_release.listen(held, names=('scene.save*',))", source)
 
     def test_each_action_is_one_command(self):
         # From a button's click (a Qt event) Modo refused the link record's tag ('bad result'): items are changed only

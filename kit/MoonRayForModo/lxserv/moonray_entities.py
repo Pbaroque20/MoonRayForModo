@@ -1097,6 +1097,7 @@ def register():
                 QtCore.QTimer.singleShot(0,attach_ocean_points)
                 QtCore.QTimer.singleShot(0,backplate_viewport_later)
                 QtCore.QTimer.singleShot(0,slow_skins_watched)
+                QtCore.QTimer.singleShot(0,quit_release.doors)
             except Exception:pass
         def sil_ItemRemove(self,item):
             try:
@@ -1124,7 +1125,7 @@ def register():
     register.watcher=Watcher()
     # Taken out as Modo quits, while Python still stands (quit_release).
     from moonray_modo import changes,opening,quit_release,scene_watch
-    quit_release.listen(register.watcher)
+    quit_release.listen(register.watcher,kinds=(entities.item_type('BackplateEnvironment'),'camera'))
     # And whether a scene stands as it was opened, from the first one on (scene_watch.as_opened).
     scene_watch.start()
     # And what is hidden in it by a command, which only the command tells (changes.hiding).
@@ -1229,7 +1230,7 @@ def register():
         register.scale_type=lx.service.Scene().ItemTypeLookup(lx.symbol.sITYPE_SCALE)
         register.scale_watcher=ScaleWatcher()
         from moonray_modo import quit_release
-        quit_release.listen(register.scale_watcher)
+        quit_release.listen(register.scale_watcher,kinds=(lx.symbol.sITYPE_SCALE,))
     except Exception as exc:
         lx.out('MoonRay lights will not take their scale into their size: %s'%exc)
 
@@ -1314,7 +1315,7 @@ def register():
         register.lens_watched=camera_link.watched()
         register.lens_watcher=LensWatcher()
         from moonray_modo import quit_release
-        quit_release.listen(register.lens_watcher)
+        quit_release.listen(register.lens_watcher,kinds=(lx.symbol.sITYPE_CAMERA,))
     except Exception as exc:
         lx.out("MoonRay cameras' lens channels will not follow the Modo camera's: %s"%exc)
 

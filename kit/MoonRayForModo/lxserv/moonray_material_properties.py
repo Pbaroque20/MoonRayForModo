@@ -524,6 +524,6 @@ try:
     _diffuse_watcher=_DiffuseWatcher()
     # Taken out as Modo quits, while Python still stands (quit_release).
     from moonray_modo import quit_release
-    quit_release.listen(_diffuse_watcher)
+    quit_release.listen(_diffuse_watcher,kinds=('advancedMaterial',))
 except Exception as exc:
     lx.out('MoonRay materials will not follow their diffuse: %s'%exc)

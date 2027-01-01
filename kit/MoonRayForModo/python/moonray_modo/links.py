@@ -1018,7 +1018,7 @@ def watch_saves():
     try:
         held = Listener()
         from . import quit_release
-        _SAVE.update(listener=held, com=quit_release.listen(held))
+        _SAVE.update(listener=held, com=quit_release.listen(held, names=('scene.save*',)))
     except Exception:
         return False
     return True

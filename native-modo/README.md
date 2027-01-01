@@ -48,6 +48,11 @@ a twentieth of that, the rest are the view's buffers ([rhea/DESIGN.md](../rhea/D
 Evaluation* (`defeval.deferDeformers`) puts that off until the release, and the kit switches it on for such a pull (`moonray_modo/deferred_meshops.py`): the
 view moves the joints alone meanwhile, and the preview shows the skin. *Defer Smoothing During Interaction* beside it changes nothing of it.
 
+`doorman.cpp` (`MR_doorman`) lets a listener of the kit's in to Modo through a door that hands on what it asked for and nothing else (`moonray_modo/quit_release.py`,
+`listen` and `doors`). Modo tells each of its listeners of every channel of every item that changes and of every command that is run. The kit's are Python, a
+dozen of them, and most wait for one kind of item or two commands: they cost Modo 25 to 40 ms at each step of 400 items moved, in any scene, with no preview open.
+`tools/probe_cl_doors.py` holds what a door hands on against what Modo tells a listener itself, event by event. `MOONRAY_MODO_DOORS=0`: Modo tells them all, as before.
+
 `pick.cpp` answers a click in the preview: the nearest surface under the pointer (`MR_pick`) and the outline of its mesh
 (`MR_outline`), every triangle tried on all of the machine's threads, nothing worked out beforehand and nothing kept. A hull of
 2.5 million polygons: 0.03 s and 0.1 s beside a render, where Python took 15 s for its first click and drew no outline.

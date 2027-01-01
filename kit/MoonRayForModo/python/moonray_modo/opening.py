@@ -50,7 +50,7 @@ def listen():
                     pass
         held = Listener()
         from . import quit_release
-        _heard.update(listener=held, com=quit_release.listen(held))
+        _heard.update(listener=held, com=quit_release.listen(held, names=('scene.open',)))
     except Exception:
         return False
     return True

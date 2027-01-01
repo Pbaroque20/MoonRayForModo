@@ -4,16 +4,20 @@
 the way out in python39.dll (PyErr_Occurred, PyDict_Pop) under lxPython3.lx's exit code: listeners the kit had added
 for good were still held, and freed after Python was finalized."""
 import importlib.util
+import os
+import re
 import sys
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+DOOR = (ROOT / 'native-modo/doorman.cpp').read_text(encoding='utf-8')
 
 
-def load():
-    spec = importlib.util.spec_from_file_location('quit_release', ROOT / 'kit/MoonRayForModo/python/moonray_modo/quit_release.py')
+def load(name='quit_release'):
+    spec = importlib.util.spec_from_file_location(name, ROOT / 'kit/MoonRayForModo/python/moonray_modo/quit_release.py')
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -101,6 +105,113 @@ class Release(unittest.TestCase):
         if QtCore.QCoreApplication.instance() is not None:
             self.skipTest('a Qt application stands already')
         self.assertFalse(quit_release.hook())
+
+
+class Doors(unittest.TestCase):
+    """The kit's listeners behind a door of the plug-in's (native-modo/doorman.cpp), which hands on what each asked for and nothing else. Modo told all twelve
+    of every channel that changed: 30 ms of each step of 400 items moved (2027-01-01)."""
+    def setUp(self):
+        # Modo's own classes, which do nothing at anything.
+        lxifc = types.ModuleType('lxifc')
+        self.release = load('moonray_modo.quit_release')
+        nothing = lambda self, *args: None
+        lxifc.Items = type('Items', (), dict({'sil_' + event: nothing for event in self.release.ITEMS}, __module__='lxifc'))
+        lxifc.Commands = type('Commands', (), dict({'cmdsysevent_' + event: nothing for event in self.release.COMMANDS}, __module__='lxifc'))
+        self.lxifc, self.made, self.gone, self.refuses = lxifc, [], [], False
+
+        def doorman(*given):
+            self.made.append(given[:3] + (list(given[3]), given[5]))
+            return None if self.refuses else 1000 + len(self.made)
+        self.library = types.SimpleNamespace(MR_doorman=mock.Mock(side_effect=doorman), MR_doorman_out=mock.Mock(side_effect=lambda *given: self.gone.append(given)))
+        package = types.ModuleType('moonray_modo')
+        package.__path__ = []
+        package.mesh_reader = reader = types.ModuleType('moonray_modo.mesh_reader')
+        reader.bridge = lambda: self.library
+        modules = mock.patch.dict(sys.modules, {'moonray_modo': package, 'moonray_modo.mesh_reader': reader})
+        modules.start()
+        self.addCleanup(modules.stop)
+        self.release.__package__ = 'moonray_modo'
+
+    def modo(self):
+        fake = FakeLx()
+        fake.__enter__()
+        self.addCleanup(fake.__exit__)
+        lx, numbers = sys.modules['lx'], {'scale': 7, 'camera': 9}
+        lx.object.Unknown.__peekobj__ = lambda com: ('at', com.held)
+        lx.service.Scene = lambda: types.SimpleNamespace(ItemTypeLookup=lambda name: numbers[name])
+        return fake
+
+    def events(self, names, of):
+        return sum(1 << of.index(name) for name in names)
+
+    def test_each_is_told_what_it_does_something_at(self):
+        release, lx, nothing = self.release, self.modo(), lambda self, *args: None
+        scale = type('Scale', (self.lxifc.Items,), {'sil_ChannelValue': nothing})()
+        heir = type('Heir', (type('Opened', (self.lxifc.Items,), {'sil_SceneCreate': nothing}),), {'sil_ItemAdd': nothing})()
+        hides = type('Hides', (self.lxifc.Commands,), {'cmdsysevent_ExecutePre': nothing, 'cmdsysevent_UserUndo': nothing})()
+        other = object()
+        held = [release.listen(scale, kinds=('scale', 'camera')), release.listen(heir), release.listen(hides, names=('hide.sel', 'scene.save*')), release.listen(other)]
+        self.assertEqual(lx.added, held)
+        self.assertEqual(release.doors(), 3)
+        self.assertEqual(self.made, [(('at', scale), 0, self.events(['ChannelValue'], release.ITEMS), [7, 9], b''),
+                                     (('at', heir), 0, self.events(['SceneCreate', 'ItemAdd'], release.ITEMS), [], b''),
+                                     (('at', hides), 1, self.events(['ExecutePre', 'UserUndo'], release.COMMANDS), [], b'hide.sel\nscene.save*')])
+        # No longer told by Modo itself, but for one of another kind; and no door is made twice.
+        self.assertEqual(lx.removed, held[:3])
+        self.assertEqual((release.doors(), len(self.made)), (3, 3))
+        # One that comes later stands behind its own at once.
+        later = release.listen(type('Later', (self.lxifc.Items,), {'sil_ItemTag': nothing})())
+        self.assertEqual((len(self.made), lx.removed[3:]), (4, [later]))
+        # Modo quits: every one is taken out, the newest first.
+        release.release()
+        self.assertEqual((self.gone, lx.removed[4:]), ([(1004, 0), (1003, 1), (1002, 0), (1001, 0)], held[3:]))
+
+    def test_without_a_door_they_stay_as_they_are(self):
+        nothing = lambda self, *args: None
+        for why in ('an older plug-in', 'no plug-in', 'switched off', 'Modo does not take it', 'quitting'):
+            with self.subTest(why), mock.patch.dict(os.environ, {'MOONRAY_MODO_DOORS': '0'} if why == 'switched off' else {}):
+                release, lx = load('moonray_modo.quit_release'), self.modo()
+                release.__package__ = 'moonray_modo'
+                com = release.listen(type('Scale', (self.lxifc.Items,), {'sil_ChannelValue': nothing})(), kinds=('scale',))
+                self.refuses = why == 'Modo does not take it'
+                if why == 'quitting':
+                    release.released[0] = True
+                with mock.patch.object(sys.modules['moonray_modo.mesh_reader'], 'bridge', lambda: {'an older plug-in': types.SimpleNamespace(), 'no plug-in': None}.get(why, self.library)):
+                    self.assertEqual(release.doors(), 0)
+                self.assertEqual(lx.removed, [])
+                release.release()
+                self.assertEqual((lx.removed, self.gone), ([com], []))
+
+    def test_a_type_that_modo_does_not_know_has_it_told_of_all(self):
+        release = self.release
+        self.modo()
+        release.listen(type('Plate', (self.lxifc.Items,), {'sil_ChannelValue': lambda self, *args: None})(), kinds=('moonray.Later', 'camera'))
+        self.assertEqual((release.doors(), self.made[0][3]), (1, []))
+
+    def test_both_sides_number_the_events_alike(self):
+        for name, events in (('Item', self.release.ITEMS), ('Command', self.release.COMMANDS)):
+            listed = re.search(r'enum %s \{([^}]*)\}' % name, DOOR).group(1)
+            self.assertEqual(tuple(word.strip() for word in listed.split(',')), events)
+            self.assertLess(len(events), 64)
+        # Every one of them is handed on.
+        for event in self.release.ITEMS:
+            self.assertRegex(DOOR, r'HAND_ON\(%s\)|void sil_%s\(' % (event, event))
+        for event in self.release.COMMANDS:
+            self.assertRegex(DOOR, r'HAND_ON\(%s\)|void cmdsysevent_%s\(' % (event, event))
+        self.assertIn("str(root/'native-modo/doorman.cpp')", (ROOT / 'tools/build_modo_bridge.py').read_text(encoding='utf-8'))
+
+    def test_what_each_of_the_kits_waits_for(self):
+        kit = ROOT / 'kit/MoonRayForModo'
+        for path, line in (('lxserv/moonray_entities.py', "quit_release.listen(register.watcher,kinds=(entities.item_type('BackplateEnvironment'),'camera'))"),
+                           ('lxserv/moonray_entities.py', 'quit_release.listen(register.scale_watcher,kinds=(lx.symbol.sITYPE_SCALE,))'),
+                           ('lxserv/moonray_entities.py', 'quit_release.listen(register.lens_watcher,kinds=(lx.symbol.sITYPE_CAMERA,))'),
+                           ('lxserv/moonray_entities.py', 'QtCore.QTimer.singleShot(0,quit_release.doors)'),
+                           ('lxserv/moonray_material_properties.py', "quit_release.listen(_diffuse_watcher,kinds=('advancedMaterial',))"),
+                           ('lxserv/moonray_render_settings.py', "quit_release.listen(channels.watcher,kinds=('polyRender',))"),
+                           ('python/moonray_modo/changes.py', 'quit_release.listen(held,names=HIDE_COMMANDS)'),
+                           ('python/moonray_modo/links.py', "quit_release.listen(held, names=('scene.save*',))"),
+                           ('python/moonray_modo/opening.py', "quit_release.listen(held, names=('scene.open',))")):
+            self.assertIn(line, (kit / path).read_text(encoding='utf-8'), path)
 
 
 @unittest.skipIf(importlib.util.find_spec('PySide2') is None, "needs PySide2 (Modo's Python, QT_QPA_PLATFORM=offscreen)")

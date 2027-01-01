@@ -323,7 +323,7 @@ def channels():
     channels.watcher=Watcher()
     channels.timeline=Timeline()
     from moonray_modo import quit_release
-    quit_release.listen(channels.watcher)
+    quit_release.listen(channels.watcher,kinds=('polyRender',))
     quit_release.listen(channels.timeline)
 
 
