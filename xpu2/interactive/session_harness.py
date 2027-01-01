@@ -122,6 +122,8 @@ def main():
     p.add_argument('--release', type=Path, default=None, help="with --drag: a delta sent after the steps as the mouse's release (no "
                    "fifth line), --stop-after seconds after the last step")
     p.add_argument('--memory-steps', action='store_true', help="the deltas handed over in shared memory, as the kit's are")
+    p.add_argument('--pull', choices=('things', 'cut'),
+                   help='with --press: something may be pulled by it, or a Render Boolean (the view that its first step needs is drawn ahead)')
     p.add_argument('--press', type=float, default=0.0, metavar='SECONDS', help="with --drag: the mouse pressed so long before the first "
                    "step, as the kit tells of it (session_channel.Channel.press, hold)")
     p.add_argument('--let-go', default='', metavar='N:SECONDS', help="with --drag: the delta of this number is the mouse's release, and the "
@@ -279,6 +281,7 @@ def main():
                     time.sleep(a.rest_after)  # the camera at rest a while after the first frame's end
             if a.press and channel and number == 1:
                 channel.hold(True)
+                channel.press({'things': True, 'cut': 'cut'}.get(a.pull, False))
                 end = time.monotonic() + a.press
                 while time.monotonic() < end:
                     channel.press()

@@ -1061,9 +1061,25 @@ class Panel(Tools, QtWidgets.QWidget):
         elif begun>0 and now-self._press_told>=0.1:self._press_told=now;self._press_goes_on(first)
 
     def _press_goes_on(self,first):
-        if self._engine()!='moonlightipr':self.renderer.pressed(first)
+        if self._engine()!='moonlightipr':
+            self.renderer.pressed(first,pull=first and self._may_pull())
         # (For a drag it follows, MoonLightIPR is stopped by the look at it: _live_tick.)
         elif first and not self._ipr_drags():self._press_held=self.renderer.moonlightipr_hold()
+
+    def _may_pull(self):
+        """Whether the mouse that just went down may pull something of the scene, for which XPU2 gets ready at once (xpu2_session.cc, stillAhead): one of Modo's
+        transform tools is on and something is selected, or it is on one of the handles in the picture. 'cut': that is a Render Boolean, or something that
+        one cuts. Not with Alt, which turns the view. Any other click is one: the graphics card is left to Modo's own view then."""
+        from .interaction import left_and_alt
+        from .transform_tool import active_tool,items_selected
+        try:
+            if left_and_alt()[1]:return False
+            tool=self.transform_tool
+            if self.window().isActiveWindow() and tool.pull is None:return False
+            # (Where the handles are shown, it was looked at a tenth of a second ago.)
+            items=(tool.stood or ((),()))[1] if tool.wanted() else [item.id for item in items_selected() or ()] if active_tool() else ()
+            return 'cut' if items and self._cuts_followed() and self._touches_booleans(items) else bool(items)
+        except Exception:return False
 
     def _press_over(self):
         self.renderer.let_go()

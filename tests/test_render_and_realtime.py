@@ -80,11 +80,11 @@ class APictureNobodyWaitsFor(unittest.TestCase):
         self.assertIn('if (!result.cancelled && !held && !standalone().on && (scene.plan->realtime || result.drained) && waiting()) result.cancelled = true;', text)
 
     def test_nor_its_files(self):
-        # Of a frame that was stopped, never of one that ends by itself: those are what was asked for.
+        # Of a render that was stopped, never of one that ends by itself: those are what was asked for. Realtime's for any step (test_rhea_view_ahead).
         text = source('xpu2_session.cc')
-        self.assertIn('unwanted = result.drained && !standalone().on ? std::function<bool()>(waiting) : std::function<bool()>();', text)
+        self.assertIn('else if (result.drained && !standalone().on) unwanted = waiting;', text)
         self.assertIn('aov::writeOutputs(*scene.plan->aovs, result, width, height, warnings, false, {}, unwanted);', text)
-        self.assertIn('complete = !(result.drained && !standalone().on && waiting());', text)      # (said as stopped: they may not be whole)
+        self.assertIn('complete = !(result.drained && !standalone().on && waiting()) && !filesLeft;', text)      # (said as stopped: they may not be whole)
         # Before a render's own are begun no other is asked for: a checkpoint's are written to the end.
         self.assertEqual(text.count('aov::writeOutputs('), 2)
 

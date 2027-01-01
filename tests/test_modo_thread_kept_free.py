@@ -351,7 +351,7 @@ class Steps(unittest.TestCase):
         rule = session[at:at + 700]
         self.assertIn('if (!waiting()) return false;', rule)
         self.assertIn('!command.step()', rule)
-        self.assertLess(session.index('watch.stop = waiting;'), at)
+        self.assertLess(session.index('watch.stop = [&] { return pullHeard() || waiting(); };'), at)
 
 
 if __name__ == '__main__':

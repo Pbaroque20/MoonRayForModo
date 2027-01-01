@@ -101,20 +101,44 @@ class Pressed(unittest.TestCase):
             channel.press()
             channel.press()
             self.assertEqual((heard(), heard()), (True, False))
+            # And as it goes down, whether something may be pulled by it: one that turns the view takes back what was not heard.
+            pulls = api.OpenEventW(0x00100000, False, channel.name + '_pull')
+            self.assertTrue(pulls)
+            pulled = lambda: api.WaitForSingleObject(pulls, 0) == 0
+            self.assertFalse(pulled())
+            channel.press(True)
+            self.assertEqual((heard(), pulled(), pulled()), (True, True, False))
+            channel.press(True)
+            channel.press()             # (still down)
+            self.assertTrue(pulled())
+            channel.press(True)
+            channel.press(False)
+            self.assertFalse(pulled())
+            # A Render Boolean, or what one cuts, apart from anything else.
+            cuts = api.OpenEventW(0x00100000, False, channel.name + '_cut')
+            cut = lambda: api.WaitForSingleObject(cuts, 0) == 0
+            channel.press(True)
+            channel.press('cut')
+            self.assertEqual((cut(), pulled(), cut()), (True, False, False))
+            channel.press('cut')
+            channel.press(True)
+            self.assertEqual((cut(), pulled()), (False, True))
+            api.CloseHandle(pulls)
+            api.CloseHandle(cuts)
         finally:
             api.CloseHandle(event)
             channel.close()
-        channel.press()  # (closed: nothing to tell)
+        channel.press(True)  # (closed: nothing to tell)
 
-    def follow(self, down, modo=True, following=True, step=0.016, engine='moonray', own=False, drags=True, holds=True):
+    def follow(self, down, modo=True, following=True, step=0.016, engine='moonray', own=False, drags=True, holds=True, pulls=True):
         """The window's look at the mouse, 62 times a second, with the button held as told: when the renderer was told. own: the mouse went down
-        in the preview's own window. drags, holds: whether MoonLightIPR follows drags, and has a render under way."""
+        in the preview's own window. drags, holds: whether MoonLightIPR follows drags, and has a render under way. pulls: whether something may be pulled by it."""
         told, clock = [], [100.0]
-        self.firsts, self.let, self.turned, self.held = [], [], [], []
+        self.firsts, self.let, self.turned, self.held, self.pulls = [], [], [], [], []
         at = lambda to: to.append(round(clock[0] - 100.0, 3))
-        panel = SimpleNamespace(disposed=False, _following=following, _engine=lambda: engine, _ipr_drags=lambda: drags,
+        panel = SimpleNamespace(disposed=False, _following=following, _engine=lambda: engine, _ipr_drags=lambda: drags, _may_pull=lambda: pulls,
                                 window=lambda: SimpleNamespace(isActiveWindow=lambda: own), turns=SimpleNamespace(came=lambda: None, watch=self.turned.append),
-                                renderer=SimpleNamespace(pressed=lambda first=False: (at(told), first and at(self.firsts)), let_go=lambda: at(self.let),
+                                renderer=SimpleNamespace(pressed=lambda first=False, pull=False: (at(told), first and at(self.firsts), pull and at(self.pulls)), let_go=lambda: at(self.let),
                                                          moonlightipr_hold=lambda: (self.held.append('held'), holds)[1], moonlightipr_resume=lambda: self.held.append('on')))
         for name in ('_press_goes_on', '_press_over'):
             setattr(panel, name, (lambda act: lambda *a: act(panel, *a))(function('panel.py', name)))
@@ -137,6 +161,53 @@ class Pressed(unittest.TestCase):
         self.assertEqual((self.firsts, self.let), ([0.08], [4.88]))
         # Turns are given while it is down, and no longer.
         self.assertEqual((self.turned.count(True), self.turned[-1]), (1, False))
+
+    def test_what_may_be_pulled_is_told_once_and_not_of_a_view_that_is_turned(self):
+        self.follow([False] * 5 + [True] * 300 + [False])
+        self.assertEqual(self.pulls, [0.08])
+        self.follow([True] * 30 + [False], pulls=False)
+        self.assertEqual((self.firsts, self.pulls), ([0.0], []))
+
+    def test_what_may_be_pulled(self):
+        """Each press that may pull something has the graphics card draw a view at once: not each click in Modo."""
+        from moonray_modo import interaction
+        tools = types.ModuleType('moonray_modo.transform_tool')
+        held = SimpleNamespace(alt=False, tool='TransformMove', items=[SimpleNamespace(id='cube')])
+        tools.active_tool, tools.items_selected = lambda: held.tool, lambda: held.items
+        widget = SimpleNamespace(pull=None, stood=None, wanted=lambda: False)
+        panel = SimpleNamespace(transform_tool=widget, window=lambda: SimpleNamespace(isActiveWindow=lambda: held.own), _cuts_followed=lambda: True,
+                                _touches_booleans=lambda items: 'cutter' in items)
+        held.own = False
+        may = function('panel.py', '_may_pull')
+        with mock.patch.dict(sys.modules, {'moonray_modo.transform_tool': tools}), mock.patch.object(sys.modules['moonray_modo'], 'transform_tool', tools, create=True), \
+                mock.patch.object(interaction, 'left_and_alt', lambda: (True, held.alt)):
+            self.assertIs(may(panel), True)
+            held.alt = True                     # the view is turned
+            self.assertIs(may(panel), False)
+            held.alt, held.tool = False, None   # a click that selects
+            self.assertIs(may(panel), False)
+            held.tool, held.items = 'TransformRotate', []
+            self.assertIs(may(panel), False)
+            held.items = [SimpleNamespace(id='cutter')]
+            self.assertEqual(may(panel), 'cut')
+            # With the handles shown, by what they were laid by; Modo is not asked.
+            tools.active_tool = tools.items_selected = None
+            widget.wanted = lambda: True
+            self.assertIs(may(panel), False)
+            widget.stood = ('TransformMove', ('cube',))
+            self.assertIs(may(panel), True)
+            widget.stood = ('TransformMove', ('cube', 'cutter'))
+            self.assertEqual(may(panel), 'cut')
+            panel._cuts_followed = lambda: False        # (one that is not followed live)
+            self.assertIs(may(panel), True)
+            # In the preview's own window: on one of them.
+            held.own = True
+            self.assertIs(may(panel), False)
+            widget.pull = object()
+            self.assertIs(may(panel), True)
+            # And where it cannot be told, not.
+            panel.transform_tool = None
+            self.assertIs(may(panel), False)
 
     def test_in_the_previews_own_window_for_two_seconds(self):
         told = self.follow([False] * 5 + [True] * 300, own=True)
@@ -168,16 +239,16 @@ class Pressed(unittest.TestCase):
         """What the graphics card has in hand cannot be taken back: the looks at the scene between the press and the first move ended the
         hold, and the piece begun then had the drag's first picture wait 0.27 s through a lens (2026-12-30)."""
         asks = []
-        r = SimpleNamespace(session_serial=4, writer=None, pending=None, session=SimpleNamespace(press=lambda: asks.append('press'), hold_work=asks.append))
+        r = SimpleNamespace(session_serial=4, writer=None, pending=None, session=SimpleNamespace(press=lambda pull=None: asks.append('press' if pull is None else 'pull' if pull else 'turn'), hold_work=asks.append))
         for name in ('hold_work', '_press_stands', 'pressed', 'let_go'):
             setattr(r, name, types.MethodType(function('render.py', name), r))
         said = lambda: (list(asks), asks.clear())[0]
         r.let_go()                      # (nothing pressed)
         self.assertEqual(said(), [])
-        r.pressed(True)
+        r.pressed(True, pull=True)      # (held first: a session that draws ahead for a pull goes back to its work where it is not)
         r.hold_work(False)              # a look with nothing told
         r.pressed()
-        self.assertEqual(said(), ['press', True, 'press', True])
+        self.assertEqual(said(), [True, 'pull', True, 'press'])
         r.session_serial += 1           # the drag's first step sent: XPU2 may draw its steps itself
         r.pressed()
         r.hold_work(False)
@@ -185,11 +256,11 @@ class Pressed(unittest.TestCase):
         r.pressed(True)                 # a click: let go with nothing sent
         r.let_go()
         r.let_go()
-        self.assertEqual(said(), ['press', True, False])
+        self.assertEqual(said(), [True, 'turn', False])
         r.pressed(True)                 # let go as an edit is being written: its own
         r.writer = object()
         r.let_go()
-        self.assertEqual(said(), ['press', True])
+        self.assertEqual(said(), [True, 'turn'])
 
     def test_the_card_is_woken_at_rest_alone_and_can_be_left_asleep(self):
         session = source('xpu2/interactive/xpu2_session.cc')

@@ -1498,13 +1498,15 @@ class Renderer(QtCore.QObject):
         """Whether the mouse went down and nothing has been sent since."""
         return self.__dict__.get('press_at') is not None and self.press_at==self.__dict__.get('session_serial')
 
-    def pressed(self,first=False):
-        """The mouse went down in Modo (first), or is still down: the preview session told (persistent.Session.press), and its work at
-        rest waits until something is sent or the mouse let go (let_go). What the graphics card has in hand cannot be taken back, and
-        a drag's first picture waited for the piece begun between the press and the first move, up to a third of a second."""
+    def pressed(self,first=False,pull=False):
+        """The mouse went down in Modo (first; pull: where something may be pulled, not to turn the view; 'cut': a Render Boolean), or is still down: the preview
+        session told (persistent.Session.press), and its work at rest waits until something is sent or the mouse let go (let_go). What the
+        graphics card has in hand cannot be taken back, and a drag's first picture waited for the piece begun between the press and the
+        first move, up to a third of a second."""
         if first:self.press_at=self.session_serial
-        self.session.press()
+        # (Held first: a session that draws ahead for a pull goes back to its work where it is not.)
         if self._press_stands():self.session.hold_work(True)
+        self.session.press((pull or False) if first else None)
 
     def let_go(self):
         """The mouse let go, or down for so long that no drag is coming."""

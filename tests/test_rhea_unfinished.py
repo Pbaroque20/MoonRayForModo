@@ -96,8 +96,8 @@ class Unfinished(unittest.TestCase):
         self.assertIn('if (unfinished.rest && !filmGoesOn) unfinished.known = unfinished.rest = false;', session)
         self.assertIn('askParts(o), o.goesOn = filmGoesOn', session)
         # First what had changed, then the rest, from the samples it has, as many as the picture is asked for in all.
-        call = session[session.index('result = rheaFrames(options);'):]
-        self.assertLess(call.index('unfinished.tiles.assign(unfinished.tiles.size(), 0);'), call.index('result = rheaFrames(options);', 10))
+        call = session[session.index('result = framesOf();'):]
+        self.assertLess(call.index('unfinished.tiles.assign(unfinished.tiles.size(), 0);'), call.index('result = framesOf();', 10))
         self.assertIn('o.withThoseBefore = true;', session)
         # The store learns of it once the picture is whole, and gives way to whatever is asked for meanwhile (a camera's pull waited 1.7 s for it).
         self.assertLess(session.index('if (!parts) learnFrame();'), session.index('                        learnFrame();\n'))

@@ -21,6 +21,8 @@ class Channel:
   if not self.event:self.memory.close();raise OSError('Cannot create scene command event')
   # The mouse gone down in Modo (press): taken back by the session as it hears of it.
   self.pressed=self.api.CreateEventW(None,False,False,self.name+'_press')
+  # And where something may be pulled by it; a Render Boolean, or what one cuts, apart.
+  self.pulls,self.cuts=(self.api.CreateEventW(None,False,False,self.name+of) for of in ('_pull','_cut'));self.api.ResetEvent.argtypes=[wintypes.HANDLE]
  def send(self,text):
   payload=text.encode('utf-8')
   if not 0<len(payload)<=self.HELD-4:raise ValueError('Scene command is too large')
@@ -48,13 +50,21 @@ class Channel:
   a session that does not know of it renders on)."""
   until=self.api.GetTickCount64()+int(1000*seconds) if on else 0
   self.memory[self.HELD:self.HELD+8]=struct.pack('<Q',until)
- def press(self):
+ def press(self,pull=None):
   """The session told that the mouse went down in Modo, and again while it is down: a drag may be about to begin, and after a few
   seconds with nothing to do a graphics card takes a quarter of a second to come up from its idle clocks, which the drag's first
-  picture waited for (modo_scene_memory.h, ModoSceneCommand.waitOrPress; a session that knows of no such thing sleeps on)."""
+  picture waited for (modo_scene_memory.h, ModoSceneCommand.waitOrPress; a session that knows of no such thing sleeps on).
+  pull, as it goes down: whether something in the scene may be pulled by it ('cut': a Render Boolean, or what one cuts), or the view is turned
+  (xpu2_session.cc, stillAhead and cutsAhead: what the pull's first picture needs beside its own is drawn while the hand is on its way)."""
+  if pull is not None:
+   for event,on in ((self.cuts,pull=='cut'),(self.pulls,pull and pull!='cut')):
+    if event:(self.api.SetEvent if on else self.api.ResetEvent)(event)
   if self.pressed:self.api.SetEvent(self.pressed)
  def close(self):
   if self.pressed:self.api.CloseHandle(self.pressed);self.pressed=None
+  for event in (self.pulls,self.cuts):
+   if event:self.api.CloseHandle(event)
+  self.pulls=self.cuts=None
   if self.lock:self.api.CloseHandle(self.lock);self.lock=None
   if self.event:self.api.CloseHandle(self.event);self.event=None
   self.memory.close()
