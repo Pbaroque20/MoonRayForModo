@@ -19,6 +19,7 @@
 #include <functional>
 #include <limits>
 #include <map>
+#include <numeric>
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
@@ -148,9 +149,11 @@ struct RenderOptions {
     // The frame goes on from the film that the last one of this renderer left, done or stopped (keepsFilm): each pixel from the samples it has. It has
     // no seed: its tiles are judged by what there is from its first pass on. Where no such film stands it begins anew (RenderResult::wentOn).
     bool goesOn = false, keepsFilm = false;
-    // The samples it may take, which alone end it but for the noise target (0: as the plan has it); and a frame that ends with the first pass to bring
-    // every pixel to so many (0: none does).
+    // The samples it may take, which alone end it but for the noise target (0: as the plan has it), and whether those it goes on from are among them:
+    // it has a seed then, by which every pixel comes to as many as a frame begun anew gives it, a sample at a time where it has fewer. And a frame that
+    // ends with the first pass to bring every pixel to so many (0: none does).
     double samplesMost = 0;
+    bool withThoseBefore = false;
     U32 endsAt = 0;
     // The plan's noise target divided by so much: a part of the picture that is looked at closely is refined further than the whole.
     float finer = 1;
@@ -473,6 +476,20 @@ public:
     U32 wholePasses() const { return whole_.load(std::memory_order_acquire); }
     // The samples each pixel had as the frame under way, or the last one, went on from them (RenderOptions::goesOn; empty: it did not).
     const std::vector<U32>& wentOnFrom() const { return wentOnFrom_; }
+    // What the last frame left of its film with the processor (RenderOptions::keepsFilm; the card has its own where it lies), for another renderer, of
+    // another plan of the same picture, to go on from but for the tiles told of (not 0), whose pixels begin anew. False: it cannot.
+    struct Left {
+        std::unique_ptr<HostFilm> film;
+        bool touched = false;
+    };
+    Left leaves() { return {std::move(held_), std::exchange(heldTouched_, false)}; }
+    bool takes(Left left, const std::vector<std::uint64_t>& without) {
+        if (!left.film || left.film->counts().size() != size_t(plan_->width) * plan_->height || !left.film->goesOnAs(cpuScene_.aovTables, without, left.touched) ||
+            (gpu_ && !gpu_->filmGoesOn(without)))
+            return false;
+        held_ = std::move(left.film), heldTouched_ = left.touched;
+        return true;
+    }
     // The samples a pixel of an adaptive frame's seed, however it is divided (0: no such frame).
     U32 seedSamples(const RenderOptions& o) const {
         return plan_->adaptive ? Adaptive(*plan_, o.grid.samplesPerChunk, o.cellular).seedEnd() : 0;
@@ -662,11 +679,14 @@ public:
             gpu_->uploadPass(0, std::vector<std::uint64_t>(size_t((plan_->width + 7) / 8) * ((plan_->height + 7) / 8), ~std::uint64_t(0)), 0);
         Adaptive state(*plan_, gridOptions.samplesPerChunk, o.cellular, o.coarseFirst && !share && !chainFrame && !goesOn && o.regionalBatch.empty() ? 3 : 0);
         if (!o.only.empty()) state.restrictTo(o.only);
-        if (o.samplesMost > 0) state.budget = o.samplesMost, state.bySamples = true;
+        // (The samples there were, where they count: what is left is a sample at the least, for none would be no end.)
+        const double samplesBefore = goesOn && o.withThoseBefore ? double(std::accumulate(before.begin(), before.end(), U64(0))) : 0.0;
+        if (o.samplesMost > 0) state.budget = std::max(1.0, o.samplesMost - samplesBefore), state.bySamples = true;
         state.noise /= std::max(1.0f, o.finer);
         if (o.endsAt) state.endAt(o.endsAt);
         wentOnFrom_ = before;
-        if (goesOn) state.goesOn = true, state.planned = std::move(before);
+        if (goesOn) state.goesOn = !o.withThoseBefore, state.planned = std::move(before);
+        if (goesOn && o.withThoseBefore) state.fillUp();
         // Realtime puts its passes out one behind the other; a render puts them out together, and the grid keeps their order.
         if (!plan_->realtime && state.levels > 1) grid.passesInOrder(state.levels);
         state.cpuSamples = adaptive && useGpu && useCpu;
@@ -965,7 +985,7 @@ public:
             // A frame by sampling generations runs for uniform's time: its share of it, once the seed has priced it.
             if (plan_->sampleBudget && plan_->budgetBySamples) fraction = std::min(1.0, double(seen) / double(plan_->sampleBudget));
             else if (plan_->sampleBudget && state.budgetSeconds > 0) fraction = std::min(1.0, state.at() / state.budgetSeconds);
-            if (o.samplesMost > 0) fraction = std::min(1.0, state.spent / o.samplesMost);
+            if (o.samplesMost > 0) fraction = std::min(1.0, (samplesBefore + state.spent) / o.samplesMost);
             if (!joinColours(previewRgb.data(), 3, covered.data(), true, room.levels, room.scratch.colours)) fillUncovered(previewRgb, covered, plan_->width, plan_->height, room.levels);
             result.pictureSeconds += at() - makingFrom;
             pictured_.store(passPicture ? passesPictured : NotPictured, std::memory_order_release);
@@ -1943,6 +1963,12 @@ private:
             regionalCount = count;
             regionalPasses = count * rounds;
         }
+        // The seed a sample at a time over the whole view, each pass of it for the pixels alone that have fewer (RenderOptions::withThoseBefore).
+        bool fills = false;
+        void fillUp() {
+            regional(std::vector<std::uint16_t>(tiles, 0), 1, seedEnd());
+            fills = regionalPasses > 0;
+        }
         // A frame by sampling generations ends once uniform's time is up (at most twice uniform's samples).
         bool budgetSpent() const {
             if (!budget) return false;
@@ -2075,9 +2101,12 @@ private:
                                        : regions.sampleArea(int(tile % tilesX) * 8, int(tile / tilesX) * 8);
                 else if (!uniform)
                     active = 0;
+                U32* const from = planned.data() + size_t(tile / tilesX) * 8 * plan.width + size_t(tile % tilesX) * 8;
+                if (fills && j < regionalPasses)
+                    for (std::uint64_t left = active; left; left &= left - 1)
+                        if (const U32 q = U32(__builtin_ctzll(left)); from[size_t(q / 8) * plan.width + q % 8] >= passes[j].end) active &= ~(1ull << q);
                 masks[tile] = active;
                 if (!active) continue;
-                U32* const from = planned.data() + size_t(tile / tilesX) * 8 * plan.width + size_t(tile % tilesX) * 8;
                 for (std::uint64_t left = active; left; left &= left - 1) {
                     const U32 q = U32(__builtin_ctzll(left));
                     from[size_t(q / 8) * plan.width + q % 8] += size;
@@ -2109,8 +2138,8 @@ private:
             trace.push_back({samples, at()});
             ++generated;
             // A pass with no samples leaves the film, so the trees and every later
-            // pass's masks, as they are: the frame has converged.
-            if (!samples) {
+            // pass's masks, as they are: the frame has converged. (Not one that had nothing to fill: the next may have.)
+            if (!samples && !(fills && j < regionalPasses)) {
                 stop = true;
                 return;
             }

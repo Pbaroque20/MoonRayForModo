@@ -141,6 +141,11 @@ is followed on the coarse geometry, and the full plan takes the camera as it the
 plan and keeps what it can. Dense meshes that are not tessellated gain nothing from it: simplifying them costs more than
 preparing them.
 
+With Rhea, her own picture is on the screen by then. XPU2's of the lighter geometry go over it only once every pixel has a
+sample (`wholeFrom`), and by their share of the samples, as one plan's pictures go over into the next one's (`carryOn`). Up to
+2027-01-01 they came from the first one on, each pixel without a sample in the mean colour of those about it: for two seconds
+blocks stood where a clean picture had been.
+
 An edit that changes a mesh's shape, such as the kit's realtime re-cut, prepares the scene again but keeps all that did
 not change: meshes by their signature, instancers' shared meshes among them, and a baked volume's grid while its mesh,
 maps, place and render space are the same.

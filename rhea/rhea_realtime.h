@@ -413,16 +413,21 @@ public:
             std::vector<double>& lw = warped.scratchW;
             std::vector<float>& ld = warped.scratchD;
             at.assign(n, -1), lw.resize(n), ld.resize(n);
+            // (The environment has no depth: its pixels go by the direction they were seen in, as of a point far past the scene, behind every surface.)
+            double far = 1;
+            for (const float d : last.depth) far = std::max(far, double(d));
+            far *= 1e4;
             parallel(threads, h, [&](size_t y) {
                 for (unsigned x = 0; x < w; ++x) {
                     const size_t i = y * w + x;
                     const float d = last.depth[i];
-                    if (!(d > 0)) continue;
+                    const bool sky = !(d > 0);
+                    if (sky && !(i < last.result.counts.size() && last.result.counts[i] > 0)) continue;
                     surface::V3 p;
-                    if (!last.view.pointAt(x + 0.5, y + 0.5, d, p)) continue;
+                    if (!last.view.pointAt(x + 0.5, y + 0.5, sky ? far : double(d), p)) continue;
                     double px, py, ww;
                     if (!nv.lift(p, px, py, ww) || !(px >= 0 && py >= 0 && px < w && py < h) || !(ww > 0)) continue;
-                    at[i] = (long long)(size_t(py) * w + size_t(px)), lw[i] = ww, ld[i] = float(nv.depthOf(nv.camera(p)));
+                    at[i] = (long long)(size_t(py) * w + size_t(px)), lw[i] = sky ? 0.0 : ww, ld[i] = sky ? 0.0f : float(nv.depthOf(nv.camera(p)));
                 }
             });
             warped.w.assign(n, -1.0), warped.depth.assign(n, 0.0f), warped.state.assign(n, 0), warped.from.assign(n, -1);
@@ -456,9 +461,15 @@ public:
                 });
             }
             warped.color.assign(n * 3, 0.0f);
-            for (size_t i = 0; i < n; ++i)
-                if (warped.from[i] >= 0)
+            std::vector<unsigned char> covered(n, 1);
+            bool gaps = false;
+            for (size_t i = 0; i < n; ++i) {
+                if (warped.from[i] < 0) covered[i] = 0, gaps = true;
+                else
                     for (int c = 0; c < 3; ++c) warped.color[i * 3 + c] = last.result.rgba[size_t(warped.from[i]) * 4 + c];
+            }
+            // What nothing came to, at the new view's edges for the most part: as what lies beside it, never black.
+            if (gaps) async::Renderer::fillGaps(warped.color, covered, w, h);
         }
         // The picture: the last one's pixels where they came to, its outputs with them, its depth outputs the new view's
         // (the warped points', so that a picture made of it can be moved again). Only what a picture shows: its colour,
@@ -473,8 +484,9 @@ public:
                 const long long s = warped.from[i];
                 if (s < 0) {
                     std::fill_n(&out.rgba[i * 4], 4, 0.0f);
+                    if (!meshed) std::copy_n(&warped.color[i * 3], 3, &out.rgba[i * 4]);
                     if (stride) std::fill_n(&out.aov[i * stride], stride, 0.0f);
-                    out.counts[i] = 0;
+                    out.counts[i] = meshed ? 0 : 1;
                     continue;
                 }
                 std::copy_n(&warped.color[i * 3], 3, &out.rgba[i * 4]);
@@ -519,6 +531,13 @@ public:
                     double(objectWarp.matterNs.load()) * 1e-6, double(matterShadeNs().exchange(0)) * 1e-6, double(objectWarp.meetsNs.load()) * 1e-6, objectWarp.meetsRays.load(),
                     double(objectWarp.glintsNs.load()) * 1e-6, objectWarp.glintsRays.load(), objectWarp.roughSky.made, objectWarp.roughSky.seconds * 1e3, objectWarp.wideSeconds * 1e3);
         std::fflush(stdout);
+    }
+    // The last picture drawn so for a view of so many pixels, three colours each; false: there is none.
+    bool drawnPicture(size_t pixels, std::vector<float>& rgb) {
+        home();
+        if (!warped.valid || !objectDrawn || warped.color.size() != pixels * 3) return false;
+        rgb = warped.color;
+        return true;
     }
     // A move's picture from the colours on the surfaces (objectSpace, object_warp.h): the CPU scene's first hits through
     // the new camera, coloured from the store, streamed to onStage (the coarse grid's picture, then each ring's). Its
@@ -847,6 +866,11 @@ public:
                             if (dmax >= 0) out.aov[i * stride + size_t(dmax)] = warped.depth[i];
                         }
                     }
+                } else if (a < 0.5 && objectDrawn && stride && warped.depth[i] > 0) {
+                    // (Drawn from the surfaces themselves: how far they are, without which the next move took the pixel for the sky's.)
+                    out.rgba[i * 4 + 3] = 1.0f;
+                    if (dmin >= 0) out.aov[i * stride + size_t(dmin)] = warped.depth[i];
+                    if (dmax >= 0) out.aov[i * stride + size_t(dmax)] = warped.depth[i];
                 }
                 out.counts[i] = std::max<std::uint32_t>(out.counts[i], 1u);
             }
@@ -858,8 +882,9 @@ public:
     // A frame of parts of the picture (the session's region; DESIGN.md 72): XPU2's samples x over what was on screen as it began (the warp). A pixel
     // goes over to them as new ones come, those past what it had as the frame went on from a film (from; empty: all of them are new). What was
     // there counts as prior of them, or as many as it has of XPU2's own where it is a finished picture of its. whole, 0 to 1: how far what is
-    // Rhea's lets go, at the frame's end. Returns the share of the pixels that are wholly x's.
-    double partsOver(const async::RenderResult& x, const std::vector<std::uint32_t>& from, double prior, double whole, async::RenderResult& out) {
+    // Rhea's lets go, at the frame's end; all: that of the pixels too that took no new samples, where x has any of them (a film gone on with to its
+    // end, which is what the picture is then). Returns the share of the pixels that are wholly x's.
+    double partsOver(const async::RenderResult& x, const std::vector<std::uint32_t>& from, double prior, double whole, async::RenderResult& out, bool all = false) {
         const size_t n = size_t(W) * H;
         if (!warped.valid || x.rgba.size() != n * 4 || x.counts.size() != n) return out = x, 1.0;
         const async::RenderResult& screen = warped.screen;
@@ -871,7 +896,7 @@ public:
         parallel(std::max(1u, op.threads), H, [&](size_t y) {
             for (size_t i = y * W; i < (y + 1) * W; ++i) {
                 const double more = fresh(i), own = had(i), a = more > 0 ? more / (more + std::max(prior, own)) : 0.0;
-                partsAlpha[i] = float(more > 0 && !own ? a + whole * (1 - a) : a);
+                partsAlpha[i] = float((more > 0 || all) && !own ? a + whole * (1 - a) : a);
             }
         });
         const double share = completeWarp(x, partsAlpha, out);

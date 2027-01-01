@@ -1906,6 +1906,7 @@ public:
     // outputs are is known by now (prepareOwn).
     void makeFilms(const cpu::Plan& held) {
         const cpu::Plan* const plan = &held;
+        filmOf_.reset();
         for (B* b : {&scene_.sums, &scene_.odd, &scene_.counts, &scene_.provSums, &scene_.provCounts, &scene_.aovs, &scene_.hostAovs, &scene_.aovClosest,
                      &scene_.hostAovClosest, &scene_.hostAovDepths, &scene_.heat, &scene_.hostHeat, &scene_.cryptoHeads, &scene_.cryptoNodes, &scene_.deepHeads,
                      &scene_.deepNodes, &scene_.hostSums, &scene_.hostOdd, &scene_.hostCounts, &scene_.hostProvSums, &scene_.hostProvCounts, &scene_.errors,
@@ -2030,10 +2031,55 @@ public:
     std::weak_ptr<const cpu::Plan> filmOf_;  // the plan of the frame whose film the card holds (begin)
 
     // Whether the film on the card is that of a frame of the plan there is, every launch of it done: the next may go on from it.
-    bool filmStands() const {
+    bool filmStands() const { return filmIs(plan_); }
+    // And whether it is that of a frame of this one, which may not be the card's any more.
+    bool filmIs(const cpu::PlanView& plan) const {
         for (const auto& f : followers_)
-            if (!f->filmStands()) return false;
-        return plan_ && filmOf_.lock() == plan_ && inFlight_.empty();
+            if (!f->filmIs(plan)) return false;
+        return plan && filmOf_.lock() == plan && inFlight_.empty();
+    }
+    // The film there is goes on as that of the plan there is now, of the same picture with the same outputs, but for the tiles told of (not 0), whose
+    // pixels are as before a frame's first sample. Between frames only. False: it cannot.
+    bool filmGoesOn(const std::vector<std::uint64_t>& without) {
+        if (scene_.heat || cryptoEvents_ || deep_ || !scene_.sums) return false;
+        for (const auto& f : followers_) {
+            f->use();
+            const bool goes = f->filmGoesOn(without);
+            use();
+            if (!goes) return false;
+        }
+        const size_t wide = plan_->width, high = plan_->height, across = (wide + TileSize - 1) / TileSize;
+        const auto set = [&](CUdeviceptr at, size_t pitch, unsigned value, size_t words, size_t rows) {
+            gpu::Driver::check(driver.cuMemsetD2D32Async_p(at, pitch, value, words, rows, stream_));
+        };
+        unsigned most = 0;
+        const float infinite = aov::infinity();
+        std::memcpy(&most, &infinite, sizeof most);
+        for (size_t tile = 0; tile < without.size();) {
+            if (!without[tile]) {
+                ++tile;
+                continue;
+            }
+            // Those that lie beside each other, together.
+            const size_t row = tile / across;
+            size_t end = tile;
+            while (end < without.size() && end < (row + 1) * across && without[end]) ++end;
+            const size_t x = (tile - row * across) * TileSize, y = row * TileSize, pixel = y * wide + x;
+            const size_t pixels = std::min(wide, x + (end - tile) * TileSize) - x, rows = std::min<size_t>(high, y + TileSize) - y;
+            tile = end;
+            const auto empty = [&](const B& film, size_t words, unsigned value) {
+                if (film && words) set(film->pointer + pixel * words * 4, wide * words * 4, value, pixels * words, rows);
+            };
+            empty(scene_.sums, 8, 0), empty(scene_.odd, 8, 0), empty(scene_.counts, 1, 0);
+            empty(scene_.aovs, aovChannels_, 0), empty(scene_.aovClosest, 2 * size_t(aovClosestChannels_), ~0u);
+            // (A least and a greatest value, in the places that an output has of each pixel.)
+            for (const aov::Entry& e : aovEntries_)
+                for (size_t r = 0; r < rows && scene_.aovs && (e.filter == aov::FilterMin || e.filter == aov::FilterMax); ++r)
+                    set(scene_.aovs->pointer + ((pixel + r * wide) * aovChannels_ + e.offset) * 4, size_t(aovChannels_) * 4,
+                        e.filter == aov::FilterMin ? most : most | 0x80000000u, e.channels, pixels);
+        }
+        filmOf_ = plan_;
+        return true;
     }
     // The samples each pixel has on the cards now, added to those given.
     void addCounts(std::vector<U32>& to) {

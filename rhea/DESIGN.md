@@ -2116,7 +2116,9 @@ going on with the next level up, as it does for a tile not there yet, and sent u
 all: samples taken a level up are rendered again in full as ever.
 
 **Stopped** by the next drag: what is on screen is kept as Rhea's picture, and serves as a move's source only as far as every
-pass is in and faded to (`PhaseTwo::complete`), so a picture of one sample a pixel never does.
+pass is in and faded to (`PhaseTwo::complete`), so a picture of one sample a pixel never does. But where there is no other, a scene's first picture:
+then it is that, as it was seen, Rhea's first look where XPU2 had not come yet, with how far each place is (`completeWarp`). It was XPU2's film until
+2027-01-01, which is black beside the regions begun, and so was most of every picture of such a drag.
 
 **Numbers** (i7-4930K, RTX 3090; the user's view of the Cobra, 1080 x 608, five samples a pixel, after a drag):
 
@@ -3164,11 +3166,27 @@ while anything was pulled, and ended where it should when the mouse was up.
 
 **Let go**, XPU2 has the tiles to do where a pixel is to be seen to be another, by more than a part in a hundred, or may be (`TouchedMaybe`: what
 is narrow may lie between two nodes, where the pixels there were not looked at one by one), and the tiles beside those: a frame of parts of the
-picture (72), over what is on the screen. The rest stays as it is, with the samples it has. What it was not done with when the drag began it
-still is not. The store keeps its light but for the cells of what moved, and all of it counts for less beside what is found from here on, as
+picture (72), over what is on the screen. The rest stays as it is, with the samples it has. The store keeps its light but for the cells of what
+moved, and all of it counts for less beside what is found from here on, as
 after a Render Boolean's edit (66): the next camera drag begins with a warm cache. The cells are taken out where they lie, only the runs of full
 slots that lose one laid in again, and the rest held to less on every thread (`ObjectStore::forget`, `takeOut`): laid out anew and published
 again, as it was, a store of 724,000 cells held the first picture after the release up for 0.72 s, and now for 0.018.
+
+**A picture that was not done yet** is the rule and no exception: XPU2 takes eight seconds or ten over the Cobra at rest, and who puts things in
+their places pulls again after two or three. Then there was nothing that the rest could be left as, and all of the view was refined from nothing
+after all, from the middle out. Now the film of the frame that the pull stopped is kept, what the processor has of it (`Renderer::leaves`) and
+the card's where it lies, for a step of Rhea's draws into tables of its own (`GpuLane::filmIs`). At rest the next frame has it (`takes`,
+`filmGoesOn`), but for the tiles to do anew, whose pixels are as before a first sample: set so run by run of tiles. One frame takes those tiles
+alone, and a second then goes on with all of the picture, each pixel with the next sample of its sequence, up to as many as the picture is asked
+for with those it had (`withThoseBefore`). At the end of that it is the film's wherever there is a sample, and nothing of Rhea's is left in it
+(`partsOver`, all). A pull that stops either of them finds the film, and the tiles still to do, where they were.
+
+**What an edit is of** (`Scene::told`, `objects::named`). An object that was edited stays marked so until the scene is prepared whole, for the
+canonical copy has yet to take it in, and by those marks it was told what an edit is. So once anything had been pulled every step of the camera
+was an edit of that thing too, for which the store was put by and each place asked for its light anew (the Cobra at 1920 x 1080 in Modo's window:
+a picture every 0.21 s, for 0.10), and once the camera had moved every pull of an object was a move of the camera too, and the picture did not
+stand. Each change says in its own text which objects it is of, and by that it is judged. The plan is made of the base plan with every move
+since, as it was.
 
 **Drawn whole as before** is a view with depth of field (what lies out of focus is spread over pixels that Rhea's picture says nothing of), one
 where fog or smoke moves, a lamp pulled, a view the processor draws, and any but the beauty. Tried for the first of these and left out: as far
@@ -3178,11 +3196,11 @@ all of it to refine all the same, and about the blurred edge of a lamp the tone 
 
 | The AC Cobra's wiper pulled, on an RTX 3090, outside Modo | The whole view, as before | What changes |
 |---|---|---|
-| a step's picture, 1280 x 720 | 58 to 87 ms | 29 to 32 ms |
-| a step's picture, 1920 x 1080 | 73 ms | 45 ms |
-| done after the release, 1280 x 720 | 9.0 s | 4.3 s |
-| of the 14,400 tiles XPU2 has to refine | all | 1,593 |
+| a step's picture, 1280 x 720 | 44 to 48 ms | 35 to 42 ms |
+| a step's picture, 1920 x 1080 | 70 to 74 ms | 46 to 50 ms |
+| done after the release, 1280 x 720 | 7.9 s | 3.7 s |
+| of the 14,400 tiles XPU2 has to refine | all | 1,833 |
 
 `XPU2_SESSION_RHEA_STAYS=0`: all of the picture at each step, as before; `XPU2_SESSION_RHEA_TRAILS=0`: the picture stands, and every point of the
 view is looked at. `tests/test_rhea_stands.py` has a plate moved over a floor; `tests/test_rhea_step_card.py` the kernels, and a shadow that
-moves over a faint pattern.
+moves over a faint pattern; `tests/test_rhea_unfinished.py` a picture that goes on; `tests/test_told_changes.py` what an edit says it is of.

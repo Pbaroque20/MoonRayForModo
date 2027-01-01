@@ -89,7 +89,7 @@ struct Driver {
  API(cuInit) API(cuDeviceGet) API(cuDeviceGetCount) API(cuDeviceGetName) API(cuCtxGetCurrent) API(cuCtxSetCurrent) API(cuCtxCreate_v2) API(cuCtxDestroy_v2) API(cuCtxSynchronize)
  API(cuMemAlloc_v2) API(cuMemFree_v2) API(cuMemAllocHost_v2) API(cuMemFreeHost) API(cuMemcpyHtoDAsync_v2) API(cuMemcpyDtoHAsync_v2)
  API(cuStreamCreate) API(cuStreamDestroy_v2) API(cuStreamWaitEvent) API(cuEventCreate) API(cuEventRecord) API(cuEventQuery) API(cuEventDestroy_v2)
- API(cuMemsetD8Async) API(cuMemsetD32Async) API(cuDeviceGetAttribute) API(cuEventElapsedTime) API(cuMemcpyDtoDAsync_v2)
+ API(cuMemsetD8Async) API(cuMemsetD32Async) API(cuMemsetD2D32Async) API(cuDeviceGetAttribute) API(cuEventElapsedTime) API(cuMemcpyDtoDAsync_v2)
  API(cuModuleLoadData) API(cuModuleGetFunction) API(cuModuleUnload) API(cuLaunchKernel) API(cuCtxSetLimit)
 #undef API
  // "CUDA error <n>", then what it is in words and, where a program failed (700-719), the one launched last. Out of memory is
@@ -114,7 +114,7 @@ struct Driver {
  LOAD(cuInit) LOAD(cuDeviceGet) LOAD(cuDeviceGetCount) LOAD(cuDeviceGetName) LOAD(cuCtxGetCurrent) LOAD(cuCtxSetCurrent) LOAD(cuCtxCreate_v2) LOAD(cuCtxDestroy_v2) LOAD(cuCtxSynchronize)
  LOAD(cuMemAlloc_v2) LOAD(cuMemFree_v2) LOAD(cuMemAllocHost_v2) LOAD(cuMemFreeHost) LOAD(cuMemcpyHtoDAsync_v2) LOAD(cuMemcpyDtoHAsync_v2)
  LOAD(cuStreamCreate) LOAD(cuStreamDestroy_v2) LOAD(cuStreamWaitEvent) LOAD(cuEventCreate) LOAD(cuEventRecord) LOAD(cuEventQuery) LOAD(cuEventDestroy_v2)
- LOAD(cuMemsetD8Async) LOAD(cuMemsetD32Async) LOAD(cuDeviceGetAttribute) LOAD(cuEventElapsedTime) LOAD(cuMemcpyDtoDAsync_v2)
+ LOAD(cuMemsetD8Async) LOAD(cuMemsetD32Async) LOAD(cuMemsetD2D32Async) LOAD(cuDeviceGetAttribute) LOAD(cuEventElapsedTime) LOAD(cuMemcpyDtoDAsync_v2)
  LOAD(cuModuleLoadData) LOAD(cuModuleGetFunction) LOAD(cuModuleUnload) LOAD(cuLaunchKernel) LOAD(cuCtxSetLimit)
 #undef LOAD
   check(cuInit_p(0));CUdevice dev;check(cuDeviceGet_p(&dev,ordinal));check(cuCtxGetCurrent_p(&previous));check(cuCtxCreate_v2_p(&context,0,dev));startupSeconds=startLap(start);

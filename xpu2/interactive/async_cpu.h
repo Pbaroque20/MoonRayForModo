@@ -1505,6 +1505,23 @@ public:
         if (heat) heat_ = Zeroed<double>(pixels);
     }
     const aov::Tables& aovTables() const { return aovTables_; }
+    // The film taken on for a frame of another plan of the same picture, whose outputs are like those it had (false: they are not), but for the tiles
+    // told of (not 0), whose pixels are as before a frame's first sample. touched: the processor has samples in it.
+    bool goesOnAs(const aov::Tables& t, const std::vector<std::uint64_t>& without, bool touched) {
+        if (t.channels != aovTables_.channels || t.closestCount != aovTables_.closestCount || t.count != aovTables_.count) return false;
+        aovTables_ = t;
+        if (!touched) return true;
+        for (size_t tile = 0; tile < locks_.size() && tile < without.size(); ++tile)
+            for (U32 p = 0; without[tile] && p < TilePixels; ++p) {
+                const size_t pixel = tilePixel(U32(tile), p, width_, height_);
+                if (pixel == ~0u) continue;
+                for (int c = 0; c < 4; ++c) sums_[pixel * 4 + c] = odd_[pixel * 4 + c] = 0.0;
+                counts_[pixel] = 0;
+                if (t.channels) initAovPixel(t, aov_.data() + pixel * t.channels, aovDepth_.data() + pixel * t.closestCount);
+                if (!heat_.empty()) heat_[pixel] = 0.0;
+            }
+        return true;
+    }
     // Cryptomatte's fragments (aov_crypto.h), when an output asks for them.
     void initCrypto(const aov::Plan* plan) {
         if (plan && plan->cryptomatte) crypto_.init(width_, height_, plan->cryptoCategories, plan->cryptoMultiPresence);

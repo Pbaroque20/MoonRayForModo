@@ -6,6 +6,7 @@
 #include <scene_rdl2/scene/rdl2/rdl2.h>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -28,6 +29,31 @@ inline std::vector<std::string> quoted(const std::string& line) {
             found.back() += line[i] == '\\' && i + 1 < line.size() ? line[++i] : line[i];
     }
     return found;
+}
+
+// The objects that a change's text is of, by name (SceneVariables by that word), where it is one that the kit writes (scene_delta.difference,
+// scene_moves, camera_text): 'Class("/its/name") {', its values a line each, '}' on a line of its own. False: it holds something else.
+inline bool named(const std::string& text, std::set<std::string>& names) {
+    bool inside = false;
+    for (size_t at = 0; at < text.size();) {
+        const size_t end = std::min(text.find('\n', at), text.size());
+        size_t last = end;
+        while (last > at && (text[last - 1] == '\r' || text[last - 1] == ' ')) --last;
+        const std::string_view line(text.data() + at, last - at);
+        at = end + 1;
+        if (inside) {
+            inside = line != "}";
+            continue;
+        }
+        if (line.empty() || line.substr(0, 2) == "--") continue;
+        if (line.back() != '{') return false;
+        const std::vector<std::string> found = quoted(std::string(line));
+        if (found.size() == 1) names.insert(found[0]);
+        else if (found.empty() && line.substr(0, 14) == "SceneVariables") names.insert("SceneVariables");
+        else return false;
+        inside = true;
+    }
+    return !inside;
 }
 
 // An attribute at its default, with nothing connected to it.
