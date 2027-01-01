@@ -430,8 +430,9 @@ class Dialog(QtWidgets.QDialog):
                           'it; or XPU2\'s realtime frames as before. Render is XPU2\'s either way')
         rt_drags = check('xpu2/follow_drags', 'XPU2 RT follows drags',
                          'MoonRay XPU2 only. Realtime (RT on) follows a drag as it happens, each step rendered as it comes: of the '
-                         'camera, a light, an object, or the rotation of an environment\'s picture (its Texture Locator). Off, the '
-                         'picture is rendered once the mouse is let go')
+                         'camera, a light, an object, or the rotation of an environment\'s picture (its Texture Locator). A joint is '
+                         'followed while you pull it with the handles in the preview; pulled in Modo\'s own view, it is shown once the '
+                         'mouse is let go. Off, the picture is rendered once the mouse is let go')
         form.addRow('XPU2 RT engine', rt_engine)
         form.addRow('', rt_drags)
         # Rhea's outlines are part of the Vector gradient style alone (the user, 2026-12-03: no separate switch for them;
@@ -489,7 +490,8 @@ class Dialog(QtWidgets.QDialog):
         form.addRow('', check('moonlightipr/follow_drags', 'Follow drags',
                           "Realtime (RT on) follows a drag of the camera, of items or of a material's value as it happens: the picture stops sampling "
                           'when the mouse is pressed, shows each step of the drag at one sample a pixel, and samples to the end '
-                          'once the mouse is let go. Off, the picture is rendered once the mouse is let go'))
+                          'once the mouse is let go. A joint is followed while you pull it with the handles in the preview; pulled in '
+                          "Modo's own view, it is shown once the mouse is let go. Off, the picture is rendered once the mouse is let go"))
         form.addRow('Drag pictures', combo('moonlightipr/drag_size', DRAG_SIZE_CHOICES,
                                            'How large the pictures of a followed drag are drawn. Half size draws a quarter of the pixels and has the '
                                            "graphics card's denoiser enlarge them: two to three times as many pictures a second, a little softer until the mouse "
