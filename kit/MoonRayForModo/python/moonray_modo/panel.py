@@ -2804,6 +2804,12 @@ class Panel(Tools, QtWidgets.QWidget):
             self._scene_id=mark;self._geometry_cache=None;forget_sea()
         # The whole scene read (realtime starting, or an edit that is not one mesh, a move or a material), with RT on as
         # with Render: what the wait is said first. A move or a material reads little, and says nothing.
+        # (A mesh read anew may have other points or weights: its skin is made anew, once there is a moment for it.)
+        from . import skins
+        if not isinstance(reuse,dict):
+            if not reuse:skins.forget()
+        else:
+            for item in reuse.get('dirty_meshes') or ():skins.forget(item)
         if not reuse or self._geometry_cache is None:self._reading();self.__dict__.pop('_moved_since_read',None);self.__dict__.pop('_posed_since_read',None)
         else:self._reading_in_place()
         # A whole reading of a scene with no unsaved changes, as the Scene cache kept it at the last cold start, where
@@ -4155,6 +4161,12 @@ class Panel(Tools, QtWidgets.QWidget):
         self.status.setText(self._drag_notice)
         self._set_notices(getattr(self,'_notices_given',[]))
 
+    def _drag_poses(self,poses):
+        """A step of a drag with meshes in another pose, counted for its line in the Render Log: and whether Modo was asked for none of them (skins)."""
+        from . import skins
+        self._drag_count('of them, poses')
+        if skins.serve(poses):self._drag_count('by their skins')
+
     def _drag_note(self,held,kind='MoonLightIPR'):
         """What following a MoonLightIPR drag came to, said in the Render Log once the mouse is let go (and in
         test-results/drag-report.log where the plugin's source folder is on this machine): how often it was looked at,
@@ -4402,6 +4414,25 @@ class Panel(Tools, QtWidgets.QWidget):
         session=getattr(self.renderer,'moonlightipr' if ipr else 'session',None)
         return items if (followed_by_moonlightipr if ipr else followed)(session,getattr(self,'_kept_capture',None),items) else None
 
+    def _skins_made(self):
+        """Nothing to do for the preview: a skin made for one of the meshes that joints bend, so that it can work out their poses without asking Modo
+        for them (skins.py). One at a look, each once a reading: a tenth of a second for a dragon's body, held against the points Modo has; and then Modo
+        is left alone for four times as long, so that a rig of hundreds of meshes does not keep it busy."""
+        import time
+        cache=self._geometry_cache
+        if cache is None or cache.get('_evaluated_data') is not None:return
+        from . import skins
+        if getattr(self,'_skinned',None)==(id(cache),len(skins._MADE)) or time.monotonic()<getattr(self,'_skin_rest',0):return
+        from .pose_steps import bent,read
+        import modo
+        for item in sorted(bent(cache)):
+            if not skins.known(item):
+                began=time.monotonic()
+                if skins.prepared(modo.Scene(),item,read):self._drag_count('a skin made')
+                done=time.monotonic();self._skin_rest=done+4*(done-began)
+                return
+        self._skinned=(id(cache),len(skins._MADE))
+
     def _step_in_time(self,time,ipr):
         """A step of the time pulled along Modo's timeline: the scene sent last with everything where it stands at that moment, and what its joints bend
         bent so (incremental.at_time). True where it was taken, or the hand rests on the moment already shown; else the scene is read whole once, as it
@@ -4418,7 +4449,7 @@ class Panel(Tools, QtWidgets.QWidget):
         step=at_time(modo.Scene(),self._kept_capture,loose=self._geometry_cache.get('_loose_items') or (),cuts=self._cuts_followed(),poses=poses)
         if step is None:self._drag_count('waited: '+(REFUSED[0] if REFUSED else 'the time'));return False
         self._scrub_time=time;self._drag_count('in time')
-        if poses:self._drag_count('of them, poses');self.__dict__.setdefault('_drag_posed',set()).update(poses)
+        if poses:self._drag_poses(poses);self.__dict__.setdefault('_drag_posed',set()).update(poses)
         self._drag_scene=step;self._detail_kept=True
         if ipr:self._drag_held=self._drag_followed=True
         step=dict(step,**{'_drag' if ipr else '_xpu2_drag':True})
@@ -4564,6 +4595,8 @@ class Panel(Tools, QtWidgets.QWidget):
             import modo
             full,items=self.changes.consume(grown=True);time=lx.service.Selection().GetTime()
             new,gone,seen,tree=self.changes.consumed_new,self.changes.consumed_gone,self.changes.consumed_seen,self.changes.consumed_tree
+            # (What a drag reaches is kept for its steps (incremental.reach) while nothing comes, goes or hangs elsewhere: that is told as full.)
+            if full or new or gone or seen or tree:self._drag_reshaped={}
             # The camera looked through, moved by navigating a viewport that looks through it: Modo tells of that only
             # once the mouse is let go, so where it stands is looked at while MoonLightIPR follows a drag.
             from . import drag_timing
@@ -4621,7 +4654,9 @@ class Panel(Tools, QtWidgets.QWidget):
             # A drag held at its first samples, let go with nothing more told: its scene is sampled to the end all the same.
             released=not held and getattr(self,'_drag_held',False)
             if not (full or items or gone or seen or tree or changed or settling or released):
-                if not held:self._fit_dragged=False
+                if not held:
+                    self._fit_dragged=False
+                    if xdrag or ipr and self._ipr_drags():self._skins_made()
                 self._drag_count('nothing told');return
             self._drag_told(items)
             from .incremental import moved_or_camera
@@ -4788,7 +4823,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 others=[identity for identity in items if identity not in carried]
                 fast=move_only(modo.Scene(),self._kept_capture,others,
                                camera_moved=bool(carried),camera_matrix=getattr(self,'_camera_place',None) if carried else None,loose=(self._geometry_cache or {}).get('_loose_items') or (),
-                               watched=next(iter(carried),None),skies=xdrag,cuts=self._cuts_followed(),poses=poses or ())
+                               watched=next(iter(carried),None),skies=xdrag,cuts=self._cuts_followed(),poses=poses or (),quick=True,known=self._drag_reshaped)
                 # The viewport's camera alone moved, nothing else Modo told of: XPU2 RT's step is the camera's place alone
                 # (rdla.camera_delta), the scene not written again.
                 camera_alone=fast is not None and not others and bool(carried)
@@ -4799,7 +4834,7 @@ class Panel(Tools, QtWidgets.QWidget):
                 if fast is not None and not camera_alone and xdrag:camera_alone=_camera_alone(fast,self._kept_capture)
                 if fast is not None:
                     moved.update(told);self._moves_only=getattr(self,'_moves_only',0)+1;self._drag_count('moves only')
-                    if poses:self._drag_count('of them, poses');self.__dict__.setdefault('_drag_posed',set()).update(poses)
+                    if poses:self._drag_poses(poses);self.__dict__.setdefault('_drag_posed',set()).update(poses)
                 else:
                     from .incremental import REFUSED
                     if poses:

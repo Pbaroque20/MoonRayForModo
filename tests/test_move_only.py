@@ -55,6 +55,32 @@ class MoveOnly(unittest.TestCase):
         self.assertIs(after['camera'], before['camera'])
         self.assertEqual(before['meshes'][0]['matrix'], ['mesh', 'then'])
 
+    def test_what_a_drag_reaches_is_found_once_for_all_its_steps(self):
+        from moonray_modo import incremental
+        known, scene, before = {}, self.scene(owner='root', children=('mesh',)), self.snapshot()
+        with patch.object(incremental.shapes, 'carried', wraps=incremental.shapes.carried) as carried, \
+                patch.object(incremental, 'transform_targets', wraps=incremental.transform_targets) as targets:
+            steps = [move_only(scene, before, ['move'], known=known) for _ in range(3)]
+            self.assertEqual((carried.call_count, targets.call_count), (1, 1))
+            self.assertEqual([m['matrix'] for m in steps[2]['meshes']], [['mesh', 'now'], ['other', 'then']])
+            # Other transforms reach something else.
+            move_only(self.scene(owner='other'), before, {'move'}, known={})
+            self.assertEqual(carried.call_count, 2)
+        # Nothing is kept where no drag is, and the same is found.
+        self.assertEqual(move_only(scene, before, ['move'])['meshes'], steps[0]['meshes'])
+
+    def test_what_is_kept_goes_where_something_comes_goes_or_hangs_elsewhere(self):
+        panel = (Path(__file__).resolve().parents[1] / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
+        tick = panel[panel.index('    def _live_tick('):]
+        tick = tick[:tick.index('\n    def ', 10)]
+        gone = "if full or new or gone or seen or tree:self._drag_reshaped={}"
+        self.assertLess(tick.index("if not held:self._live_drag_read=self._pull_waits=False;self._drag_reshaped={}"), tick.index(gone))
+        self.assertLess(tick.index(gone), tick.index('known=self._drag_reshaped)'))
+        self.assertEqual(tick.count('known=self._drag_reshaped)'), 1)
+        # (An item hung elsewhere is told as a change to the whole scene, unless it came or went with it.)
+        changes = (Path(__file__).resolve().parents[1] / 'kit/MoonRayForModo/python/moonray_modo/changes.py').read_text(encoding='utf-8')
+        self.assertIn('def full(self):return bool(self._full or self.new or self.gone or self.doubts or self.hung or self.seen or self.tree)', changes)
+
     def test_the_camera_moved_by_navigating(self):
         after = move_only(self.scene(), self.snapshot(), [], camera_moved=True)
         self.assertEqual(after['camera'], {'identity': 'cam', 'matrix': ['cam', 'now'], 'focal_mm': 50})

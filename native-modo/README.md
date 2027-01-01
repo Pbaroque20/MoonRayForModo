@@ -34,6 +34,17 @@ makes itself (`PROBE_MADE=1`) of what is awkward. `hidden.h` tells the polygons 
 `places.cpp` (`MR_item_places`) says where many items stand at one moment, by one reading of the scene, for the steps of a drag
 (`moonray_modo/places.py`). `tools/probe_cl_places.py` holds it against Modo's own Python, to the last bit.
 
+`skin.cpp` (`MR_skin`, `MR_skin_points`) works out the points of a mesh that joints bend, for the steps of a joint pulled while a preview follows
+(`moonray_modo/skins.py`). Asked for the bent mesh, Modo evaluates it on its own thread there and then, 50 to 60 ms for a dragon of 80,000 points, which
+its own view never asks of it; where the joints stand is 1 ms. Each point goes with the weighted mean of its joints' moves from the setup to now. Taken
+so are meshes whose every deformer is a General Influence by a weight map, all in one normalizing folder, none of their settings keyed, as imported
+characters are; of any other mesh, and while the setup is being edited, Modo is asked as before. A skin is used only once it has given back Modo's own
+points, and is held against them again at each release. `MOONRAY_MODO_SKINS=0`: Modo is always asked.
+
+Modo's own view does the same work for itself at each step of a hand in it, half a second for that dragon (2027-01-01: 45 % of the looks in
+`modus3000.dll`, no preview open). Its preference *Defer Meshop Evaluation* (`defeval.deferDeformers`) puts that off until the release: the view shows
+the joints alone meanwhile. *Defer Smoothing During Interaction* beside it changes nothing of it.
+
 `pick.cpp` answers a click in the preview: the nearest surface under the pointer (`MR_pick`) and the outline of its mesh
 (`MR_outline`), every triangle tried on all of the machine's threads, nothing worked out beforehand and nothing kept. A hull of
 2.5 million polygons: 0.03 s and 0.1 s beside a render, where Python took 15 s for its first click and drew no outline.

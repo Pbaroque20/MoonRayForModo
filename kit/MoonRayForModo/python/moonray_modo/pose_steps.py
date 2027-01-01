@@ -127,9 +127,10 @@ def read(item, count):
     return mesh_reader.points(modo.meshgeometry.MeshProvider.meshFromMeshChannel(lx.object.Item(item), 'deformed'), count)
 
 
-def posed(scene, meshes, items, read=read):
+def posed(scene, meshes, items, read=read, quick=False):
     """The records of a scene (meshes) with the points of these mesh items as Modo now has them, the others as they are; None where one cannot
-    be taken so."""
+    be taken so. quick: a step of a drag, whose points come from the mesh's skin where it has one (skins), and cost Modo nothing."""
+    from . import skins
     out, had, met = list(meshes), {}, set()
     for index, mesh in enumerate(out):
         item = item_of(mesh)
@@ -139,7 +140,13 @@ def posed(scene, meshes, items, read=read):
         if not poseable(mesh):
             return None
         if (item, count) not in had:
-            had[(item, count)] = read(scene.item(item), count)
+            points = skins.points(scene, item, count) if quick else None
+            if points is None:
+                points = read(scene.item(item), count)
+                # (Let go, Modo's own points are the scene's; and what its skin had said of this pose is held against them.)
+                if not quick:
+                    skins.held_against(scene, item, points)
+            had[(item, count)] = points
         points = had[(item, count)]
         if points is None:
             return None

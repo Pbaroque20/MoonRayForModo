@@ -725,14 +725,27 @@ def follow_items(scene,snapshot,before):
 _LAST={'whom':(),'took':{}}
 
 
-def refresh_transforms(scene,snapshot,identities=None,loose=()):
+def reach(scene,identities,known=None):
+    """What a move of these transforms reaches: all they carry (shapes.carried), the texture locators among it, and the items that are to be asked
+    where they now stand (transform_targets; None: every one). known: in a drag, what its steps so far were found to reach; those after them move the
+    same, and what hangs from what stays as it is meanwhile (the panel lets go of it where Modo tells otherwise). A rig's joints were walked through
+    four times a step."""
+    key=('reach',frozenset(identities));found=(known or {}).get(key)
+    if found is None:
+        carried=shapes.carried(scene,identities)
+        found=carried,{held for held in carried if scene.item(held).type=='txtrLocator'},transform_targets(scene,identities) if identities else set()
+        if known is not None:known[key]=found
+    return found
+
+
+def refresh_transforms(scene,snapshot,identities=None,loose=(),found=None):
     """Each mesh of a snapshot where its item now stands (those of identities, the moved transforms, or every one where
     what follows a move cannot be told), an instance where its own item does. Copies that stand with no item of their
-    own (loose: standing) keep the places they were read with: they are read again from Modo."""
+    own (loose: standing) keep the places they were read with: they are read again from Modo. found: what those reach, where it is known (reach)."""
     from .host import world_matrix
     from .ocean_plane import lift
     from . import places
-    targets=transform_targets(scene,identities)
+    targets=transform_targets(scene,identities) if found is None else found[2]
     whom=_LAST['whom'] if targets is None else sorted(targets)
     asked=places.read(scene,whom) if len(whom)>1 else {}
     taken,took=_LAST['took'],{};_LAST['took']=took
@@ -959,7 +972,7 @@ def placed_records(scene,snapshot,result,identities,camera):
     return placed
 
 
-def at_time(scene,snapshot,loose=(),cuts=False,poses=()):
+def at_time(scene,snapshot,loose=(),cuts=False,poses=(),quick=True):
     """The scene sent last (snapshot) where all of it stands at the moment Modo now shows, for the time pulled along the timeline: the camera, every mesh,
     light and MoonRay item, and the points of what something bends (poses: those mesh items, pose_steps). Nothing else of it is read: what else a moment
     brings (a colour that is keyed, an image of a sequence, particles, a sea) comes with the reading once the mouse is let go. None where the scene
@@ -1004,7 +1017,7 @@ def at_time(scene,snapshot,loose=(),cuts=False,poses=()):
         refresh_transforms(scene,result,None,loose=loose)
         if poses:
             from .pose_steps import posed
-            result['meshes']=posed(scene,result['meshes'],poses)
+            result['meshes']=posed(scene,result['meshes'],poses,quick=quick)
             if result['meshes'] is None:return _refused('a pose whose points cannot be had')
         # (What stands where it stood is the very record it was: a step says nothing of it.)
         result['meshes']=[held if len(held)==len(now) and all(now.get(key) is value for key,value in held.items()) else now for held,now in zip(meshes,result['meshes'])]
@@ -1048,7 +1061,7 @@ def camera_moves_only(scene,snapshot,identities):
     except (RuntimeError,LookupError,AttributeError):return None
 
 
-def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matrix=None,watched=None,skies=False,cuts=False,poses=()):
+def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matrix=None,watched=None,skies=False,cuts=False,poses=(),quick=False,known=None):
     """The scene sent last (snapshot) with only where things stand made new, for a drag that moves the camera rendered
     through or items that hang meshes: the transforms moved (identities) and every mesh and camera they carry asked
     where they now stand, nothing else read; a light or MoonRay item it moves is given its new place too (placed_records).
@@ -1060,7 +1073,8 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
     turned is a move as well (environments_turned), for a renderer that takes it as one. cuts: a Render Boolean moved is one too, or
     a part it cuts, the cut faces made again where they now stand (render_booleans.followed), for a renderer that takes those;
     COME_AND_GO: for one that takes cut faces the scene sent has not. poses: the mesh items these moves bend (a joint's), their points read
-    anew (pose_steps), for a renderer that takes those alone. Reading a heavy car again for
+    anew (pose_steps; quick: a step, by their skins where they have one), for a renderer that takes those alone. known: what the drag's steps so far
+    were found to reach (reach). Reading a heavy car again for
     each step of a camera drag held Modo ~150 ms a step; this asks it only for matrices."""
     from .host import world_matrix
     camera=snapshot.get('camera') or {}
@@ -1072,7 +1086,7 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
         # What the moved transforms carry: their items and all that hangs from them. Where Modo may move more than that
         # (instances, replicators, channel modifiers: transform_targets cannot tell), every mesh is asked where it now
         # stands, as a move read the usual way does; what else they carry must still be only meshes and the camera.
-        carried=shapes.carried(scene,identities)
+        found=reach(scene,identities,known);carried,located,targets=found
         if identities and not carried:return _refused('what moves cannot be told')
         # A texture locator moved or turned (an environment picture's rotation, a projected texture's place): what it
         # places is read anew, not where it stands. The scene records an environment's rotation as numbers, not by the
@@ -1081,11 +1095,9 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
         # tester, 2026-12-21: "It doesn't pick up the changes when dragging, but when entering values they are used").
         # Its new place among them is what a step of it is, for XPU2 RT (the user, 2026-12-30: "see if you can make the environment
         # hdri rotations also draggable instead of updating on release").
-        located={held for held in carried if scene.item(held).type=='txtrLocator'}
         environments=environments_turned(scene,snapshot,located) if located and skies else None
         if located and environments is None:return _refused('a texture locator')
-        known=transform_targets(scene,identities) if identities else set()
-        targets=carried if known is None else known
+        if targets is None:targets=carried
         if identity in targets:camera_moved=True
         # A dicing camera may be the camera moved, which tessellates the meshes from where it stands.
         if camera_moved and snapshot.get('dicing_camera'):return _refused('dicing camera')
@@ -1144,13 +1156,13 @@ def move_only(scene,snapshot,identities,camera_moved=False,loose=(),camera_matri
                 result['entities']=[dict(entity,matrix=list(place),**({'matrix_close':list(place)} if 'matrix_close' in entity else {}))
                                     if entity.get('identity')==identity else entity for entity in result.get('entities') or snapshot['entities']]
         if named and placed_records(scene,snapshot,result,named,identity) is None:return _refused('a light placed by more than its matrix')
-        # (With a Render Boolean alone, every mesh all the same where Modo may move more than can be told: known.)
-        if targets or (cutters and known is None):
+        # (With a Render Boolean alone, every mesh all the same where Modo may move more than can be told: found.)
+        if targets or (cutters and found[2] is None):
             result['meshes']=[dict(mesh) for mesh in meshes]
-            refresh_transforms(scene,result,identities,loose=loose)
+            refresh_transforms(scene,result,identities,loose=loose,found=found if identities else None)
         if poses:
             from .pose_steps import posed
-            result['meshes']=posed(scene,result.get('meshes') or (),poses)
+            result['meshes']=posed(scene,result.get('meshes') or (),poses,quick=quick)
             if result['meshes'] is None:return _refused('a pose whose points cannot be had')
         if cuts and snapshot.get('render_booleans') and (cutters or any((mesh.get('source_item') or mesh['identity'].split('|')[0]) in targets for mesh in meshes)):
             from .render_booleans import followed

@@ -162,9 +162,9 @@ def prepare_image(runtime, path, srgb):
 def warm_up(runtime=None):
     """Compile, in the background, the MoonLightIPR kernels this machine's scenes have used into OptiX's cache, ahead
     of the preview: after a kit install that changed them, or a driver update, the first preview of each kind of scene
-    waited a minute or more for its kernel. The session's --warm (half the processor's threads, at normal priority so that
-    a busy machine still lets it finish, one at a time, stopping under 6 GB of free memory) finds the cached ones at once, so it is cheap where nothing
-    changed. Only where MoonLightIPR has been used here (the list is there): a user of other engines is not charged
+    waited a minute or more for its kernel. The session's --warm (half the processor's threads, one kernel at a time, stopping
+    under 6 GB of free memory) finds the cached ones at once, so it is cheap where nothing changed. Below Modo's own priority: at the same one, as it was up
+    to 2027-01-01, a joint turned while it ran lagged for it. Only where MoonLightIPR has been used here (the list is there): a user of other engines is not charged
     for it. The process, or None where it was not started."""
     import subprocess
     # MOONRAY_MODO_MOONLIGHTIPR_WARM=0: none (test runs of Modo).
@@ -179,7 +179,7 @@ def warm_up(runtime=None):
     try:
         return subprocess.Popen([str(folder / EXECUTABLE), '--warm', str(folder / PROGRAM)], cwd=str(folder), env=_own_environment(folder),
                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                                creationflags=0x00000008 | 0x08000000)  # detached, no window
+                                creationflags=0x00000008 | 0x08000000 | 0x00004000)  # detached, no window, below normal priority
     except OSError:
         return None
 

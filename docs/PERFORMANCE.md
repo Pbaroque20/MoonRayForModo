@@ -19,8 +19,8 @@ A tally of what has been measured up to January 1, 2027, and of the places where
 | The camera, Rhea | AC Cobra, 1920 x 1080 | 15, 13 in the first drag after opening (7 earlier on December 31) |
 | An object, Rhea | AC Cobra, one of its wipers, 1920 x 1080 | 13 to 15 (10 before January 1) |
 | The camera, Rhea, once an object has been pulled | the same | 10 to 11 (5 before January 1) |
-| A joint of a character, Rhea | A dragon of a million triangles | 9 to 10 (none before the release, up to December 31) |
-| A joint of a character, MoonLightIPR | the same dragon, with fur on it | 5 to 7 (none before the release, up to December 31) |
+| A joint of a character, Rhea | A dragon of a million triangles | 11 to 14 (none before the release, up to December 31) |
+| A joint of a character, MoonLightIPR | the same dragon | 13, with fur on it 5 to 7 (none before the release, up to December 31) |
 | The HDRI turned, Rhea | AC Cobra, 1920 x 1080 | 7.4 |
 | Anything XPU2 draws itself (where Rhea steps aside) | 1920 x 1080 | 5 to 8 |
 | The camera, Rhea | Sponza, 827 x 827 | 5 to 6 |
@@ -32,7 +32,15 @@ MoonRay itself (XPU, Vector, Scalar) follows no drag: it renders once you let go
 
 **Between the renderer and your eyes** there was more, up to December 31: the kit looked at Modo's scene every 30 ms in a drag, and a finished picture waited up to 35 ms for Modo's window to paint it. Now the kit looks once for each picture, as late as it can, and the picture goes straight to the screen, in a window of its own over the preview.
 
-**Modo's own view** keeps drawing meanwhile: 37 to 44 pictures a second beside Rhea on the AC Cobra, 23 to 24 while it bends the dragon.
+**Modo's own view** keeps drawing meanwhile: 37 to 44 pictures a second beside Rhea on the AC Cobra, 22 to 24 while it bends the dragon.
+
+**A joint turned by hand in Modo's own 3D view** is slow by itself: Modo works out the whole dragon at each step, half a second, with the preview open or not. With *Defer Meshop Evaluation* on (Modo's Preferences, *Defaults > Procedural Modeling*), Modo shows the joints alone until you let go, and the preview bends the dragon without asking Modo for it (since January 1):
+
+| The dragon's shoulder turned by hand | Modo's view | The preview |
+|---|---|---|
+| The setting off, as Modo comes | 2 pictures a second | 3 |
+| The setting on | 12 to 17 | 11 |
+| The setting on, RT off | 43 | |
 
 **The first picture of a drag** comes after 70 to 80 ms, of a Render Boolean on the model of 30 parts after 0.9 s, then 0.6 (1.9 and 0.7 before the evening of December 31).
 
@@ -87,6 +95,7 @@ The middle column is what that part takes today, so that it is the most that cou
 | Where | What it takes today | What it would need |
 |---|---|---|
 | **Rhea: the light of each detail point** | 38 of the 59 ms of a step on the AC Cobra at 1920 x 1080 (outside Modo): 440,000 points, each shaded anew. 15 of them are materials with textures, 11 for what you see directly and 4 for reflections; the rest is tracing, and looking up the light | Points of the last picture used again where the same surface is still seen. Measured on December 31: for the directly seen ones a third of those 11 ms at the most, with their textures up to half a pixel off, and sharp reflections would trail a step behind |
+| **The first step of a pull, Rhea** | 0.1 to 0.25 s, where the steps after it take 0.04 to 0.06: the view is drawn once as it was, for the others to be held against, and once as it is now | The first of the two drawn as the mouse goes down, where the kit can tell that it is not the camera that will move |
 | **The first step of a drag of a Render Boolean** | 0.6 s, about half of it the light of the whole view, which the steps after it use again | That light ready before the drag begins |
 | **XPU2: getting ready for a cut** | 26 of the 119 ms of a step, 9 of them the plan of the whole scene (14 before the evening of December 31) | The rest of the plan brought up to date as well: what has not changed is taken over from the step before, but still looked through |
 | **MoonLightIPR: joints**, done January 1 | 31 ms from a step to its picture, a dragon of a million triangles; they waited until the mouse was let go | The way XPU2 has for them since December 31: the points alone, the surface worked out on the graphics card |

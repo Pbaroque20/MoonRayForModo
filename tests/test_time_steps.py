@@ -95,7 +95,8 @@ class Steps(unittest.TestCase):
     def test_what_bends_has_its_points(self):
         scene, asked = scene_of(), []
 
-        def posed(held, meshes, items):
+        def posed(held, meshes, items, quick):
+            self.assertTrue(quick)
             asked.append(set(items))
             return [dict(m, vertices=[(0, 0, 1)] * 3) if m['source_item'] in items else m for m in meshes]
         with mock.patch.object(pose_steps, 'posed', posed):

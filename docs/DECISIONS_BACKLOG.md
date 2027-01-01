@@ -6,6 +6,18 @@ decision; work that needed none is in `docs/PARAMETER_SOAK_RESULTS.md`.
 
 ## Open
 
+### 18. Modo's own half second while a joint is turned: should the kit help with it? (2027-01-01)
+Turn a joint by hand in Modo's 3D view, and Modo works out the whole character again at each step, for its own view. With a dragon of a
+million triangles that takes half a second, with the preview open or not. Modo has a setting for it: *Defer Meshop Evaluation*, in its
+Preferences under *Defaults > Procedural Modeling*. With it on, Modo's view shows the joints alone until you let go, and the preview shows
+the character bending. Modo's view went from 2 pictures a second to between 12 and 17 beside RT, and the preview from 3 to 11. It is Modo's own
+preference, and it holds for every scene, so the kit has left it alone. What's Next tells of it.
+- **Option A (recommended):** the kit notices when Modo takes more than a quarter of a second for each step of a joint, and says so once, with
+  a button that switches the setting on.
+- **Option B:** the kit switches it on by itself while RT follows a joint, and back once you let go. Nothing to press, but Modo's view then
+  behaves differently without your having asked for it.
+- **Option C:** leave it to the tip in the notes.
+
 ### 17. A Render right after RT: from what RT has read, or from the scene read anew? (2026-12-31): decided, Option A ("yes build it that way")
 When you press *Render*, the kit reads the whole scene from Modo again. That is on purpose: a render is right even where RT should have
 missed a change. With the Lamborghini it holds Modo for about 10 seconds, with the AC Cobra for one. Since today a scene that has not been
