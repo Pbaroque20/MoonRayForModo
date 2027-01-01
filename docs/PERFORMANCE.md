@@ -15,20 +15,20 @@ A tally of what has been measured up to December 31, 2026, and of the places whe
 | A lamp, Rhea | Coffee maker, 800 x 1000 | 16 to 17 |
 | The camera, Rhea, through a \*dwVintageCamera | Coffee maker, 800 x 1000 | 14 |
 | A Render Boolean, MoonLightIPR | A model of 14 parts, 1920 x 1598 | 13 (1.6 before December 31) |
-| The camera, Rhea | AC Cobra, 1920 x 1080 | 11, 9 in the first drag after opening (7 earlier on December 31) |
+| The camera, Rhea | AC Cobra, 1920 x 1080 | 15, 13 in the first drag after opening (7 earlier on December 31) |
 | A joint of a character, Rhea | A dragon of a million triangles | 9 to 10 (none before the release, up to December 31) |
 | The HDRI turned, Rhea | AC Cobra, 1920 x 1080 | 7.4 |
 | Anything XPU2 draws itself (where Rhea steps aside) | 1920 x 1080 | 5 to 8 |
 | The camera, Rhea | Sponza, 827 x 827 | 5 to 6 |
 | A material's value, Rhea | AC Cobra | 4.3 |
-| A Render Boolean, Rhea | A model of 30 parts, 1920 x 1598 | 4 |
+| A Render Boolean, Rhea | A model of 30 parts, 1920 x 1598 | 4 to 6 |
 | A large part pulled through Render Booleans, Rhea | The same | 2 |
 
 MoonRay itself (XPU, Vector, Scalar) follows no drag: it renders once you let go.
 
 **Between the renderer and your eyes** there was more, up to December 31: the kit looked at Modo's scene every 30 ms in a drag, and a finished picture waited up to 35 ms for Modo's window to paint it. Now the kit looks once for each picture, as late as it can, and the picture goes straight to the screen, in a window of its own over the preview.
 
-**Modo's own view** keeps drawing meanwhile: 33 to 37 pictures a second beside Rhea on the AC Cobra, 23 to 24 while it bends the dragon.
+**Modo's own view** keeps drawing meanwhile: 37 to 44 pictures a second beside Rhea on the AC Cobra, 23 to 24 while it bends the dragon.
 
 **The first picture of a drag** comes after 70 to 80 ms, of a Render Boolean on the model of 30 parts after 0.9 s, then 0.6 (1.9 and 0.7 before the evening of December 31).
 
@@ -81,10 +81,9 @@ The middle column is what that part takes today, so that it is the most that cou
 
 | Where | What it takes today | What it would need |
 |---|---|---|
-| **Rhea: the light of each detail point** | 48 of the 91 ms of a step on the AC Cobra at 1920 x 1080: 440,000 points shaded anew though most show what they showed a step before. The processor does its share meanwhile | Points of the last picture used again where the same surface is still seen, moved to its new place. Render Booleans' drags have this since December 30, for a camera that stands still. Where the camera moves it costs something: the points that take the longest are those with sharp reflections, on car paint and glass, and used again these would trail a step behind |
-| **Rhea: outlines, the light grid, handing the picture over** | about 50 ms at 1920 x 1598 for a model of 30 parts, on the processor | These steps on the graphics card: most of what draws Rhea's picture written anew |
+| **Rhea: the light of each detail point** | 38 of the 59 ms of a step on the AC Cobra at 1920 x 1080 (outside Modo): 440,000 points, each shaded anew. 15 of them are materials with textures, 11 for what you see directly and 4 for reflections; the rest is tracing, and looking up the light | Points of the last picture used again where the same surface is still seen. Measured on December 31: for the directly seen ones a third of those 11 ms at the most, with their textures up to half a pixel off, and sharp reflections would trail a step behind |
 | **The first step of a drag of a Render Boolean** | 0.6 s, about half of it the light of the whole view, which the steps after it use again | That light ready before the drag begins |
-| **XPU2: getting ready for a cut** | 26 of the 150 ms of a step, 14 of them the plan of the whole scene | A plan brought up to date where something moved, not made anew |
+| **XPU2: getting ready for a cut** | 26 of the 119 ms of a step, 9 of them the plan of the whole scene (14 before the evening of December 31) | The rest of the plan brought up to date as well: what has not changed is taken over from the step before, but still looked through |
 | **MoonLightIPR: joints** | they wait until the mouse is let go | The way XPU2 has for them since December 31: the points alone, the surface worked out on the graphics card |
 
 **Not in drags, but felt:**
@@ -96,4 +95,4 @@ The middle column is what that part takes today, so that it is the most that cou
 
 ## What this comes to
 
-No single row brings 60 pictures a second. The way from your hand to the picture is as short as this kit can make it since the evening of December 31; what is left is the drawing itself. For Rhea that is the light of the detail points and what the processor does around it, for MoonLightIPR the samples, their noise removal and the drawing through a vintage lens.
+No single row brings 60 pictures a second. The way from your hand to the picture is as short as this kit can make it since the evening of December 31; what is left is the drawing itself. For Rhea that is the light of the detail points, for MoonLightIPR the samples, their noise removal and the drawing through a vintage lens.

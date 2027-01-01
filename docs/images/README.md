@@ -205,6 +205,11 @@ Drawn with the stand-in scene of `tools/check_takes.py`.
 The coffee maker (cekuhnen, CC BY) in MoonLightIPR's realtime, in the preview window in Modo at 800 x 1000: the same moment of its camera's
 drag, on the left with two smooth surfaces to a path, as up to 0.6.6, on the right with eight. Cut to the machine and made smaller.
 
+## Time at another size (`time-at-another-size.png`)
+
+That part of the Diagnostics as the kit's own widget draws it, outside Modo, for a render that was measured: a car of 20 million triangles by
+XPU2 at 1920 x 1080 in 46.6 s. The same scene took 188 s at 3840 x 2160.
+
 ## Reference space (`reference-space.png`)
 
 A cylinder of Modo's (2 m high, 48 sides) bent by a morph map, its material's *ProjectTriplanarMap* showing a checker on X and Z
