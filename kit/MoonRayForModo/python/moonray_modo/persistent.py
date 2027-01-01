@@ -402,7 +402,10 @@ class Session(QtCore.QObject):
         # A change of the toon preference is read by MoonRay only as it starts: it starts again.
         # An animation asking for XPU2 by name (output_xpu2) where MoonRay XPU renders the preview, or the preview after
         # it, starts it again with the other; where XPU2 renders the preview, nothing changes.
-        signature=(str(runtime),threads,mode,bucket_size,moonray_mode)+native.source_switches()+(xpu2_chosen(self),)
+        # (Not looked at for a drag's step: 2 ms of its picture's way, and a session begun anew would leave the pull without one. The scene sent once the
+        # mouse is let go is held against it.)
+        signature=(self.signature if drag and self.running() else
+                   (str(runtime),threads,mode,bucket_size,moonray_mode)+native.source_switches()+(xpu2_chosen(self),))
         self.latest=request
         retry=getattr(self,'_retry_xpu2',False);self._retry_xpu2=False
         # XPU2 has its own pair even if the selected MoonRay folder is AVX-only.

@@ -1072,10 +1072,10 @@ def _numbers_of(cutter):
     return b'MPRM1' + struct.pack('<2I2d32d', cutter['shape'], SEGMENTS, float(cutter['radius']), float(cutter['height']), *m, *inverse(m))
 
 
-def _cutter_sent(cutter):
+def _cutter_sent(cutter, path=None):
     """A cutter as a request has it: before the meshes, and after them. By its numbers, but for a runtime's sdf_bake.exe from before it took
-    those (_SERVER's drawn)."""
-    if _SERVER.get('drawn') == str(baker()):
+    those (_SERVER's drawn). path: that program, where the caller has looked for it."""
+    if _SERVER.get('drawn') == (path or str(baker())):
         return _shape(cutter), _shading(cutter) or b''
     return _numbers_of(cutter), b''
 
@@ -1089,14 +1089,15 @@ def _not_by_numbers():
     return True
 
 
-def _cap_request(mesh, cutter, winners=()):
+def _cap_request(mesh, cutter, winners=(), path=None):
     """What the running sdf_bake.exe is asked for a cut face, the meshes sent to it where it does not hold them: the mesh and
-    those that win over it each in its own space with its matrix, the cutter in world space. None where one cannot be sent."""
+    those that win over it each in its own space with its matrix, the cutter in world space. None where one cannot be sent. path: that program
+    (_cutter_sent): looked for on the disk for each of the 24 cut faces of a drag's step, it took 8 ms of it."""
     meshes = [mesh] + list(winners)
     handles = [_load(m) for m in meshes]
     if None in handles:
         return None
-    before, after = _cutter_sent(cutter)
+    before, after = _cutter_sent(cutter, path)
     return before + struct.pack('<I', len(meshes)) + b''.join(
         struct.pack('<I12d', handle, *_rows(_matrix_of(m))) for handle, m in zip(handles, meshes)) + after
 
@@ -1129,7 +1130,7 @@ def _cut_together(wanted):
             path = str(baker())
             if _SERVER['refused'] == path or _SERVER.get('singly') == path:
                 return
-            asked = [_cap_request(mesh, cutter, winners) for _, _, _, mesh, cutter, winners in wanted]
+            asked = [_cap_request(mesh, cutter, winners, path) for _, _, _, mesh, cutter, winners in wanted]
             if None in asked:
                 return
             _let_go({m.get('identity') or id(m['vertices']) for _, _, _, mesh, _, winners in wanted for m in [mesh] + list(winners)})

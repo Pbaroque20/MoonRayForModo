@@ -1891,16 +1891,25 @@ class Panel(Tools, QtWidgets.QWidget):
         except Exception:return False
 
     def _settings_values_stored(self):
-        try:return properties.scene_settings()
-        except Exception:return {}
+        # (Read once for a drag's step, by _submit: nothing of them changes while Modo's thread is there.)
+        once=self.__dict__.get('_settings_once')
+        if once and 'stored' in once:return once['stored']
+        try:stored=properties.scene_settings()
+        except Exception:stored={}
+        if once is not None:once['stored']=stored
+        return stored
 
     def _settings_values(self):
-        # Modo's own colour management is read here, where Modo may be asked: the display code takes what was read.
-        try:
-            from . import modo_color
-            modo_color.refresh()
-        except Exception:pass
-        values=scene_settings.complete(self._settings_values_stored())
+        once=self.__dict__.get('_settings_once')
+        if once and 'values' in once:values=dict(once['values'])
+        else:
+            # Modo's own colour management is read here, where Modo may be asked: the display code takes what was read.
+            try:
+                from . import modo_color
+                modo_color.refresh()
+            except Exception:pass
+            values=scene_settings.complete(self._settings_values_stored())
+            if once is not None:once['values']=dict(values)
         values['preview_buffer']=self.buffer.currentData()
         return values
 
@@ -3258,6 +3267,11 @@ class Panel(Tools, QtWidgets.QWidget):
         return True
 
     def _submit(self, scene, output=None, refining=False, digest=None):
+        if self.__dict__.get('_settings_once') is None and any(mark in scene for mark in DRAG_MARKS):
+            # The first step of a drag, which the hand waits for: what it asks of the scene's settings, ten times over, is read once (7 ms).
+            self._settings_once={}
+            try:return self._submit(scene,output,refining,digest)
+            finally:self._settings_once=None
         self._step_before=None      # (what a drag's step goes on from: _step_on)
         if not output:
             # Realtime that goes on with a region as it is drawn is told of it apart from the scene, which has the whole frame.
@@ -4433,6 +4447,17 @@ class Panel(Tools, QtWidgets.QWidget):
         session=getattr(self.renderer,'moonlightipr' if ipr else 'session',None)
         return items if (followed_by_moonlightipr if ipr else followed)(session,getattr(self,'_kept_capture',None),items) else None
 
+    def _pull_ready(self):
+        """Nothing to do for the preview: what the first step of a pull has to find out of the scene last sent is found now (incremental.ready), once each
+        time that it was another."""
+        kept,cache=getattr(self,'_kept_capture',None),self._geometry_cache
+        if kept is None or cache is None or self.__dict__.get('_ready_for')==self.__dict__.get('_kept_reading'):return
+        self._ready_for=self.__dict__.get('_kept_reading')
+        import modo
+        from .incremental import ready
+        try:ready(modo.Scene(),kept,loose=cache.get('_loose_items') or ())
+        except Exception:pass      # (the pull finds it out then, and says what is wrong)
+
     def _skins_made(self):
         """Nothing to do for the preview: a skin made for one of the meshes that joints bend, so that it can work out their poses without asking Modo
         for them (skins.py). One at a look, each once a reading: a tenth of a second for a dragon's body, held against the points Modo has; and then Modo
@@ -4675,7 +4700,7 @@ class Panel(Tools, QtWidgets.QWidget):
             if not (full or items or gone or seen or tree or changed or settling or released):
                 if not held:
                     self._fit_dragged=False
-                    if xdrag or ipr and self._ipr_drags():self._skins_made()
+                    if xdrag or ipr and self._ipr_drags():self._pull_ready();self._skins_made()
                 self._drag_count('nothing told');return
             self._drag_told(items)
             from .incremental import moved_or_camera

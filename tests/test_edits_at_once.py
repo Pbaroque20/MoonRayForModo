@@ -845,7 +845,8 @@ class StepsHandedOn(unittest.TestCase):
         self.assertIsNone(panel._step_before)         # what it was refused for is found by the submitting
         # Submitting begins by forgetting it; the drag's step submitted is what the next goes on from.
         source = (PACKAGE / 'panel.py').read_text(encoding='utf-8')
-        self.assertIn("digest=None):\n        self._step_before=None", source)
+        submit = source[source.index('    def _submit(self, scene, output=None, refining=False, digest=None):'):]
+        self.assertLess(submit.index('        self._step_before=None      # ('), submit.index('        if not output:'))
         self.assertEqual(source.count("self._submit(step,digest=('live-drag',object()))\n                    self._step_before=step"), 2)      # XPU2 RT's, and MoonLightIPR's
 
     def test_moonlightiprs_steps_go_by_it_too(self):

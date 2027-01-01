@@ -149,20 +149,37 @@ class Places:
         return delta + ''.join(match.group(0) for match in BLOCK.finditer(placed) if match.group(1) not in there)
 
 
+# What is named after a mesh and goes nowhere with it: the values at its points and corners, its texture coordinates' among them (rdla.scene_text).
+OF_ITS_POINTS = ('uv/', 'map/', 'attribute')
+
+
 def _stands(text, name, place):
     """Whether the scene's text has one object of this name standing at place, as it is written there: the object's owner, as an edit
-    names it; None where it has none; False where it stands otherwise, or something is named after it (a light's filters, an object's
-    steps through the shutter), which goes by its place."""
+    names it; None where it has none; False where it stands otherwise, or something goes by its place that is named after it (a light's
+    filters, its shape), or tells where it is through the shutter (motion_steps)."""
+    from .motion_steps import NAMED
     from .rdla import string
-    named = string(name)
-    if named[:-1] + '/' in text:
-        return False
-    mark = '(%s) {' % named
-    at = text.find(mark)
+    named, moves = string(name), string(NAMED + name)[:-1]
+    mark, bare, at = '(%s) {' % named, named[1:-1], -1
+    # (Read through once, of some scenes 10 MB: every place where the name stands, whatever it is there.)
+    there, end = text.find(bare), len(bare)
+    while there >= 0:
+        after = text[there + end:there + end + 1]
+        if after == '/' and text[there - 1:there] == '"':
+            # A mesh with texture coordinates has them named after it: taken for something that moves with it, they had the first pull of
+            # every such mesh written and compared whole, 80 ms of Modo's thread on the user's Cobra.
+            if not text.startswith(OF_ITS_POINTS, there + end + 1):
+                return False
+        elif after == '"':
+            if text.startswith(mark, there - 2):
+                if at >= 0:
+                    return False
+                at = there - 2
+            elif text.endswith(moves, 0, there + end):
+                return False
+        there = text.find(bare, there + end)
     if at < 0:
         return None
-    if text.find(mark, at + 1) >= 0:
-        return False
     start, line = at, '["node_xform"] = '
     while start and (text[start - 1].isalnum() or text[start - 1] == '_'):
         start -= 1
@@ -197,6 +214,9 @@ def supposed(stood, step, text):
     if not stood or tuple(stood[1:]) != tuple(step[1:]):
         return None
     before, now, entries = _bare(stood[0]), _bare(step[0]), []
+    # (First what costs nothing to tell: a Render Boolean's step is never one of these, and the text was read through for each of its cut faces, 60 ms.)
+    if any(held is not value and held != value for held, value in ((before.get(key), value) for key, value in now.items() if key not in LISTS and key not in ASIDE and key != 'camera')):
+        return None
     from .text_numbers import of_meshes
     numbers = of_meshes(step[0], now.get('meshes') or ())
     for kind in LISTS:

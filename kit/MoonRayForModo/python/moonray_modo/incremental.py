@@ -725,6 +725,29 @@ def follow_items(scene,snapshot,before):
 _LAST={'whom':(),'took':{}}
 
 
+def _standing(snapshot,loose=()):
+    """The items that refresh_transforms asks for where it cannot tell which of them a move reaches: what each mesh, each copy and all else of a
+    snapshot stands with."""
+    whom={}
+    for mesh in snapshot.get('meshes') or ():
+        if mesh.get('volumetric') or mesh.get('boolean_face'):continue
+        if 'instances' not in mesh:whom[stands_by(mesh)]=None;continue
+        whom.update((identity.split('|')[0],None) for identity in mesh.get('instance_ids') or ())
+        if '|' in mesh['identity'] and not mesh.get('source_item') and mesh.get('matrix'):whom[mesh['identity'].split('|')[0]]=None
+    for item in snapshot.get('extra_geometry') or ():whom[item.get('source_item') or item['identity'].split('|')[0]]=None
+    return tuple(identity for identity in whom if identity not in loose)
+
+
+def ready(scene,snapshot,loose=()):
+    """What the first step of a pull has to find out of a scene, and the steps after it know by then, found while nothing is pulled: the names in each of
+    its parts (_named_in), and where all of it stands, which has the plug-in loaded that says so at once. And the modules that a step is written with. The
+    first pull in a session had Modo wait for these, 50 ms of the user's Cobra, where the hand has nothing to go by yet."""
+    from . import cut_steps,motion_steps,places,pose_steps,scene_moves,scene_objects  # noqa: F401 (loaded with the first step that needed them, 10 ms)
+    _named_in(snapshot)
+    whom=_LAST['whom']=_standing(snapshot,loose)
+    if len(whom)>1:places.read(scene,whom)
+
+
 def reach(scene,identities,known=None):
     """What a move of these transforms reaches: all they carry (shapes.carried), the texture locators among it, and the items that are to be asked
     where they now stand (transform_targets; None: every one). known: in a drag, what its steps so far were found to reach; those after them move the
@@ -746,7 +769,7 @@ def refresh_transforms(scene,snapshot,identities=None,loose=(),found=None):
     from .ocean_plane import lift
     from . import places
     targets=transform_targets(scene,identities) if found is None else found[2]
-    whom=_LAST['whom'] if targets is None else sorted(targets)
+    whom=_LAST['whom'] or _standing(snapshot,loose) if targets is None else sorted(targets)
     asked=places.read(scene,whom) if len(whom)>1 else {}
     taken,took=_LAST['took'],{};_LAST['took']=took
 

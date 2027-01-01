@@ -5,6 +5,7 @@ as the whole scene written and compared would have it; the places kept ready for
 behind put right at its release."""
 import re
 import shutil
+import struct
 import sys
 import tempfile
 import types
@@ -423,6 +424,22 @@ class Wired(unittest.TestCase):
         said = (ROOT / 'xpu2/interactive/cpu_scene.h').read_text(encoding='utf-8')
         self.assertIn('line.rfind("made\\t",0)==0', said)
         self.assertIn("'made\\t' + name", (ROOT / 'kit/MoonRayForModo/python/moonray_modo/render_booleans.py').read_text(encoding='utf-8'))
+
+
+class TheToolOnTheDisk(unittest.TestCase):
+    def test_it_is_looked_for_once_for_all_of_a_steps_cut_faces(self):
+        """For each of them, 28 times a step: 8 ms of Modo's thread (2027-01-01)."""
+        looked, sent = [], []
+        place = [1.0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+        cutter = {'identity': 'cutter', 'shape': 0, 'radius': 0.5, 'height': 1.0, 'matrix': place}
+        wanted = [('face %d' % k, ('made of', k), None, {'identity': 'part %d' % k, 'matrix': place, 'vertices': [], 'faces': []}, cutter, ()) for k in range(24)]
+        with mock.patch.object(render_booleans, 'baker', lambda: looked.append(1) or 'sdf_bake.exe'), mock.patch.object(render_booleans, '_load', lambda mesh: 7), \
+                mock.patch.object(render_booleans, '_let_go', lambda keep: None), mock.patch.object(render_booleans, '_ask', lambda code, payload: sent.append((code, payload))), \
+                mock.patch.dict(render_booleans._SERVER, {'refused': None}), mock.patch.dict(render_booleans._KEPT, clear=True):
+            render_booleans._SERVER.pop('singly', None), render_booleans._SERVER.pop('drawn', None)
+            render_booleans._cut_together(wanted)
+        self.assertEqual((len(looked), [code for code, _ in sent]), (1, [b'CAPS']))
+        self.assertEqual(sent[0][1][:4], struct.pack('<I', 24))
 
 
 if __name__ == '__main__':

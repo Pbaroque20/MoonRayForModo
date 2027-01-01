@@ -1612,17 +1612,20 @@ class Renderer(QtCore.QObject):
         # Textures found missing while it was written are among its notices now: shown with the others.
         if snapshot.get('_missing_textures'):self.notices.emit([])
         try:
-            env = QtCore.QProcessEnvironment()
-            for key, value in native.environment(request['runtime']).items():
-                env.insert(key, value)
-            env.insert('MOONRAY_MODO_BUCKETS','1')
             bucket_size=options.render_values(snapshot.get('render_settings',{}))['bucket_size']
-            env.insert('MOONRAY_MODO_BUCKET_SIZE',str(bucket_size))
-            # The render camera's Rotation Motion Keys for MoonRay XPU (native.rotation_keys_value).
-            env.insert('MOONRAY_MODO_ROTATION_KEYS',native.rotation_keys_value(snapshot))
-            self.process.setProcessEnvironment(env)
-            self.process.setWorkingDirectory(self.directory.name)
-            self.process.setProgram(str(request['runtime'] / 'moonray.exe'))
+            # (Of a render that the session does not make, and of what is made of a picture after it. A drag's step is neither: what there is stays, 2 ms of
+            # its picture's way.)
+            if not (self.using_session and snapshot.get('_xpu2_drag')):
+                env = QtCore.QProcessEnvironment()
+                for key, value in native.environment(request['runtime']).items():
+                    env.insert(key, value)
+                env.insert('MOONRAY_MODO_BUCKETS','1')
+                env.insert('MOONRAY_MODO_BUCKET_SIZE',str(bucket_size))
+                # The render camera's Rotation Motion Keys for MoonRay XPU (native.rotation_keys_value).
+                env.insert('MOONRAY_MODO_ROTATION_KEYS',native.rotation_keys_value(snapshot))
+                self.process.setProcessEnvironment(env)
+                self.process.setWorkingDirectory(self.directory.name)
+                self.process.setProgram(str(request['runtime'] / 'moonray.exe'))
             self.engine_mode=mode
             sampling=options.render_values(snapshot.get('render_settings',{}))
             if not self.using_session:

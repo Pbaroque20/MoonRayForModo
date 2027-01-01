@@ -5,6 +5,7 @@ import sys
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
@@ -20,6 +21,15 @@ def channel(held, name, default=None):
 
 
 class GroupBlends(unittest.TestCase):
+    def setUp(self):
+        # (host is Modo's alone: run by themselves, these leaned on another test's stand-in for it.)
+        import moonray_modo
+        host = types.ModuleType('moonray_modo.host')
+        host.channel = lambda *a: None
+        for there in (mock.patch.dict(sys.modules, {'moonray_modo.host': host}), mock.patch.object(moonray_modo, 'host', host, create=True)):
+            there.start()
+            self.addCleanup(there.stop)
+
     def test_a_blend_the_plugin_lacks_is_drawn_as_normal(self):
         for blend in ('normalmult', 'normalblend'):
             top = item(parent=None, blend=blend)

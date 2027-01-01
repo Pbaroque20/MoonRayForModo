@@ -522,12 +522,21 @@ def configured_runtime(settings):
 
 
 _CRYPTO_LIBS=('libscene_rdl2.dll','librendering_rndr.dll')
+def _qt_there():
+    """Whether PySide is, where the preview's settings are stored with it. Looked up where it is loaded: an import goes through PySide's own hook each time."""
+    if getattr(sys.modules.get('PySide2'), 'QtCore', None) is not None:
+        return True
+    try:
+        from PySide2 import QtCore  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
 def _switch(key, variable, default=True):
     """One of MoonRay's preferences in Modo that MoonRay reads as it starts, on by default (or as default says). Outside
     Modo, from its environment variable as it stands, the default when that is not set."""
-    try:
-        from PySide2 import QtCore
-    except ImportError:
+    if not _qt_there():
         return os.environ.get(variable, '1' if default else '0') == '1'
     value = settings_value(key, default)
     return str(value).lower() in ('true', '1')
@@ -1071,7 +1080,6 @@ def settings_forget(key=None):
 def settings_name():
     """Where the preview's settings are kept. A test copy of Modo is given a name of its own, so that what a test
     sets (its runtime above all) is never what the user's own Modo reads while the test runs."""
-    import os
     return os.environ.get('MOONRAY_MODO_PREFERENCES') or 'NativePreview'
 
 
@@ -1214,11 +1222,7 @@ def xpu2_runtime():
 
 
 def _setting(key, default):
-    try:
-        from PySide2 import QtCore  # noqa: F401
-    except ImportError:
-        return default
-    return settings_value(key, default)
+    return settings_value(key, default) if _qt_there() else default
 
 
 _XPU2_AVAILABLE=[]

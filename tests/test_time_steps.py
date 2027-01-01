@@ -2,6 +2,7 @@
 # Copyright 2026 Raphael Tobar
 """The time pulled along Modo's timeline while realtime follows (incremental.at_time): a step of it is the scene sent last with everything where it then
 stands, and what did not move is the very record it was."""
+import importlib
 import sys
 import types
 import unittest
@@ -53,7 +54,9 @@ def scene_of(**more):
 class Steps(unittest.TestCase):
     def setUp(self):
         self.where = {'camera': at(0, 0, 8), 'floor': at(0), 'box': at(1), 'lamp': at(0, 3), 'sun': at(0, 9), 'rain': at(0)}
-        for target, name, value in ((host, 'world_matrix', lambda item: list(self.where[item.id])), (places, 'read', lambda scene, names: {})):
+        # (The modules as the kit finds them now: another test of the same process may have had them read anew since this one was loaded.)
+        now = importlib.import_module('moonray_modo.host'), importlib.import_module('moonray_modo').places
+        for target, name, value in ((now[0], 'world_matrix', lambda item: list(self.where[item.id])), (now[1], 'read', lambda scene, names: {})):
             patch = mock.patch.object(target, name, value)
             patch.start()
             self.addCleanup(patch.stop)

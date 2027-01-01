@@ -4,6 +4,7 @@
 one, 124 a step of the AC Cobra's wiper. The plug-in itself is held against Modo's own Python in Modo (tools/probe_cl_places.py)."""
 import struct
 import sys
+import textwrap
 import types
 import unittest
 from pathlib import Path
@@ -61,7 +62,7 @@ class Asked(unittest.TestCase):
 
 class Steps(unittest.TestCase):
     """A scene whose every mesh is asked at each step (incremental.transform_targets: None)."""
-    def test_all_at_once_from_the_second_on(self):
+    def test_all_at_once_from_the_first_on(self):
         stands = {'body': [v + 1e-9 for v in HERE], 'door': HERE, 'wheel': HERE}
         asked, one = [], []
         host = types.ModuleType('moonray_modo.host')
@@ -88,9 +89,52 @@ class Steps(unittest.TestCase):
                 if step == 3:
                     self.assertIs(door['matrix'], before['meshes'][1]['matrix'], 'and so does what has come to rest')
                 before = snapshot
-        self.assertEqual(one[:3], ['body', 'door', 'wheel'])
-        self.assertEqual(len(one), 3, 'by itself once alone')
-        self.assertEqual([sorted(whom) for whom in asked], [['body', 'door', 'ghost', 'wheel']] * 3)
+        # (Up to 2026-12-31 each by itself at the first step, for none had been asked for yet: 14 ms of a car's.)
+        self.assertEqual(one, [], 'none by itself')
+        self.assertEqual([sorted(whom) for whom in asked], [['body', 'door', 'ghost', 'wheel']] * 4)
+
+    def test_found_out_while_nothing_is_pulled(self):
+        """The first pull of a session had Modo wait while its items were asked one by one, the plug-in and three modules were loaded and the scene's names
+        were gathered (2027-01-01)."""
+        asked, walked = [], []
+        meshes = [{'identity': name + '|paint|0', 'source_item': name, 'matrix': HERE} for name in ('body', 'door')]
+        meshes += [{'identity': 'sea', 'matrix': HERE, 'volumetric': True}, {'identity': 'cut', 'matrix': HERE, 'boolean_face': True},
+                   {'identity': 'wheel|rubber|0', 'matrix': HERE, 'instances': [HERE, HERE], 'instance_ids': ['wheel copy|0', 'loose|0']}]
+        snapshot = {'meshes': meshes, 'extra_geometry': [{'identity': 'hair|0', 'matrix': HERE}], 'materials': {'paint': {'locator': 'here'}}}
+        names = incremental._names
+        with mock.patch.object(places, 'read', lambda scene, whom: asked.append(sorted(whom)) or {}), \
+                mock.patch.object(incremental, '_names', lambda value, found: walked.append(value) or names(value, found)), \
+                mock.patch.dict(incremental._LAST, {'whom': ('of another scene',), 'took': {}}), mock.patch.dict(incremental._NAMED, clear=True):
+            incremental.ready('scene', snapshot, loose=('loose',))
+            self.assertEqual(asked, [['body', 'door', 'hair', 'wheel', 'wheel copy']])
+            self.assertEqual(sorted(incremental._LAST['whom']), asked[0])
+            # The pull that comes finds the names there, and its steps ask for the same items.
+            walked.clear()
+            self.assertEqual(incremental.named_among(snapshot, {'here', 'gone'}), {'here'})
+            self.assertEqual(walked, [])
+        import moonray_modo
+        for module in ('cut_steps', 'motion_steps', 'pose_steps', 'scene_moves', 'scene_objects'):
+            self.assertTrue(hasattr(moonray_modo, module), module)
+
+    def test_the_panel_does_so_once_a_reading(self):
+        panel = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/panel.py').read_text(encoding='utf-8')
+        at = panel.index('    def _pull_ready(self):')
+        made = {}
+        exec(compile(textwrap.dedent(panel[at:panel.index('    def _skins_made(self):')]), 'panel', 'exec'), {'__package__': 'moonray_modo'}, made)
+        calls = []
+        held = types.SimpleNamespace(_kept_capture={'meshes': []}, _geometry_cache={'_loose_items': ('loose',)}, _kept_reading=4)
+        with mock.patch.dict(sys.modules, {'modo': types.SimpleNamespace(Scene=lambda: 'scene')}), mock.patch.object(incremental, 'ready', lambda *a, **k: calls.append((a, k))):
+            for _ in range(3):
+                made['_pull_ready'](held)
+            self.assertEqual(calls, [(('scene', held._kept_capture), {'loose': ('loose',)})])
+            held._kept_reading = 5
+            made['_pull_ready'](held)
+            self.assertEqual(len(calls), 2)
+            held._kept_capture, held._kept_reading = None, 6
+            made['_pull_ready'](held)
+            self.assertEqual(len(calls), 2)
+        # At rest alone, where drags are followed.
+        self.assertIn('if xdrag or ipr and self._ipr_drags():self._pull_ready();self._skins_made()', panel)
 
     def test_it_is_built_and_held_against_modo(self):
         self.assertIn("str(root/'native-modo/places.cpp')", (ROOT / 'tools/build_modo_bridge.py').read_text(encoding='utf-8'))

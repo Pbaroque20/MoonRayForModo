@@ -13,7 +13,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = ROOT / 'kit/MoonRayForModo/python/moonray_modo'
 sys.path.insert(0, str(PACKAGE.parent))
-from moonray_modo import rdla, scene_moves  # noqa: E402
+from moonray_modo import motion_steps, rdla, scene_moves  # noqa: E402
 from moonray_modo.scene_delta import difference  # noqa: E402
 from test_edits_at_once import _function, quad, snapshot  # noqa: E402
 from test_bucket_settings import persistent_session  # noqa: E402
@@ -346,12 +346,29 @@ class Supposed(unittest.TestCase):
             words = text(held) + '\nCookieLightFilter("%s") {\n  ["node_xform"] = Mat4(1),\n}\n' % name
             self.assertIsNone(self.suppose(held, moved(held, 'light1'), words), name)
             self.assertIsNotNone(self.suppose(held, moved(held, 'lamp'), words))
-        words = text(held) + '\nUserData("/modo/mesh/1/steps") {\n}\n'
-        self.assertIsNone(self.suppose(held, moved(held, 'mesh001'), words))
-        self.assertIsNotNone(self.suppose(held, moved(held, 'mesh000'), words))
+        for after in ('/modo/mesh/1/steps', motion_steps.NAMED + '/modo/mesh/1'):
+            words = text(held) + '\nUserData("%s") {\n}\n' % after
+            self.assertIsNone(self.suppose(held, moved(held, 'mesh001'), words), after)
+            self.assertIsNotNone(self.suppose(held, moved(held, 'mesh000'), words), after)
         shape = dict(quad('shape'), matrix=at(2, 1))
         lit = scene(lights=[dict(scene()['lights'][0], kind='MeshLight', shape=shape)])
         self.assertIsNone(self.check(lit, 'light1'))
+
+    def test_a_mesh_with_values_at_its_points_and_corners(self):
+        """They are named after it and go nowhere with it. 2027-01-01: every mesh with texture coordinates had its first pull written and compared
+        whole, and Modo's thread waited for it."""
+        held = scene()
+        for name in ('uv_sets', 'point_attributes', 'attributes'):
+            meshes = list(held['meshes'])
+            at_ = next(k for k, mesh in enumerate(meshes) if mesh['identity'] == 'mesh001')
+            corners, points = sum(len(face) for face in meshes[at_]['faces']), len(meshes[at_]['vertices'])
+            own = {'uv_sets': {'Texture': [(0.25, 0.5)] * corners}, 'point_attributes': {'Weight': {'kind': 'float', 'values': [(0.5,)] * points}}, 'attributes': [{'name': 'seed', 'type': 'float', 'value': 3.0}]}[name]
+            meshes[at_] = dict(meshes[at_], **{name: own})
+            stood = dict(held, meshes=meshes)
+            self.assertIn('"/modo/mesh/1/', text(stood), name)
+            places = self.check(stood, 'mesh001')
+            self.assertIsNotNone(places, name)
+            self.assertEqual([entry[0] for entry in places.entries], ['RdlMeshGeometry("/modo/mesh/1")'], name)
 
     def test_a_sun_that_rain_or_clouds_go_by(self):
         sun = dict(scene()['lights'][0], kind='DistantLight')
@@ -359,6 +376,27 @@ class Supposed(unittest.TestCase):
         cloud = {'identity': 'fog', 'name': 'Fog', 'class': 'FogVolume', 'matrix': at(0), 'parameters': {}}
         held = scene(lights=[sun])
         self.assertIsNone(self.suppose(dict(held, entities=held['entities'] + [cloud]), moved(dict(held, entities=held['entities'] + [cloud]), 'light1'), text(held)))
+
+    def test_the_text_is_not_read_where_something_else_is_another(self):
+        """A Render Boolean's first step had it read through for each of its cut faces, 60 ms of Modo's thread, and was none of these (2027-01-01)."""
+        class Text(str):
+            def find(self, *what):
+                raise AssertionError('read')
+            count = __contains__ = find
+        held = dict(scene(), render_booleans=[{'identity': 'cutter', 'matrix': at(0)}])
+        words = Text(text(held))
+        step = dict(moved(held, 'mesh001'), render_booleans=[{'identity': 'cutter', 'matrix': at(1)}])
+        self.assertIsNone(self.suppose(held, step, words))
+        with self.assertRaisesRegex(AssertionError, 'read'):
+            self.suppose(held, moved(held, 'mesh001'), words)
+
+    def test_a_name_that_begins_another(self):
+        """/modo/mesh/1 is not /modo/mesh/12, whatever is named after that one."""
+        held = scene()
+        words = text(held) + '\nCookieLightFilter("/modo/mesh/12/cookie") {\n}\nRdlMeshGeometry("/modo/mesh/12") {\n  ["node_xform"] = Mat4(1),\n}\n'
+        self.assertIsNotNone(self.suppose(held, moved(held, 'mesh001'), words))
+        # Twice there, it is not told which is meant.
+        self.assertIsNone(self.suppose(held, moved(held, 'mesh001'), words + '\nRdlMeshGeometry("/modo/mesh/1") {\n  ["node_xform"] = Mat4(1),\n}\n'))
 
     def test_not_where_anything_else_is_another(self):
         held = scene()
