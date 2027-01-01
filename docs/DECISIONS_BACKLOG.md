@@ -6,7 +6,7 @@ decision; work that needed none is in `docs/PARAMETER_SOAK_RESULTS.md`.
 
 ## Open
 
-### 18. Modo's own half second while a joint is turned: should the kit help with it? (2027-01-01)
+### 18. Modo's own half second while a joint is turned: should the kit help with it? (2027-01-01): decided, Option B with a setting ("it should be automatic, this should be a setting in moonray system prefs")
 Turn a joint by hand in Modo's 3D view, and Modo redraws the character's whole skin at each step. With a dragon of a million triangles that
 takes half a second, with RT on or off. The preview waits until you let go now, as you asked, but that alone does not make Modo's view faster.
 Modo has a setting that does: *Defer Meshop Evaluation*, in its Preferences under *Defaults > Procedural Modeling*. With it on, Modo's view

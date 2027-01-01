@@ -3397,6 +3397,16 @@ twentieth of that (`MeshStackEvaluate`, 17 to 35 ms); the rest are the buffers o
 *Shaded*), normals, triangles. By shading, a step takes 0.8 s in *Shaded* and *Texture*, 0.45 in the test profile's (*Advanced OpenGL*, the other
 meshes as wires), 0.38 in *Solid* and *Vertex Map*; smoothing off, or no wires over it, changes nothing.
 
+**Modo's redraw is put off where it is slow** (`deferred_meshops.py`; the user: "it should be automatic, this should be a setting in moonray
+system prefs to use deferred meshops"). Modo's own preference *Defer Meshop Evaluation* (`defeval.deferDeformers`) has it move the joints alone
+and leave the skin as it was until they are let go. It holds for every scene and for all that shapes a mesh, so it is not left on: a light
+character bends in the view as ever. The steps of a pull are timed from the press on, by the moves of the mouse and by a timer, whichever is
+heard first: a hand at rest is no slow step, nor is a row of quick ones that leaves a timer no turn. Where two take Modo longer than 0.15 s and
+what is pulled shapes a mesh (by the graph of deformers, 1 to 2 ms at the press), the preference goes on in the middle of the pull and off again
+after it, half a millisecond each, and nothing is drawn anew for that. A mesh found slow has it from the first step of its next pull on. Tried in
+Modo with the dragon: 22 pictures a second over the first pull, its first second as slow as ever, 40 to 42 in the next ones, 36 to 37 beside RT.
+*Use deferred meshops* on MoonRay's page in Modo's Preferences; where the artist has Modo's preference on, nothing is touched.
+
 **So the preview waits for the release there** (`panel.left_to_modo`). The first look at a pull finds that it bends meshes and does no more to
 them (`_bends`: a joint, a morph, a falloff), and that it is not one of the preview's own (`_pulled_here`). From then on nothing is asked of Modo
 and nothing is sent: no looks, no turns between two moves (`drag_turns`), and the handles in the picture stay where the picture has the joint.

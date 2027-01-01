@@ -1069,6 +1069,13 @@ def register():
             register.backplates.start()
         except Exception:pass
 
+    def slow_skins_watched():
+        """From Modo's first scene on: its redraw of a skin put off where that is slow (deferred_meshops)."""
+        try:
+            from moonray_modo import deferred_meshops
+            deferred_meshops.start()
+        except Exception:pass
+
     # The Backplate settings its Backdrop follows, and the camera channels a card's size follows (backplate_viewport).
     from moonray_modo import backplate_viewport as _viewport
     backplate_channels={entities.CHANNEL_PREFIX+key for key in _viewport.PLATE_KEYS}
@@ -1089,6 +1096,7 @@ def register():
                 QtCore.QTimer.singleShot(0,upgrade_all)
                 QtCore.QTimer.singleShot(0,attach_ocean_points)
                 QtCore.QTimer.singleShot(0,backplate_viewport_later)
+                QtCore.QTimer.singleShot(0,slow_skins_watched)
             except Exception:pass
         def sil_ItemRemove(self,item):
             try:

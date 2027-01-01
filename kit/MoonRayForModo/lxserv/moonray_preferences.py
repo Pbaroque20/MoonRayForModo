@@ -172,6 +172,8 @@ lx.bless(choice('environment_stacking',(('override','Override: each ray sees the
 lx.bless(switch('ipr'),'moonray.pref.live')
 lx.bless(switch('render_on_open'),'moonray.pref.renderOnOpen')
 lx.bless(switch('notices_open'),'moonray.pref.noticesOpen')
+# Modo's redraw of a skin put off while one of its joints is pulled, where it is slow (deferred_meshops; the user, 2027-01-01: "a setting in moonray system prefs").
+lx.bless(switch('deferred_meshops'),'moonray.pref.deferredMeshops')
 lx.bless(switch('toon_terminator'),'moonray.pref.toonTerminator')
 lx.bless(switch('toon_albedo'),'moonray.pref.toonAlbedo')
 lx.bless(switch('denoise_clean_guides'),'moonray.pref.denoiseCleanGuides')

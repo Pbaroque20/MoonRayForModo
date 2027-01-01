@@ -34,12 +34,12 @@ MoonRay itself (XPU, Vector, Scalar) follows no drag: it renders once you let go
 
 **Modo's own view** keeps drawing meanwhile: 37 to 44 pictures a second beside Rhea on the AC Cobra, 22 to 24 while it bends the dragon.
 
-**A joint turned by hand in Modo's own 3D view** is slow by itself: Modo redraws the dragon's whole skin at each step, 0.4 to 0.8 seconds depending on the view's shading, with RT on or off. Since January 1 the preview waits for the release there, so that Modo has the computer to itself. With *Defer Meshop Evaluation* on (Modo's Preferences, *Defaults > Procedural Modeling*), Modo's view shows the joints alone until you let go:
+**A joint turned by hand in Modo's own 3D view** is slow by itself: Modo redraws the dragon's whole skin at each step, 0.4 to 0.8 seconds depending on the view's shading, with RT on or off. Since January 1 the preview waits for the release there, so that Modo has the computer to itself. And where Modo needs more than 0.15 seconds for a step, the kit switches Modo's own *Defer Meshop Evaluation* on for that pull, so that its view moves the joints alone and redraws the skin once you let go (*Use deferred meshops*, on MoonRay's page in Modo's Preferences):
 
 | The dragon's shoulder turned by hand in Modo's view | Modo's view, RT on | RT off |
 |---|---|---|
-| The setting off, as Modo comes | 2 pictures a second | 2 |
-| The setting on | 35 to 38 (11 to 17 while the preview followed) | 40 to 43 |
+| As Modo comes | 2 pictures a second | 2 |
+| With deferred meshops | 35 to 38 (11 to 17 while the preview followed) | 40 to 43 |
 
 After a joint is turned by *Undo* or a typed value, the new pose is in the preview after 0.15 to 0.4 seconds (before: about 0.6 in XPU2's RT, 1.7 in MoonLightIPR). After a pull by hand it takes as long, from the moment Modo has finished its own last step.
 
