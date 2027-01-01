@@ -41,7 +41,7 @@ MoonRay itself (XPU, Vector, Scalar) follows no drag: it renders once you let go
 | The setting off, as Modo comes | 2 pictures a second | 2 |
 | The setting on | 35 to 38 (11 to 17 while the preview followed) | 40 to 43 |
 
-Once you let go, or after a joint is turned by *Undo* or a typed value, the new pose is in the preview after 0.15 to 0.4 seconds (before: about 0.6 in XPU2's RT, 1.7 in MoonLightIPR).
+After a joint is turned by *Undo* or a typed value, the new pose is in the preview after 0.15 to 0.4 seconds (before: about 0.6 in XPU2's RT, 1.7 in MoonLightIPR). After a pull by hand it takes as long, from the moment Modo has finished its own last step.
 
 **The first picture of a drag** of the camera or a lamp comes after 70 to 80 ms. Of an object pulled, one of the AC Cobra's wipers at 1920 x 1080, it comes 90 to 145 ms after you begin to move in XPU2's RT with Rhea, whether you press long before you move or not (290 to 330 before January 1, and 520 for the first pull after opening a scene), 60 to 70 in MoonLightIPR. In the Lamborghini at 3840 x 2160: 165 to 172 ms (400 before), but 1.1 to 1.5 s while RT is still at its first picture. Of a Render Boolean on the model of 30 parts: after about 0.4 s (0.6 to 0.9 before). Most of what XPU2 needs for a pull is ready before you press.
 
