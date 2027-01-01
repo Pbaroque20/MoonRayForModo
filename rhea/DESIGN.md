@@ -2859,7 +2859,9 @@ The first 90,000 are there when the processor has done the smooth part of the pi
 - *Each answer in its point's place is of no use.* Nearly every block then holds a point that takes ten rays through three textured materials,
   and the first was whole 31 ms into the launch.
 - *The counts go on from launch to launch* (`RheaLight::blocksWere`). Set to nought at each, they would have to be waited for in the launch's own
-  stream before the other could look at them.
+  stream before the other could look at them. After a launch that failed they do begin anew (2027-01-01): what it has counted since is not known, and
+  they would stand as the next one's are to once it is done, whose answers were then taken for there before the first of them was. A test found it on a
+  busy machine, its card slow to begin.
 
 **The picture is painted while it is drawn.** Each pixel goes through the kit's view transform as soon as its colour stands
 (`ObjectWarp::paint`), an outline's again once it is smoothed. All of them after everything else was 7 ms at that size, at a time when the card

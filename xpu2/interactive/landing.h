@@ -26,7 +26,9 @@ namespace xpu2::interactive::async {
 template <class Card>
 class Landing {
 public:
-    // count answers in blocks of 2^shift. were: where the counts stood before (they go on from one launch to the next), brought up to date here.
+    // count answers in blocks of 2^shift. were: where the counts stood before (they go on from one launch to the next), brought up to date here. Empty once the
+    // card has failed: what it has counted since is not known, and the next launch's counts are to begin anew. (Gone on from, they stood as the next launch's would
+    // once it is done, and its answers were taken for there before the first of them was.)
     Landing(Card& card, size_t count, unsigned shift, std::vector<unsigned>& were)
         : card_(card), count_(count), blocks_((count + (size_t(1) << shift) - 1) >> shift), shift_(shift), were_(were) {}
     Landing(const Landing&) = delete;
@@ -48,6 +50,7 @@ public:
                 fetch();
             } catch (...) {
                 why_ = std::current_exception();
+                were_.clear();
                 failed_.store(true, std::memory_order_release);
             }
         }

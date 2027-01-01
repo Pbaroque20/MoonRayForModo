@@ -3744,7 +3744,8 @@ public:
             // The counts go on from launch to launch, and what they were before this one is known (blocksWere). Set to nought at each, the
             // stream that looks at them had to wait for that, which Windows' driver hands to the card in one packet with the launch: it
             // waited for the launch.
-            if (room(r.blocks, blocks * sizeof(U32))) {
+            // (And so after a launch that failed: landing.h.)
+            if (room(r.blocks, blocks * sizeof(U32)) || r.blocksWere.empty()) {
                 gpu::Driver::check(driver.cuMemsetD8Async_p(r.blocks->pointer, 0, r.blocks->bytes, r.landing));
                 gpu::Driver::check(driver.cuEventRecord_p(r.landingDone->value, r.landing));
                 while (!r.landingDone->ready()) std::this_thread::yield();

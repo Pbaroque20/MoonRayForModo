@@ -77,6 +77,8 @@ void launch(Card& card, std::vector<unsigned>& were, size_t count, int number, s
     card.made.assign(count, -1), card.host.assign(count, -1), card.done = false, card.failAt = failAt, card.calls = 0, card.fetched = card.early = 0;
     std::thread maker([&] {
         std::mt19937 dice{unsigned(number)};
+        // (After a failure it is slow to begin, as on a busy machine: what is counted then is the last launch's.)
+        if (number >= 20) std::this_thread::sleep_for(std::chrono::milliseconds(3));
         for (size_t k = 0; k < count - missing; ++k) {
             // (Halfway it goes on once some have been taken: they are to come while it is at work.)
             for (int turns = 0; k == count / 2 && count > 4000 && failAt < 0 && !card.fetched && turns < 20000; ++turns) std::this_thread::sleep_for(std::chrono::microseconds(500));
@@ -120,6 +122,10 @@ int main() {
     for (int at : {0, 1, 2, 3, 4, 5, 6, 8}) {
         std::printf("at call %d ", at);
         launch(card, were, 6000, 7 + int(kept++), 0, at, "a failure");
+        // (The counts begin anew, as async_gpu.h has them do. Gone on from, a maker slow to begin had all of the last launch's taken for its own.)
+        std::printf("%s", were.empty() ? "" : "THE COUNTS GO ON ");
+        were.assign(200, 0u);
+        for (size_t k = 0; k < 200; ++k) card.counts[k] = 0;
         std::printf("and then ");
         launch(card, were, 6000, 20 + int(kept), 0, -1, "all again");
     }
