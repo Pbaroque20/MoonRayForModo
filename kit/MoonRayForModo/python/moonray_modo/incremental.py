@@ -720,14 +720,22 @@ def follow_items(scene,snapshot,before):
             mesh['instances']=[held if now[item]==before.get(item) else now[item] for held,item in zip(mesh['instances'],items)]
 
 
+# Of the last time (refresh_transforms): whom it asked where they stand, for the next to ask them all at once; and, for each place held against where its
+# item was said to stand, what it took, for a step that says the same of it.
+_LAST={'whom':(),'took':{}}
+
+
 def refresh_transforms(scene,snapshot,identities=None,loose=()):
     """Each mesh of a snapshot where its item now stands (those of identities, the moved transforms, or every one where
     what follows a move cannot be told), an instance where its own item does. Copies that stand with no item of their
     own (loose: standing) keep the places they were read with: they are read again from Modo."""
     from .host import world_matrix
     from .ocean_plane import lift
+    from . import places
     targets=transform_targets(scene,identities)
-    asked={}
+    whom=_LAST['whom'] if targets is None else sorted(targets)
+    asked=places.read(scene,whom) if len(whom)>1 else {}
+    taken,took=_LAST['took'],{};_LAST['took']=took
 
     def where(held,identity,shape=None):
         # Where the item stands, or the place it was read with where that is the same: Modo's render cache and the
@@ -739,8 +747,11 @@ def refresh_transforms(scene,snapshot,identities=None,loose=()):
             except LookupError:asked[identity]=None
         if asked[identity] is None:return held
         now=shape(asked[identity]) if shape else asked[identity]
-        if held and len(held)==16 and all(abs(a-b)<=1e-6*max(1.0,abs(b)) for a,b in zip(held,now)):return held
-        return now
+        last=taken.get((identity,id(held)))
+        if last is not None and last[0] is held and last[1]==now:took[identity,id(held)]=last;return last[2]
+        gives=held if held and len(held)==16 and all(abs(a-b)<=1e-6*max(1.0,abs(b)) for a,b in zip(held,now)) else now
+        took[identity,id(held)]=(held,now,gives)
+        return gives
     def still(held,keys,placed,index=None):
         # A placement moved in a scene read with motion blur (a step of a drag from it): where it stands at the shutter's
         # close and at the frame (motion.apply_motion) made the same, the move shown sharp where it now is. Left as they
@@ -800,6 +811,7 @@ def refresh_transforms(scene,snapshot,identities=None,loose=()):
         data=dict(data,surfaces=[surface(held) for held in data.get('surfaces') or ()])
         if '_lines' in data:data['_lines']=(extra(data['_lines'][0]),data['_lines'][1])
         snapshot['_evaluated_data']=data
+    if targets is None:_LAST['whom']=tuple(asked)
 
 
 def out_of_place(scene,snapshot,loose=()):

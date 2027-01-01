@@ -157,6 +157,7 @@ work in C++ inside Modo's process.
 | Meshes | `MR_mesh_file`, `MR_triangulate`, `MR_vertex_maps`, `MR_subdivision_creases`, `MR_smooth_normals` | A whole mesh in one call: points, polygons, UV and weight maps, creases, normals. A 139,000-polygon mesh went from 4.8 s to 1.4 s. |
 | Whole scenes | `MR_scene_meshes`, `MR_mesh_digests` | All of a scene's meshes at once, on all of the processor's threads: cut into triangles as Modo's renderer cuts them, or fingerprinted, to know which changed. |
 | Evaluated geometry | `MR_geometry_snapshot_binary` and the other `MR_geometry_*` | Modo's render cache, the geometry as Modo's own renderer sees it after deformers, replicators, Scene Proxies and displacement: a small JSON naming the surfaces, and their numbers as binary rows the JSON points into. |
+| Places | `MR_item_places` | Where many items stand, in one call: what each step of a drag asks in a scene with mesh instances or channel modifiers. |
 | A list of surfaces | `MR_surface_list` | Which surfaces a scene has and how each is shaded, worked out without the render cache where every mesh was read straight |
 | Shading | `MR_shader_stacks`, `MR_procedural_bake` | The Shader Tree's layers for each surface, and Modo's procedural textures baked where MoonRay has no counterpart. |
 | Environments | `MR_environment_layers`, `MR_environment_blend`, `MR_environment_projected` | Gradients, physical skies, procedurals and images in any projection, laid out as the latitude-longitude picture MoonRay lights with. |
