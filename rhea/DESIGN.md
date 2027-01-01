@@ -2948,7 +2948,8 @@ keyboard (`drag_turns.py`).
 made. It goes to a window of its own now (`native-modo/live_window.cpp`): the renderer writes it into memory that a thread of the plug-in's reads
 (`modo_live_picture.h`, three slots, the newest wins), and that thread draws it with a graphics device of its own and hands it to Windows'
 compositor. Modo's thread is only told that there was one. The window lies over the preview's for as long as the mouse is held, right above the
-window it covers a part of, and the mouse goes through it. What the preview paints over its picture, the handles, an outline, the render's
+window it covers a part of, and the mouse goes through it (it is a part of that window itself since January 1: section 76). What the preview
+paints over its picture, the handles, an outline, the render's
 numbers, is laid over as a picture that changes only as they do. Let go, the preview goes on from the last picture. Where the picture is not
 looked at as it came (two compared, one channel, a gamma), and where there is no Direct3D 11 device, the preview paints as before.
 `MOONRAY_MODO_LIVE_WINDOW=0`: always.
@@ -3383,3 +3384,49 @@ there.
 **What one command moves** (Undo, a value typed in, a nudge) is a pull of one step that is let go of at once, and is drawn as one now
 (`movedAtOnce`). As any other edit it had let go of all the light that the store had learned: 51 s of Sponza's, for a lamp that was put back to
 where it had been. `XPU2_SESSION_RHEA_STAYS_AT_ONCE=0`: so.
+
+## 76. A joint in Modo's own view, and the preview in a recording (2027-01-01)
+
+The user: "let's have joint deformations in modo's viewport update preview window on release, but the deformations done directly within the
+preview window should stay the same. the joint deformations in preview window works great in realtime but the modo viewport changes chugs on
+drag"; and a little later: "it's the skin deformation redraw".
+
+It is. Pulled by the handles in the preview's picture, a joint leaves Modo's own views as they are until it is let go. Pulled in one of those,
+each step has Modo draw the bent skin anew there: 0.45 to 0.8 s of its thread for a dragon of 80,000 points, with RT off as well. To bend it is a
+twentieth of that (`MeshStackEvaluate`, 17 to 35 ms); the rest are the buffers of the view: texture coordinates and tangents (half of it in
+*Shaded*), normals, triangles. By shading, a step takes 0.8 s in *Shaded* and *Texture*, 0.45 in the test profile's (*Advanced OpenGL*, the other
+meshes as wires), 0.38 in *Solid* and *Vertex Map*; smoothing off, or no wires over it, changes nothing.
+
+**So the preview waits for the release there** (`panel.left_to_modo`). The first look at a pull finds that it bends meshes and does no more to
+them (`_bends`: a joint, a morph, a falloff), and that it is not one of the preview's own (`_pulled_here`). From then on nothing is asked of Modo
+and nothing is sent: no looks, no turns between two moves (`drag_turns`), and the handles in the picture stay where the picture has the joint.
+XPU2, told of the press, has stopped refining, and is not asked to get ready for a pull (`_may_pull`): the graphics card is Modo's. A joint
+turned for the first time is told of as something new, its rotation: then the tool and what is selected say it (`_may_bend`), or the scene would
+be read whole in the middle of the pull. Draft has the same rule. The timeline goes on being followed.
+
+**Let go, the pose is shown at once.** Read as any edit, the meshes were taken from Modo whole and cut anew, and faded in after a second and a
+half. Their points alone go now, as in a pull that was followed, and so do those of a joint that a command turns (*Undo*, a value typed). Sent as
+a release the first picture still took 0.6 s: the scene's whole text is written for that, and XPU2 gets ready to refine what changed. So the pose
+goes ahead as the pull's only step (`only`), and the release follows once that one is on the screen (`_step_awaited`; sent right behind it, XPU2
+left the step for it). The picture is put up past Modo (`_shown_beside`), which has its skin to draw first. MoonLightIPR has the same: for a
+release it packs the whole scene, 1.5 s for the dragon, and nothing of the new pose was seen before.
+
+In Modo's window, the dragon's shoulder turned by hand in Modo's view beside XPU2's RT, an RTX 3090 and a processor of 2013:
+
+| | Before | Now |
+|---|---|---|
+| Modo's view, pictures a second | 2 | 2 (RT off: 2) |
+| The same with *Defer Meshop Evaluation* on in Modo's Preferences | 11 to 17 | 35 to 38 (RT off: 40 to 43) |
+| A joint turned by a command: the new pose in the preview after | 0.57 to 0.64 s | 0.15 to 0.36 s |
+| The same in MoonLightIPR | 1.6 to 1.7 s | 0.24 to 0.42 s |
+
+**The preview in a recording.** The user's recording had the preview black for as long as a drag went on, joints and camera alike, though not the
+screen ("this only happens when recording the screen"). OBS's *Window Capture* copies Modo's window and nothing else, and a drag's pictures were
+in a window of their own above it (section 70), the preview beneath painting nothing. That window is a part of the one that holds the preview
+now, as Modo's viewports are (`MR_live_within`), and its pictures go into the surface that such a window shares with its parts (a swap chain that
+copies, which DXGI calls the bitblt model): whoever copies, records or shares Modo's window has them. They still need no turn of Modo's thread:
+with that asleep for half a second, 16 more pictures were shown and were there in the copy.
+
+Windows has the input of two threads go together where the window of one is in the other's. So it is made while nobody pulls (`Live.ready`), is
+disabled, so that no input is ever for it, and its thread never asks for any. Where it is not there yet, or the window that holds the preview
+would paint over its parts, a drag has it above, as before. `MOONRAY_MODO_LIVE_WINDOW=above`: always so; `0`: no such window at all.

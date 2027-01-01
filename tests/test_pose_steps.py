@@ -248,7 +248,8 @@ class Wired(unittest.TestCase):
     def test_the_panel_makes_them_steps(self):
         tick = PANEL[PANEL.index('    def _live_tick(self):'):]
         self.assertIn("if poses:reuse='transforms'", tick)
-        self.assertEqual((tick.count('poses=poses or (),quick=True,known=self._drag_reshaped)'), tick.count('poses=poses or ())')), (1, 2))      # at each step; and at the release, of XPU2's RT and of MoonLightIPR
+        # At each step; and at the release, of XPU2's RT and of MoonLightIPR, by the skins where that is the only step (test_left_to_modo).
+        self.assertEqual((tick.count('poses=poses or (),quick=True,known=self._drag_reshaped)'), tick.count('poses=poses or (),quick=only)')), (1, 2))
         # One that cannot be told so waits for the release, and is then read as any edited mesh is.
         self.assertIn("self._drag_count('waited: '+(REFUSED[0] if REFUSED else 'a pose'))", tick)
         self.assertIn('if poses and fast is None:reuse=read_as', tick)

@@ -90,6 +90,16 @@ class Held(unittest.TestCase):
         skins.forget('skin')
         self.assertTrue(skins.prepared(self.scene, 'skin', self.read))
 
+    def test_a_drags_line_says_why_modo_bent_them(self):
+        self.assertEqual(skins.lacking({'skin'}), 'no skin made yet')
+        self.refuses = 'bent by a morphDeform'
+        skins.prepared(self.scene, 'skin', self.read)
+        self.assertEqual(skins.lacking({'skin'}), 'bent by a morphDeform')
+        skins.forget('skin')
+        self.refuses = None
+        skins.prepared(self.scene, 'skin', self.read)
+        self.assertEqual((skins.lacking({'skin'}), skins.lacking({'skin', 'teeth'})), ('', 'no skin made yet'))
+
     def test_while_the_setup_is_edited_there_is_none_and_afterwards_there_is(self):
         self.refuses = skins.SETUP
         self.assertIn('throw std::runtime_error("%s")' % skins.SETUP, SKIN)

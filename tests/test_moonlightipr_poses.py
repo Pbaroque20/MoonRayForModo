@@ -186,7 +186,7 @@ class Followed(unittest.TestCase):
     def test_the_panel_asks_that_and_releases_it_so(self):
         self.assertIn("(followed_by_moonlightipr if ipr else followed)(session", PANEL)
         self.assertIn("if (xdrag or ipr and self._ipr_drags()) and not (new or gone or seen or tree)", PANEL)
-        self.assertIn("cuts=self._cuts_followed(),poses=poses or ())\n                else:step=self._drag_scene", PANEL)
+        self.assertIn("cuts=self._cuts_followed(),poses=poses or (),quick=only)\n                else:step=self._drag_scene", PANEL)
 
     def test_a_session_from_before_is_not_told(self):
         kit = (ROOT / 'kit/MoonRayForModo/python/moonray_modo/moonlightipr_session.py').read_text(encoding='utf-8')

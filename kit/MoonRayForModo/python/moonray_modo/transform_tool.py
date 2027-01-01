@@ -173,7 +173,8 @@ class TransformTool(QtCore.QObject):
     # Where it stands ------------------------------------------------------------------------------------------------------------
     def look(self):
         """Modo's tool, selection and action center, and the picture's camera, as they are now."""
-        if self.pull is not None:
+        # (Nor while a joint is pulled in Modo's own view, which the picture waits for: they stay where the picture has it.)
+        if self.pull is not None or self.panel.left_to_modo:
             return
         stood, begun = None, time.monotonic()
         try:

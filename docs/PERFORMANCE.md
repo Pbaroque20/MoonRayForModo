@@ -19,7 +19,7 @@ A tally of what has been measured up to January 1, 2027, and of the places where
 | The camera, Rhea | AC Cobra, 1920 x 1080 | 15, 13 in the first drag after opening (7 earlier on December 31) |
 | An object, Rhea | AC Cobra, one of its wipers, 1920 x 1080 | 13 to 15 (10 before January 1) |
 | The camera, Rhea, once an object has been pulled | the same | 10 to 11 (5 before January 1) |
-| A joint of a character, Rhea | A dragon of a million triangles | 11 to 14 (none before the release, up to December 31) |
+| A joint of a character, pulled in the preview, Rhea | A dragon of a million triangles | 14 to 17 (none before the release, up to December 31) |
 | A joint of a character, MoonLightIPR | the same dragon | 13, with fur on it 5 to 7 (none before the release, up to December 31) |
 | The HDRI turned, Rhea | AC Cobra, 1920 x 1080 | 7.4 |
 | Anything XPU2 draws itself (where Rhea steps aside) | 1920 x 1080 | 5 to 8 |
@@ -30,17 +30,18 @@ A tally of what has been measured up to January 1, 2027, and of the places where
 
 MoonRay itself (XPU, Vector, Scalar) follows no drag: it renders once you let go.
 
-**Between the renderer and your eyes** there was more, up to December 31: the kit looked at Modo's scene every 30 ms in a drag, and a finished picture waited up to 35 ms for Modo's window to paint it. Now the kit looks once for each picture, as late as it can, and the picture goes straight to the screen, in a window of its own over the preview.
+**Between the renderer and your eyes** there was more, up to December 31: the kit looked at Modo's scene every 30 ms in a drag, and a finished picture waited up to 35 ms for Modo's window to paint it. Now the kit looks once for each picture, as late as it can, and the picture goes straight to the screen, without waiting for Modo.
 
 **Modo's own view** keeps drawing meanwhile: 37 to 44 pictures a second beside Rhea on the AC Cobra, 22 to 24 while it bends the dragon.
 
-**A joint turned by hand in Modo's own 3D view** is slow by itself: Modo works out the whole dragon at each step, half a second, with the preview open or not. With *Defer Meshop Evaluation* on (Modo's Preferences, *Defaults > Procedural Modeling*), Modo shows the joints alone until you let go, and the preview bends the dragon without asking Modo for it (since January 1):
+**A joint turned by hand in Modo's own 3D view** is slow by itself: Modo redraws the dragon's whole skin at each step, 0.4 to 0.8 seconds depending on the view's shading, with RT on or off. Since January 1 the preview waits for the release there, so that Modo has the computer to itself. With *Defer Meshop Evaluation* on (Modo's Preferences, *Defaults > Procedural Modeling*), Modo's view shows the joints alone until you let go:
 
-| The dragon's shoulder turned by hand | Modo's view | The preview |
+| The dragon's shoulder turned by hand in Modo's view | Modo's view, RT on | RT off |
 |---|---|---|
-| The setting off, as Modo comes | 2 pictures a second | 3 |
-| The setting on | 11 to 17 | 9 to 11 |
-| The setting on, RT off | 40 to 43 | |
+| The setting off, as Modo comes | 2 pictures a second | 2 |
+| The setting on | 35 to 38 (11 to 17 while the preview followed) | 40 to 43 |
+
+Once you let go, or after a joint is turned by *Undo* or a typed value, the new pose is in the preview after 0.15 to 0.4 seconds (before: about 0.6 in XPU2's RT, 1.7 in MoonLightIPR).
 
 **The first picture of a drag** of the camera or a lamp comes after 70 to 80 ms. Of an object pulled, one of the AC Cobra's wipers at 1920 x 1080, it comes 90 to 145 ms after you begin to move in XPU2's RT with Rhea, whether you press long before you move or not (290 to 330 before January 1, and 520 for the first pull after opening a scene), 60 to 70 in MoonLightIPR. In the Lamborghini at 3840 x 2160: 165 to 172 ms (400 before), but 1.1 to 1.5 s while RT is still at its first picture. Of a Render Boolean on the model of 30 parts: after about 0.4 s (0.6 to 0.9 before). Most of what XPU2 needs for a pull is ready before you press.
 

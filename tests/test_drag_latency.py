@@ -176,7 +176,7 @@ class Pressed(unittest.TestCase):
         tools.active_tool, tools.items_selected = lambda: held.tool, lambda: held.items
         widget = SimpleNamespace(pull=None, stood=None, wanted=lambda: False)
         panel = SimpleNamespace(transform_tool=widget, window=lambda: SimpleNamespace(isActiveWindow=lambda: held.own), _cuts_followed=lambda: True,
-                                _touches_booleans=lambda items: 'cutter' in items)
+                                _touches_booleans=lambda items: 'cutter' in items, _shapes_meshes=lambda items: 'joint' in items)
         held.own = False
         may = function('panel.py', '_may_pull')
         with mock.patch.dict(sys.modules, {'moonray_modo.transform_tool': tools}), mock.patch.object(sys.modules['moonray_modo'], 'transform_tool', tools, create=True), \
@@ -190,6 +190,8 @@ class Pressed(unittest.TestCase):
             self.assertIs(may(panel), False)
             held.items = [SimpleNamespace(id='cutter')]
             self.assertEqual(may(panel), 'cut')
+            held.items = [SimpleNamespace(id='joint')]      # shown once it is let go (test_left_to_modo)
+            self.assertIs(may(panel), False)
             # With the handles shown, by what they were laid by; Modo is not asked.
             tools.active_tool = tools.items_selected = None
             widget.wanted = lambda: True
@@ -204,6 +206,8 @@ class Pressed(unittest.TestCase):
             held.own = True
             self.assertIs(may(panel), False)
             widget.pull = object()
+            self.assertIs(may(panel), True)
+            widget.stood = ('TransformRotate', ('joint',))  # (pulled here, it is followed)
             self.assertIs(may(panel), True)
             # And where it cannot be told, not.
             panel.transform_tool = None
@@ -339,7 +343,7 @@ class Looked(unittest.TestCase):
         qt = SimpleNamespace(QTimer=SimpleNamespace(singleShot=lambda ms, slot: asked.append((ms, slot))))
         soon, due = function('panel.py', '_look_soon', QtCore=qt), [0.0]
         now = function('panel.py', '_look_at_once')
-        panel = SimpleNamespace(disposed=False, _following=True, _xpu2_drags=lambda: True, _look_now='the look', _look_waits=None, pace=SimpleNamespace(due=lambda: due[0]), timer=SimpleNamespace(isActive=lambda: True, start=lambda: ticks.append('timer')),
+        panel = SimpleNamespace(disposed=False, _following=True, left_to_modo=False, _xpu2_drags=lambda: True, _look_now='the look', _look_waits=None, pace=SimpleNamespace(due=lambda: due[0]), timer=SimpleNamespace(isActive=lambda: True, start=lambda: ticks.append('timer')),
                                 _live_tick=lambda: ticks.append('look'), _engine=lambda: 'moonray', _ipr_drags=lambda: False)
         with mock.patch('time.perf_counter', lambda: clock[0]), mock.patch.object(interaction, 'dragging', lambda: True):
             soon(panel), soon(panel)
@@ -365,7 +369,11 @@ class Looked(unittest.TestCase):
             panel._xpu2_drags = lambda: followed
             with mock.patch.object(interaction, 'dragging', lambda: held):
                 soon(panel)
+        panel._xpu2_drags, panel.left_to_modo = lambda: True, True      # (a joint in Modo's own view: waited for)
+        with mock.patch.object(interaction, 'dragging', lambda: True):
+            soon(panel)
         self.assertEqual(len(asked), 2)
+        panel.left_to_modo = False
         # MoonLightIPR's drags as well, where they are followed (2026-12-31).
         panel._engine = lambda: 'moonlightipr'
         for ipr, looks in ((False, 2), (True, 3)):

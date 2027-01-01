@@ -216,6 +216,16 @@ def reshaped(scene, noted, moved):
     return found
 
 
+def shaping(scene, noted, items):
+    """Whether one of the meshes noted (note) has another shape once these items stand elsewhere: one of them is a joint of it, or a joint hangs from one.
+    Not where the mesh goes along with all that shapes it (reshaped)."""
+    along = set(items)
+    for identity in items:
+        along |= below(scene.item(identity))
+    return any((identity in along or held.by & along) and not (identity in along and held.placed <= along)
+               for identity, held in ((noted or {}).get('meshes') or {}).items())
+
+
 def taking(noted, edited):
     """The meshes, of those noted, that take their shape from any of the meshes edited: a Wrap's from its cage, a mesh
     operation's from the mesh it cuts by."""

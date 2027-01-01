@@ -172,7 +172,7 @@ class Tick(unittest.TestCase):
                       self.tick[pulled:pulled + 640])
         # In a scene read as Modo evaluates it each step is read the usual way, for as long as that is quick.
         self.assertIn("if held and ipr and reuse=='materials' and clock.perf_counter()-reading>PULL_READ:self._pull_waits=True", self.tick)
-        self.assertIn('if not held:self._live_drag_read=self._pull_waits=False', self.tick)
+        self.assertIn('if not held:self._live_drag_read=self._pull_waits=self.left_to_modo=False', self.tick)
         # Follow drags off: nothing is looked at before the release.
         self.assertLess(self.tick.index('if held and ipr and not self._ipr_drags():'), held)
         # Marked as MoonLightIPR's own steps are: one sample, shown though a newer one was sent.

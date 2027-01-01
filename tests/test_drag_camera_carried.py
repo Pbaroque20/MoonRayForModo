@@ -158,14 +158,15 @@ class ReleasedAsRheaDoes(unittest.TestCase):
     by move_only where Modo told of a move, not the scene read again (the user, 2026-12-07)."""
     def test_release_sends_the_last_step(self):
         text = PANEL.read_text(encoding='utf-8')
-        branch = text[text.index('if (ipr and released and not full and not changed'):]
+        begins = "if (ipr and (released and getattr(self,'_drag_scene',None) is not None or poses and not held) and not full and not changed"
+        branch = text[text.index(begins):]
         branch = branch[:branch.index('blurred=False;moving=False;first=None')]
         self.assertIn('else:step=self._drag_scene', branch)
         self.assertIn('step=move_only(modo.Scene(),self._kept_capture,list(items)', branch)
         self.assertIn('self._submit(step,digest=self._digest(step,timeless=True))', branch)
         self.assertIn('self._drag_held=False', branch)
         # Before the scene is read at the shutter's ends.
-        self.assertLess(text.index('if (ipr and released and not full and not changed'), text.index('if not held and self._preview_blurred():'))
+        self.assertLess(text.index(begins), text.index('if not held and self._preview_blurred():'))
 
 
 class SettleWithMotionBlur(unittest.TestCase):

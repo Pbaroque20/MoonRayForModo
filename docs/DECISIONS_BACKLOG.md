@@ -7,11 +7,11 @@ decision; work that needed none is in `docs/PARAMETER_SOAK_RESULTS.md`.
 ## Open
 
 ### 18. Modo's own half second while a joint is turned: should the kit help with it? (2027-01-01)
-Turn a joint by hand in Modo's 3D view, and Modo works out the whole character again at each step, for its own view. With a dragon of a
-million triangles that takes half a second, with the preview open or not. Modo has a setting for it: *Defer Meshop Evaluation*, in its
-Preferences under *Defaults > Procedural Modeling*. With it on, Modo's view shows the joints alone until you let go, and the preview shows
-the character bending. Modo's view went from 2 pictures a second to about 14 beside RT, and the preview from 3 to about 10. It is Modo's own
-preference, and it holds for every scene, so the kit has left it alone. What's Next tells of it.
+Turn a joint by hand in Modo's 3D view, and Modo redraws the character's whole skin at each step. With a dragon of a million triangles that
+takes half a second, with RT on or off. The preview waits until you let go now, as you asked, but that alone does not make Modo's view faster.
+Modo has a setting that does: *Defer Meshop Evaluation*, in its Preferences under *Defaults > Procedural Modeling*. With it on, Modo's view
+shows the joints alone until you let go: 35 to 38 pictures a second beside RT, instead of 2. It is Modo's own preference, and it holds for every
+scene, so the kit has left it alone. What's Next tells of it.
 - **Option A (recommended):** the kit notices when Modo takes more than a quarter of a second for each step of a joint, and says so once, with
   a button that switches the setting on.
 - **Option B:** the kit switches it on by itself while RT follows a joint, and back once you let go. Nothing to press, but Modo's view then

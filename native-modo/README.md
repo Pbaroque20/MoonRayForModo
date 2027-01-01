@@ -41,8 +41,8 @@ so are meshes whose every deformer is a General Influence by a weight map, all i
 characters are; of any other mesh, and while the setup is being edited, Modo is asked as before. A skin is used only once it has given back Modo's own
 points, and is held against them again at each release. `MOONRAY_MODO_SKINS=0`: Modo is always asked.
 
-Modo's own view does the same work for itself at each step of a hand in it, half a second for that dragon (2027-01-01: 45 % of the looks in
-`modus3000.dll`, no preview open). Its preference *Defer Meshop Evaluation* (`defeval.deferDeformers`) puts that off until the release: the view shows
+Modo's own view draws the bent mesh anew at each step of a hand in it, half a second for that dragon with no preview open (2027-01-01): bending it is
+a twentieth of that, the rest are the view's buffers ([rhea/DESIGN.md](../rhea/DESIGN.md), 76), so the preview waits for the release there. Its preference *Defer Meshop Evaluation* (`defeval.deferDeformers`) puts that off until the release: the view shows
 the joints alone meanwhile. *Defer Smoothing During Interaction* beside it changes nothing of it.
 
 `pick.cpp` answers a click in the preview: the nearest surface under the pointer (`MR_pick`) and the outline of its mesh

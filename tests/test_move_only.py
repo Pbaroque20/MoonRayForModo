@@ -74,7 +74,7 @@ class MoveOnly(unittest.TestCase):
         tick = panel[panel.index('    def _live_tick('):]
         tick = tick[:tick.index('\n    def ', 10)]
         gone = "if full or new or gone or seen or tree:self._drag_reshaped={}"
-        self.assertLess(tick.index("if not held:self._live_drag_read=self._pull_waits=False;self._drag_reshaped={}"), tick.index(gone))
+        self.assertLess(tick.index("if not held:self._live_drag_read=self._pull_waits=self.left_to_modo=False;self._drag_reshaped={}"), tick.index(gone))
         self.assertLess(tick.index(gone), tick.index('known=self._drag_reshaped)'))
         self.assertEqual(tick.count('known=self._drag_reshaped)'), 1)
         # (An item hung elsewhere is told as a change to the whole scene, unless it came or went with it.)

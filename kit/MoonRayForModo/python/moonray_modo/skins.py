@@ -115,6 +115,15 @@ def serve(items):
     return all(isinstance(_MADE.get(item), Skin) for item in items)
 
 
+def lacking(items):
+    """Why not all of these mesh items' points come from their skins, of the first that has none; '' where they do."""
+    for item in sorted(items):
+        held = _MADE.get(item)
+        if not isinstance(held, Skin):
+            return held or 'no skin made yet'
+    return ''
+
+
 def why(item):
     """Why a mesh item has no skin of its own; '' where it has one, or was not looked at."""
     held = _MADE.get(item, '')
