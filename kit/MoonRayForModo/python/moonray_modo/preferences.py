@@ -158,6 +158,8 @@ KEYS = {
     # How large a followed drag's pictures are drawn (native.ipr_drag_size): whole; at half their width and height, enlarged as they are
     # denoised; or so where a whole one takes long.
     'moonlightipr/drag_size': ('auto', str),
+    # And denoised by the help of the one before each (native.ipr_temporal; the user, 2026-12-31).
+    'moonlightipr/temporal_denoiser': (False, bool),
     # Realtime (RT on) held at its first samples after each change, Alt-click on the picture to refine it (the user,
     # 2026-12-15); off, it refines by itself.
     'moonlightipr/hold_first': (False, bool),
@@ -492,6 +494,11 @@ class Dialog(QtWidgets.QDialog):
                                            'How large the pictures of a followed drag are drawn. Half size draws a quarter of the pixels and has the '
                                            "graphics card's denoiser enlarge them: two to three times as many pictures a second, a little softer until the mouse "
                                            'is let go. Automatic does so where a full picture would take longer than a thirtieth of a second'))
+        form.addRow('', check('moonlightipr/temporal_denoiser', 'Temporal denoiser',
+                          'With Denoised Beauty, each picture of a followed drag is denoised by the help of the one before it: calmer from '
+                          'picture to picture, most of all in dark places and behind glass, for a little more time a picture. It helps where the '
+                          'camera or an item is moved; a light or a material that changes is denoised picture by picture, so that nothing of '
+                          'how it was lingers'))
         form.addRow('', check('moonlightipr/hold_first', 'Hold at first samples',
                           'Realtime (RT on) shows each change at its first samples and holds the picture there. Alt-click '
                           'the picture to refine it to its RT pixel samples. Off, the picture refines by itself'))

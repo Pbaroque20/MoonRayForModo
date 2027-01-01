@@ -511,6 +511,25 @@ struct Renderer::Impl {
     OptixDenoiser enlarger = nullptr;
     OptixDenoiserSizes enlargerSizes = {};
     Buffer enlargerState, enlargerScratch, enlargerColour;
+    // A drag's pictures denoised by the help of the one before them (Renderer::setTemporal): that one (there: of this size, and another view of the same), what
+    // the denoiser kept of it, the camera it was of and what stood elsewhere than in its scene; the same of the one made now, first; and how far each pixel has
+    // come. follower: the denoiser for whole pictures, whose size it was made for.
+    bool temporal = false;
+    struct Before {
+        bool there = false;
+        float frame[12] = {};
+        std::vector<Renderer::Placed> placed;
+        Buffer picture[2], kept[2], flow, moved, back;
+        void release() {
+            there = false;
+            placed.clear();
+            for (Buffer* b : {&picture[0], &picture[1], &kept[0], &kept[1], &flow, &moved, &back}) b->release();
+        }
+    } before;
+    std::vector<Renderer::Placed> placedNow;
+    OptixDenoiser follower = nullptr;
+    OptixDenoiserSizes followerSizes = {};
+    Buffer followerState, followerScratch;
     OptixDenoiser denoiser = nullptr;
     OptixDenoiserSizes denoiserSizes = {};
     size_t denoiserScratchBytes = 0;
@@ -545,6 +564,7 @@ struct Renderer::Impl {
         if (stirDone) cudaEventDestroy(stirDone);
         if (denoiser) optixDenoiserDestroy(denoiser);
         if (enlarger) optixDenoiserDestroy(enlarger);
+        if (follower) optixDenoiserDestroy(follower);
         destroyPipeline();
         if (context) optixDeviceContextDestroy(context);
     }
@@ -1489,22 +1509,120 @@ struct Renderer::Impl {
             OptixDenoiserOptions options = {};
             options.guideAlbedo = 1;
             options.guideNormal = 1;
-            ML_CHECK(optixDenoiserCreate(context, OPTIX_DENOISER_MODEL_KIND_UPSCALE2X, &options, &enlarger));
+            ML_CHECK(optixDenoiserCreate(context, temporal ? OPTIX_DENOISER_MODEL_KIND_TEMPORAL_UPSCALE2X : OPTIX_DENOISER_MODEL_KIND_UPSCALE2X, &options, &enlarger));
             ML_CHECK(optixDenoiserComputeMemoryResources(enlarger, width, height, &enlargerSizes));
             enlargerState.reserve(enlargerSizes.stateSizeInBytes);
             enlargerScratch.reserve(enlargerRoom());
             enlargerColour.reserve(3 * sizeof(float));
             ML_CHECK(optixDenoiserSetup(enlarger, nullptr, width, height, enlargerState.ptr, enlargerSizes.stateSizeInBytes, enlargerScratch.ptr, enlargerRoom()));
         } catch (const std::exception& error) {
-            // (A driver without that model, or no room for it.)
-            std::cerr << "MoonLightIPR draws a drag's pictures whole: " << error.what() << std::endl;
+            // (A driver without that model, or no room for it: without the picture before, then, or whole.)
             if (enlarger) optixDenoiserDestroy(enlarger);
             enlarger = nullptr;
-            enlargerRefused = true;
             enlargerState.release();
             enlargerScratch.release();
+            if (temporal) return refuseTemporal(error), enlargerReady();
+            std::cerr << "MoonLightIPR draws a drag's pictures whole: " << error.what() << std::endl;
+            enlargerRefused = true;
         }
         return enlarger != nullptr;
+    }
+    void refuseTemporal(const std::exception& error) {
+        std::cerr << "MoonLightIPR denoises a drag's pictures each by itself: " << error.what() << std::endl;
+        temporal = before.there = false;
+    }
+    // The denoiser of a drag's whole pictures that goes by the one before them.
+    size_t followerRoom() const { return std::max(followerSizes.withoutOverlapScratchSizeInBytes, followerSizes.computeIntensitySizeInBytes); }
+    bool followerReady() {
+        if (follower) return true;
+        if (!temporal || !pictures.ready()) return false;
+        try {
+            OptixDenoiserOptions options = {};
+            options.guideAlbedo = 1;
+            options.guideNormal = 1;
+            ML_CHECK(optixDenoiserCreate(context, OPTIX_DENOISER_MODEL_KIND_TEMPORAL, &options, &follower));
+            ML_CHECK(optixDenoiserComputeMemoryResources(follower, shownWidth, shownHeight, &followerSizes));
+            followerState.reserve(followerSizes.stateSizeInBytes);
+            followerScratch.reserve(followerRoom());
+            denoiserIntensity.reserve(sizeof(float));
+            ML_CHECK(optixDenoiserSetup(follower, nullptr, shownWidth, shownHeight, followerState.ptr, followerSizes.stateSizeInBytes, followerScratch.ptr, followerRoom()));
+        } catch (const std::exception& error) {
+            dropFollower();
+            refuseTemporal(error);
+        }
+        return follower != nullptr;
+    }
+    void dropFollower() {
+        if (follower) optixDenoiserDestroy(follower);
+        follower = nullptr;
+        followerState.release();
+        followerScratch.release();
+        before.there = false;
+    }
+
+    // What the denoiser goes by beside a drag's picture: the one before it, and where each pixel was in that. Its output is so many times as wide and high as
+    // what it is given, into before.picture[0], rows without a gap. Whether there is one to go by.
+    bool goBy(const OptixDenoiserSizes& sizes, uint32_t times, OptixDenoiserGuideLayer& guides, OptixDenoiserLayer& layer) {
+        const size_t count = size_t(params.width) * params.height, larger = count * times * times, each = sizes.internalGuideLayerPixelSizeInBytes;
+        const bool there = before.there && passing;
+        before.picture[0].swap(before.picture[1]), before.kept[0].swap(before.kept[1]);
+        for (Buffer& b : before.picture) b.reserve(larger * 4 * sizeof(float));
+        for (Buffer& b : before.kept)
+            if (b.reserve(larger * each); !there && each) ML_CHECK(cudaMemset(reinterpret_cast<void*>(b.ptr), 0, larger * each));
+        before.flow.reserve(count * 2 * sizeof(float));
+        struct Frame { float f[12]; } now, was;
+        cameraFrame(camera, now.f);
+        std::copy(there ? before.frame : now.f, (there ? before.frame : now.f) + 12, was.f);
+        const bool moved = there && waysBack();
+        ML_CHECK(pictures.run(CardPicture::Flow, count, normal.ptr, albedo.ptr, moved ? before.moved.ptr : CUdeviceptr(0), before.back.ptr, unsigned(params.width),
+                              unsigned(count), now, was, before.flow.ptr));
+        std::copy(now.f, now.f + 12, before.frame);
+        before.placed = placedNow;
+        before.there = passing && camera.projection == 0 && !(cameraMoves || instancesMove || meshesMove);
+        guides.flow = image(before.flow);
+        guides.flow.pixelStrideInBytes = 2 * sizeof(float), guides.flow.rowStrideInBytes = params.width * 2 * sizeof(float), guides.flow.format = OPTIX_PIXEL_FORMAT_FLOAT2;
+        layer.output = image(before.picture[0]);
+        layer.output.width *= times, layer.output.height *= times, layer.output.rowStrideInBytes *= times;
+        layer.previousOutput = layer.output;
+        layer.previousOutput.data = before.picture[1].ptr;
+        for (int k = 0; k < 2 && each; ++k) {
+            OptixImage2D& to = k ? guides.previousOutputInternalGuideLayer : guides.outputInternalGuideLayer;
+            to = layer.output;
+            to.data = before.kept[k].ptr, to.pixelStrideInBytes = unsigned(each), to.rowStrideInBytes = to.width * to.pixelStrideInBytes;
+            to.format = OPTIX_PIXEL_FORMAT_INTERNAL_GUIDE_LAYER;
+        }
+        return there;
+    }
+    // Of each instance that stands elsewhere than in the picture before, the way back from a place on it to where that was then. False: all stand where they did.
+    bool waysBack() {
+        std::map<uint32_t, std::pair<const float*, const float*>> places;     // now, and then
+        for (const Renderer::Placed& p : placedNow) places[p.instance] = {p.now, p.home};
+        for (const Renderer::Placed& p : before.placed) {
+            auto [at, fresh] = places.emplace(p.instance, std::pair<const float*, const float*>(p.home, p.now));
+            if (!fresh) at->second.second = p.now;
+        }
+        std::vector<unsigned> which(instances.size(), 0u);
+        std::vector<float> back;
+        for (const auto& [instance, at] : places) {
+            const float *a = at.first, *b = at.second;
+            if (instance >= which.size() || std::equal(a, a + 12, b)) continue;
+            // (The one's turn and size undone, then the other's.)
+            const double c[3] = {double(a[5]) * a[10] - double(a[6]) * a[9], double(a[6]) * a[8] - double(a[4]) * a[10], double(a[4]) * a[9] - double(a[5]) * a[8]};
+            const double all = a[0] * c[0] + a[1] * c[1] + a[2] * c[2];
+            if (!(std::fabs(all) > 1e-30)) continue;
+            const double in[9] = {c[0] / all, (double(a[2]) * a[9] - double(a[1]) * a[10]) / all, (double(a[1]) * a[6] - double(a[2]) * a[5]) / all,
+                                  c[1] / all, (double(a[0]) * a[10] - double(a[2]) * a[8]) / all, (double(a[2]) * a[4] - double(a[0]) * a[6]) / all,
+                                  c[2] / all, (double(a[1]) * a[8] - double(a[0]) * a[9]) / all, (double(a[0]) * a[5] - double(a[1]) * a[4]) / all};
+            for (int r = 0; r < 3; ++r) {
+                double row[3], to = b[4 * r + 3];
+                for (int k = 0; k < 3; ++k) row[k] = b[4 * r] * in[k] + b[4 * r + 1] * in[3 + k] + b[4 * r + 2] * in[6 + k], to -= row[k] * a[4 * k + 3];
+                for (const double v : {row[0], row[1], row[2], to}) back.push_back(float(v));
+            }
+            which[instance] = unsigned(back.size() / 12);
+        }
+        if (back.empty()) return false;
+        before.moved.upload(which), before.back.upload(back);
+        return true;
     }
 
     // A quartered picture denoised and enlarged, into denoised, in rows of twice the quarter's. Its colour with it: divided by its surfaces'
@@ -1517,11 +1635,16 @@ struct Renderer::Impl {
         layer.input = image(beauty);
         layer.output = image(denoised);
         layer.output.width *= 2, layer.output.height *= 2, layer.output.rowStrideInBytes *= 2;
+        const bool goesOn = temporal && goBy(enlargerSizes, 2, guides, layer);
         ML_CHECK(optixDenoiserComputeAverageColor(enlarger, nullptr, &layer.input, enlargerColour.ptr, enlargerScratch.ptr, enlargerRoom()));
         OptixDenoiserParams asked = {};
         asked.denoiseAlpha = OPTIX_DENOISER_ALPHA_MODE_COPY;
         asked.hdrAverageColor = enlargerColour.ptr;
+        asked.temporalModeUsePreviousLayers = goesOn;
         ML_CHECK(optixDenoiserInvoke(enlarger, nullptr, &asked, enlargerState.ptr, enlargerSizes.stateSizeInBytes, &guides, &layer, 1, 0, 0, enlargerScratch.ptr, enlargerRoom()));
+        if (temporal)
+            ML_CHECK(cudaMemcpyAsync(reinterpret_cast<void*>(denoised.ptr), reinterpret_cast<const void*>(layer.output.data),
+                                     size_t(layer.output.rowStrideInBytes) * layer.output.height, cudaMemcpyDeviceToDevice, nullptr));
         if (stepLog().on) ML_CHECK(cudaDeviceSynchronize()), stepLog()("denoised and enlarged");
     }
 
@@ -1607,6 +1730,20 @@ struct Renderer::Impl {
             OptixDenoiserLayer layer = {};
             layer.input = image(input);
             layer.output = image(output);
+            if (passing && &output == &denoised && followerReady()) {
+                // (A drag's, by the help of the one before it. What is done to the picture after this is none of what the next goes by.)
+                OptixDenoiserGuideLayer by = guides;
+                OptixDenoiserParams asked = denoiserParams;
+                asked.blendFactor = 0.0f;
+                asked.temporalModeUsePreviousLayers = goBy(followerSizes, 1, by, layer);
+                if (!asked.temporalModeUsePreviousLayers) layer.previousOutput = layer.input;
+                ML_CHECK(optixDenoiserComputeIntensity(follower, nullptr, &layer.input, denoiserIntensity.ptr, followerScratch.ptr, followerRoom()));
+                ML_CHECK(optixDenoiserInvoke(follower, nullptr, &asked, followerState.ptr, followerSizes.stateSizeInBytes, &by, &layer, 1, 0, 0, followerScratch.ptr,
+                                             followerRoom()));
+                ML_CHECK(cudaMemcpyAsync(reinterpret_cast<void*>(output.ptr), reinterpret_cast<const void*>(layer.output.data), count * 4 * sizeof(float),
+                                         cudaMemcpyDeviceToDevice, nullptr));
+                return;
+            }
             ML_CHECK(optixDenoiserComputeIntensity(denoiser, nullptr, &layer.input, denoiserIntensity.ptr,
                 denoiserScratch.ptr, denoiserScratchBytes));
             ML_CHECK(optixDenoiserInvoke(denoiser, nullptr, &denoiserParams, denoiserState.ptr, denoiserSizes.stateSizeInBytes,
@@ -3106,6 +3243,7 @@ void Renderer::resize(uint32_t width, uint32_t height) {
     impl->denoiser = nullptr;
     if (impl->enlarger) ML_CHECK(optixDenoiserDestroy(impl->enlarger));
     impl->enlarger = nullptr;
+    impl->dropFollower();
     impl->updateCamera();
     impl->restart();
 }
@@ -3466,13 +3604,30 @@ uint32_t Renderer::width() const { return impl->shownWidth; }
 uint32_t Renderer::height() const { return impl->shownHeight; }
 
 bool Renderer::readyQuarter() { return impl->enlargerReady(); }
-void Renderer::setPassing(bool on) { impl->passing = on; }
+bool Renderer::readyPassing(bool quartered) { return quartered ? impl->enlargerReady() : !impl->temporal || impl->followerReady(); }
+void Renderer::setPassing(bool on) {
+    impl->passing = on;
+    if (!on) impl->before.there = false;
+}
+void Renderer::setTemporal(bool on) {
+    if (on == impl->temporal) return;
+    impl->temporal = on;
+    // (Each is of a model of its own: made anew for the next drag.)
+    if (impl->enlarger && !impl->quarter) ML_CHECK(optixDenoiserDestroy(impl->enlarger)), impl->enlarger = nullptr;
+    impl->dropFollower();
+    if (!on) impl->before.release();
+}
+void Renderer::setStood(std::vector<Placed> placed, bool alike) {
+    impl->placedNow = std::move(placed);
+    if (!alike) impl->before.there = false;
+}
 bool Renderer::quartered() const { return impl->quarter; }
 
 bool Renderer::setQuarter(bool on) {
     on = on && impl->enlargerReady();
     if (on == impl->quarter) return on;
     impl->quarter = on;
+    impl->before.there = false;
     impl->params.width = on ? (impl->shownWidth + 1) / 2 : impl->shownWidth;
     impl->params.height = on ? (impl->shownHeight + 1) / 2 : impl->shownHeight;
     impl->updateCamera();

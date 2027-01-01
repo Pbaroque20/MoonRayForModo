@@ -377,6 +377,16 @@ int main(int argc, char** argv) {
             renderer.setFocus(region.on ? region.at : nullptr);
         };
         bool afterDrag = false;     // the scene that comes is what a drag's steps led to
+        // Whether a drag's pictures go by the one before them as they are denoised (the preferences' Temporal denoiser): MOONLIGHTIPR_TEMPORAL=1 as this
+        // starts, and "temporal modo-temporal-v1 <0 or 1>" from then on. The kit looks for that word in this program before it says so.
+        const char* goesBy = std::getenv("MOONLIGHTIPR_TEMPORAL");
+        renderer.setTemporal(goesBy && goesBy[0] == '1');
+        const auto temporalTold = [&](const std::string& line) {
+            std::istringstream words(line);
+            std::string word, on;
+            words >> word >> on;
+            if (word == "modo-temporal-v1") renderer.setTemporal(on == "1");
+        };
         // The AOV looked at (its AovSlot, or -1 for the beauty), or the light pass (1 to 4, else 0), by the host's name for
         // it, which its frames are sent under.
         int aovShown = -1;
@@ -432,6 +442,11 @@ int main(int argc, char** argv) {
                     // Another part of the picture to render, with all there is: the loop goes on with that.
                     commands.next();
                     regionTold(line.substr(7));
+                    continue;
+                }
+                if (line.rfind("temporal ", 0) == 0) {
+                    commands.next();
+                    temporalTold(line.substr(9));
                     continue;
                 }
                 if (line.rfind("view ", 0) != 0) return true;
@@ -490,6 +505,10 @@ int main(int argc, char** argv) {
                 resumed = true;
                 goto render;
             }
+            if (verb == "temporal") {
+                temporalTold(generation + " " + path);
+                continue;
+            }
             if (verb == "vectors") {
                 // "vectors <0|1> <moment>": the scene held at that moment of its shutter, for motion vectors without
                 // motion blur; 0, spread over the shutter as before. Read as the next scene is.
@@ -522,7 +541,7 @@ int main(int argc, char** argv) {
             if (verb == "wake") {
                 awake = std::chrono::steady_clock::now() + std::chrono::milliseconds(300);
                 // (The drag's first picture need not wait for the denoiser that enlarges it.)
-                if (!lastGeneration.empty() && !lastSettings.drag && dragSize.quarter(lastSettings.width, lastSettings.height)) renderer.readyQuarter();
+                if (!lastGeneration.empty() && !lastSettings.drag) renderer.readyPassing(dragSize.quarter(lastSettings.width, lastSettings.height));
                 continue;
             }
             if (verb == "pause") continue;      // stop sampling; the loaded scene stays for the next one

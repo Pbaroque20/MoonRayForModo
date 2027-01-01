@@ -16,7 +16,7 @@ namespace moonlightipr {
 
 class CardPicture {
 public:
-    enum Step { Light, Parted, Spread, Back, Threes, Cells, Drawn, Noise, Steps };
+    enum Step { Light, Parted, Spread, Back, Threes, Cells, Drawn, Noise, Flow, Steps };
 
     CardPicture() = default;
     CardPicture(const CardPicture&) = delete;
@@ -31,7 +31,8 @@ public:
         tried_ = true;
         const char* host = std::getenv("MOONLIGHTIPR_PICTURES_HOST");
         if (host && host[0] == '1') return false;
-        static const char* const names[Steps] = {"pictureLight", "pictureParted", "pictureSpread", "pictureBack", "pictureThrees", "pictureCells", "pictureDrawn", "pictureNoise"};
+        static const char* const names[Steps] = {"pictureLight", "pictureParted", "pictureSpread", "pictureBack", "pictureThrees", "pictureCells", "pictureDrawn", "pictureNoise",
+                                                  "pictureFlow"};
         cudaError_t said = cudaLibraryLoadData(&library_, CardPicturePtx, nullptr, nullptr, 0, nullptr, nullptr, 0);
         if (said != cudaSuccess) library_ = nullptr;
         for (int i = 0; i < Steps && said == cudaSuccess; ++i) said = cudaLibraryGetKernel(&kernels_[i], library_, names[i]);

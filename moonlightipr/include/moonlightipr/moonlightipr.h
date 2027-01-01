@@ -659,6 +659,17 @@ public:
     // denoiser.
     void setPassing(bool on);
     bool quartered() const;
+    // Each of those pictures denoised by the help of the one before it (OptiX's temporal denoiser), where that is another view of the same: from place to place
+    // it is as it was, and the grain of single samples does not come anew with each. setStood tells of a step what stands elsewhere than in the scene it is
+    // laid over, where now and where there; alike, whether nothing else of it is another (its lights, its cuts, a new scene): such a picture begins afresh.
+    // readyPassing: what denoises a drag's pictures made ready ahead of time, quartered or whole.
+    struct Placed {
+        uint32_t instance;
+        float now[12], home[12];
+    };
+    void setTemporal(bool on);
+    void setStood(std::vector<Placed> placed, bool alike);
+    bool readyPassing(bool quartered);
     void setMaxDepth(uint32_t bounces, uint32_t diffuseBounces = 2, uint32_t glossyBounces = 2, uint32_t volumeBounces = 1, bool presenceShadows = true,
                      uint32_t mirrorBounces = 4);
     // What the camera's rays read each image at, as rendered so far: the most texels across each image (by its index),

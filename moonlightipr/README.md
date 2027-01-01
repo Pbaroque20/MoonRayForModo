@@ -836,6 +836,24 @@ render of 32 samples, bit for bit, the squares inside those of a plain render of
 The camera of the AC Cobra pulled in Modo's window, 1920 x 1080 on an RTX 3090: 35 pictures a second, where the
 afternoon of the same day had 20.3. 28 of them came with the window and 23 with a first, deaf form of the timing.
 
+### Pictures of a drag that go by the one before, 2026-12-31
+
+The user: "have temporal denoiser as a switch in preview prefs". Off unless chosen (*Temporal denoiser*, `native.ipr_temporal`); told to a session that runs
+by `temporal modo-temporal-v1 <0 or 1>`, so that nothing is loaded again, and to one that starts by `MOONLIGHTIPR_TEMPORAL`.
+
+- *OptiX's temporal models* take the place of the two that clean a drag's pictures: `TEMPORAL_UPSCALE2X` for those at half their size, `TEMPORAL` for whole
+  ones (`Renderer::setTemporal`, `goBy`). Beside the picture each is given the one it made before and where every pixel was in that.
+- *Where a pixel was* (`pictureFlow`): the kernel leaves with the guides how deep the surface lies and which instance it is of (their fourth numbers, which the
+  denoiser passes over). By the camera as it was then, and for a thing that is pulled by the way back from where it stands now to where it stood
+  (`waysBack`), that gives the place to a part of a pixel. A picture that was passed over is no harm: both are of the last one that was made.
+- *It begins afresh* where more is another than the view and where things stand: a light, a cut, a new scene, the release. The light of a moment ago would
+  linger in the picture else.
+- *What it gives is calm.* Against pictures of the same steps rendered longer each is as near as without it. But over a slow drag of the AC Cobra's camera,
+  24 steps, what differs from one picture to the next is a quarter less at half size (0.51 of 255 in place of 0.68), and 7 % less for whole pictures (1.01
+  for 1.08), where the paint's flakes stand as they were rendered. It costs 3 ms a picture at 1920 x 1080 on an RTX 3090.
+
+`tests/test_moonlightipr_follow_drags.py` holds the places against a camera and things moved by chance.
+
 ## Known gaps in the hookup
 
 - MoonLightIPR makes the beauty, Denoised Beauty and the AOVs listed above; Cryptomatte and the other

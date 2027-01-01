@@ -3267,6 +3267,8 @@ extern "C" __global__ void __raygen__moonlightipr() {
     float3 passMark = vec(0.0f), passShare = vec(0.0f);
     if (params.passes) passBegin(pixel);
     float3 guideAlbedo = vec(0.0f), guideNormal = vec(0.0f);
+    // And how deep that surface lies before the camera (0: none), and the instance it is of, counted from one: where it was in the picture before (pictureFlow).
+    float guideFar = 0.0f, guideOf = 0.0f;
     // The path's weight up to the last surface, then that surface's two weights for the ray
     // leaving it: all lobes for light found along the ray, and only the lobes that may bounce on.
     float3 throughput = vec(1.0f), lightWeight = vec(1.0f), bounceWeight = vec(1.0f);
@@ -3866,6 +3868,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
             const float3 shown = matte ? behind : hit.emission;
             guideAlbedo = make_float3(fminf(shown.x, 1.0f), fminf(shown.y, 1.0f), fminf(shown.z, 1.0f));
             const float3 facing = dot(hit.ns, direction) > 0.0f ? -hit.ns : hit.ns;
+            guideFar = dot(hit.p - vec(params.cameraOrigin), vec(params.cameraW));
             guideNormal = make_float3(dot(facing, normalize(vec(params.cameraU))), dot(facing, normalize(vec(params.cameraV))),
                                       -dot(facing, normalize(vec(params.cameraW))));
             break;
@@ -3927,6 +3930,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
             seeThrough = false;
             if (camera) {
                 guideAlbedo = hit.albedo;
+                guideFar = dot(hit.p - vec(params.cameraOrigin), vec(params.cameraW)), guideOf = float(hit.instance + 1);
                 guideNormal = make_float3(dot(hit.ns, normalize(vec(params.cameraU))), dot(hit.ns, normalize(vec(params.cameraV))),
                                           -dot(hit.ns, normalize(vec(params.cameraW))));
 #if ML_LENS
@@ -4063,6 +4067,7 @@ extern "C" __global__ void __raygen__moonlightipr() {
 
         if (camera) {
             guideAlbedo = lerp(surface.albedo, vec(1.0f), surface.transmission * (1.0f - surface.metallic));
+            guideFar = dot(hit.p - vec(params.cameraOrigin), vec(params.cameraW)), guideOf = float(hit.instance + 1);
             guideNormal = make_float3(dot(ns, normalize(vec(params.cameraU))), dot(ns, normalize(vec(params.cameraV))),
                                       -dot(ns, normalize(vec(params.cameraW))));
 #if ML_LENS
@@ -4654,8 +4659,8 @@ extern "C" __global__ void __raygen__moonlightipr() {
     const float3 a = runningMean(make_float3(albedo->x, albedo->y, albedo->z), guideAlbedo, weight);
     const float3 n = runningMean(make_float3(normal->x, normal->y, normal->z), guideNormal, weight);
     *beauty = make_float4(b.x, b.y, b.z, 1.0f);
-    *albedo = make_float4(a.x, a.y, a.z, 1.0f);
-    *normal = make_float4(n.x, n.y, n.z, 0.0f);
+    *albedo = make_float4(a.x, a.y, a.z, params.sample ? albedo->w : guideOf);
+    *normal = make_float4(n.x, n.y, n.z, params.sample ? normal->w : guideFar);
     if (params.half && !(params.sample & 1)) {
         // The mean of the even samples alone: how far it is from the mean of them all tells how noisy that still is.
         float4* half = reinterpret_cast<float4*>(params.half) + pixel;

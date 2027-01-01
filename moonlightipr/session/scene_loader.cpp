@@ -906,13 +906,22 @@ SceneSettings SceneLoader::step(const char* data, size_t size) {
         instance.light = -1;
         instance.visibility = face.visibility;
     }
-    if (lit || whole->lit) {
+    const bool relit = whole->lit;
+    if (lit || relit) {
         const SceneLights& now = lit ? lights : whole->lights;
         renderer.setDistantLights(now.distant.data(), now.distant.size());
         renderer.setLights(now.local.data(), now.local.size());
         whole->lit = lit;
     }
     renderer.setLightMotion(nullptr, 0, nullptr, 0);
+    // What of it stands elsewhere, and whether that and the camera are all there is to it: by these a picture goes on from the one before.
+    std::vector<Renderer::Placed> stood(places.size());
+    for (size_t k = 0; k < places.size(); ++k) {
+        stood[k].instance = places[k].first;
+        std::copy(places[k].second.begin(), places[k].second.end(), stood[k].now);
+        std::copy(whole->instances[places[k].first].transform, whole->instances[places[k].first].transform + 12, stood[k].home);
+    }
+    renderer.setStood(std::move(stood), !lit && !relit && !cuts.any && !whole->cut);
     if (cuts.any || whole->cut) renderer.setInstances(instances.data(), instances.size(), cuts.any ? cuts.description : whole->booleans);
     else if (placed) renderer.setInstances(instances.data(), instances.size());
     whole->moved = moved != 0;
@@ -927,6 +936,7 @@ SceneSettings SceneLoader::apply(const std::string& path) {
     StepLog& lap = stepLog();
     lap("file read");
     whole.reset();      // (what a drag's steps are laid over: not this one before it is all there)
+    renderer.setStood({}, false);
     SceneHead head = readHead(in, path);
     ++generation;
     begin(head);

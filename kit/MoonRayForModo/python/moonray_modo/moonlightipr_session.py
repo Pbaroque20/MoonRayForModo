@@ -72,12 +72,14 @@ FILMS = b'modo-film-v1'
 PREPARES = b'--prepare <srgb>'
 # One that puts every sample into a region of the picture, what is rendered kept, is told of it with this word (Session.region).
 REGIONS = b'modo-region-v1'
+# One that denoises a drag's pictures by the help of the one before each where it is told to, with this word (Session._tell_temporal).
+TEMPORAL = b'modo-temporal-v1'
 
 
 @lru_cache(maxsize=4)
 def _words(path, changed, size):
     program = Path(path).read_bytes()
-    return frozenset(word for word in (FILMS, PREPARES, REGIONS, moonlightipr_steps.WORD, moonlightipr_steps.CUTS) if word in program)
+    return frozenset(word for word in (FILMS, PREPARES, REGIONS, TEMPORAL, moonlightipr_steps.WORD, moonlightipr_steps.CUTS) if word in program)
 
 
 def _knows(directory, word):
@@ -321,7 +323,16 @@ class Session(QtCore.QObject):
             self.stopping = True; self.process.kill(); return
         if self.stopping: return
         if not self.running(): self._launch()
-        elif self.sent is None: self._dispatch()
+        else:
+            self._tell_temporal()
+            if self.sent is None: self._dispatch()
+
+    def _tell_temporal(self):
+        """The preferences' Temporal denoiser, to a session that is running: from its next picture on, nothing loaded again."""
+        now = native.ipr_temporal()
+        if now == getattr(self, 'temporal', now) or not _knows(self.directory, TEMPORAL): return
+        self.temporal = now
+        self.process.write(b'temporal ' + TEMPORAL + (b' 1\n' if now else b' 0\n'))
 
     def step(self, snapshot, generation):
         """A drag's next step, asked for as the one before it was (submit): as large, with its samples, by its runtime (render.Renderer.step).
@@ -349,6 +360,7 @@ class Session(QtCore.QObject):
         self.mirror_past = native.mirror_outside_total()
         self.open_refraction = native.open_mesh_refraction()
         self.drag_size = native.ipr_drag_size()
+        self.temporal = native.ipr_temporal()
         # A scene made ready for the process before this one left out what that one held.
         self._abandon()
         self._begun = False
@@ -368,6 +380,8 @@ class Session(QtCore.QObject):
         env.insert('MOONRAY_MODO_OPEN_MESH_REFRACTION', '1' if self.open_refraction else '0')
         # How large a drag's pictures are drawn (native.ipr_drag_size, moonlightipr_session.cpp's DragSize).
         env.insert('MOONLIGHTIPR_QUARTER', self.drag_size)
+        # And whether each is denoised by the help of the one before it (native.ipr_temporal).
+        env.insert('MOONLIGHTIPR_TEMPORAL', '1' if self.temporal else '0')
         if getattr(self, 'of_the_preview', False):
             from . import live_window
             live_window.tell(env)

@@ -547,6 +547,14 @@ def ipr_drag_size():
     return {'full': '0', 'half': '1'}.get(str(_setting('moonlightipr/drag_size', 'auto')), '')
 
 
+def ipr_temporal():
+    """Whether MoonLightIPR denoises a followed drag's pictures by the help of the one before each (the preferences' Temporal denoiser)."""
+    told = os.environ.get('MOONLIGHTIPR_TEMPORAL')
+    if told is not None:
+        return told == '1'
+    return _setting('moonlightipr/temporal_denoiser', False) in (True, 'true', 1, '1')
+
+
 def rotation_keys():
     """Whether MoonRay XPU places a part turning while the shutter is open at the render camera's Rotation Motion Keys
     along its arc (patches/native-windows/features/rotation-keys.patch; camera_motion), as XPU2 does. Off is MoonRay as its source has it: 64

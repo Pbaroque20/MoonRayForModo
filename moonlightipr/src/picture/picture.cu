@@ -54,6 +54,35 @@ extern "C" __global__ void pictureParted(const float4* picture, const float4* co
     light[i] = m, rest[i] = r, own[i] = o;
 }
 
+// Where what each pixel shows was in the picture before this one: how far it has come since, in pixels, by how deep it lies (the normals' fourth number; 0: as
+// far off as the sky) and by where the camera stood. now, was: each an eye, the half of its picture's width and of its height, and the way it looks, one long.
+// moved: for each instance (the albedos' fourth number, from one) which of the ways back is its own, from one, 0 for one that stands; null where all do. A way
+// back takes a place on it, as it is now, to where that was (twelve numbers, row by row).
+struct Frame {
+    float eye[3], u[3], v[3], w[3];
+};
+extern "C" __global__ void pictureFlow(const float4* normals, const float4* albedos, const unsigned* moved, const float* back, unsigned width, unsigned count, Frame now,
+                                       Frame was, float2* flow) {
+    const unsigned i = thread();
+    if (i >= count) return;
+    const unsigned height = count / width, x = i % width, y = i / width;
+    const float a = 2.0f * (float(x) + 0.5f) / float(width) - 1.0f, b = 2.0f * (float(y) + 0.5f) / float(height) - 1.0f, deep = normals[i].w;
+    const unsigned of = unsigned(albedos[i].w), which = moved && of && deep > 0.0f ? moved[of - 1] : 0u;
+    float p[3], q[3], uu = 0, vv = 0, du = 0, dv = 0, dw = 0;
+    for (int k = 0; k < 3; ++k) {
+        const float way = now.w[k] + a * now.u[k] + b * now.v[k];
+        p[k] = now.eye[k] + deep * way, q[k] = deep > 0.0f ? (now.eye[k] - was.eye[k]) + deep * way : way;
+    }
+    if (which) {
+        const float* m = back + 12 * (which - 1);
+        for (int k = 0; k < 3; ++k) q[k] = m[4 * k] * p[0] + m[4 * k + 1] * p[1] + m[4 * k + 2] * p[2] + (m[4 * k + 3] - was.eye[k]);
+    }
+    for (int k = 0; k < 3; ++k) uu += was.u[k] * was.u[k], vv += was.v[k] * was.v[k], du += q[k] * was.u[k], dv += q[k] * was.v[k], dw += q[k] * was.w[k];
+    float2 to = make_float2(0.0f, 0.0f);
+    if (dw > 1e-6f) to = make_float2(0.5f * float(width) * (a - du / (uu * dw)), 0.5f * float(height) * (b - dv / (vv * dw)));
+    flow[i] = to;
+}
+
 // The light of a glitter's flakes (pictureParted's own) spread over the surface that shows them, for a picture that passes, a drag's: the denoiser run a
 // second time for it took 12 of the 53 ms such a picture took, and half of that light stays as it was rendered all the same (kept, below). Five by
 // five places, step apart, those of the same surface: as much facing one way and of one colour as they are. Two runs, at one and at three.
