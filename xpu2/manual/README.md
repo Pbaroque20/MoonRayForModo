@@ -456,8 +456,14 @@ against MoonRay renders (section 15). MoonRay XPU is also the fallback for scene
 | `async_extras.cu` | The camera, AOVs |
 | `async_rhea.cu` | Rhea's light alone (`rhea_light_core.h`; rhea/DESIGN.md 52): a program and a pipeline of its own, `rhea/async_rhea.ptx`, compiled apart from the others and not in their mark |
 
-`async_adaptive.cu` holds the adaptive pass chain's CUDA kernels (section 9). It is a CUDA program, not an OptiX
-module.
+Three more are plain CUDA programs, not OptiX modules: nothing of theirs is compiled with the shaders, and the graphics
+driver makes them in under a second, once.
+
+| Program | What it holds |
+|---|---|
+| `async_adaptive.cu` | The adaptive pass chain's kernels (section 9) |
+| `async_pose.cu` | A mesh given another pose while a joint is pulled (`pose_recipe.h`; INDEXER.md 28) |
+| `async_step.cu` | Rhea's drags drawn on the card from their light on: the grid, the picture, its outlines, the display's colours (`step_card.h`; rhea/DESIGN.md 71) |
 
 **Things to know about the port**
 
@@ -880,6 +886,7 @@ the probe tracer it began as.
   alone is a table (`by_angle.h`, 56); a rough reflection of the sky is one look into the environment blurred by GGX's shape (`rough_sky.h`).
   The other looks (Hybrid, Radiance projection, Vector gradient) keep the colours seen instead, and the processor draws them.
 - *Where the view is smooth* a grid of cells is shaded and the pixels lie between; details, outlines and glints are asked for one by one (52, 61).
+  With live materials all of that is done on the graphics card, which hands over one finished picture (71).
 - *What is not known yet* is estimated by rays to the lamps (59).
 
 **Phase two, XPU2's samples** (`phase_two.h`, 53). Five passes over the whole view, region by region from its middle, each shown once it is
@@ -921,3 +928,4 @@ on disk, and is taken back where the key comes again.
 | `rhea/lamps_seen.h`, `lens_view.h`, `lens_glow.h` | Lamps before a surface; the way through a lens; what haze spreads |
 | `rhea/virtual_surface.h`, `view.h`, `persistent.h`, `bvd.h`, `delaunay.h`, `planes.h`, `scan.h`, `mesh_warp.h`, `posterized.h` | The geometry and the pictures of the other looks and the earlier designs |
 | `xpu2/interactive/rhea_light_core.h`, `async_rhea.cu` | The live look, one source for card and processor, and its program for the card |
+| `xpu2/interactive/async_step.cu`, `step_card.h`, `step_given.h`, `step_abi.h` | A view drawn on the card whole, between the live look's launches and after them |

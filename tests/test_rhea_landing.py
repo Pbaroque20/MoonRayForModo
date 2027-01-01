@@ -178,7 +178,7 @@ class Taken(unittest.TestCase):
         """Windows' driver has one queue for copies: one that waits there for the launch holds up every other."""
         lane = source('xpu2/interactive/async_gpu.h')
         launch = lane[lane.index('const void* rheaLaunch('):lane.index('bool rheaMaterials(')]
-        self.assertIn('if (landing) over();\n        else copyOut(r.litHost, r.lit, litBytes), counted();', launch)
+        self.assertIn('if (landing) over();\n        else {\n            if (!place) copyOut(r.litHost, r.lit, litBytes);\n            counted();\n        }', launch)
         waits = launch[launch.index('if (landing) {\n            // The answers given'):]
         self.assertLess(waits.index('answers.finish();'), waits.index('counted();'))
         # The counts go on from launch to launch: set to nought in the launch's stream, they would have to be waited for there.

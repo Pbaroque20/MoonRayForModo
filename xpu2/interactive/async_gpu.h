@@ -71,6 +71,8 @@ struct GpuOptions {
     std::string rheaPtx;
     // A mesh given another pose (async_pose.cu), plain CUDA kernels; empty: the processor works poses out and sends them.
     std::string posePtx;
+    // A view drawn by Rhea on the card from its points' light on (async_step.cu, step_card.h), plain CUDA kernels too; empty: the processor draws it.
+    std::string stepPtx;
     int device = 0;  // the graphics card, CUDA's numbering (multi_device.h)
     int lane = 0;    // its place among the lanes, the first 0 (multi_device.h's simulation switches)
     int node = -1;   // the NUMA node nearest the card, -1 where there is one or it is not known (gpu::cardNode)
@@ -3246,15 +3248,6 @@ public:
         Borrowed(const Borrowed&) = delete;
         Borrowed& operator=(const Borrowed&) = delete;
     };
-    // How long a launch of the light is on the card at a time, in milliseconds, before it leaves off and the next goes on with it
-    // (rhealight::Launch::ticks). XPU2_SESSION_RHEA_PIECE_MS; 0: each whole, as they were.
-    double rheaPieceMs() const {
-        static const double ms = [] {
-            const char* v = std::getenv("XPU2_SESSION_RHEA_PIECE_MS");
-            return v && *v ? std::max(0.0, std::atof(v)) : 6.0;
-        }();
-        return secondsPerTick_ > 0 ? ms : 0.0;
-    }
     // The stream the light's answers come by while its launch runs, made once. XPU2_SESSION_RHEA_LANDING=0: they come after it.
     bool rheaLanding() {
         static const bool off = [] {
@@ -3270,12 +3263,10 @@ public:
         return true;
     }
     // What landing.h asks of the card for the light's answers: the launch under way counts them, and they come by a stream of their own. Asked
-    // by whichever of the caller's threads waits, one at a time. more: another piece of a launch that goes in pieces sent; false: no more are.
+    // by whichever of the caller's threads waits, one at a time.
     struct Fetching {
         GpuLane& lane;
         size_t blocks;
-        std::function<bool()> more;
-        bool asked = false;
         bool came() {
             const Borrowed here(lane.driver);
             return lane.rheaLight_.landingDone->ready();
@@ -3293,12 +3284,7 @@ public:
         }
         bool over() {
             const Borrowed here(lane.driver);
-            if (!lane.rheaLight_.done->ready()) return asked = false;
-            if (!more) return true;
-            // (Every piece sent is over. Whether they were enough, the counts tell that are asked for now: asked again, they were not.)
-            if (!std::exchange(asked, true)) return false;
-            asked = false;
-            return !more();
+            return lane.rheaLight_.done->ready();
         }
 
     private:
@@ -3311,8 +3297,13 @@ public:
             r.landingDone->ready();  // (to the card now, as the launch was)
         }
     };
+    // Where the points asked for and their answers lie on the card already (step_card.h): nothing of either goes over the bus, and what is given
+    // back says no more than that the launch is over. soft: the grid's nodes whose smoothed light they take (0: none).
+    struct RheaPlace {
+        CUdeviceptr asks = 0, out = 0, soft = 0;
+    };
     const void* rheaLaunch(const rhealight::Job& job, const rhealight::Ask* asks, size_t count, bool hitsAlone, const std::function<void()>& meanwhile,
-                           const RheaTaking& taking) {
+                           const RheaTaking& taking, const RheaPlace* place = nullptr) {
         if (!count || count > 0x7fffffffull || !job.camera || job.camera->map || !rheaLightReady()) return nullptr;
         const auto entered = std::chrono::steady_clock::now();
         RheaLight& r = rheaLight_;
@@ -3429,13 +3420,6 @@ public:
             gpu::Driver::check(driver.cuMemsetD8Async_p(r.counts->pointer + 2 * sizeof(U32), 0, sizeof(U32), stream_));
         } else
             L.s.tolds = 0;
-        // In pieces: each thread's point waits in between.
-        const bool pieces = !hitsAlone && rheaPieceMs() > 0;
-        if (pieces) {
-            room(r.kept, size_t(width) * sizeof(rhealight::InHand));
-            L.kept = reinterpret_cast<rhealight::InHand*>(r.kept->pointer);
-            L.ticks = std::max<U64>(1, U64(rheaPieceMs() * 1e-3 / secondsPerTick_));
-        }
         // The light that stands while lamps change, and those lamps as they were (rhea/DESIGN.md 60).
         L.s.stood.slots = nullptr, L.s.stood.grads = nullptr, L.s.stood.extras = nullptr, L.s.gone = nullptr, L.s.goneTold = nullptr, L.s.goneUsed = nullptr;
         if (ahead && job.s.stood.slots) {
@@ -3478,7 +3462,8 @@ public:
         } else if (!job.stoodMade)
             for (B* b : {&r.stood, &r.stoodGrads, &r.goneTold})  // (that light let go: 300 MB for the coffee maker)
                 if (*b) rheaOutgrown_.push_back(std::move(*b)), *b = nullptr, r.stoodMade = r.goneMade = 0;
-        if (job.s.soft) {
+        if (place) L.s.soft = reinterpret_cast<const rhealight::Soft*>(place->soft);
+        else if (job.s.soft) {
             const size_t bytes = size_t(job.s.softW) * size_t(job.s.softH) * sizeof(rhealight::Soft);
             if (room(r.soft, bytes) || r.softMade != job.softMade) copyIn(r.soft, job.s.soft, bytes), r.softMade = job.softMade;
             L.s.soft = reinterpret_cast<const rhealight::Soft*>(r.soft->pointer);
@@ -3490,16 +3475,19 @@ public:
         // The points, their places back, and the launch.
         const size_t askBytes = count * sizeof(rhealight::Ask), litBytes = count * (hitsAlone ? sizeof(rhealight::Met) : sizeof(rhealight::Lit));
         // (With half as much again: a view a little fuller than the last had 14 MB pinned anew, 8 to 16 ms.)
-        if (!r.asksHost || r.asksHost->bytes < askBytes) ensure(r.asksHost, askBytes + askBytes / 2);
-        if (!r.litHost || r.litHost->bytes < litBytes) ensure(r.litHost, litBytes + litBytes / 2);
-        room(r.asks, askBytes);
-        room(r.lit, litBytes);
-        std::memcpy(r.asksHost->host(), asks, askBytes);
-        copyIn(r.asks, r.asksHost->host(), askBytes);
+        if (!place) {
+            if (!r.asksHost || r.asksHost->bytes < askBytes) ensure(r.asksHost, askBytes + askBytes / 2);
+            if (!r.litHost || r.litHost->bytes < litBytes) ensure(r.litHost, litBytes + litBytes / 2);
+            room(r.asks, askBytes);
+            room(r.lit, litBytes);
+            std::memcpy(r.asksHost->host(), asks, askBytes);
+            copyIn(r.asks, r.asksHost->host(), askBytes);
+        }
         L.camera = reinterpret_cast<const surface::Camera*>(r.camera->pointer);
-        L.asks = reinterpret_cast<const rhealight::Ask*>(r.asks->pointer);
-        if (hitsAlone) L.met = reinterpret_cast<rhealight::Met*>(r.lit->pointer);
-        else L.out = reinterpret_cast<rhealight::Lit*>(r.lit->pointer);
+        L.asks = reinterpret_cast<const rhealight::Ask*>(place ? place->asks : r.asks->pointer);
+        const CUdeviceptr answersAt = place ? place->out : r.lit->pointer;
+        if (hitsAlone) L.met = reinterpret_cast<rhealight::Met*>(answersAt);
+        else L.out = reinterpret_cast<rhealight::Lit*>(answersAt);
         L.next = reinterpret_cast<U32*>(r.counts->pointer);
         L.count = U32(count);
         gpu::Driver::check(driver.cuMemsetD8Async_p(r.counts->pointer, 0, sizeof(U32), stream_));
@@ -3523,24 +3511,13 @@ public:
             gpu::Driver::check(driver.cuMemsetD8Async_p(r.counts->pointer + 5 * sizeof(U32), 0, sizeof(U32), stream_));
             L.said = reinterpret_cast<U32*>(r.counts->pointer) + 5, L.which = reinterpret_cast<U32*>(r.which->pointer);
             L.blocks = reinterpret_cast<U32*>(r.blocks->pointer), L.blockShift = BlockShift;
-        } else if (pieces) {
-            gpu::Driver::check(driver.cuMemsetD8Async_p(r.counts->pointer + 5 * sizeof(U32), 0, sizeof(U32), stream_));
-            L.answered = reinterpret_cast<U32*>(r.counts->pointer) + 5;
         }
-        // (Twice: as it begins, and as its further pieces go on.)
-        room(r.launch, 2 * sizeof L);
-        gpu::Driver::check(driver.cuMemcpyHtoDAsync_v2_p(r.launch->pointer, &L, sizeof L, stream_));
+        room(r.launch, sizeof L);
+        copyIn(r.launch, &L, sizeof L);
         p.mode = 8;
         p.partial = 1;  // a texture's tile not on the card yet: its next level up, and the tile asked for
         p.rheaStore = reinterpret_cast<const void*>(r.launch->pointer);
         auto& slot = takeParams(p);
-        ParamSlot* onward = nullptr;
-        if (pieces) {
-            L.goesOn = 1;
-            gpu::Driver::check(driver.cuMemcpyHtoDAsync_v2_p(r.launch->pointer + sizeof L, &L, sizeof L, stream_));
-            p.rheaStore = reinterpret_cast<const void*>(r.launch->pointer + sizeof L);
-            onward = &takeParams(p, &slot);
-        }
         if (!r.begun) r.begun = std::make_shared<TimingEvent>(driver), r.between = std::make_shared<TimingEvent>(driver), r.ended = std::make_shared<TimingEvent>(driver);
         gpu::Driver::check(driver.cuEventRecord_p(r.begun->value, stream_));
         if (ahead) {
@@ -3549,25 +3526,11 @@ public:
             gpu::Driver::check(driver.cuEventRecord_p(r.between->value, stream_));
         }
         gpu::launched("Rhea's light");
-        if (!r.done) r.done = std::make_shared<gpu::Event>(driver);
-        U32 sentPieces = 0;
-        const auto piece = [&] {
-            ParamSlot& own = sentPieces ? *onward : slot;
-            ox(optixLaunch(r.pipeline, stream_, own.device->pointer, sizeof(LaunchParams), &r.sbt, width, 1, 1));
-            gpu::Driver::check(driver.cuEventRecord_p(r.ended->value, stream_));
-            ++sentPieces;
-            if (!pieces) return;
-            // (Handed to the card by itself: what nobody asks after, Windows' driver puts into one packet with what follows.)
-            gpu::Driver::check(driver.cuEventRecord_p(r.done->value, stream_));
-            r.done->ready();
-        };
-        // As many as the last such launch took, so that the card always has the next at hand; the rest as it turns out.
-        U32& likely = r.likely[count > 100000 ? 1 : 0];
-        constexpr U32 PiecesMost = 400;
-        do piece();
-        while (pieces && sentPieces < std::min(likely, PiecesMost));
+        ox(optixLaunch(r.pipeline, stream_, slot.device->pointer, sizeof(LaunchParams), &r.sbt, width, 1, 1));
+        gpu::Driver::check(driver.cuEventRecord_p(r.ended->value, stream_));
         const auto sent = std::chrono::steady_clock::now();
-        const void* out = r.litHost->host();
+        const void* out = place ? static_cast<const void*>(place) : r.litHost->host();
+        if (!r.done) r.done = std::make_shared<gpu::Event>(driver);
         ensure(r.read.state, sizeof(DeviceState));
         const auto over = [&] { gpu::Driver::check(driver.cuEventRecord_p(r.done->value, stream_)); };
         const auto counted = [&] { copyOut(r.countsHost, r.counts, Counts * sizeof(U32)), readBack(r.read), over(); };
@@ -3575,9 +3538,11 @@ public:
         // that waits there for the launch holds up every other, whatever its stream. Tried with a kernel of 65 ms: 2,129 small copies came
         // while it ran, and with 64 bytes to be copied behind it, none.)
         if (landing) over();
-        else copyOut(r.litHost, r.lit, litBytes), counted();
+        else {
+            if (!place) copyOut(r.litHost, r.lit, litBytes);
+            counted();
+        }
         slot.done = r.done;
-        if (onward) onward->done = r.done;
         if (meanwhile) {
             // Sent to the card now, before the caller's own work: Windows' display driver holds a stream's commands in a batch
             // until something asks after them (as in cutShort), and the launch waited there till that work was over: card
@@ -3589,12 +3554,7 @@ public:
             // The answers given to the caller as they come. After the launch, the 56 MB of a step of the user's car at 1920 x 1080 took 5 ms to
             // come and 8 more to be made into the picture, the card idle.
             r.done->ready();
-            Fetching card{*this, blocks, {}};
-            if (pieces) card.more = [&] {
-                if (sentPieces >= PiecesMost) return false;
-                piece(), over(), r.done->ready();
-                return true;
-            };
+            Fetching card{*this, blocks};
             Landing<Fetching> answers(card, count, BlockShift, r.blocksWere);
             taking(static_cast<const rhealight::Lit*>(r.litHost->host()), static_cast<const U32*>(r.whichHost->host()), [&](size_t need) { return answers.wait(need); });
             answers.finish();
@@ -3602,13 +3562,6 @@ public:
             counted();
         }
         while (!r.done->ready()) std::this_thread::yield();
-        // (Not done yet with these: more of them.)
-        while (pieces && !landing && static_cast<const U32*>(r.countsHost->host())[5] < U32(count) && sentPieces < PiecesMost) {
-            piece(), copyOut(r.litHost, r.lit, litBytes), counted();
-            while (!r.done->ready()) std::this_thread::yield();
-        }
-        // (One fewer where they were enough, so that it comes down again as the view gets easier.)
-        if (pieces) likely = sentPieces > likely ? sentPieces : std::max(1u, likely - 1u);
         const auto back = std::chrono::steady_clock::now();
         // The stopped frame's launches, over by now, collected before what this one asked for.
         for (Completion past; !inFlight_.empty();)
@@ -3636,11 +3589,10 @@ public:
         float aheadMs = 0;
         if (ahead) gpu::Driver::check(driver.cuEventElapsedTime_p(&aheadMs, r.begun->value, r.between->value));
         const auto since = [](auto from, auto to) { return std::chrono::duration<double, std::milli>(to - from).count(); };
-        char text[160], first[32] = "", cut[32] = "";
+        char text[160], first[32] = "";
         if (ahead) std::snprintf(first, sizeof first, " (%.1f ahead)", double(aheadMs));
-        if (pieces) std::snprintf(cut, sizeof cut, " in %u pieces", sentPieces);
-        std::snprintf(text, sizeof text, "%s%zu%s: %.1f+%.1f+%.1f%s%s", r.times.empty() ? "" : ", ", count, hitsAlone ? " hits" : "", since(entered, sent), double(ms),
-                      since(sent, back) - double(ms) + since(back, std::chrono::steady_clock::now()), first, cut);
+        std::snprintf(text, sizeof text, "%s%zu%s: %.1f+%.1f+%.1f%s", r.times.empty() ? "" : ", ", count, hitsAlone ? " hits" : "", since(entered, sent), double(ms),
+                      since(sent, back) - double(ms) + since(back, std::chrono::steady_clock::now()), first);
         if (r.times.size() < 200) r.times += text;
         return out;
     }
@@ -5959,12 +5911,12 @@ private:
     }
     // Every slot busy (an HD frame's many small launches, after the frame's tiles took theirs: the user's animation left
     // XPU2 so on frame 31): waits for the earliest to finish rather than giving up, as each launch ends by itself; only a
-    // card that has not finished one in 30 s is given up on. but: not this one, taken for the launch at hand.
-    ParamSlot& takeParams(const LaunchParams& p, const ParamSlot* but = nullptr) {
+    // card that has not finished one in 30 s is given up on.
+    ParamSlot& takeParams(const LaunchParams& p) {
         const auto start = std::chrono::steady_clock::now();
         for (;;) {
             for (auto& slot : params_)
-                if (&slot != but && (!slot.done || slot.done->ready())) {
+                if (!slot.done || slot.done->ready()) {
                     std::memcpy(slot.host->host(), &p, sizeof(p));
                     copyIn(slot.device, slot.host->host(), sizeof(p));
                     slot.done.reset();
@@ -6060,6 +6012,7 @@ private:
             b->reset();
         rheaLight_.read = {}, rheaLight_.done.reset(), rheaLight_.landed.reset();
         rheaMatter_ = {};
+        step_.reset();
         for (auto& p : lens_) p.destroy();
         if (lensModule_) optixModuleDestroy(lensModule_);
         lensModule_ = nullptr;
@@ -6095,8 +6048,6 @@ private:
         // last fetch.
         B which, whichHost, blocks, blocksHost;
         std::vector<U32> blocksWere;
-        B kept;                          // what the threads of a launch that leaves off have in hand (rhealight::InHand)
-        U32 likely[2] = {1, 1};          // in how many pieces the last launches went, of few points and of many
         CUstream landing = nullptr;
         std::shared_ptr<gpu::Event> landingDone;
         size_t tiles = 0;  // texture tiles its launches asked for
@@ -6113,6 +6064,8 @@ private:
         bool on = false, fresh = false;
     };
     RheaMatter rheaMatter_;
+    friend class StepCard;
+    std::shared_ptr<void> step_;  // a view drawn here whole (StepCard::of)
     B stirred_;  // stir
     std::shared_ptr<gpu::Event> stirDone_;
     bool stirless_ = false;

@@ -49,6 +49,7 @@
 #include "../../rhea/rhea_realtime.h"
 #include "../../rhea/lens_glow.h"
 #include "../../rhea/rhea_cache.h"
+#include "step_card.h"
 #include <scene_rdl2/scene/rdl2/RenderOutput.h>
 #include <scene_rdl2/scene/rdl2/rdl2.h>
 #include <scene_rdl2/scene/rdl2/BinaryReader.h>
@@ -317,6 +318,7 @@ struct Programs {
     std::string rhea;  // Rhea's light alone (async_rhea.cu); none in a folder made before it
     std::string lens;  // a vintage camera's lens (async_lens.cu), made ready for the first scene that has one; none before it
     std::string pose;  // a mesh given another pose (async_pose.cu): plain CUDA, no shader to compile; none before it
+    std::string step;  // Rhea's drags drawn on the card (async_step.cu): plain CUDA as well; none before it
 };
 // Those files in the order Programs holds them.
 std::vector<fs::path> programFiles(const fs::path& folder) {
@@ -324,13 +326,14 @@ std::vector<fs::path> programFiles(const fs::path& folder) {
             folder / "maps" / "async_maps.ptx", folder / "lights" / "async_lights.ptx", folder / "lobes" / "async_lobes.ptx",
             folder / "volumes" / "async_volumes.ptx", folder / "dwa" / "async_dwa.ptx", folder / "dwalobes" / "async_dwalobes.ptx",
             folder / "extras" / "async_extras.ptx", folder / "volumemaps" / "async_volumes.ptx", folder / "rhea" / "async_rhea.ptx",
-            folder / "lens" / "async_lens.ptx", folder / "pose" / "async_pose.ptx"};
+            folder / "lens" / "async_lens.ptx", folder / "pose" / "async_pose.ptx", folder / "step" / "async_step.ptx"};
 }
 Programs programs(const fs::path& folder) {
     const std::vector<fs::path> f = programFiles(folder);
     return {fileText(f[0]), fileText(f[1]), fileText(f[2]), fileText(f[3]), fileText(f[4]), fileText(f[5]), fileText(f[6]), fileText(f[7]),
             fileText(f[8]), fileText(f[9]), fileText(f[10]), fs::exists(f[11]) ? fileText(f[11]) : std::string(),
-            fs::exists(f[12]) ? fileText(f[12]) : std::string(), fs::exists(f[13]) ? fileText(f[13]) : std::string()};
+            fs::exists(f[12]) ? fileText(f[12]) : std::string(), fs::exists(f[13]) ? fileText(f[13]) : std::string(),
+            fs::exists(f[14]) ? fileText(f[14]) : std::string()};
 }
 
 // card: the graphics card, CUDA's numbering (multi_device.h).
@@ -357,6 +360,7 @@ std::unique_ptr<async::GpuLane> gpuLane(const Programs& p, std::function<void(un
     options.rheaPtx = p.rhea;
     options.lensPtx = p.lens;
     options.posePtx = p.pose;
+    options.stepPtx = p.step;
     return std::make_unique<async::GpuLane>(p.uniform, p.material, p.chain, options);
 }
 
@@ -4093,7 +4097,7 @@ int session(const Args& args, const fs::path& directory) {
     auto rheaUseCard = [&](bool on) {
         rhea::ObjectWarp& ow = rheaView.objectWarp;
         ow.cardTrace = nullptr, ow.cardBegin = nullptr, ow.cardEnd = nullptr, ow.cardStore = nullptr, ow.cardSmooth = nullptr, ow.cardLines = nullptr;
-        ow.cardLight = nullptr, ow.cardMet = nullptr;
+        ow.cardLight = nullptr, ow.cardMet = nullptr, ow.cardPicture = nullptr;
         if (!on || !rheaCardHits || !gpu || !gpuUsable || !gpuPlan || !scene.plan || !scene.cpuScene || scene.plan->cpuOnlyMeshes != 0 ||
             sceneHasCpuAloneObjects || !async::CpuScene::sameGeometry(*gpuPlan, *scene.plan))
             return;
@@ -4137,6 +4141,13 @@ int session(const Args& args, const fs::path& directory) {
             ow.cardMet = [&](const rhealight::Job& job, const rhealight::Ask* asks, size_t count) {
                 gpu->use();
                 return gpu->rheaMet(job, asks, count);
+            };
+        // And the picture made of them there as well (rhea/DESIGN.md 71). XPU2_SESSION_RHEA_PICTURE_CARD=0: by the processor.
+        static const bool pictures = envOn("XPU2_SESSION_RHEA_PICTURE_CARD", true);
+        if (ow.cardLight && pictures)
+            ow.cardPicture = [&](step::Given& given, step::Made& made) {
+                gpu->use();
+                return async::StepCard::of(*gpu).draw(given, made);
             };
         if (rheaCardStore)
             ow.cardStore = [&](const rheastore::View& v) {
@@ -4506,11 +4517,11 @@ int session(const Args& args, const fs::path& directory) {
                     std::printf("MoonRay XPU2: Rhea: phase one fades in over the picture on screen (%.2f s)\n", rheaFadeSeconds);
             }
             const bool straight = drawn && !shared.fading();
-            if (!straight && rheaView.drawnColours()) rheaView.layDepths();  // (its colours, where only the drawing has them yet)
+            if (!straight) rheaView.layDepths();  // (its colours, where only the drawing has them yet)
             const float* colours = rheaView.drawnColours();
             if (straight)
                 shared.publishDrawn(id, key, w, h, colours ? colours : r.rgba.data(), displayTable, sharedMutex, colours ? 3 : 4,
-                                    colours && rheaView.objectWarp.painted ? rheaPainted.data() : nullptr);
+                                    rheaView.away ? rheaView.objectWarp.drawnOnCard : colours && rheaView.objectWarp.painted ? rheaPainted.data() : nullptr);
             else if (rheaShowLate) shared.publishSoon(id, key, w, h, rowsOf(r), sharedMutex);
             else shared.publishRows(id, key, w, h, rowsOf(r));
             if (!rheaDragStep && ModoLivePicture::own().beside() && displayDrawn()) shared.showBeside(key, w, h, rowsOf(r), displayTable);
@@ -4553,11 +4564,12 @@ int session(const Args& args, const fs::path& directory) {
             rheaView.objectWarp.paint = [&](const float* rgb, unsigned x, unsigned y, unsigned count) {
                 displayTable.row(rgb, 3, count, &rheaPainted[((size_t(h) - 1 - y) * w + x) * 4]);
             };
+            rheaView.objectWarp.cardTable = {displayTable.colors(), displayTable.size(), displayTable.shaper(), displayTable.across() * float(displayTable.size() - 1), displayTable.number()};
         }
         rhea::stepLaps()("looks read");
         const async::RenderResult* first = rheaView.warpTo(*scene.plan);
         rheaView.depthsLater = rheaView.coloursLater = false;
-        rheaView.objectWarp.paint = nullptr;
+        rheaView.objectWarp.paint = nullptr, rheaView.objectWarp.cardTable = {};
         rheaView.objectWarp.op.stepHalf = 0;
         rheaView.op.objectRings = ringsWas;
         rheaView.onStage = nullptr, rheaView.traceScene = nullptr;
@@ -4845,7 +4857,13 @@ int session(const Args& args, const fs::path& directory) {
             gpu = gpuLane(p, {}, cards[0]);
             if (rheaWanted && rheaView.op.light) gpu->rheaLightReady();  // its light's program, made ready ahead
             if (rheaWanted) gpu->besideReady();  // Rhea's launches beside XPU2's (async_gpu.h Beside), made ready ahead
+            if (rheaWanted && rheaView.op.light) async::StepCard::of(*gpu).ready();  // and the kernels that draw its drags
             gpu->rheaFills = [](size_t n, const std::function<void(size_t)>& fill) { rhea::parallel(8, n, fill); };
+            rheaView.fetch = [&](const std::function<void(const float*, size_t)>& take) {
+                if (!gpu || !gpuUsable) return false;
+                gpu->use();
+                return async::StepCard::of(*gpu).home(take);
+            };
             gpu->stacksReady();  // after every program above
             for (size_t k = 1; k < cards.size(); ++k) {
                 try {
@@ -5326,6 +5344,7 @@ int session(const Args& args, const fs::path& directory) {
                         }
                     }
                 }
+                rheaView.home();  // (XPU2's frame folds the last picture in, which the card alone may have: here, on the thread that draws)
                 // Said for every scene sent while it holds, the preview's notices being each scene's.
                 if (const std::string overflow = texture::overflowWords(); !overflow.empty())
                     modoProtocolLine("@@MODO_XPU2 NOTICE Texture Overflow: memory ran short, so textures are " + overflow +
@@ -6044,6 +6063,8 @@ int session(const Args& args, const fs::path& directory) {
                     rheaView.op.storeAlbedo = envOn("XPU2_SESSION_RHEA_STORE_ALBEDO", false);
                     // An investigation: each phase one's colour, depth and state written into this folder (phase1-<n>.bin).
                     if (const char* v = std::getenv("XPU2_SESSION_RHEA_PHASE1_DUMP")) rheaView.op.phaseOneDump = v;
+                    if (const char* v = std::getenv("XPU2_SESSION_RHEA_PICTURE_CHECK"); v && *v && *v != '0')
+                        rheaView.op.pictureCheck = true, rheaView.op.pictureCheckFolder = std::strcmp(v, "1") ? v : "";
                     // View-dependent light (rhea/DESIGN.md 35): a surface's specular light made again for each view from the
                     // light reflected toward it (needs the /rhea_diffuse output). Its reflectance's most and the share of a
                     // cell's samples that must know their reflection.
@@ -7426,6 +7447,11 @@ int session(const Args& args, const fs::path& directory) {
                 const auto from = Clock::now();
                 auto told = from;
                 unsigned rounds = 0;
+                // (And a drag's picture has its memory on the card: step_card.h.)
+                if (rheaView.op.light && scene.plan && scene.plan->realtime && envOn("XPU2_SESSION_RHEA_PICTURE_CARD", true)) {
+                    gpu->use();
+                    async::StepCard::of(*gpu).warm(scene.plan->width, scene.plan->height, rhea::ObjectWarp::strideFor(size_t(scene.plan->width) * scene.plan->height, rheaView.op.objectRays));
+                }
                 while (!waiting() && std::chrono::duration<double>(Clock::now() - told).count() < 0.3 && gpu->stir()) {
                     ++rounds;
                     turnCores();

@@ -45,7 +45,7 @@ def receive(line, pid):
     ack = api.OpenEventW(2, False, name + '_ack')
     mapping = view = None
     try:
-        size = width * height * 12
+        size = width * height * (4 if key.startswith('display') else 12)
         mapping = api.OpenFileMappingW(4, False, name)
         if not mapping:
             raise OSError('Image mapping unavailable')
@@ -63,7 +63,17 @@ def receive(line, pid):
             api.CloseHandle(ack)
 
 
+def save_ppm(path, width, height, pixels):
+    """A picture ready to draw (red, green, blue, 255; rows top to bottom), as a PPM."""
+    out = bytearray(width * height * 3)
+    for c in range(3):
+        out[c::3] = pixels[c::4]
+    path.write_bytes(b'P6\n%d %d\n255\n' % (width, height) + bytes(out))
+
+
 def save_pfm(path, width, height, pixels):
+    if len(pixels) == width * height * 4:
+        return save_ppm(path.with_suffix('.ppm'), width, height, pixels)
     """MoonRay's film order is PFM's own: the bottom row first."""
     with open(path, 'wb') as f:
         f.write(b'PF\n%d %d\n-1.0\n' % (width, height))
@@ -118,6 +128,8 @@ def main():
                    "next comes this long after it, a drag of its own")
     p.add_argument('--view', default='', help="the buffer the kit shows (its view.txt), e.g. denoised_beauty for realtime's denoised pictures")
     p.add_argument('--film', default='', help="the film the kit looks through (its film.txt, film_told.line), e.g. 'displayfilter_film stock=3'")
+    p.add_argument('--display', type=Path, default=None, help="the kit's display transform as a table (display_table.py): a drag's pictures come "
+                   "ready to draw, as the kit has them, and are kept as PPM files")
     p.add_argument('--draft', default='', help="Rhea's outlines and style as the kit writes them (its draft.txt, persistent.write_outlines), "
                    "e.g. 'on live', the default look")
     a = p.parse_args()
@@ -130,6 +142,8 @@ def main():
         (session / 'film.txt').write_text(a.film, encoding='utf-8')
     if a.draft:
         (session / 'draft.txt').write_text(a.draft, encoding='ascii')
+    if a.display:
+        (session / 'display.txt').write_text(str(a.display.resolve()), encoding='utf-8')
     extra = dict(v.split('=', 1) for v in a.env)
     env = environment(a.exe, extra)
     # MoonRay's two-stage EXR writer reads TMPDIR (as the kit sets it).

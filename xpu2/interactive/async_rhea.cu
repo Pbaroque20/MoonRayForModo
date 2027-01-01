@@ -8,8 +8,6 @@
 // As many threads as a frame's launch has, each with a frame's thread's scratch, and each taking points until there are
 // no more. Every ray leaves from one place and every shadow ray from one (rhea_light_core.h, take).
 //
-// Its threads may leave off once their time is up and be gone on with by the next launch (Launch::ticks).
-//
 // And ahead of it, where the store has not seen all of the view, a program of rays alone (rhea/DESIGN.md 59): the shadow rays
 // of what it does not know, and a few for what comes from about it. No material is read there: a point that asks for many
 // rays among others that read theirs waits for them at each one.
@@ -23,15 +21,11 @@ extern "C" __global__ void __raygen__rheaLight() {
     rhealight::Point p;
     surface::Ray ray;
     U32 at = 0;
-    bool busy = false, given = false;  // given: the ray at hand is one the launch before was about to send
-    rhealight::InHand* const kept = L.ticks ? L.kept + optixGetLaunchIndex().x : nullptr;
-    const unsigned long long began = kept ? (unsigned long long)clock64() : 0ull;
-    if (kept && L.goesOn && kept->busy) p = kept->p, ray = kept->ray, at = kept->at, busy = given = true;
+    bool busy = false;
     // A point's answer: in its place, or where they come one after another as they are done, in the next one.
     const auto say = [&L](U32 k, const rhealight::Lit& o) {
         if (!L.which) {
             L.out[k] = o;
-            if (L.answered) atomicAdd(L.answered, 1u);
             return;
         }
         const U32 to = atomicAdd(L.said, 1u);
@@ -43,16 +37,13 @@ extern "C" __global__ void __raygen__rheaLight() {
     // A ray a pass: a thread done with its point takes the next in the same loop, so that its neighbours' rays are not
     // waited for.
     for (;;) {
-        if (!given && (!busy || !rhealight::nextRay(L.s, p, ray))) {
+        if (!busy || !rhealight::nextRay(L.s, p, ray)) {
             if (busy) {
                 rhealight::finish(backend, L.s, p);
                 say(at, p.o);
             }
             at = atomicAdd(L.next, 1u);
-            if (at >= L.count) {
-                if (kept) kept->busy = 0u;
-                break;
-            }
+            if (at >= L.count) break;
             rhealight::begin(p, L.asks[at], L.own ? L.own + at : nullptr);
             busy = true;
             float x = p.ask.x, y = p.ask.y;
@@ -67,11 +58,6 @@ extern "C" __global__ void __raygen__rheaLight() {
                 continue;
             }
             ray.mask = 1u;
-        }
-        given = false;
-        if (kept && (unsigned long long)clock64() - began > L.ticks) {
-            kept->p = p, kept->ray = ray, kept->at = at, kept->busy = 1u;
-            break;
         }
         const resume::Hit hit = backend.trace(ray);
         if (L.met) {

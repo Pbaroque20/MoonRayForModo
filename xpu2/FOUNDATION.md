@@ -258,7 +258,7 @@ The two GPU engines in MoonRay for Modo handle textures differently. XPU2 keeps 
 |---|---|
 | Core | `xpu2/interactive/`: work grid, broker, CPU and GPU lanes, integrator framework, sampling, texture tiers, indexer |
 | MoonRay port | `xpu2/interactive/`: plan builder for MoonRay's RDL scenes, and the shading library (`shade_*.h`, `light_*.h`, `camera_core.h`, `volume_*.h`, `aov_*.h`) |
-| Realtime | `rhea/`: XPU2 Rhea, and its program for the card in `xpu2/interactive/` (`rhea_light_core.h`, `async_rhea.cu`) |
+| Realtime | `rhea/`: XPU2 Rhea, and its program for the card in `xpu2/interactive/` (`rhea_light_core.h`, `async_rhea.cu`, `async_step.cu`) |
 | Shared with MoonRay's own renderer | `vintage/` (lenses and film), `rainbow/` (rain, fog and clouds), `rounding/` (rounded edges), `booleans/` (render booleans): one source for each engine |
 | MoonRay for Modo host | `xpu2/interactive/xpu2_session.cc`, `xpu2/tools/` (headless Modo tools), and the MoonRay for Modo tree (`native-port/`, `kit/`, ...) |
 | Documentation | `xpu2/manual/` |

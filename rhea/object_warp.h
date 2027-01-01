@@ -33,6 +33,7 @@
 #include "async_cpu.h"
 #include "rhea_store_core.h"
 #include "rhea_light_core.h"
+#include "step_given.h"
 #include "posterized.h"
 #include "matter.h"
 #include "by_angle.h"
@@ -1971,6 +1972,15 @@ public:
     // whichever thread laid them (an outline's again once it is smoothed). painted: all of the last picture's are. Empty: nobody asks.
     std::function<void(const float* rgb, unsigned x, unsigned y, unsigned count)> paint;
     bool painted = false;
+    // A view drawn on the card whole, from its points' light on (cardStep, DESIGN.md 71; xpu2/interactive/step_card.h); none: here. cardTable:
+    // the display's table, where its pictures go to the screen from there (drawnOnCard: ready to draw, rows top to bottom). onCard: the last view
+    // was drawn so, and its picture is there alone (what the caller gave for it is not written).
+    std::function<bool(xpu2::interactive::step::Given&, xpu2::interactive::step::Made&)> cardPicture;
+    xpu2::interactive::step::Given::Table cardTable;
+    const std::uint8_t* drawnOnCard = nullptr;
+    bool onCard = false;
+    size_t cardSteps = 0;
+    std::string cardWhyNot;  // what of the last view was the processor's, in words (told once each)
     std::function<const xpu2::interactive::rhealight::Lit*(const xpu2::interactive::rhealight::Job&, const xpu2::interactive::rhealight::Ask*, size_t,
                                                            const std::function<void()>&, const Taking&)>
         cardLight;
@@ -1993,6 +2003,7 @@ public:
     // kept, and what was goes; 1: kept from this picture on; 2: and what the last one kept stands.
     int keepsAnswers = 0;
     bool answersKept() const { return answered_; }
+    void answersAreOnCard() { answered_ = answersOnCard_ = true; }
     void letGoAnswers() {
         for (Answers& a : answers_) a.letGo();
         answered_ = false;
@@ -2023,6 +2034,8 @@ public:
     // 2026-11-22: "the reconstructions should be streamed. the user should be able to see the radial topology updating
     // in realtime"): stage() is called once the whole picture is there from the coarse grid, then after each ring of the
     // fine grid from the centre out; false from it stops the drawing where it stands (the next move has come).
+    // How many pixels a view of so many has to a node of its grid, for so many rays at the most.
+    static unsigned strideFor(size_t pixels, size_t rays) { return unsigned(std::max(1.0, std::ceil(std::sqrt(double(pixels) / double(std::max<size_t>(rays, 1000)))))); }
     bool draw(const View& nv, const async::CpuScene& scene, const ObjectStore& store, unsigned w, unsigned h, std::vector<float>& color,
               std::vector<double>& outW, std::vector<float>& outDepth, std::vector<std::uint8_t>& state, std::vector<float>& doubt,
               const std::function<bool()>& stage = {}) {
@@ -2055,7 +2068,7 @@ public:
         if (!(angle > 0)) return false;
         const unsigned threads = std::max(1u, op.threads);
         const double cx = 0.5 * w, cy = 0.5 * h, half = std::sqrt(cx * cx + cy * cy);
-        stride = unsigned(std::max(1.0, std::ceil(std::sqrt(double(n) / double(std::max<size_t>(op.rays, 1000))))));
+        stride = strideFor(n, op.rays);
         const unsigned S = stride * 4;
         strideFold_ = int(foldOf(stride, stride));
         shownReady_ = false;
@@ -2114,6 +2127,11 @@ public:
         if (wholeFine) gridMeanwhile_ = lookForLamps;
         else lookForLamps();
         lap("lamps seen");
+        onCard = false, drawnOnCard = nullptr;
+        if (wholeFine && cardPicture && cardStep(nv, scene, store, w, h, threads, angle, lookForLamps)) {
+            seconds = since(began);
+            return true;
+        }
         if (wholeFine) color.resize(n * 3), outW.resize(n), outDepth.resize(n), state.resize(n), doubt.resize(n);  // (each pixel is written below)
         else color.assign(n * 3, 0.0f), outW.assign(n, -1.0), outDepth.assign(n, 0.0f), state.assign(n, 2), doubt.assign(n, 1.0f);
         lap("memory");
@@ -4357,27 +4375,13 @@ private:
         coverColour_.resize(covered * 3);
         // Places over the pixel by a plastic sequence, the same in every pixel.
         double px[16], py[16];
-        for (int k = 0; k < S; ++k) {
-            px[k] = std::fmod(0.5 + 0.7548776662466927 * (k + 1), 1.0), py[k] = std::fmod(0.5 + 0.5698402909980532 * (k + 1), 1.0);
-        }
         // The pixels about each of these places, the nearest first, by what their distance alone costs (below): the rest are not
         // looked at once a nearer one costs less than they do for lying there. The nine next to it, then the sixteen around
         // those, looked at where none of the nine shows the ray's surface (a railing between the pixels' middles): a ray that
         // finds none is shaded on the processor, at the price of a thousand found.
-        struct Beside {
-            float far;
-            int dx, dy;
-        } beside[16][25];
-        for (int k = 0; k < S; ++k) {
-            int put[2] = {0, 9};
-            for (int dy = -2; dy <= 2; ++dy)
-                for (int dx = -2; dx <= 2; ++dx) {
-                    const double ax = dx + 0.5 - px[k], ay = dy + 0.5 - py[k];
-                    beside[k][put[std::max(std::abs(dx), std::abs(dy)) > 1]++] = {float(0.1 * (ax * ax + ay * ay)), dx, dy};
-                }
-            const auto nearer = [](const Beside& a, const Beside& b) { return a.far < b.far; };
-            std::sort(beside[k], beside[k] + 9, nearer), std::sort(beside[k] + 9, beside[k] + 25, nearer);
-        }
+        using Beside = xpu2::interactive::step::Beside;
+        Beside beside[16][25];
+        outlineRays(S, px, py, beside);
         auto rayAt = [&](unsigned x, size_t y, int k, surface::Ray& r) {
             r = surface::Ray{};
             if (!nv.ray(x + px[k], y + py[k], r)) nv.ray(x + 0.5, y + 0.5, r);
@@ -4654,8 +4658,13 @@ private:
         }
     } skyPlaces_;
     void placeSky(const View& nv, const cpu::Plan& plan, const Grid& g, unsigned threads) {
+        skyPlaces_.of = &g;
+        placeSky(nv, plan, g.gw, g.gh, threads, [&](size_t k) { return g.nodes[k].kind == 2; }, [&](size_t k) { return std::pair<double, double>(g.nodes[k].at[0], g.nodes[k].at[1]); });
+    }
+    template <class Sees, class Where>
+    void placeSky(const View& nv, const cpu::Plan& plan, unsigned gw, unsigned gh, unsigned threads, const Sees& sees, const Where& where) {
         namespace L = xpu2::interactive::lights;
-        skyPlaces_.light = nullptr, skyPlaces_.of = &g;
+        skyPlaces_.light = nullptr;
         const L::Light* one = nullptr;
         for (const L::Light& l : plan.lights) {
             if (!l.visibleInCamera) continue;
@@ -4664,20 +4673,214 @@ private:
         }
         if (!one) return;
         skyPlaces_.light = one;
-        skyPlaces_.at.resize(g.nodes.size());
-        parallel(threads, g.gh, [&](size_t j) {
-            for (size_t k = j * g.gw; k < (j + 1) * g.gw; ++k) {
+        skyPlaces_.at.resize(size_t(gw) * gh);
+        parallel(threads, gh, [&](size_t j) {
+            for (size_t k = j * gw; k < (j + 1) * gw; ++k) {
                 SkyPlaces::Place& p = skyPlaces_.at[k];
                 p = {0, 0, NAN};
-                const Node& o = g.nodes[k];
                 surface::Ray r;
                 L::Hit h{};
-                if (o.kind != 2 || !nv.ray(o.at[0], o.at[1], r) || veils_.before(r) || !L::intersect(*one, r.origin, nullptr, r.direction, 3.4028234663852886e+38f, h, true, true)) continue;
+                if (!sees(k)) continue;
+                const auto [x, y] = where(k);
+                if (!nv.ray(x, y, r) || veils_.before(r) || !L::intersect(*one, r.origin, nullptr, r.direction, 3.4028234663852886e+38f, h, true, true)) continue;
                 p = {h.data0, h.data1, ObjectStore::widthOf(r) - one->log2TexelAngle};
             }
         });
     }
     std::vector<std::uint8_t> cells_;                 // the fine grid's cells (draw, ringTogether)
+    // --- A view drawn on the card (DESIGN.md 71) --------------------------------------------------------------------------
+    std::uint64_t cardNever_ = ~0ull;        // the materials (plainMade_) whose points the card does not all read
+    std::vector<std::uint32_t> skyCells_;    // the cells where the environment shows at a corner
+    std::vector<float> skyNodes_;            // its colour at the grid's nodes, where a cell's pixels are drawn between them
+    // What a ray of the camera that meets nothing shows at a raster place (draw's shade, of no hit).
+    void skyOf(const View& nv, const cpu::Plan& plan, const ObjectStore& store, double x, double y, float rgb[3]) const {
+        rgb[0] = rgb[1] = rgb[2] = 0;
+        surface::Ray ray;
+        if (!nv.ray(x, y, ray)) return;
+        ray.mask = 1u;
+        if (backdrop_ && !veils_.before(ray)) return ObjectStore::beyond(plan, ray, rgb);
+        if (!store.skyAt(D3{ray.direction.x, ray.direction.y, ray.direction.z}, rgb)) ObjectStore::environment(plan, ray.origin, ray.direction, rgb);
+    }
+    // The rays over an outline's pixel (coverEdges): their places in it, the same in every pixel, and the pixels about each of them, the
+    // nearest first by what their distance alone costs: the nine next to it, then the sixteen around those.
+    static void outlineRays(int S, double px[16], double py[16], xpu2::interactive::step::Beside (*beside)[25]) {
+        for (int k = 0; k < S; ++k) {
+            px[k] = std::fmod(0.5 + 0.7548776662466927 * (k + 1), 1.0), py[k] = std::fmod(0.5 + 0.5698402909980532 * (k + 1), 1.0);
+            int put[2] = {0, 9};
+            for (int dy = -2; dy <= 2; ++dy)
+                for (int dx = -2; dx <= 2; ++dx) {
+                    const double ax = dx + 0.5 - px[k], ay = dy + 0.5 - py[k];
+                    beside[k][put[std::max(std::abs(dx), std::abs(dy)) > 1]++] = {float(0.1 * (ax * ax + ay * ay)), dx, dy};
+                }
+            const auto nearer = [](const auto& a, const auto& b) { return a.far < b.far; };
+            std::sort(beside[k], beside[k] + 9, nearer), std::sort(beside[k] + 9, beside[k] + 25, nearer);
+        }
+    }
+    bool cardStep(const View& nv, const async::CpuScene& scene, const ObjectStore& store, unsigned w, unsigned h, unsigned threads, double angle, const std::function<void()>& lookForLamps) {
+        namespace st = xpu2::interactive::step;
+        namespace rl = xpu2::interactive::rhealight;
+        // (A part of the light alone is there to be looked at, and checked, here.)
+        if (op.lightCore || op.lightShow || op.edgeRays <= 0 || nv.kind == View::Directional || cardNever_ == plainMade_) return false;
+        const cpu::Plan& plan = *scene.plan;
+        StepLaps& lap = stepLaps();
+        st::Given g;
+        st::Args& a = g.rules;
+        const auto& eye = job_.s.eye;
+        for (int i = 0; i < 3; ++i) {
+            a.at[i] = eye.at[i], a.past[i] = eye.past[i], a.focal[i] = eye.focal[i];
+            for (int j = 0; j < 3; ++j) a.axes[i][j] = eye.axes[i][j];
+        }
+        a.flat = job_.s.flat, a.ortho = nv.kind == View::Orthographic;
+        a.w = w, a.h = h, a.step = stride, a.gw = (w - 1) / stride + 2, a.gh = (h - 1) / stride + 2, a.cw = a.gw - 1, a.ch = a.gh - 1;
+        a.jump = float(op.jump), a.crease = float(op.creaseCos), a.contrast = float(op.lightContrast), a.edgeCrease = float(op.edgeCrease), a.edgeContrast = float(op.edgeContrast);
+        g.passes = std::clamp(op.lightWide, 0, WideLight::MostPasses), a.soft = op.lightWide > 0;
+        a.guesses = op.lightGuess > 0 && op.lightFirst;
+        if (const double across = op.hybridFade > 0 ? op.hybridFade / std::max(1u, stride) : 0.0; across > 0.5) {  // (hybridFadeGrid's own)
+            const double sigma = std::min(across * 0.5, 32.0);
+            a.fades = 1, a.reach = std::min(st::FadeMost, std::max(1, int(std::ceil(2.0 * sigma))));
+            for (int k = 0; k <= a.reach; ++k) a.fade[k] = float(std::exp(-0.5 * (k / sigma) * (k / sigma)));
+        }
+        a.rays = std::clamp(op.edgeRays, 1, st::RaysMost);
+        double px[16], py[16];
+        st::Beside beside[16][25];
+        outlineRays(a.rays, px, py, beside);
+        for (int k = 0; k < a.rays; ++k) a.px[k] = float(px[k]), a.py[k] = float(py[k]);
+        g.beside = &beside[0][0], g.ranks = &meshRank_, a.rankLast = ranks_ ? ranks_ - 1 : 0;
+        if (const LensView* glass = nv.lensView()) {
+            const LensFrame& frame = nv.lensFrame();
+            a.glass = 1, a.axis[0] = float(frame.axisX), a.axis[1] = float(frame.axisY), a.slopeMost = float(glass->most);
+            for (int k = 0; k < 3; ++k) a.per[k] = float(frame.per[k]);
+            for (int k = 0; k <= st::GlassSteps; ++k) {
+                const double t = glass->most * k / st::GlassSteps;
+                glass->through(t * t, a.through[k]);
+            }
+        }
+        g.table = cardTable;
+        // (A Render Boolean's drag: the answers of the step before stand there where that one was drawn there.)
+        g.keeps = answering_ == 2 && !(answered_ && answersOnCard_) ? 1 : answering_;
+        job_.s.soft = nullptr, job_.s.softW = int(a.gw), job_.s.softH = int(a.gh), job_.s.softStep = float(a.step);  // (where they lie, the card knows)
+        g.job = &job_;
+        g.turn = [&](unsigned grain) { lightTurn(grain); };
+        g.whileGrid = lookForLamps;
+        g.lamps = [&](std::vector<st::Given::Seen>& to) {
+            lookForLamps();
+            for (const auto& o : lampsSeen_.lamps)
+                if (o.x0 < o.x1 && o.y0 < o.y1) to.push_back({{o.x0, o.y0, o.x1, o.y1, nullptr}, o.seen.data(), o.key});
+        };
+        const auto nodeAt = [&](size_t k) { return std::pair<double, double>(std::min<double>(double(k % a.gw) * a.step, w - 1) + 0.5, std::min<double>(double(k / a.gw) * a.step, h - 1) + 0.5); };
+        std::vector<std::uint8_t> kinds;
+        g.cells = [&](const unsigned char* cells, const unsigned short* ranks, const unsigned char* kindsAre, std::vector<st::Detail>& details, unsigned* behindAt, size_t& blocks) {
+            const size_t count = size_t(a.cw) * a.ch;
+            cells_.resize(count), cellRank_.resize(count), skyCells_.clear();
+            for (size_t c = 0; c < count; ++c) {
+                cells_[c] = cells[c] & st::CellBits, cellRank_[c] = ranks[c];
+                behindAt[c] = cells[c] & st::CellSky ? unsigned(skyCells_.size()) + 1u : 0u;
+                if (cells[c] & st::CellSky) skyCells_.push_back(std::uint32_t(c));
+            }
+            blocks = skyCells_.size();
+            if (blocks) kinds.assign(kindsAre, kindsAre + size_t(a.gw) * a.gh);
+            const size_t points = sortDetails(a.cw, a.ch, a.step, w, h);
+            static_assert(sizeof(Detail) == sizeof(st::Detail));
+            details.resize(details_.size());
+            if (!details_.empty()) std::memcpy(static_cast<void*>(details.data()), details_.data(), details_.size() * sizeof(Detail));
+            return points;
+        };
+        // The environment behind the picture, for the cells where it shows: all of a cell whose four corners see it as the grid has it (sample), a
+        // pixel's own place in the others.
+        g.behind = [&](float* rgb) {
+            const auto began = std::chrono::steady_clock::now();
+            const auto sees = [&](size_t k) { return kinds[k] == 2; };
+            skyPlaces_.of = nullptr, skyPlaces_.light = nullptr;
+            if (backdrop_) placeSky(nv, plan, a.gw, a.gh, threads, sees, nodeAt);
+            const bool nodes = !backdrop_ || veils_.scene;
+            if (nodes) {
+                skyNodes_.resize(kinds.size() * 3);
+                parallel(threads, a.gh, [&](size_t j) {
+                    for (size_t k = j * a.gw; k < (j + 1) * a.gw; ++k)
+                        if (sees(k)) skyOf(nv, plan, store, nodeAt(k).first, nodeAt(k).second, &skyNodes_[k * 3]);
+                });
+            }
+            constexpr size_t Part = 16;
+            parallel(threads, (skyCells_.size() + Part - 1) / Part, [&](size_t part) {
+                for (size_t s = part * Part; s < std::min(skyCells_.size(), (part + 1) * Part); ++s) {
+                    const size_t cell = skyCells_[s], i = cell % a.cw, j = cell / a.cw, k = j * a.gw + i;
+                    const unsigned x0 = unsigned(i) * a.step, y0 = unsigned(j) * a.step;
+                    const bool whole = sees(k) && sees(k + 1) && sees(k + a.gw) && sees(k + a.gw + 1);
+                    const double x1 = std::min<double>(double(i + 1) * a.step, w - 1), y1 = std::min<double>(double(j + 1) * a.step, h - 1);
+                    for (unsigned y = y0; y < std::min(y0 + a.step, h); ++y)
+                        for (unsigned x = x0; x < std::min(x0 + a.step, w); ++x) {
+                            float* to = rgb + ((s * a.step + (y - y0)) * a.step + (x - x0)) * 3;
+                            if (!whole) {
+                                skyOf(nv, plan, store, x + 0.5, y + 0.5, to);
+                                continue;
+                            }
+                            const double tx = x1 > x0 ? std::clamp((x - double(x0)) / (x1 - x0), 0.0, 1.0) : 0.0, ty = y1 > y0 ? std::clamp((y - double(y0)) / (y1 - y0), 0.0, 1.0) : 0.0;
+                            const double wt[4] = {(1 - tx) * (1 - ty), tx * (1 - ty), (1 - tx) * ty, tx * ty};
+                            surface::Ray past;
+                            if (backdrop_ && skyPlaces_.between(k, a.gw, wt, to)) continue;
+                            if (backdrop_ && nv.ray(x + 0.5, y + 0.5, past) && !veils_.before(past)) ObjectStore::beyond(plan, past, to);
+                            else
+                                for (int c = 0; c < 3; ++c)
+                                    to[c] = !nodes ? 0.0f : float(wt[0] * skyNodes_[k * 3 + c] + wt[1] * skyNodes_[(k + 1) * 3 + c] + wt[2] * skyNodes_[(k + a.gw) * 3 + c] + wt[3] * skyNodes_[(k + a.gw + 1) * 3 + c]);
+                        }
+                }
+            });
+            besideSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+        };
+        g.skies = [&](const float* places, size_t count, float* rgb) {
+            constexpr size_t Part = 64;
+            parallel(threads, (count + Part - 1) / Part, [&](size_t part) {
+                for (size_t k = part * Part; k < std::min(count, (part + 1) * Part); ++k) skyOf(nv, plan, store, places[2 * k], places[2 * k + 1], rgb + 3 * k);
+            });
+        };
+        // (As coverEdges shades them: lightNode, by the processor's own copy of the store.)
+        g.others = [&](const float* places, size_t count, float* rgb) {
+            parallel(threads, count, [&](size_t k) {
+                const double x = places[2 * k], y = places[2 * k + 1];
+                float* const to = rgb + 3 * k;
+                surface::Ray ray;
+                to[0] = to[1] = to[2] = 0;
+                if (!nv.ray(x, y, ray)) return;
+                ray.mask = 1u;
+                async::CpuBackend backend{scene};
+                const resume::Hit hit = backend.trace(ray);
+                if (hit.geom == ~0u) skyOf(nv, plan, store, x, y, to);
+                else {
+                    Node o;
+                    const double d = nv.depthOf(nv.camera(hit.point)), foot = ObjectStore::footprint(nv, angle, d);
+                    const D3 nn = nv.toward(D3{hit.normal.x, hit.normal.y, hit.normal.z}, hit.point);
+                    o.kind = 1, o.obj = hit.geom + 1, o.depth = float(d), o.w = nv.wOf(d), o.at[0] = float(x), o.at[1] = float(y), o.phase = std::uint8_t(k & 15);
+                    o.n[0] = float(nn.x), o.n[1] = float(nn.y), o.n[2] = float(nn.z);
+                    const bool found = store.lookup(hit.point, nn, D3{ray.direction.x, ray.direction.y, ray.direction.z}, foot, o.rgb, o.conf, nullptr, op.lookupUp, o.obj, nullptr, &o.learned);
+                    lightNode(scene, backend, store, ray, hit, nn, foot, found, o);
+                    std::copy_n(o.rgb, 3, to);
+                    lampsSeen_.over(unsigned(x), unsigned(y), o.depth, to);
+                }
+                throughGlass(nv, unsigned(x), unsigned(y), to);
+            });
+        };
+        if (lap.on) g.lap = [&](const char* what) { lap(what); };
+        st::Made made;
+        if (!cardPicture(g, made)) {
+            if (made.never) cardNever_ = plainMade_;
+            if (made.why && cardWhyNot != made.why) {
+                cardWhyNot = made.why;
+                std::printf("MoonRay XPU2: Rhea: the processor draws this view's drags: %s\n", made.why);
+                std::fflush(stdout);
+            }
+            return false;
+        }
+        const st::Counts& c = made.counts;
+        onCard = true, drawnOnCard = made.drawn, ++cardSteps;
+        for (Answers& o : answers_)
+            if (!o.blocks.empty()) o.letGo();
+        answered_ = answersOnCard_ = answering_ != 0, answersTaken = made.stood;
+        const size_t points = size_t(a.gw) * a.gh + made.details;
+        rays = points, edgeRays = made.details, unknown = points ? double(c.unknown) / double(points) : 0.0, coarseOnly = coarseUp = firstLooks = 0;
+        lightPoints = points + c.guesses + c.lost, lightCalls = 2 + (c.guesses ? 1 : 0) + (c.lost ? 1 : 0), covered = c.edges, coverShaded = c.lost + c.lostSky;
+        cardRays = points + size_t(c.edges) * size_t(a.rays), coarseSkipped = true, stages = std::max(1u, op.rings) + 1;
+        return true;
+    }
     xpu2::interactive::rhealight::Job job_;
     bool lamps_ = false;  // the scene has lights beside its environment
 public:
@@ -4964,6 +5167,13 @@ private:
         }
     };
     void tallied(const Tally& t) { lightRays += t.all.rays, lightMatters += t.all.matters, lightLongest += t.all.longest; }
+    // The settings of a call of points so many pixels apart.
+    void lightTurn(unsigned grain) {
+        if (!job_.s.tolds) return;
+        job_.s.grain = float(std::max(1u, grain)), job_.s.turn = toldTurn_++;
+        job_.s.lampRays = grain > 1 ? std::clamp(op.lightShadowLamps, 0, 64) : std::min(1, op.lightShadowLamps);
+        job_.s.farRays = grain > 1 ? std::clamp(op.lightShadowFar, 0, 64) : std::min(1, op.lightShadowFar);
+    }
     // Points shaded: by the card (its answers where they came back, there until the next call), or on the CPU by the same
     // source; null: not taken. grain: how far apart they stand, in pixels. meanwhile: done while the card is at them (left
     // undone on the CPU). taking: takes them as they come, after that (not called where they come together).
@@ -4972,11 +5182,7 @@ private:
         namespace rl = xpu2::interactive::rhealight;
         const auto began = std::chrono::steady_clock::now();
         const rl::Lit* back = nullptr;
-        if (job_.s.tolds) {
-            job_.s.grain = float(std::max(1u, grain)), job_.s.turn = toldTurn_++;
-            job_.s.lampRays = grain > 1 ? std::clamp(op.lightShadowLamps, 0, 64) : std::min(1, op.lightShadowLamps);
-            job_.s.farRays = grain > 1 ? std::clamp(op.lightShadowFar, 0, 64) : std::min(1, op.lightShadowFar);
-        }
+        lightTurn(grain);
         if (op.lightCore) {
             lits_.resize(count);
             rl::Lit* out = lits_.data();
@@ -5051,6 +5257,7 @@ private:
         void letGo() { *this = Answers{}; }
     } answers_[2];
     bool answered_ = false;  // they hold a picture's
+    bool answersOnCard_ = false;  // and that one was drawn on the card, which has them (cardStep)
     int answering_ = 0;      // this picture's keepsAnswers
     std::vector<const xpu2::interactive::rhealight::Lit*> each_[2];
     std::vector<xpu2::interactive::rhealight::Ask> askNew_;
@@ -5091,7 +5298,7 @@ private:
         if (!answering_ || op.lightCore || !cardMet) return Lits{lightNow(scene, asks_.data(), count, threads, grain, meanwhile, taking)};
         Answers& a = answers_[kind];
         const size_t keys = kind ? size_t(w) * h : count;
-        bool stand = answering_ == 2 && answered_ && a.w == w && a.h == h && a.at.size() == keys && a.held + count <= Answers::Most;
+        bool stand = answering_ == 2 && answered_ && !answersOnCard_ && a.w == w && a.h == h && a.at.size() == keys && a.held + count <= Answers::Most;
         const rl::Met* met = stand ? cardMet(job_, asks_.data(), count) : nullptr;
         if (!met) a.lay(keys, w, h), stand = false;
         ++a.turn;
@@ -5131,7 +5338,7 @@ private:
         const rl::Lit* back = fresh ? lightNow(scene, askNew_.data(), fresh, threads, grain, meanwhile) : nullptr;
         if (fresh && !back) return Lits{};
         if (!fresh && meanwhile) meanwhile();
-        a.held = before + slotIn_[parts], answered_ = true;
+        a.held = before + slotIn_[parts], answered_ = true, answersOnCard_ = false;
         parallel(threads, parts, [&](size_t part) {
             size_t from = askIn_[part];
             std::uint32_t next = std::uint32_t(before + slotIn_[part]);

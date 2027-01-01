@@ -52,7 +52,7 @@ def build_gpu(source, out, report):
         'ptx_chain': ('async_adaptive.cu', out / 'adaptive', FAST_FLAGS),
     }
     with ThreadPoolExecutor(len(jobs)) as pool:
-        futures = {k: pool.submit(compile_ptx, source, d, unit, HEADERS + (('rhea_light_core.h',) if k == 'ptx_rhea' else ()), flags + QMC) for k, (unit, d, flags) in jobs.items()}
+        futures = {k: pool.submit(compile_ptx, source, d, unit, HEADERS + (('rhea_light_core.h', 'rhea_light_data.h') if k == 'ptx_rhea' else ()), flags + QMC) for k, (unit, d, flags) in jobs.items()}
         for k, f in futures.items():
             ptx, log = f.result()
             report[k] = str(ptx)

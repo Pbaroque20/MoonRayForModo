@@ -2923,16 +2923,17 @@ joint pulled: "if we can get this as immediate feedback instead of a fade in". M
 graphics card. Four things of ours stood in its way, and it in ours.
 
 **The card's turns.** Windows gives a card to one program's work at a time, and under this driver a launch of ours runs to its end before Modo's
-view gets any (hardware scheduling is off by default on Windows 10, and the priority of a process changes nothing). A launch of the details'
-light takes 38 ms at 1920 x 1080; Modo's view needs two or three turns for a picture. So
+view gets any (hardware scheduling is off by default on Windows 10, and the priority of a process changes nothing). XPU2's launches at rest take
+up to 0.18 s. So *a press frees the card at once* (`GpuLane::leaveOff`). The refining is stopped in the middle of its launch: the counter its
+threads take their work from is set past the end, and each path is cut at its next surface. Nothing is lost by it: the samples begun are put by
+as those are that wait for the processor, and taken up again (`Rest`, `goOn`) should the mouse be let go with nothing moved. The kit says that the
+mouse is down for as long as it is.
 
-- *Rhea's light goes in pieces* (`Launch::ticks`, `XPU2_SESSION_RHEA_PIECE_MS`, 6): each thread looks at the clock before it traces, leaves off
-  once the piece is over and keeps the point it is at (`InHand`); the next launch goes on from there. The next piece is asked for as the one
-  before it ends, sized by how fast the points went.
-- *A press frees the card at once* (`GpuLane::leaveOff`). XPU2's refining is stopped in the middle of its launch: the counter its threads take
-  their work from is set past the end, and each path is cut at its next surface. Nothing is lost by it: the samples begun are put by as those are
-  that wait for the processor, and taken up again (`Rest`, `goOn`) should the mouse be let go with nothing moved. The kit says that the mouse is
-  down for as long as it is.
+*Tried and taken out: Rhea's light in pieces.* The launch of the details' light takes 38 ms at 1920 x 1080, and Modo's view needs two or three
+turns of the card for a picture. So each thread of it was to leave off after 6 ms, and the next launch to go on with what it had in hand. This was
+built that evening and thought to be at work, and was not: the clock it went by was asked for only in a scene with a heat map. With that put
+right, the light went in four pieces and took 48 ms for 41, Rhea showed 50 to 54 pictures in four seconds for 51 to 61, and Modo's own view 145
+to 172 for 149 to 174. So it goes whole. What made Modo's view smoother is the rest of this section.
 
 **Modo's turns.** Windows hands a program its timers and its painting last, after every message of the mouse. Where Modo takes 50 ms for each
 move (it bends a dragon anew), the next move waits by then, and neither the kit's looks at the drag nor its pictures ever had a turn: seven looks
@@ -2975,4 +2976,74 @@ In Modo's window, an RTX 3090 and a processor of 2013:
 | A mesh of 120,000 triangles copied: its picture after | 4.0 s | 2.0 s |
 | From a finished picture to the screen | up to 35 ms, on Modo's thread | none of its thread |
 
-`MOONRAY_MODO_LIVE_WINDOW=0`, `XPU2_SESSION_RHEA_PIECE_MS=0`: as before, to compare.
+`MOONRAY_MODO_LIVE_WINDOW=0`: as before, to compare.
+
+## 71. A view drawn on the graphics card, whole (2026-12-31)
+
+The user: "lets move grid outlines and handoff to the graphics card". A step of a drag was two launches of the light on the card (52) with the
+processor's work before, between and after them. On the AC Cobra at 1920 x 1080 that was 52 ms of the card's and 32 of the processor's, and while
+the one was at it the other had nothing to do: the grid's points made into nodes, their broad light smoothed, the cells told apart, the outlines
+found and smoothed, the picture painted and copied.
+
+All of it is done where the light's answers lie now (`xpu2/interactive/async_step.cu`, twenty-seven plain CUDA kernels; `step_card.h` launches
+them; `ObjectWarp::cardStep` hands the view over). The answers of a step, 64 MB, never cross the bus: one picture ready to draw does, 8 MB. In
+their order:
+
+| On the card | In the processor's way |
+|---|---|
+| the grid's points asked for, once a size of picture; the light's launch | `shadeTogether` |
+| nodes of the answers; their broad light smoothed in four passes; what the store has seen eased into what it has not; the estimated light of the few between, a launch of their own | `takeLit`, `WideLight`, `hybridFadeGrid`, `guessTogether` |
+| each node's colour, which cells are one smooth surface, and where an outline may be | `lightColour`, `smoothBare`, `edgesAbout` |
+| the details' points; the light's second launch | `ringTogether` |
+| the smooth cells' pixels, the details' own, lamps before them and a lens over all | `ringTogether`, `LampsSeen::over`, `throughGlass` |
+| the outlines found, their rays (a launch of hits alone), each ray's colour from the pixel about it that shows the same | `coverEdges` |
+| the display's table | `DisplayTable::row` |
+
+**What the processor still does**, most of it while the card is at the light:
+- *the details' list in the order of their materials* (`sortDetails`, 0.3 ms), from the cells the card found;
+- *the environment behind the picture*. Where a cell sees it at a corner, its pixels' colours are looked up as before (`ObjectStore::beyond`,
+  `SkyPlaces`) and sent. A pixel that sees it through a gap with none of its cell's corners there is asked for by itself;
+- *the few rays of outlines whose surface no pixel about them shows* (fifty to seventy a step of the Cobra). A launch lasts as long as its
+  longest point's rays one after another, 6 ms for those fifty; twelve threads with nothing else to do have them in under 1.
+
+**A Render Boolean's drag** has its answers kept from step to step (66), and has them on the card now: a place asks by rays alone what it shows,
+and one that shows what it did is left as it lies. Nothing of it goes over the bus either.
+
+**Brought home only when asked for.** What the processor reads of a picture (its colours, how far each is trusted, its depths) is fetched once
+somebody does (`Realtime::home`): XPU2's frame after the release, which folds it in; a picture that is not shown through the display's table.
+Through a lens that spreads light (63) the picture comes home at each step, for its glow is worked out from the whole of it there.
+
+**Its memory**, a quarter of a gigabyte at 1920 x 1080, is asked for as the mouse goes down (`StepCard::warm`): at the drag's first step it took
+0.2 s. A card that has none left gives back what this had of it and is not asked again (`fits`), for the textures have more use for it; the
+processor draws from there on.
+
+**Left to the processor whole:** a scene with a material that the card does not read (told once, in words), a part of the light looked at alone,
+any look but the live materials.
+
+**Proven** with both ways drawing the same views one after the other (`XPU2_SESSION_RHEA_PICTURE_CHECK=1`, or a folder to have both pictures in):
+the Cobra's drag at 1920 x 1080 is 0.03 to 0.05 of 255 apart on average, one pixel in a thousand by more than 4, all of these behind the
+windscreen, where the light is an estimate by rays that are others at each drawing. `tests/test_rhea_step_card.py` has the kernels run on the
+processor, CUDA's own words taken away, against `wide_light.h`, `display_lut.h` and a picture with sixty-four places a pixel.
+
+One step of the Cobra's camera, both ways on one build one after the other (an RTX 3090 and a processor of 2013, outside Modo), in ms:
+
+| | The processor | The card |
+|---|---|---|
+| the grid's light | 16.0 | 10.9 |
+| its nodes, the broad light smoothed and eased in, the cells told apart | 12.8 | 1.7 |
+| the details' light | 45.6 | 39.2 |
+| the smooth cells' pixels and the details' own | beside it | 1.4 |
+| outlines | 7.9 | 2.1 |
+| painted, handed over | 0.8 | 1.5 |
+| in all, with what goes before and after | 84.4 | 58.6 |
+
+A cutter pulled through a model of 30 parts at 1920 x 1598, its answers kept: 250 and 187. In Modo's window: 57 to 62 pictures of the Cobra in a
+drag of four seconds, 50 in the first one after opening (about 44 and 36 before), with Modo drawing its own view 37 to 44 times a second beside
+it (33 to 37); the cutter 4 to 6 pictures a second (4); a joint of the dragon 38 to 40 in four seconds, as before, for its time goes into the
+pose and its tree.
+
+Tried and left out: the points that took longest a step ago begun first, so that none is left alone on the card at the end. 42.5 ms for the
+details' light, 40.8 without.
+
+`XPU2_SESSION_RHEA_PICTURE_CARD=0`: by the processor, as before, and so it is where the kernels' file is missing or the driver refuses it.
+Nothing of this is a shader: OptiX compiles no more than it did, and the driver makes these kernels in 0.45 s, the first time.

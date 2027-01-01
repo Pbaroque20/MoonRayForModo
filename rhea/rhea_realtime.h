@@ -69,6 +69,8 @@ struct RealtimeOptions {
     bool storeAlbedo = false;
     // An investigation of phase one: each picture drawn from the store (its colour, depth, state) written into this folder
     // as phase1-<n>.bin (objectInto; XPU2_SESSION_RHEA_PHASE1_DUMP). Empty: none.
+    bool pictureCheck = false;       // each view drawn by the card and by the processor, and compared (checkCard)
+    std::string pictureCheckFolder;  // and both kept there
     std::string phaseOneDump;
     // View-dependent light (DESIGN.md 35; ObjectWarp::Options::specular): the store keeps each surface's specular light
     // beside the light reflected toward the view that saw it (learning traces each pixel's first hit and its mirror ray),
@@ -198,6 +200,7 @@ public:
             next.w.swap(warped.w), next.depth.swap(warped.depth), next.state.swap(warped.state), next.from.swap(warped.from);
             next.color.swap(warped.color), next.doubt.swap(warped.doubt);
         }
+        away = false;  // (and with it a picture that the card alone has)
         last = Shown{}, warped = std::move(next), lastKind = 0, lastLaid = Laid{};
         mesh.clear();
         store.clear(), taught = 0;
@@ -293,6 +296,7 @@ public:
         Warped next;
         next.w.swap(warped.w), next.depth.swap(warped.depth), next.state.swap(warped.state), next.from.swap(warped.from);
         next.color.swap(warped.color), next.doubt.swap(warped.doubt);
+        away = false;  // (and with it a picture that the card alone has)
         objectWarp.keepsAnswers = !op.light ? 0 : objectWarp.answersKept() && !movedSince(b) ? 2 : step ? 1 : 0;
         last = Shown{}, warped = std::move(next), lastKind = 0, lastLaid = Laid{};
         mesh.clear();
@@ -453,6 +457,7 @@ public:
     size_t phaseOneDumps = 0;
     void dumpPhaseOne(unsigned w, unsigned h) {
         const size_t n = size_t(w) * h;
+        home();
         if (warped.color.size() != n * 3 || warped.depth.size() != n || warped.state.size() != n) return;
         const std::string path = op.phaseOneDump + "/phase1-" + std::to_string(++phaseOneDumps) + ".bin";
         std::FILE* f = std::fopen(path.c_str(), "wb");
@@ -537,13 +542,19 @@ public:
             fill(false);
             return onStage(out);
         };
-        if (!objectWarp.draw(nv, *traceScene, store, w, h, warped.color, warped.w, warped.depth, warped.state, warped.doubt, stage)) return false;
+        away = false;
+        if (op.pictureCheck && objectWarp.cardPicture && checkCard(nv, w, h, stage)) objectWarp.onCard = false;
+        else if (!objectWarp.draw(nv, *traceScene, store, w, h, warped.color, warped.w, warped.depth, warped.state, warped.doubt, stage)) return false;
         objectDrawn = true;
+        // (Drawn on the card, it is there alone: brought here now, but where it goes to the screen from there and nobody has asked for more.)
+        away = objectWarp.onCard;
+        if (away && !(coloursLater && &out == &warpPicture && objectWarp.drawnOnCard)) home();
         if (!op.phaseOneDump.empty()) dumpPhaseOne(w, h);
         const auto converting = std::chrono::steady_clock::now();
         if (&out == &warpPicture) objectLaid = mine;
         coloursDue = coloursLater && &out == &warpPicture, depthsDue = coloursDue || (depthsLater && &out == &warpPicture);
-        if (coloursDue)
+        if (away) landed = n - size_t(std::min(1.0, objectWarp.unknown) * double(n));
+        else if (coloursDue)
             parallel(drew, h, [&](size_t y) { landed.fetch_add(size_t(std::count(warped.state.begin() + y * w, warped.state.begin() + (y + 1) * w, 1)), std::memory_order_relaxed); });
         else fill(!depthsDue);
         convertSeconds += std::chrono::duration<double>(std::chrono::steady_clock::now() - converting).count();
@@ -559,10 +570,82 @@ public:
     bool depthsLater = false, depthsDue = false, coloursLater = false, coloursDue = false;
     double convertSeconds = 0;  // the last picture laid out and copied from the drawing
     // The colours of the last picture drawn, three a pixel, while they are nowhere else (coloursLater); null: its picture has them.
-    const float* drawnColours() const { return coloursDue && !warped.color.empty() ? warped.color.data() : nullptr; }
+    const float* drawnColours() const { return coloursDue && !away && !warped.color.empty() ? warped.color.data() : nullptr; }
+    // A picture drawn on the graphics card and there alone (ObjectWarp::onCard), brought to where the processor's own are. Whoever reads the last
+    // picture past a drag's steps asks for this first, on the thread that draws (XPU2's frame folds it in, the next move's warp starts from it).
+    // fetch: the session's, from the card's lane: five numbers a pixel (StepCard::home); false: it has none any more.
+    std::function<bool(const std::function<void(const float*, size_t)>&)> fetch;
+    void home() {
+        if (!std::exchange(away, false)) return;
+        const View& v = warped.view;
+        const size_t w = v.width, h = v.height, n = w * h;
+        const double flat = v.flatBy();
+        bool came = false;
+        const auto take = [&](const float* five, size_t pixels) {
+            if (pixels != n) return;
+            warped.color.resize(n * 3), warped.w.resize(n), warped.depth.resize(n), warped.state.resize(n), warped.doubt.resize(n);
+            parallel(std::max(1u, objectWarp.op.threads), h, [&](size_t y) {
+                const float* from = five + y * w * 5;
+                for (size_t i = y * w; i < (y + 1) * w; ++i, from += 5) {
+                    for (int c = 0; c < 3; ++c) warped.color[i * 3 + c] = from[c];
+                    const bool there = from[4] > 0;
+                    warped.w[i] = there ? double(from[4]) : -1.0, warped.depth[i] = !there ? 0.0f : flat > 0 ? float((1.0 - from[4]) * flat) : 1.0f / from[4];
+                    warped.state[i] = from[3] > 0 ? 1 : 2, warped.doubt[i] = std::clamp(1.0f - from[3], 0.0f, 1.0f);
+                }
+            });
+            came = true;
+        };
+        if (fetch && fetch(take) && came) return;
+        warped.valid = false, warped.color.clear(), warped.state.clear(), warped.doubt.clear(), warped.depth.clear();
+    }
+    bool away = false;  // it is to be brought here yet
+    // The view drawn on the card and by the processor, one after the other, and how far they are apart, in words; the processor's is the one that
+    // is shown then (XPU2_SESSION_RHEA_PICTURE_CHECK=1; a folder: both of each view in it, as PFM files).
+    bool checkCard(const View& nv, unsigned w, unsigned h, const std::function<bool()>& stage) {
+        const size_t n = size_t(w) * h;
+        const int keeps = objectWarp.keepsAnswers;
+        if (!objectWarp.draw(nv, *traceScene, store, w, h, warped.color, warped.w, warped.depth, warped.state, warped.doubt, stage)) return false;
+        if (!objectWarp.onCard) return true;  // (the processor's alone)
+        const double cardSeconds = objectWarp.seconds;
+        const size_t stood = objectWarp.answersTaken;
+        away = true, home();
+        const std::vector<float> card = warped.color, depths = warped.depth;
+        const std::vector<std::uint8_t> states = warped.state;
+        const size_t cardEdges = objectWarp.covered, cardDetails = objectWarp.edgeRays;
+        const double cardUnknown = objectWarp.unknown;
+        objectWarp.cardPicture = nullptr, objectWarp.keepsAnswers = keeps ? 1 : 0;
+        if (!objectWarp.draw(nv, *traceScene, store, w, h, warped.color, warped.w, warped.depth, warped.state, warped.doubt, stage)) return false;
+        if (keeps) objectWarp.answersAreOnCard();  // (where its own lie still, for the next step)
+        if (card.size() != n * 3 || warped.color.size() != n * 3) return true;
+        const auto shown = [](float v) { return std::pow(std::clamp(v, 0.0f, 1.0f), 1.0f / 2.2f) * 255.0f; };
+        size_t far[4] = {0, 0, 0, 0}, deep = 0, other = 0;
+        double sum = 0;
+        for (size_t i = 0; i < n; ++i) {
+            float most = 0;
+            for (int c = 0; c < 3; ++c) most = std::max(most, std::fabs(shown(card[i * 3 + c]) - shown(warped.color[i * 3 + c])));
+            sum += most, far[0] += most > 1, far[1] += most > 4, far[2] += most > 16, far[3] += most > 64;
+            deep += std::fabs(depths[i] - warped.depth[i]) > 1e-3f * std::max(depths[i], warped.depth[i]), other += states[i] != warped.state[i];
+        }
+        std::printf("MoonRay XPU2: Rhea: the card's picture against the processor's: %.3f of 255 apart on average; %zu pixels by more than 1, %zu than 4, %zu than 16, %zu than 64 of %zu; "
+                    "%zu of another depth, %zu of another trust\n", sum / double(n), far[0], far[1], far[2], far[3], n, deep, other);
+        std::printf("MoonRay XPU2: Rhea: details %zu and %zu, outlines %zu and %zu, unknown %.4f and %.4f; %.1f ms and %.1f; %zu points stood\n", cardDetails, objectWarp.edgeRays, cardEdges,
+                    objectWarp.covered, cardUnknown, objectWarp.unknown, cardSeconds * 1e3, objectWarp.seconds * 1e3, stood);
+        std::fflush(stdout);
+        ++checks;
+        if (op.pictureCheckFolder.empty()) return true;
+        const auto write = [&](const char* what, const std::vector<float>& rgb) {
+            std::FILE* f = std::fopen((op.pictureCheckFolder + "/" + what + "-" + std::to_string(checks) + ".pfm").c_str(), "wb");
+            if (!f) return;
+            std::fprintf(f, "PF\n%u %u\n-1.0\n", w, h), std::fwrite(rgb.data(), sizeof(float), n * 3, f), std::fclose(f);
+        };
+        write("card", card), write("processor", warped.color);
+        return true;
+    }
+    size_t checks = 0;
     void layDepths() {
         const bool colours = std::exchange(coloursDue, false);
         if (!std::exchange(depthsDue, false)) return;
+        home();
         const RealtimeOutputs& o = warped.outputs;
         const size_t stride = warped.stride, n = warped.depth.size();
         const bool deep = stride && warpPicture.aov.size() == n * stride, coloured = colours && warpPicture.rgba.size() == n * 4 && warped.color.size() == n * 3;
@@ -944,7 +1027,8 @@ public:
         return fresh;
     }
     // How little the store knows of the view it drew last, from 0 (as much as full samples tell) to 1.
-    double doubted() const {
+    double doubted() {
+        home();
         const size_t n = warped.doubt.size();
         if (!n || warped.state.size() != n) return 1.0;
         const size_t rows = 64, each = (n + rows - 1) / rows;
@@ -1556,8 +1640,9 @@ public:
     // doubtOver), as a pixel sample map: spp each of them, 0 the rest (a drag's learning burst renders those alone: the
     // user, 2026-11-29, "the learning burst must be in areas that are not learned"). unknown: how many. Empty where the
     // last picture is not this size.
-    std::vector<unsigned> unknownSamples(unsigned width, unsigned height, unsigned spp, size_t& unknown, double doubtOver = 0.5) const {
+    std::vector<unsigned> unknownSamples(unsigned width, unsigned height, unsigned spp, size_t& unknown, double doubtOver = 0.5) {
         unknown = 0;
+        home();
         const size_t n = size_t(width) * height;
         if (!warped.valid || warped.state.size() != n) return {};
         const bool doubts = warped.doubt.size() == n;

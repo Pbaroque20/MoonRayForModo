@@ -90,50 +90,12 @@ struct ByAngle {
     unsigned under = 0, pad[3] = {};
 };
 constexpr int Angles = 65;  // a table: by the angle's cosine from 0 to 1, seen from outside, then as many from inside
-struct Soft {  // a node of the grid whose smoothed broad reflections a pixel takes (ObjectWarp::softAt)
-    float w = 0, rough = 0;
-    unsigned obj = 0;
-    float back[3] = {}, soft[3] = {};
-};
-
-// A point asked for: its raster place and how (its phase among sixteen; how many times the rays over a lobe, 1, 2 or 4).
-struct Ask {
-    float x = 0, y = 0;
-    unsigned how = 0;
-};
-constexpr unsigned PhaseBits = 15u, MoreShift = 4u, MoreBits = 7u;
-constexpr unsigned WantGuess = 1u << 8;   // the estimated light too where the store has its own (it is eased into it)
-constexpr unsigned GuessOnly = 1u << 9;   // that light alone
-constexpr unsigned UseSoft = 1u << 10;    // its broad reflections from the grid's nodes about it, where they have them
-constexpr unsigned Sure = 1u << 11;       // the store knows all about it: no rays of its own ahead (ownOf)
-
-// A point shaded.
-struct Lit {
-    float point[3] = {0, 0, 0};
-    unsigned geom = ~0u;  // ~0u: nothing met; NoRay
-    float normal[3] = {0, 0, 0}, backX = 0;  // back: its mirror direction about the face itself (ObjectWarp::Node::back)
-    float lit[3] = {0, 0, 0}, conf = 0;     // the light the store gives it
-    float fit[3] = {0, 0, 0}, learned = 0;  // the estimated light, or its object's by the way it faces
-    float mul[3] = {0, 0, 0}, rough = 0;    // its diffuse colour (by its presence)
-    float add[3] = {0, 0, 0};               // its glow, its narrow reflections, what is seen through it
-    unsigned flags = 0;
-    float wide[3] = {0, 0, 0}, backY = 0;   // the light its broad reflections gather
-    float tint[3] = {0, 0, 0}, backZ = 0;   // and how much of it they give back
-};
-constexpr unsigned Seen = 1u, Found = 2u, Guessed = 4u, HasFit = 8u;
-constexpr unsigned Undone = 16u;  // its material is one the card does not read: the CPU's to shade
-constexpr unsigned Kept = 32u;    // its light is the one that stood before lamps were changed, and what they changed of it
-constexpr unsigned RaysShift = 8u, MatterShift = 16u, ShadowShift = 24u;  // what it took: rays, materials read, shadow rays (8 bits each)
-// (Both compilers lay these out alike: each goes over the bus as it lies.)
-static_assert(sizeof(Lit) == 128 && sizeof(Ask) == 12 && sizeof(Soft) == 36 && sizeof(Guess) == 24 && sizeof(Facing) == 64 && sizeof(Plain) == 64 &&
-              sizeof(ByAngle) == 96 && sizeof(Told) == 32 && sizeof(Own) == 112);
-
-// What a ray through a raster place meets and no more (a launch of an outline's rays, Launch::met).
-struct Met {
-    unsigned obj = 0;  // its object plus one, 0: nothing; NoRay
-    float w = 0, n[3] = {0, 0, 0};  // its lifted depth, and the way its face looks, toward the camera, one long
-};
-static_assert(sizeof(Met) == 20);
+}  // namespace xpu2::interactive::rhealight
+// What is asked for, and what comes of it. Taken in here and not above: a program's text has its constants in their order, and a computer
+// that has compiled this one compiles it anew for another text.
+#include "rhea_light_data.h"
+namespace xpu2::interactive::rhealight {
+static_assert(sizeof(Guess) == 24 && sizeof(Facing) == 64 && sizeof(Plain) == 64 && sizeof(ByAngle) == 96 && sizeof(Told) == 32 && sizeof(Own) == 112);
 
 constexpr unsigned ChangedMost = 8;  // the lamps that may change with the light still standing
 // The view's camera and a cell's measures in floats (storeAt): where it stands (and past, what a float leaves of that, far from the
@@ -215,7 +177,6 @@ struct Job {
     U64 facingsMade = 0, skyMade = 0, guessMade = 0, plainMade = 0, softMade = 0, anglesMade = 0, toldMade = 0, stoodMade = 0, goneMade = 0;
     bool toldKept = false;  // the table before the last toldMade is of the same scene
 };
-struct InHand;  // below
 // A launch, as the card reads it (LaunchParams::rheaStore's place).
 struct Launch {
     Settings s;
@@ -233,14 +194,6 @@ struct Launch {
     unsigned* said = nullptr;
     unsigned* blocks = nullptr;
     unsigned count = 0, blockShift = 0;
-    // A launch that leaves off once its time is up (ticks of the card's clock; 0: it goes on to its end). Windows gives the card to another
-    // program between two launches and never within one: Modo's own viewports stood still for as long as one took (rhea/DESIGN.md 70). What each
-    // thread has in hand waits in kept, and the next launch (goesOn) goes on with it, so that nothing is done twice and no thread is waited
-    // for. answered: how many points are done, where the answers do not say so themselves (said).
-    InHand* kept = nullptr;
-    unsigned* answered = nullptr;
-    unsigned long long ticks = 0;
-    unsigned goesOn = 0, pad = 0;
 };
 
 // --- Both devices' atomics (the plain colours and the estimated patches are written as points are shaded) ----------------
@@ -2046,12 +1999,6 @@ struct Point {
     V3 back{0, 0, 0}, face{0, 0, 0}, from{0, 0, 0}, at{0, 0, 0};
     float rough = 0, foot = 0;
     const Own* own = nullptr;  // what its own rays told, ahead of it
-};
-// What a thread of a launch that leaves off has in hand (Launch::kept): a point, which it is, and the ray it was about to send. busy 0: nothing.
-struct InHand {
-    Point p;
-    surface::Ray ray;
-    unsigned at = 0, busy = 0;
 };
 RHEA_IN void begin(Point& p, const Ask& ask, const Own* own = nullptr) {
     p = Point{};
