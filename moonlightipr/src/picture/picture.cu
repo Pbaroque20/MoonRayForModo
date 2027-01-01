@@ -54,6 +54,32 @@ extern "C" __global__ void pictureParted(const float4* picture, const float4* co
     light[i] = m, rest[i] = r, own[i] = o;
 }
 
+// The light of a glitter's flakes (pictureParted's own) spread over the surface that shows them, for a picture that passes, a drag's: the denoiser run a
+// second time for it took 12 of the 53 ms such a picture took, and half of that light stays as it was rendered all the same (kept, below). Five by
+// five places, step apart, those of the same surface: as much facing one way and of one colour as they are. Two runs, at one and at three.
+extern "C" __global__ void pictureSpread(const float4* own, const float4* colour, const float4* normal, unsigned width, unsigned count, int step, float4* spread) {
+    const unsigned i = thread();
+    if (i >= count) return;
+    const int x = int(i % width), y = int(i / width), high = int(count / width);
+    const float4 c = colour[i], n = normal[i];
+    const float share[3] = {6.0f / 16.0f, 4.0f / 16.0f, 1.0f / 16.0f};
+    float sum[3] = {0.0f, 0.0f, 0.0f}, all = 0.0f;
+    for (int down = -2; down <= 2; ++down)
+        for (int across = -2; across <= 2; ++across) {
+            const int u = x + across * step, v = y + down * step;
+            if (u < 0 || v < 0 || u >= int(width) || v >= high) continue;
+            const size_t k = size_t(v) * width + size_t(u);
+            const float4 p = own[k], a = colour[k], b = normal[k];
+            const float facing = n.x * b.x + n.y * b.y + n.z * b.z, long2 = (n.x * n.x + n.y * n.y + n.z * n.z) * (b.x * b.x + b.y * b.y + b.z * b.z);
+            const float other = fabsf(a.x - c.x) + fabsf(a.y - c.y) + fabsf(a.z - c.z);
+            if (facing * facing < 0.81f * long2 || facing < 0.0f || other > 0.15f) continue;
+            const float w = share[across < 0 ? -across : across] * share[down < 0 ? -down : down];
+            sum[0] += w * p.x, sum[1] += w * p.y, sum[2] += w * p.z, all += w;
+        }
+    // (Its own place is of its own surface.)
+    spread[i] = all > 0.0f ? make_float4(sum[0] / all, sum[1] / all, sum[2] / all, own[i].w) : own[i];
+}
+
 // And back: the denoised light by the colour again (none: it was denoised as it is), a share of the flakes' light as rendered and the rest
 // of it denoised (light, cleaned: pictureParted's; none), and the picture's own detail where its noise there allows
 // (Renderer::Impl::keepDetail: noise a number for each square of the picture, none where nothing is kept).

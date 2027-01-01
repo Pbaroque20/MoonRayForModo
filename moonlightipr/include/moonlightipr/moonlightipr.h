@@ -655,6 +655,9 @@ public:
     // Made ready for it (readyQuarter) ahead of time, the first of them does not wait for the denoiser to be made.
     bool setQuarter(bool on);
     bool readyQuarter();
+    // The pictures from here on pass, a drag's steps: the light of metallic flakes is spread by a small filter in place of a second run of the
+    // denoiser.
+    void setPassing(bool on);
     bool quartered() const;
     void setMaxDepth(uint32_t bounces, uint32_t diffuseBounces = 2, uint32_t glossyBounces = 2, uint32_t volumeBounces = 1, bool presenceShadows = true,
                      uint32_t mirrorBounces = 4);

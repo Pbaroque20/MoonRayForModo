@@ -6,6 +6,7 @@
 #include "transform_blend.h"
 #include "glitter_host.h"
 #include "card_picture.h"
+#include "layer_use.h"
 #include "ready_kernels.h"
 #include "step_log.h"
 
@@ -498,6 +499,7 @@ struct Renderer::Impl {
     // How large the picture is; params has what is drawn of it: half its width and height while it is quartered (Renderer::setQuarter).
     uint32_t shownWidth = 0, shownHeight = 0;
     bool quarter = false, enlargerRefused = false;
+    bool passing = false;  // the picture passes, a drag's (Renderer::setPassing): the flakes' light is spread, not denoised by itself
     OptixDenoiser enlarger = nullptr;
     OptixDenoiserSizes enlargerSizes = {};
     Buffer enlargerState, enlargerScratch, enlargerColour;
@@ -1556,7 +1558,13 @@ struct Renderer::Impl {
                 flakeRest.upload(rest.data(), rest.size() * sizeof(float));
             }
         }
-        if (card && parted) run(flakeRest, flakesCleaned);
+        const bool spread = card && parted && passing;
+        if (spread)
+            for (int step : {1, 3}) {
+                Buffer &from = step == 1 ? flakeRest : flakesCleaned, &to = step == 1 ? flakesCleaned : flakeRest;
+                ML_CHECK(pictures.run(CardPicture::Spread, count, at(from), at(albedo), at(normal), unsigned(params.width), unsigned(count), step, at(to)));
+            }
+        else if (card && parted) run(flakeRest, flakesCleaned);
         run(alone || (card && parted) ? lighting : flakeLight.empty() ? beauty : flakeRest, denoised);
         if (stepLog().on) ML_CHECK(cudaDeviceSynchronize()), stepLog()("denoised");
         if (card) {
@@ -1567,7 +1575,7 @@ struct Renderer::Impl {
             if (alone || detail || parted)
                 ML_CHECK(pictures.run(CardPicture::Back, count, at(denoised), alone ? at(albedo) : none, at(beauty), detail ? at(squareNoise) : none, unsigned(params.width),
                                       unsigned(count), CLEAN_TILE, unsigned(params.doneColumns), floor, most, DETAIL_NOISE, parted ? at(flakeMean) : none,
-                                      parted ? at(flakesCleaned) : none, FLAKES_KEPT));
+                                      parted ? at(spread ? flakeRest : flakesCleaned) : none, FLAKES_KEPT));
             return;
         }
         if (alone || !flakeLight.empty()) {
@@ -2536,6 +2544,7 @@ void Renderer::setMaterials(const Material* materials, size_t count, const Layer
     for (const DeviceMaterial& material : table)
         if (material.priority > 0) impl->params.dielectrics = 1;
     for (DeviceMaterial& material : table) {
+        if (material.layerCount) markLayers(&layerTable[material.layerStart], material.layerCount);
         for (unsigned i = 0; i < material.layerCount; ++i)
             if (layerTable[material.layerStart + i].channel == CHANNEL_DISSOLVE || layerTable[material.layerStart + i].channel == CHANNEL_STENCIL)
                 material.flags |= MATERIAL_HAS_PRESENCE;
@@ -3367,6 +3376,7 @@ uint32_t Renderer::width() const { return impl->shownWidth; }
 uint32_t Renderer::height() const { return impl->shownHeight; }
 
 bool Renderer::readyQuarter() { return impl->enlargerReady(); }
+void Renderer::setPassing(bool on) { impl->passing = on; }
 bool Renderer::quartered() const { return impl->quarter; }
 
 bool Renderer::setQuarter(bool on) {

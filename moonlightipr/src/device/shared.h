@@ -116,7 +116,10 @@ const unsigned LAYER_IMAGE = 1, LAYER_INVERT = 2, LAYER_FLIP_RED = 4, LAYER_FLIP
                // into the locator's space by the row's rows, three planar lookups, X (z, y), Y (x, z), Z (x, y), weighted
                // by max(|n_i| - 0.5, 0) ^ (1 + 25 x settings[3], its Blending Hardness); settings[4..9] the layer's
                // UV transform, u from (u, v, 1) then v.
-               LAYER_TRIPLANAR = 1 << 25;
+               LAYER_TRIPLANAR = 1 << 25,
+               // What a look at some channels alone depends on, marked as the layers are packed (layer_use.h): a bump's height, a displaced
+               // surface's slope, whether the surface is there at all.
+               LAYER_FOR_BUMP = 1 << 26, LAYER_FOR_SLOPE = 1 << 27, LAYER_FOR_PRESENCE = 1 << 28;
 // A LAYER_RAMP row's uvSlot for a gradient looked up by the surface's curvature (Modo's Curvature texture), settings[0]
 // the scale: 0.5 flat, more where the surface bulges, less where it hollows.
 const unsigned RAMP_CURVATURE = 255;

@@ -5040,7 +5040,8 @@ ML_INLINE float sampleKey(const DeviceLayer& layer, const Meeting& surface) {
 
 ML_INLINE MappedSlots evalLayers(const DeviceMaterial& material, const DeviceMesh& mesh, unsigned primitive,
                                  float2 barycentrics, float3* channel, float2 shift, float3 position, float footprint = 0.0f,
-                                 const Hit* surface = nullptr, bool asked = false) {
+                                 const Hit* surface = nullptr, bool asked = false, unsigned only = 0u) {
+    // only: a look at some channels alone, by the layers marked for it (LAYER_FOR_BUMP and those after it, layer_use.h); 0: all of them.
     // Whether a ray meets the surface here, at its closest hit (surface) or while it is asked whether the surface is there
     // (absent, position the point in the world): what goes by the point and its normal is known then, worked out where a
     // layer needs it. Heights are looked up before any ray (displacement), and a strand has no triangle.
@@ -5088,6 +5089,7 @@ ML_INLINE MappedSlots evalLayers(const DeviceMaterial& material, const DeviceMes
     const DeviceLayer* layers = reinterpret_cast<const DeviceLayer*>(params.layers) + material.layerStart;
     for (unsigned i = 0; i < material.layerCount; ++i) {
         const DeviceLayer& layer = layers[i];
+        if (only && !(layer.flags & only)) continue;
         const float masked = (layer.flags & LAYER_MASKED) ? masks[(layer.flags >> LAYER_MASK_SHIFT) & (MASK_REGISTERS - 1)] : 1.0f;
         if (layer.channel == LAYER_GROUP_BEGIN) {
             if (level < GROUP_DEPTH) {
@@ -5349,7 +5351,7 @@ ML_INLINE void absent(const DeviceMaterial& material, const DeviceMesh& mesh, un
     channel[CHANNEL_DISSOLVE] = vec(material.dissolve);
     channel[CHANNEL_STENCIL] = vec(0.0f);
     if (material.layerCount) evalLayers(material, mesh, primitive, barycentrics, channel, make_float2(0.0f, 0.0f),
-                                        optixGetWorldRayOrigin() + optixGetWorldRayDirection() * optixGetRayTmax(), 0.0f, nullptr, true);
+                                        optixGetWorldRayOrigin() + optixGetWorldRayDirection() * optixGetRayTmax(), 0.0f, nullptr, true, LAYER_FOR_PRESENCE);
     // What is there of the surface: what the dissolve leaves and the stencil leaves of that, as the plugin gives MoonRay
     // its presence (graph.py).
     float kept = (1.0f - clamp(average(channel[CHANNEL_DISSOLVE]), 0.0f, 1.0f)) * (1.0f - clamp(average(channel[CHANNEL_STENCIL]), 0.0f, 1.0f));
@@ -5781,7 +5783,7 @@ extern "C" __global__ void __closesthit__radiance() {
             #pragma unroll 1
             for (unsigned side = bumped ? 0u : 4u; side < (sloped ? 5u : 4u); ++side) {
                 if (side == 4) {
-                    evalLayers(material, mesh, primitive, uv, coarse, make_float2(0.0f, 0.0f), hit->p, vertexSpacing(mesh, primitive), hit);
+                    evalLayers(material, mesh, primitive, uv, coarse, make_float2(0.0f, 0.0f), hit->p, vertexSpacing(mesh, primitive), hit, false, LAYER_FOR_SLOPE);
                     break;
                 }
                 // A step of the bump's coordinates, taken as a step across the triangle and of the point with it: every
@@ -5793,7 +5795,7 @@ extern "C" __global__ void __closesthit__radiance() {
                 float3 other[CHANNEL_COUNT];
                 evalLayers(material, mesh, primitive,
                            back ? make_float2(uv.x - across.x, uv.y - across.y) : make_float2(uv.x + across.x, uv.y + across.y),
-                           other, make_float2(0.0f, 0.0f), back ? hit->p - moved : hit->p + moved, hit->footprint, hit);
+                           other, make_float2(0.0f, 0.0f), back ? hit->p - moved : hit->p + moved, hit->footprint, hit, false, LAYER_FOR_BUMP);
                 heights[side] = average(other[CHANNEL_BUMP]);
             }
             if (bumped) {
