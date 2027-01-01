@@ -3338,3 +3338,44 @@ far down even after twelve.
 
 *On measuring:* about one pull in five runs at half the card's speed for its first two or three steps, whether the session keeps the card busy
 before it or not, and however long the button was down. Everything else on the screen is drawn by the same card.
+
+**Before the button goes down** (later the same day). Some views take longer than the hand: the user's Lamborghini at 3840 x 2160 had its own
+ready after 0.5 to 0.75 s, Sponza's after 0.15 to 0.25, and a hand that moves as it presses waits for any of them. What a pull needs of the view
+as it is, though, is known long before anybody presses anything. So it is drawn earlier still:
+
+- *right after what was pulled is let go*, with the release's first picture on the screen and before XPU2 goes on refining it
+  (`stillAhead(true)`);
+- *before a frame of the whole view begins*, where the store knows more than such a frame teaches it (`viewKnown`): most pulls come while XPU2 is
+  still at the picture, which goes on for 15 s in the Cobra and for 30 to 50 in those two, after the camera has moved for one;
+- *as a picture is finished* (`readyAtRest`), where the view is not there by then. Before the picture's files are written: the processor is half
+  a second and more at those, by whose end the card had gone down to a quarter of its speed. Of the kind that was pulled last: a Render Boolean's
+  with its light kept.
+
+Nobody waits for it, so it must not be in anybody's way. It goes to the card in launches of 262,144 points (`Given::piece`): the Lamborghini's in
+one had the card for 0.45 s, and Modo's own views with it. Between two of them it is given up for whatever is asked for (`Given::leaves`). And it
+takes nothing from the frame that goes on behind it: it is drawn by the card or not at all (`Realtime::viewForCard`), and the picture, its depths
+and what is told of them are what they were.
+
+XPU2 refines the picture on the screen meanwhile, so that one can no longer be laid under the view as it is drawn. It is laid there once it is
+wanted, as the button goes down or with the first step (`StepCard::putUnder`; `Realtime::screens` counts the pictures kept, and tells whether it
+is another).
+
+*It holds for the light that it was drawn with* (`stillThere`). What differs between that view and a step is laid on the picture, and has to be
+the scene's and not the store's. XPU2 teaches the store while it refines, and the card was sent that light each time it had learned a quarter
+more: a pull 4 s into a frame then had 3,848 of the Cobra's 32,400 tiles to refine, and not 2,786. While the view is there it is sent only once
+it has doubled (`rheaStoreAhead`), which the first step of a camera's drag has always been content with; so a view drawn before a frame lasts to
+its end. And one of another light is drawn again as the button goes down.
+
+*At rest* the release gives as many tiles back to XPU2 as with a view drawn at each press: 2,924, 3,464, 4,039 and 4,331 at four pulls one after
+another, for 2,959, 3,457, 4,035 and 4,388. (A drag of the camera after it shows the inside of the car a little otherwise, 1.3 % of its light in
+the mean: what is told of each place's shadows goes on with each view that is drawn. Held against XPU2's own picture it is neither nearer nor
+farther off.) `XPU2_SESSION_RHEA_VIEW_EARLY=0`: not before the press.
+
+*Not halfway through a session's first frame* either, whose light is another every few seconds. It was tried: XPU2 left off as it does for a
+press, and went on to the same picture, to the last digit. But the rest of a picture comes whole pass by whole pass, and nothing new was on the
+screen for two seconds.
+
+**In Modo's window**, the car's wiper at 1920 x 1080 pulled by a hand that moves as it presses (the button down 0.03 to 0.05 s before): the first
+picture 118 to 129 ms after the first move, and 141 to 242 with the view drawn at the press. The Lamborghini, its preview at 3840 x 2160: 165 and
+172 ms, for 403 before. In the middle of a session's first frame, where the view is drawn at the press as before, it still takes 1.1 to 1.5 s
+there.

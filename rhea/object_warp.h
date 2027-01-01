@@ -2087,6 +2087,11 @@ public:
     // the next (Answers), and a place that shows what it showed is not shaded again. Set before a picture for it alone; 0: nothing is
     // kept, and what was goes; 1: kept from this picture on; 2: and what the last one kept stands.
     int keepsAnswers = 0;
+    // A view for what the card keeps of it, which nobody is shown (Realtime::viewForCard): by the card or not at all; in launches of so many points, and given
+    // up between two of them where leavesOff says so.
+    bool cardAlone = false;
+    size_t inPieces = 0;
+    std::function<bool()> leavesOff;
     bool answersKept() const { return answered_; }
     void answersAreOnCard() { answered_ = answersOnCard_ = true; }
     void letGoAnswers() {
@@ -2217,6 +2222,7 @@ public:
             seconds = since(began);
             return true;
         }
+        if (cardAlone) return false;
         if (wholeFine) color.resize(n * 3), outW.resize(n), outDepth.resize(n), state.resize(n), doubt.resize(n);  // (each pixel is written below)
         else color.assign(n * 3, 0.0f), outW.assign(n, -1.0), outDepth.assign(n, 0.0f), state.assign(n, 2), doubt.assign(n, 1.0f);
         lap("memory");
@@ -4841,6 +4847,7 @@ private:
             }
         }
         g.table = cardTable, g.under = under, g.trails = trails;
+        if (cardAlone) g.piece = inPieces, g.leaves = leavesOff;
         if (under.blur > 0 && eye.angle > 0) a.blur = under.blur / eye.angle, a.sharp = under.sharp;  // (in pixels)
         // (A Render Boolean's drag: the answers of the step before stand there where that one was drawn there.)
         g.keeps = answering_ == 2 && !(answered_ && answersOnCard_) ? 1 : answering_;

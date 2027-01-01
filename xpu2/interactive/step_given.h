@@ -41,6 +41,7 @@ struct Given {
     std::function<void()> whileGrid;
     // The picture that was on the screen before something in the view was changed, for this one to be laid on (rhea/DESIGN.md 73): its four floats a pixel,
     // and a number of it (0: none). first: nothing has changed yet, and this view is what the next ones are told by: it is not painted.
+    // rgba: null where that picture comes later (StepCard::putUnder), as of a view drawn long before anything is pulled.
     struct Under {
         const float* rgba = nullptr;
         std::uint64_t number = 0;
@@ -48,6 +49,10 @@ struct Given {
         unsigned meshes = 0;  // how many the scene has
         float blur = 0, sharp = 0;  // through a lens with depth of field: its radius, and one over the distance it is sharp at
     } under;
+    // For a view that nobody waits for (DESIGN.md 75): its details' light in launches of no more than so many points (0: in one), and whether to leave off between
+    // two of them (Made::left). One launch of a car's at 3840 x 2160 had the card for 0.4 s, and Modo's own views and the next step with it.
+    size_t piece = 0;
+    std::function<bool()> leaves;
     bool trails = true;  // and its points are asked for again only where what moved comes by a way that their light came along (rhealight::Trails)
     // The cells as the card found them (step_abi.h CellBits): the details' list in the order they are to be asked for, and how many points that
     // is; and for each cell where the environment shows at a corner its block of colours, counted from one, and how many blocks.
@@ -63,6 +68,7 @@ struct Made {
     Counts counts;
     size_t details = 0, stood = 0;        // the details' points; how many of all points were not shaded again
     unsigned legs = 0, legsMost = 0;      // the ways kept of this view's light (Given::trails), and room for how many
+    bool left = false;                     // given up part way (Given::leaves)
     bool laid = false;                    // it is laid on the picture under it
     const char* why = nullptr;            // not drawn: what of it is the processor's
     bool never = false;                   // and will be for as long as the materials are these

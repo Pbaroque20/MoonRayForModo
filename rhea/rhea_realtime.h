@@ -21,6 +21,7 @@
 #include <thread>
 #include <numeric>
 #include <string>
+#include <tuple>
 #include <utility>
 
 namespace rhea {
@@ -358,7 +359,7 @@ public:
                 if (o.depthMax >= 0) to.aov[i * stride + size_t(o.depthMax)] = warped.depth[i];
             }
         });
-        copied(to, warped.screen);
+        copied(to, warped.screen), ++screens;
         return true;
     }
     // XPU2 at rest (DESIGN.md 24): Rhea draws the camera's moves, XPU2 the camera at rest. Whether the plan's camera, or
@@ -544,13 +545,8 @@ public:
         rgb = warped.color;
         return true;
     }
-    // A move's picture from the colours on the surfaces (objectSpace, object_warp.h): the CPU scene's first hits through
-    // the new camera, coloured from the store, streamed to onStage (the coarse grid's picture, then each ring's). Its
-    // outputs: none but its depths (the warp's), its alpha whole where a surface is.
-    bool objectInto(const cpu::Plan& b, const View& nv, async::RenderResult& out, size_t stride) {
-        const unsigned w = b.width, h = b.height, threads = std::max(1u, op.threads);
-        const size_t n = size_t(w) * h;
-        const RealtimeOutputs o = outputsOf(b);
+    // How the surfaces' colours are drawn, as this is set (op).
+    void warpOptions(const RealtimeOutputs& o, unsigned threads) {
         ObjectWarp::Options& wo = objectWarp.op;
         wo.rays = op.objectRays, wo.jump = op.warpJump;
         // Every processor: phase one comes before XPU2's frame (Rhea's own cap, 8, is the probes' beside XPU2's frame).
@@ -564,6 +560,34 @@ public:
         wo.smoothLight = op.smoothLight;
         wo.threads = std::max(threads, std::thread::hardware_concurrency());
         wo.light = lightAlone(o), wo.lightStrength = op.lightStrength;
+    }
+    // This view drawn for what the card keeps of it, and nobody is shown (the session's, that a pull is held against: DESIGN.md 75): by the card, or not at all.
+    // The picture there is, and all that is told of it, stays: a frame may be going on from it.
+    bool viewForCard(const cpu::Plan& b) {
+        View nv;
+        if (!op.warp || !op.objectSpace || !traceScene || store.empty() || !nv.init(b.camera, b.width, b.height) || nv.kind == View::Directional) return false;
+        if (nv.needsDepthScale()) nv.setDepthScale(last.valid ? last.view.depthScale() : 1e7);
+        home();  // (the last picture, where the card alone has it: its room there is this one's)
+        ObjectWarp& ow = objectWarp;
+        warpOptions(outputsOf(b), std::max(1u, op.threads));
+        const auto told = [&] { return std::tie(ow.laid, ow.onCard, ow.drawnOnCard, ow.unknown, ow.coarseOnly, ow.coarseUp, ow.firstLooks, ow.stages, ow.covered, ow.rays, ow.edgeRays); };
+        const auto was = std::apply([](const auto&... each) { return std::make_tuple(each...); }, told());
+        ow.cardAlone = true;
+        Warped none;
+        const bool drawn = ow.draw(nv, *traceScene, store, b.width, b.height, none.color, none.w, none.depth, none.state, none.doubt) && ow.onCard;
+        ow.cardAlone = false;
+        told() = was;
+        return drawn;
+    }
+    // A move's picture from the colours on the surfaces (objectSpace, object_warp.h): the CPU scene's first hits through
+    // the new camera, coloured from the store, streamed to onStage (the coarse grid's picture, then each ring's). Its
+    // outputs: none but its depths (the warp's), its alpha whole where a surface is.
+    bool objectInto(const cpu::Plan& b, const View& nv, async::RenderResult& out, size_t stride) {
+        const unsigned w = b.width, h = b.height, threads = std::max(1u, op.threads);
+        const size_t n = size_t(w) * h;
+        const RealtimeOutputs o = outputsOf(b);
+        warpOptions(o, threads);
+        ObjectWarp::Options& wo = objectWarp.op;
         out.cancelled = out.drained = out.failed = false;
         // Its outputs are none but the depths (written below each time): zeroed only where something else wrote them since
         // the last such picture (18 MB a step at 640 x 360). And a drag's step has none of that to wait for (layAhead).
@@ -1639,11 +1663,12 @@ public:
     void keepScreen(const cpu::Plan& b, const async::RenderResult& r) {
         const size_t n = size_t(b.width) * b.height;
         if (r.rgba.size() != n * 4) return;
-        copied(r, keptScreen.picture);
+        copied(r, keptScreen.picture), ++screens;
         keptScreen.camera = b.camera, keptScreen.w = b.width, keptScreen.h = b.height, keptScreen.valid = true;
     }
     // None kept (the first step of a drag has stopped the frame: what it draws is kept in its turn).
-    void dropScreen() { keptScreen.valid = false; }
+    void dropScreen() { keptScreen.valid = false, ++screens; }
+    std::uint64_t screens = 1;  // another with each picture kept so
     // The last picture published as what is on screen (a frame stopped): the warp's, or the last other one.
     void keepScreenPublished(const cpu::Plan& b) {
         if (lastKind == 1) layDepths(), keepScreen(b, warpPicture);

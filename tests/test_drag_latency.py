@@ -645,7 +645,7 @@ class Kept(unittest.TestCase):
         self.assertIn('rheaView.store.cardAgain(rheaCardLeft);', session)
         # Between a frame's launches a room's worth at a time, nothing waited for, and only once it has learned a quarter more.
         self.assertIn('if (!waiting()) rheaStoreAhead(false);\n                            if (!rheaCardLeft.empty()) storeDue = true;', session)
-        self.assertIn('rheaView.taught >= 1.25 * rheaCardTaught) rheaSendStore(&rheaStops, patient);', session)
+        self.assertIn('rheaView.taught >= (still.ahead ? 2.0 : 1.25) * rheaCardTaught) rheaSendStore(&rheaStops, patient);', session)
         # A drag's first step goes by what the card has, where that is most of it; the rest goes behind its picture.
         self.assertIn('rheaCardSent = still.on || ((rheaFirstStep || still.begins) && rheaCardMost()) ? 0 : rheaSendStore();', session)
         self.assertLess(session.index('rheaFirstStep = rheaDragStep && !rheaWasDragging;'), session.index('if (here && !(rheaFirstStep && rheaCardMost())) rheaSendStore();'))

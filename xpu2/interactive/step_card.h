@@ -203,7 +203,14 @@ private:
         };
         g.turn(1);
         if (!fresh) meanwhile();
-        else if (!light(*g.job, asks, lit, fresh, &softs, false, meanwhile)) return false;
+        else
+            for (size_t at = 0, piece = g.piece ? g.piece : fresh; at < fresh; at += piece) {
+                if (at && g.leaves && g.leaves()) {
+                    made.left = true, trailsIs = 0;
+                    return false;
+                }
+                if (!light(*g.job, asks, lit, std::min(piece, fresh - at), &softs, false, at ? std::function<void()>() : meanwhile, at)) return false;
+            }
         made.details = count, made.stood = (count - fresh) + (stands ? nodes - told_->asked : 0);
         lap("light 2");
         // (The colours without the lamps and the lens, where there are any or the next step goes on from them, apart from the picture itself.)
@@ -333,9 +340,32 @@ public:
         lane.letBefore();
     }
 
+    // The picture on the screen put under the view that is kept (Under::number), where that was drawn without it, or it is another by now. False: that view
+    // is not there any more.
+    bool putUnder(const float* rgba, std::uint64_t number, unsigned w, unsigned h) {
+        if (!rgba || !number || wasIs != number || underW != w || underH != h || !underOn) return false;
+        on([&] { wait(); });  // (the one before it has gone)
+        fillUnder(rgba, w, h);
+        on([&] { lane.copyIn(underOn, underHost->host(), size_t(w) * h * 12); });
+        underIs = number;
+        return true;
+    }
+
 private:
+    void fillUnder(const float* rgba, unsigned w, unsigned h) {
+        lane.ensure(underHost, size_t(w) * h * 12);
+        float* to = as<float>(underHost);
+        const auto row = [&](size_t y) {
+            for (size_t i = y * w; i < (y + 1) * w; ++i)
+                for (int c = 0; c < 3; ++c) to[3 * i + c] = std::isfinite(rgba[4 * i + c]) ? rgba[4 * i + c] : 0.0f;
+        };
+        if (lane.rheaFills) lane.rheaFills(h, row);
+        else
+            for (size_t y = 0; y < h; ++y) row(y);
+    }
     // Whether the view's points leave the ways their light came along (1: the one before anything moves), or stay by them (2: the next ones); 0: neither.
     int trailsFor(const step::Given& g, const step::Args& a, size_t nodes, size_t pixels) {
+        if (!g.under.number && !g.keeps) return 0;  // (any other picture: the ways kept of an earlier view are none of its, and stay)
         if (!g.trails || !g.under.number || g.keeps || !g.job->here || !g.job->s.tolds) return trailsIs = 0;
         if (!g.under.first) return trailsIs == g.under.number && trailsAt.wide == a.w && trailsAt.first == pixels ? 2 : 0;
         trailsIs = 0;
@@ -361,17 +391,8 @@ private:
         if (!g.under.number) return true;
         if (g.under.first) {
             room(wasOn, pixels * 12), room(wasShows, pixels * 4), room(wasFaces, pixels * 4), room(underOn, pixels * 12);
-            if (underIs != g.under.number) {
-                lane.ensure(underHost, pixels * 12);
-                float* to = as<float>(underHost);
-                const auto row = [&](size_t y) {
-                    for (size_t i = y * a.w; i < (y + 1) * a.w; ++i)
-                        for (int c = 0; c < 3; ++c) to[3 * i + c] = std::isfinite(g.under.rgba[4 * i + c]) ? g.under.rgba[4 * i + c] : 0.0f;
-                };
-                if (lane.rheaFills) lane.rheaFills(a.h, row);
-                else
-                    for (size_t y = 0; y < a.h; ++y) row(y);
-            }
+            const bool lies = g.under.rgba && underIs != g.under.number;
+            if (lies) fillUnder(g.under.rgba, a.w, a.h);
             const size_t tones = (size_t(g.under.meshes) + 1) * 6 * sizeof(float);
             room(tonesOn, tones);
             if (a.blur > 0) room(wasDeep, pixels * 4), a.wasDeep = in<float>(wasDeep);
@@ -379,14 +400,14 @@ private:
             a.was = in<float>(wasOn), a.wasShows = in<unsigned>(wasShows), a.wasFaces = in<unsigned>(wasFaces), a.under = in<float>(underOn);
             a.tones = in<float>(tonesOn), a.meshes = g.under.meshes, a.wasLamp = in<unsigned char>(wasLampOn);
             on([&] {
-                if (underIs != g.under.number) lane.copyIn(underOn, underHost->host(), pixels * 12);
+                if (lies) lane.copyIn(underOn, underHost->host(), pixels * 12);
                 clear(tonesOn, tones);
                 run(Was, pixels, a);
             });
-            underIs = wasIs = g.under.number, underW = a.w, underH = a.h;
+            underIs = g.under.rgba ? g.under.number : 0, wasIs = g.under.number, underW = a.w, underH = a.h;
             return true;
         }
-        if (wasIs != g.under.number || underW != a.w || underH != a.h || !movedOn) return true;
+        if (wasIs != g.under.number || underIs != wasIs || underW != a.w || underH != a.h || !movedOn) return true;
         room(otherOn, pixels);
         a.under = in<float>(underOn), a.was = in<float>(wasOn), a.wasShows = in<unsigned>(wasShows), a.wasFaces = in<unsigned>(wasFaces), a.onto = in<step::Four>(ontoOn);
         a.other = in<unsigned char>(otherOn), a.moved = in<unsigned char>(movedOn), a.meshes = meshes_, a.tones = in<float>(tonesOn);
@@ -444,8 +465,10 @@ private:
         made.never = made.why != nullptr;
         return made.never;
     }
-    bool light(const rhealight::Job& job, const B& from, const B& to, size_t count, const B* soft, bool hitsAlone, const std::function<void()>& meanwhile) {
-        const GpuLane::RheaPlace place{from->pointer, to->pointer, soft ? (*soft)->pointer : 0, trailed && !hitsAlone ? trailsAt : rhealight::Trails{}};
+    // at: the first of its points among those there (the details': each goes by its pixel, whatever its place in a launch).
+    bool light(const rhealight::Job& job, const B& from, const B& to, size_t count, const B* soft, bool hitsAlone, const std::function<void()>& meanwhile, size_t at = 0) {
+        const size_t each = hitsAlone ? sizeof(rhealight::Met) : sizeof(rhealight::Lit);
+        const GpuLane::RheaPlace place{from->pointer + at * sizeof(rhealight::Ask), to->pointer + at * each, soft ? (*soft)->pointer : 0, trailed && !hitsAlone ? trailsAt : rhealight::Trails{}};
         return lane.rheaLaunch(job, nullptr, count, hitsAlone, meanwhile, {}, &place) != nullptr;
     }
 

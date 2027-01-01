@@ -42,7 +42,7 @@ MoonRay itself (XPU, Vector, Scalar) follows no drag: it renders once you let go
 | The setting on | 11 to 17 | 9 to 11 |
 | The setting on, RT off | 40 to 43 | |
 
-**The first picture of a drag** of the camera or a lamp comes after 70 to 80 ms. Of an object pulled, one of the AC Cobra's wipers at 1920 x 1080, it comes 90 to 100 ms after you begin to move in XPU2's RT with Rhea (290 to 330 before January 1, and 520 for the first pull after opening a scene), 60 to 70 in MoonLightIPR. Of a Render Boolean on the model of 30 parts: after about 0.4 s (0.6 to 0.9 before). XPU2 gets ready as the mouse goes down, so a hand that moves at once waits a little longer.
+**The first picture of a drag** of the camera or a lamp comes after 70 to 80 ms. Of an object pulled, one of the AC Cobra's wipers at 1920 x 1080, it comes 90 to 145 ms after you begin to move in XPU2's RT with Rhea, whether you press long before you move or not (290 to 330 before January 1, and 520 for the first pull after opening a scene), 60 to 70 in MoonLightIPR. In the Lamborghini at 3840 x 2160: 165 to 172 ms (400 before), but 1.1 to 1.5 s while RT is still at its first picture. Of a Render Boolean on the model of 30 parts: after about 0.4 s (0.6 to 0.9 before). Most of what XPU2 needs for a pull is ready before you press.
 
 **The shorter the picture's sides, the more pictures:** the AC Cobra's camera takes Rhea 49 ms a step at 1080 x 608, outside Modo, and 91 at 1920 x 1080 in its window.
 
