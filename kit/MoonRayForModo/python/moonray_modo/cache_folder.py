@@ -266,7 +266,7 @@ def kept(kind, signature):
 
 
 def keep(kind, signature, value):
-    """Keep a prepared mesh for the next time (kept). Written whole or not at all; nothing said where it cannot be."""
+    """Keep a prepared mesh for the next time (kept). Written whole or not at all; nothing said where it cannot be. Its file, where it was written."""
     if not scene_cache():
         return
     path = _file(kind, signature)
@@ -288,6 +288,7 @@ def keep(kind, signature, value):
         due = _WRITTEN[0] % 32 == 1
     if due:
         _trim(path.parent)
+    return path
 
 
 def _trim(folder):

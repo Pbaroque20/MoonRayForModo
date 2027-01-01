@@ -382,7 +382,7 @@ def keep(held_key, frozen, scene, asked=None):
     _LAST[:] = held_key, standing, dict(asked or {})
 
     def write():
-        from . import cache_folder
-        cache_folder.keep('Scenes', held_key, (frozen, standing, dict(asked or {})))
+        from . import cache_folder, scene_steps
+        scene_steps.kept('the scene', lambda: cache_folder.keep('Scenes', held_key, (frozen, standing, dict(asked or {}))))
         noted('Scenes', held_key)
     threading.Thread(target=write, daemon=True).start()

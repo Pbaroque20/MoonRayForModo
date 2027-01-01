@@ -305,7 +305,7 @@ def read(identities, time, displacing=()):
         everyone.add(b'V')
     common = b'\n'.join(sorted(everyone))
     reach, displaced = _reach(scene, displacing), []
-    batches, held = [], 0
+    batches, held, polygons = [], 0, 0
     for identity in identities:
         try:
             raw = lx.object.Item(scene.item(identity))
@@ -323,8 +323,12 @@ def read(identities, time, displacing=()):
             batches.append([])
             held = 0
         held += size
+        polygons += size
         batches[-1].append((identity, raw, mesh, b'\n'.join(sorted(everyone | alone[identity])) if identity in alone else common))
     found, refused, sampled, parts = {}, {}, 0, [clock() - began, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    from . import scene_steps
+    whole = sum(map(len, batches))
+    scene_steps.step('Reading the meshes', ': %d, %s polygons' % (whole, counted(polygons)))
     for batch in batches:
         count = len(batch)
         addresses = ctypes.c_void_p * count
@@ -345,10 +349,17 @@ def read(identities, time, displacing=()):
         finally:
             bridge.MR_scene_meshes_free(given)
         parts[6] += clock() - taking
+        if len(batches) > 1:
+            scene_steps.further('Reading the meshes: %d of %d' % (len(found) + len(refused), whole))
     # straight_parts: the meshes asked for, their accessors made, readied, read, sampled, sorted out after it, and taken over here.
     geometry_cache.LAST.update(straight=len(found), straight_seconds=round(clock() - began, 3), straight_sampled=sampled,
                                straight_refused=refused, straight_displaced=len(displaced), straight_parts=[round(spent, 3) for spent in parts])
     return found
+
+
+def counted(polygons):
+    """A number of polygons as it is said."""
+    return '%.1f million' % (polygons / 1e6) if polygons >= 1e6 else '{:,}'.format(polygons)
 
 
 def told(meshes, kept=(), displacing=()):

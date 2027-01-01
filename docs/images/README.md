@@ -225,6 +225,11 @@ XPU2 at 1920 x 1080 in 46.6 s. The same scene took 188 s at 3840 x 2160.
 
 That group of MoonRay's page in Modo's Preferences, as Modo 16.1 draws it; cut out of the window.
 
+## The Terminal's steps (`terminal-steps.png`)
+
+The MoonRay Terminal in Modo 16.1 as RT is switched on over Intel's New Sponza, a courtyard of 113 meshes, copied from the screen in the moment the scene
+had been read whole from Modo. The lines shown are those with *scene* in them (*Filter lines*).
+
 ## Reference space (`reference-space.png`)
 
 A cylinder of Modo's (2 m high, 48 sides) bent by a morph map, its material's *ProjectTriplanarMap* showing a checker on X and Z

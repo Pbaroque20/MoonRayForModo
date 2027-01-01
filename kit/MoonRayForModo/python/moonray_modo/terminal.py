@@ -154,6 +154,8 @@ def ended(ident, code, crashed=False, known=True, stopped=False):
 
 
 def note(source, text):
+    with _lock:
+        sources.add(source)
     _add('note', source, text)
 
 
@@ -290,6 +292,17 @@ def install():
 
 
 _window = None
+
+
+def drawn_now():
+    """The window, where it is open, with the newest lines, though Modo's thread is at something long and the window's own timer does not come round."""
+    if _window is None or threading.current_thread() is not threading.main_thread():
+        return
+    try:
+        if _window.isVisible():
+            _window.drawn_now()
+    except RuntimeError:        # (gone with the window that it belonged to)
+        pass
 
 
 def show(parent=None):

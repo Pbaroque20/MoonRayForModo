@@ -85,12 +85,19 @@ def ahead(path):
 
 def _work(path, turn, told):
     try:
-        from . import read_ahead, scene_reading
+        from . import read_ahead, scene_reading, scene_steps
+        from time import perf_counter
         # The scene's file first: Modo is about to read the same bytes.
         digest = scene_reading.file_digest(path)
         scene_reading.reading_code()
         kept = scene_reading.last(path, digest)
-        if read_ahead.opened(path, kept, told) is not None:
+        if kept is not None:
+            scene_steps.say('Modo opens a scene seen before: reading ahead what its first preview needs', scene_steps.CACHE)
+        began = perf_counter()
+        many = read_ahead.opened(path, kept, told)
+        if many is not None:
+            if many:
+                scene_steps.say('Read ahead: %s in %.1f s' % (scene_steps.size(many), perf_counter() - began), scene_steps.CACHE)
             return
         # (Without the geometry adapter that reads them: from here, a block at a time, the textures left alone.)
         if kept is not None:

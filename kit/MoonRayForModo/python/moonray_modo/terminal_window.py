@@ -153,6 +153,14 @@ class TerminalWindow(QtWidgets.QDialog):
         self.count.setText('%d programs started this session' % sum(1 for e in terminal.entries() if e[2] == 'command'))
         self._show_prompt()
 
+    def drawn_now(self):
+        """The newest lines on the screen before this returns, from the middle of something long on Modo's thread (terminal.drawn_now)."""
+        self.refresh()
+        if self.follow.isChecked():
+            self._to_end()
+        self.text.viewport().repaint()
+        self.prompt.repaint()
+
     def _blink(self):
         self.blink = not self.blink
         self._show_prompt()

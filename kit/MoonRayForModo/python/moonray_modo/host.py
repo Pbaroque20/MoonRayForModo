@@ -1498,12 +1498,14 @@ def snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fals
     try:diagnosis.stale_caches()
     except Exception:pass
     diagnosis.READINGS[0]+=1
-    from . import material_edit
+    from . import material_edit, scene_steps
     material_edit.AGAIN[:]=[]
     try:
         # (An edit's reading, of a scene read before, takes the image files as they were found: textures.known_files.)
-        with held_tree(), held_channels(), mesh_reader.threads(), known_files(reuse_geometry is not None):
-            result=_snapshot(evaluated_geometry,reuse_geometry,refresh_materials,dirty_meshes,shading_kept,edited,instances_of)
+        # (The whole scene, for which Modo waits: what it is at is said in the Terminal.)
+        with scene_steps.reading(reuse_geometry is None):
+            with held_tree(), held_channels(), mesh_reader.threads(), known_files(reuse_geometry is not None):
+                result=_snapshot(evaluated_geometry,reuse_geometry,refresh_materials,dirty_meshes,shading_kept,edited,instances_of)
     finally:
         diagnosis.READINGS[0]-=1
     # A scene with an environment that reaches no renderer: why, in the Render Log (environment_diagnosis.explain).
@@ -1514,6 +1516,7 @@ def snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fals
 
 def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=False,dirty_meshes=None,shading_kept=False,edited=None,instances_of=None):
     SLOW_READS.clear()
+    from . import scene_steps
     scene = modo.Scene()
     try:
         from . import modo_color
@@ -1675,6 +1678,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
         from . import left_out
         warnings.extend(left_out.group_blends(scene.items('mask',superType=False),channel))
         from . import material_edit
+        scene_steps.step('Materials')
         concerned = read_materials(scene, result, warnings, evaluated_geometry, worn, None if worn is None else material_edit.touched(
             scene, edited, reuse_geometry, lx.service.Selection().GetTime(), worn, new=dirty_meshes is not None) if edited else material_edit.newly_worn(
             reuse_geometry, lx.service.Selection().GetTime(), worn) if shading_kept else None)
@@ -1714,6 +1718,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
             quiet = not cached and bool(geometry_cache.LAST.get('quiet'))
             # (cached: only the stacks of an edited layer or material are made anew, one of a new layer among them.)
             layers = material_edit.layers_edited(scene, edited, reuse_geometry.get('time'), lx.service.Selection().GetTime()) if cached and edited else None
+            scene_steps.step('Materials on the meshes')
             result['materials'] = evaluated.assign_materials(data, scene, warnings, shading_kept=shading_kept or quiet, before=cached, edited=layers)
             from . import shader_library
             result['materials'], _ = shader_library.mend(result['materials'], library, warnings, material_names(scene))
@@ -1797,6 +1802,8 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
         # Fresh read-only evaluated meshes; never change selection, time or scene geometry.
         from . import ahead
         known_materials = frozenset(result['materials']) | {''}
+        if reads_meshes:
+            scene_steps.step('Reading the meshes')
         for item in (scene.items('mesh', superType=False) if reads_meshes else []):
             if dirty_meshes and item.id not in dirty_meshes:continue
             if not render_visible(item) and item.id not in instances:
@@ -2309,6 +2316,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
                         % ', '.join(environment['name'] for environment in lit))
     said_again+=warnings[told:]
     solar_discs(result)
+    scene_steps.step('Fur, curves and particles')
     from .extra_geometry import Kept,collect as collect_extra,furs as furs_extra
     reusing=reuse_geometry is not None and not dirty_meshes and not (evaluated_geometry and refresh_materials)
     # An edit's reading has all of it anew that is of an item it reads again, or hangs on one (extra_geometry.Kept), the rest as it was.
@@ -2428,6 +2436,7 @@ def _snapshot(evaluated_geometry=False,reuse_geometry=None,refresh_materials=Fal
     said_again += warnings[told:]
     # Render Boolean items: what they cut, and their cut faces as meshes (MoonRay Source Override "Render booleans").
     from .render_booleans import capture as capture_booleans
+    scene_steps.step('Render Booleans and volumes')
     capture_booleans(scene,result,warnings)
     # Overlapping dielectrics: each object's Dielectric Priority on its own copy of its materials (dielectrics.py).
     from . import dielectrics

@@ -200,7 +200,11 @@ def fingerprints(time, identities=None, watched=None):
     waiting = []
     kept = 0
     began = clock()
-    for item in scene.items('mesh', superType=False):
+    from . import scene_steps
+    meshes = scene.items('mesh', superType=False)
+    if identities is None:
+        scene_steps.step('Looking the meshes over', ': %d' % len(meshes))
+    for item in meshes:
         if identities is not None and item.id not in identities:
             continue
         if item.id in bent:
@@ -558,9 +562,9 @@ def keep(held_key, prints, data, stood):
         return
 
     def write():
-        from . import cache_folder
+        from . import cache_folder, scene_steps
         from .scene_reading import noted
-        cache_folder.keep(KIND, held_key, (prints, frozen, stood))
+        scene_steps.kept("the scene's meshes", lambda: cache_folder.keep(KIND, held_key, (prints, frozen, stood)))
         noted(KIND, held_key)
     threading.Thread(target=write, daemon=True).start()
 

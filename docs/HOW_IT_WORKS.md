@@ -337,6 +337,11 @@ before it ends, that scene is read by the render cache alone from then on, and a
 until the adapter is another. Report a Problem says so. `MOONRAY_MODO_STRAIGHT_MESHES=0` reads every scene so, `1` none;
 `MOONRAY_MODO_SURFACE_LIST=0` has the cache list the surfaces always.
 
+**What a whole reading is at is said in the MoonRay Terminal** (`scene_steps.py`), a line for each step as it begins, and at the
+end how long it all took and which steps took most of it. Modo's thread is busy meanwhile, and no timer comes round: so the
+Terminal's window, where it is open, is painted there and then with each line. Nothing else of Modo's runs in between. What goes on
+beside Modo is said too: a scene that is compressed and kept, and what is read ahead while Modo opens one.
+
 ### Motion blur: moments between the shutter's ends
 
 A reading asks Modo for each part twice more than the frame: where it stands as the shutter opens and as it closes. An
