@@ -271,7 +271,7 @@ class LeftoverTests(Installed):
         said = install_audit.told(found)
         self.assertIn('Left over from 0.9.1 (7):\n', said)
         self.assertIn('    lxserv/old_commands.py (Modo loads it as it starts)\n', said)
-        self.assertIn('Remove Leftovers moves it to the Recycle Bin', said)
+        self.assertIn('Remove Leftovers deletes it', said)
         self.assertEqual(install_audit.summed(found), '7 left over')
 
     def test_they_go_and_nothing_else_does(self):
@@ -294,8 +294,15 @@ class LeftoverTests(Installed):
         self.assertTrue(install_audit.whole(again))
         self.assertEqual((again['extra'], again['from']), (found['extra'], {}))
         said = install_audit.cleared(gone, kept)
-        self.assertIn('6 files were moved to the Recycle Bin.', said)
+        self.assertIn('6 files were deleted.', said)
         self.assertIn('start it again', said)
+
+    def test_they_are_deleted_for_good(self):
+        found = self.audit()
+        gone, kept = install_audit.clear(self.root, found)
+        self.assertEqual((sorted(gone), kept), (self.LEFT, []))
+        self.assertFalse([name for name in self.LEFT if (self.root / name).exists()])
+        self.assertFalse(install_audit.deleted(self.root / 'nowhere.txt'))
 
     def test_one_in_use_stays_and_is_said(self):
         found = self.audit()
@@ -304,7 +311,7 @@ class LeftoverTests(Installed):
         # The older lists are still needed to know it by.
         self.assertTrue((self.root / 'MoonRayForModo-0.9.1-kit-manifest.json').is_file())
         self.assertEqual(install_audit.leftovers(self.audit()), kept)
-        self.assertIn('1 file could not be moved', install_audit.cleared(gone, kept))
+        self.assertIn('1 file could not be deleted', install_audit.cleared(gone, kept))
 
     def test_a_list_that_names_what_is_not_the_kits(self):
         outside = self.here / 'mine.dll'
@@ -553,8 +560,9 @@ class PreferencesTests(unittest.TestCase):
         # And as before in the About window.
         about = (kit / 'python/moonray_modo/about.py').read_text(encoding='utf-8')
         self.assertIn('check_files(dialog)', about)
-        # What is taken away goes to the Recycle Bin, and is asked for.
-        self.assertIn('.moveToTrash()', about)
+        # What is taken away is deleted for good, and is asked for.
+        self.assertNotIn('moveToTrash', about)
+        self.assertIn('They cannot be had back', about)
         self.assertLess(about.index("QMessageBox.question(dialog,'Remove Leftovers'"), about.index('target=clear'))
         self.assertNotIn('unlink', about)
 

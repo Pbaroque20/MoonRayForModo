@@ -7,14 +7,9 @@ from PySide2 import QtCore,QtGui,QtWidgets
 from . import editor_style, __version__, build_number, MOONRAY_RELEASE, MOONRAY_VERSION
 
 
-def _to_recycle_bin(path):
-    """Whether a file could be moved there: not while it is in use, nor from a drive that has none."""
-    return bool(QtCore.QFile(str(path)).moveToTrash())
-
-
 def check_files(parent=None):
     """Every file of the installed kit compared with the lists it came with (install_audit), on a thread of its own, in a window that
-    says how far it is and then what is stale, missing or left over, and moves what older versions left behind to the Recycle Bin
+    says how far it is and then what is stale, missing or left over, and deletes what older versions left behind
     when told to; closed, it leaves off."""
     from . import install_audit
     from .preferences import Preferences
@@ -28,7 +23,7 @@ def check_files(parent=None):
     folder=QtWidgets.QPushButton('Open Kit Folder');folder.setToolTip('Shows the folder the kit is installed in.')
     folder.clicked.connect(lambda checked=False:QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(install_audit.kit_root()))))
     remove=QtWidgets.QPushButton('Remove Leftovers...');remove.setVisible(False)
-    remove.setToolTip('Moves what older versions of the kit left behind to the Recycle Bin. A file that is in no list may be your own, and is left alone.')
+    remove.setToolTip('Deletes what older versions of the kit left behind, for good. A file that is in no list may be your own, and is left alone.')
     close=QtWidgets.QPushButton('Close');close.clicked.connect(dialog.accept)
     # (Enter closes the window and does nothing else.)
     for button in (remove,copy,folder):button.setAutoDefault(False)
@@ -54,13 +49,13 @@ def check_files(parent=None):
             remove.setVisible(bool(install_audit.leftovers(state['found'])))
     def clear():
         try:
-            gone,kept=install_audit.clear(install_audit.kit_root(),state['found'],_to_recycle_bin,each)
+            gone,kept=install_audit.clear(install_audit.kit_root(),state['found'],each=each)
             install_audit.remember(state['found'],chosen=chosen)
             state['said']=install_audit.cleared(gone,kept)+'\n\n'+install_audit.told(state['found'])
         except Exception as exc:state['said']='The leftovers could not be removed: %s'%exc
     def ask(checked=False):
         count=len(install_audit.leftovers(state['found']))
-        if QtWidgets.QMessageBox.question(dialog,'Remove Leftovers','Move the %s that older versions of the kit left behind to the Recycle Bin?\n\n'
+        if QtWidgets.QMessageBox.question(dialog,'Remove Leftovers','Delete the %s that older versions of the kit left behind? They cannot be had back.\n\n'
                 'This version does not use %s. Files of your own are left alone.'%('file' if count==1 else '%s files'%format(count,','),'it' if count==1 else 'them'),
                 QtWidgets.QMessageBox.Yes|QtWidgets.QMessageBox.Cancel)!=QtWidgets.QMessageBox.Yes:return
         remove.setVisible(False);state.update(done=0,all=0,said=None);bar.setRange(0,0);timer.start(100)

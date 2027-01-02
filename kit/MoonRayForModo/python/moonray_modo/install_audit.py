@@ -19,7 +19,7 @@ a later build than they are, was not installed from a release and is left alone;
 lists of its own is gone through like a release.
 
 An update also takes nothing away. What a later version no longer has stays in the folder, and Modo loads every form and every
-command it finds there: Check Installed Files names what is left over too, and moves it to the Recycle Bin when told to (the user,
+command it finds there: Check Installed Files names what is left over too, and deletes it when told to (the user,
 2026-12-28: "can't we remove leftover files"). The lists of older versions stay beside this one's and say what was theirs: only
 that is taken away. What is in no list may be the artist's own."""
 import hashlib
@@ -290,18 +290,27 @@ def leftovers(found):
     return [name for name in found['extra'] if name in found['from'] and not (found['elsewhere'] and name.startswith(RUNTIME))] if found else []
 
 
-def clear(root, found, trash, each=None):
-    """Take the leftovers of older versions away: trash(path) moves a file to the Recycle Bin, and says whether it did. With them
-    goes what Python made of them, the folders that are empty then, and at last the older versions' own lists, which are of no
+def deleted(path):
+    """Delete a file for good; whether it could be: not while it is in use."""
+    try:
+        os.unlink(str(path))
+        return True
+    except OSError:
+        return False
+
+
+def clear(root, found, delete=deleted, each=None):
+    """Delete the leftovers of older versions (the user, 2027-01-01: "remove leftovers should also be permanent deletions, why
+    keep them?"): each is a file a release installed and this version does not use. With them goes what Python made of them, the folders that are empty then, and at last the older versions' own lists, which are of no
     more use. Returns (the leftovers taken away, those that could not be); found is brought up to date. each(done, of all)."""
     root, gone, kept = Path(root), [], []
     names = leftovers(found)
     for number, name in enumerate(names):
         path = root / name
-        (gone if not path.exists() or trash(path) else kept).append(name)
+        (gone if not path.exists() or delete(path) else kept).append(name)
         if name.endswith('.py') and name in gone:
             for made in (path.parent / '__pycache__').glob(path.stem + '.*.pyc'):
-                trash(made)
+                delete(made)
         if each is not None:
             each(number + 1, len(names))
     for folder in sorted({parent for name in gone for parent in (root / name).parents if root in parent.parents}, key=lambda held: -len(held.parts)):
@@ -315,7 +324,7 @@ def clear(root, found, trash, each=None):
         there = lists(root)
         for (part, held), path in there.items():
             if held != found['version'] and (part, found['version']) in there:
-                trash(path)
+                delete(path)
     return gone, kept
 
 
@@ -323,11 +332,11 @@ def cleared(gone, kept):
     """What Remove Leftovers says it did."""
     parts = []
     if gone:
-        parts.append('%s moved to the Recycle Bin.' % ('1 file was' if len(gone) == 1 else '%s files were' % format(len(gone), ',')))
+        parts.append('%s deleted.' % ('1 file was' if len(gone) == 1 else '%s files were' % format(len(gone), ',')))
         if loaded(gone):
             parts.append('Modo had loaded some of them as it started: start it again.')
     if kept:
-        parts.append('%s could not be moved, as something still uses %s or there is no Recycle Bin on this drive: %s.' % (
+        parts.append('%s could not be deleted, as something still uses %s: %s.' % (
             '1 file' if len(kept) == 1 else '%s files' % format(len(kept), ','), 'it' if len(kept) == 1 else 'them', _some(kept, 8)))
     return ' '.join(parts)
 
@@ -462,7 +471,7 @@ def told(found, most=100):
                      'moonlightipr program the Task Manager still lists, and install %s again.' % named(found))
     if found['from']:
         parts.append('An update takes nothing away, so what an older version had can still be there. This version has no use for it: '
-                     'Remove Leftovers moves it to the Recycle Bin.')
+                     'Remove Leftovers deletes it.')
     if len(found['from']) < len(found['extra']):
         parts.append("What is in no list is left alone. If you did not put it there, delete it from the kit's folder while Modo is closed.")
     if found['elsewhere'] and not notice(found):
