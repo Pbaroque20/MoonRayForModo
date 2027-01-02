@@ -7,7 +7,7 @@ These instructions are for **0.7**, **Modo 16.1v9**, and **Windows x64**. The ru
 - An installed copy of Modo 16.1v9. The supported executable is `C:\Program Files\Modo16.1v9\modo\modo.exe`.
 - An AVX-capable x64 CPU for the bundled CPU runtime.
 - Optional: a compatible NVIDIA GPU and installed NVIDIA driver for XPU, XPU2 and OptiX. The runtime includes CUDA runtime libraries; a CUDA development toolkit is not required. XPU has been exercised on an RTX 3090; compatibility with every GPU/driver combination is not established.
-- For XPU2: 32 GB of RAM recommended. Compiling its shaders, once after each install that changes them, takes up to about 9 GB on its own (about 6 GB when memory is short and it compiles one part at a time).
+- For XPU2: 32 GB of RAM recommended. Compiling its shaders, once after each install that changes them, takes up to about 21 GB on its own, or about 12 GB when memory is short and it compiles one part at a time. A computer with 16 GB may not be able to finish it: render with MoonRay XPU or MoonLightIPR there. (Measured with 0.7. Its own Preferences page still gives older figures, 9 GB and 6 GB.)
 
 ## Download and install
 
@@ -28,8 +28,9 @@ cache as when Modo compiles them, so Modo finds them compiled the next time it s
 
 1. Close Modo (recommended: it frees the memory Modo holds).
 2. Open `%APPDATA%\Luxology\Kits\MoonRayForModo` in Windows Explorer and double-click **Compile XPU2 Shaders.cmd**.
-3. Leave the window open. It takes about 15 minutes, or about 30 when memory is short and it compiles one part at a
-   time (it chooses by itself). It says **Done** when the shaders are compiled, then waits for a key.
+3. Leave the window open. It takes about 20 minutes, or about 50 when memory is short and it compiles one part at a
+   time (it chooses by itself; both measured on a six-core i7-4930K). It says **Done** when the shaders are compiled,
+   then waits for a key.
 
 The same from PowerShell:
 
@@ -38,7 +39,11 @@ The same from PowerShell:
 ```
 
 If it says **not enough free memory** or **memory ran low**, close other programs and run it again: the parts already
-compiled are kept. After installing a release that changes XPU2's shaders, compile them once more the same way.
+compiled are kept. All parts at once need about 23 GB of free memory. With less it can stop at the same point each time:
+compile from Modo then (**System > Preferences > MoonRay > XPU2 > Compile XPU2 Shaders**) and leave Modo open. Where memory
+runs low there, it starts again by itself, one part at a time, which needs about 15 GB free.
+
+After installing a release that changes XPU2's shaders, compile them once more the same way.
 
 ## Using the plugin
 
