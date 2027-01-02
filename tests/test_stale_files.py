@@ -35,15 +35,15 @@ class StaleFiles(unittest.TestCase):
         (root or self.root).joinpath('installed.txt').write_text(version + '\nindex.cfg\ninstalled.txt\n')
         (root or self.root).joinpath('superseded.txt').write_text('\n'.join(superseded) + '\n')
 
-    def test_what_an_earlier_release_left_is_moved_aside(self):
+    def test_what_an_earlier_release_left_is_deleted(self):
         self.put('python/moonray_modo/old_module.py', 'runtime/old.dll')
         self.package(['python/moonray_modo/old_module.py', 'runtime/old.dll', 'runtime/gone_already.dll'])
-        moved = stale_files.tidy(self.root)
+        moved = stale_files.tidy(self.root, '0.5')
         self.assertEqual(sorted(moved), ['python/moonray_modo/old_module.py', 'runtime/old.dll'])
         self.assertFalse((self.root / 'runtime/old.dll').exists())
-        aside = list((self.root / '_replaced').iterdir())
-        self.assertEqual(len(aside), 1)
-        self.assertEqual((aside[0] / 'runtime/old.dll').read_text(), 'runtime/old.dll')
+        self.assertFalse((self.root / '_replaced').exists())
+        self.assertFalse((self.root / 'runtime').exists(), 'nor a folder with nothing in it')
+        self.assertTrue((self.root / 'index.cfg').is_file())
 
     def test_what_the_package_does_not_name_stays(self):
         # The user's own: a key map, the example scenes, a preset, anything else put there.
@@ -51,7 +51,7 @@ class StaleFiles(unittest.TestCase):
                 'assets/library/mine/preset.json', 'my_notes.txt', 'python/moonray_modo/__pycache__/panel.cpython-39.pyc')
         self.put(*kept, 'runtime/old.dll')
         self.package(['runtime/old.dll'])
-        self.assertEqual(stale_files.tidy(self.root), ['runtime/old.dll'])
+        self.assertEqual(stale_files.tidy(self.root, '0.5'), ['runtime/old.dll'])
         for path in kept:
             self.assertTrue((self.root / path).is_file(), path)
 
@@ -60,7 +60,7 @@ class StaleFiles(unittest.TestCase):
         self.put('index.cfg', 'lxserv/tool.py', root=self.kits / 'ACS3')
         (self.kits / 'index.cfg').write_text(INDEX)
         self.package(['ACS3/index.cfg', 'ACS3/lxserv/tool.py', 'MoonRayForModo/index.cfg'], root=self.kits)
-        self.assertEqual(stale_files.tidy(self.kits), [])
+        self.assertEqual(stale_files.tidy(self.kits, '0.5'), [])
         self.assertTrue((self.kits / 'ACS3/index.cfg').is_file())
         self.assertFalse((self.kits / '_replaced').exists())
 
@@ -68,46 +68,62 @@ class StaleFiles(unittest.TestCase):
         other = self.kits / 'MoonRayForModo2'
         self.put('index.cfg', 'old.py', root=other)
         self.package(['old.py'], root=other)
-        self.assertEqual(stale_files.tidy(other), [])
+        self.assertEqual(stale_files.tidy(other, '0.5'), [])
         (self.root / 'index.cfg').write_text('<configuration kit="Another">\n')
         self.put('old.py')
         self.package(['old.py'])
-        self.assertEqual(stale_files.tidy(self.root), [])
+        self.assertEqual(stale_files.tidy(self.root, '0.5'), [])
         self.assertTrue((self.root / 'old.py').is_file())
 
     def test_a_name_that_climbs_out_is_refused(self):
         self.put('index.cfg', root=self.kits / 'ACS3')
         self.package(['../ACS3/index.cfg', 'sub/../../ACS3/index.cfg', str(self.kits / 'ACS3/index.cfg').replace('\\', '/')])
-        self.assertEqual(stale_files.tidy(self.root), [])
+        self.assertEqual(stale_files.tidy(self.root, '0.5'), [])
         self.assertTrue((self.kits / 'ACS3/index.cfg').is_file())
 
     def test_once_for_each_version(self):
         self.put('old.py')
         self.package(['old.py', 'later.py'])
-        self.assertEqual(stale_files.tidy(self.root), ['old.py'])
+        self.assertEqual(stale_files.tidy(self.root, '0.5'), ['old.py'])
         self.put('later.py')
-        self.assertEqual(stale_files.tidy(self.root), [])
+        self.assertEqual(stale_files.tidy(self.root, '0.5'), [])
         self.assertTrue((self.root / 'later.py').is_file())
 
     def test_a_kit_not_from_a_package_is_left_alone(self):
         self.put('extra.py')
-        self.assertEqual(stale_files.tidy(self.root), [])
+        self.assertEqual(stale_files.tidy(self.root, '0.5'), [])
         self.assertTrue((self.root / 'extra.py').is_file())
         (self.root / 'installed.txt').write_text('0.5\nindex.cfg\n')
-        self.assertEqual(stale_files.tidy(self.root), [])
+        self.assertEqual(stale_files.tidy(self.root, '0.5'), [])
         self.assertTrue((self.root / 'extra.py').is_file())
 
 
-    def test_what_was_moved_aside_goes_to_the_recycle_bin(self):
-        self.put('runtime/old.dll', 'mine.txt')
-        self.package(['runtime/old.dll'])
-        gone = []
-        self.assertFalse(stale_files.discard(self.root, trash=gone.append), 'nothing is aside yet')
-        stale_files.tidy(self.root)
-        self.assertTrue(stale_files.discard(self.root, trash=lambda path: gone.append(path) or True))
-        self.assertEqual(gone, [self.root / '_replaced'])
-        self.assertFalse(stale_files.discard(self.root, trash=lambda path: False), 'it stays where there is no Recycle Bin')
+    def test_what_earlier_updates_moved_aside_is_deleted(self):
+        self.put('_replaced/20261231-101500/runtime/old.dll', 'mine.txt')
+        stale_files.discard(self.root)
+        self.assertFalse((self.root / '_replaced').exists())
+        self.put('_replaced/20261231-101500/runtime/old.dll', '_replaced/my notes.txt', '_replaced/mine/a.txt')
+        stale_files.discard(self.root)
+        self.assertEqual(sorted(p.name for p in (self.root / '_replaced').iterdir()), ['mine', 'my notes.txt'], "somebody's own stays")
         self.assertTrue((self.root / 'mine.txt').is_file())
+        stale_files.discard(self.root / 'nowhere')
+
+    def test_nothing_where_the_lists_are_another_versions_nor_what_the_package_installs(self):
+        self.put('back_again.py', 'index_too.py')
+        self.package(['back_again.py', 'index.cfg'])
+        self.assertEqual(stale_files.tidy(self.root, '0.6'), [], 'a later kit copied over this one')
+        self.assertTrue((self.root / 'back_again.py').is_file())
+        self.assertEqual(stale_files.tidy(self.root, '0.5'), ['back_again.py'])
+        self.assertTrue((self.root / 'index.cfg').is_file())
+
+    def test_one_in_use_is_deleted_at_a_later_start(self):
+        self.put('runtime/old.dll', 'runtime/other.dll')
+        self.package(['runtime/old.dll', 'runtime/other.dll'])
+        if sys.platform == 'win32':
+            with open(self.root / 'runtime/old.dll', 'rb'):
+                self.assertEqual(stale_files.tidy(self.root, '0.5'), ['runtime/other.dll'])
+        self.assertIn('runtime/old.dll', stale_files.tidy(self.root, '0.5'))
+        self.assertEqual(stale_files.tidy(self.root, '0.5'), [])
 
     def test_programs_in_use_during_the_update_are_put_in_place_at_the_next_start(self):
         self.put('runtime-xpu2/moonray_xpu2.exe', 'runtime/other.dll', 'mine.txt')

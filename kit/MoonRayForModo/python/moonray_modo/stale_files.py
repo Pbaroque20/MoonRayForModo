@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 Raphael Tobar
-"""What an older version of the kit left behind, moved aside after a newer one is installed from its package (.lpk).
+"""What an older version of the kit left behind, deleted after a newer one is installed from its package (.lpk).
 
 Modo installs a package by adding and overwriting files: a module or runtime file an older version had and the new one
 does not would stay, and could still be loaded. The package names those files (superseded.txt in the kit's folder: what
 earlier releases installed and this one does not, tools/package_lpk.py); the first time the kit starts after, each that is
-there is moved into _replaced/<time>/, under its own path, and that folder goes to the Recycle Bin. Nothing else is looked at, so
-a file the package does not name stays where it is, whoever put it there: the artist's preferences are in none of these files.
+there is deleted for good, and nothing is said of it (the user, 2027-01-01: "instead of recycle bin, it should be a silent
+permanent delete"). Nothing else is looked at, so a file the package does not name stays where it is, whoever put it there: the
+artist's preferences are in none of these files. Up to 0.6.6 they were moved into _replaced/<time>/; those folders go too.
 
 And what the update could not write over (finish). A package is dropped on an open Modo, and a renderer that runs beside its
 preview holds its program and libraries: Windows lets no file in use be written over, and Modo says nothing of it. So the package
@@ -18,7 +19,7 @@ Only in the kit's own folder: a package once unpacked into Kits itself, and a wa
 Done once for each version installed; nothing happens to a kit not installed from a package (no superseded.txt).
 """
 import re
-import time
+import shutil
 from pathlib import Path
 
 KIT = 'MoonRayForModo'
@@ -80,51 +81,67 @@ def finish(root=None, version=None):
     return placed
 
 
-def to_recycle_bin(path):
-    """Whether the folder went to the Recycle Bin; False without Qt (Modo's command line), and it stays where it is."""
-    try:
-        from PySide2 import QtCore
-        return bool(QtCore.QFile(str(path)).moveToTrash())
-    except Exception:
-        return False
-
-
-def discard(root=None, trash=to_recycle_bin):
-    """What updates moved aside, now or before, given to the Recycle Bin; whether anything was."""
+def discard(root=None):
+    """Delete what updates up to 0.6.6 moved aside: the folders they made in _replaced, each named by its time, and nothing else
+    that may be there."""
     root = Path(root) if root else kit_root()
-    return (root / ASIDE).is_dir() and is_kit_folder(root) and bool(trash(root / ASIDE))
+    aside = root / ASIDE
+    if not aside.is_dir() or not is_kit_folder(root):
+        return
+    for folder in aside.iterdir():
+        if re.fullmatch(r'\d{8}-\d{6}', folder.name) and folder.is_dir():
+            shutil.rmtree(str(folder), ignore_errors=True)
+    emptied(aside, root)
 
 
-def tidy(root=None):
-    """Move aside what the package says earlier releases left; returns the paths moved (relative to the kit's folder)."""
+def emptied(folder, root):
+    """A folder that is empty now is removed, and so on upwards, within the kit's."""
+    while folder != root and root in folder.parents:
+        try:
+            folder.rmdir()
+        except OSError:
+            return  # something is still in it
+        folder = folder.parent
+
+
+def tidy(root=None, current=None):
+    """Delete what the package says earlier releases left; returns the paths deleted (relative to the kit's folder). Gone through
+    again at the next start where one could not be, being in use. Nothing where the package's lists are of another version than
+    the kit (current): a later one copied over from its ZIPs may have such a file again; and nothing the package itself installs."""
     root = Path(root) if root else kit_root()
     if not is_kit_folder(root):
         return []
     try:
-        version = (root / LIST).read_text(encoding='utf-8').splitlines()[0].strip()
+        listed = (root / LIST).read_text(encoding='utf-8').splitlines()
+        version = listed[0].strip()
         names = (root / SUPERSEDED).read_text(encoding='utf-8').splitlines()
     except (OSError, IndexError):
         return []
+    if current is None:
+        from . import __version__ as current
+    if version != current:
+        return []
+    installed = {name.strip().lower() for name in listed[1:]}
     try:
         if (root / DONE).read_text(encoding='utf-8').strip() == version:
             return []
     except OSError:
         pass
-    aside = root / ASIDE / time.strftime('%Y%m%d-%H%M%S')
-    moved = []
+    gone, kept = [], False
     for name in names:
         name = name.strip().replace('\\', '/')
-        if not inside(name) or not (root / name).is_file():
+        if not inside(name) or name.lower() in installed or not (root / name).is_file():
             continue
-        target = aside / name
         try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-            (root / name).replace(target)
-            moved.append(name)
+            (root / name).unlink()
+            gone.append(name)
+            emptied((root / name).parent, root)
         except OSError:
-            pass  # in use (a library Modo has loaded): left, and tried again at the next version
+            kept = True  # in use
+    if kept:
+        return gone
     try:
         (root / DONE).write_text(version, encoding='utf-8')
     except OSError:
         pass
-    return moved
+    return gone

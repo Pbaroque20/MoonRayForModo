@@ -13,7 +13,7 @@ example scenes of the content ZIP to the asset library as well (about 300 MB mor
 
 It replaces an older install: Modo only adds and overwrites, so the package names what earlier releases installed and
 this one does not (superseded.txt, from dist/release-*'s kit and runtime ZIPs), and the kit, the first time it starts
-after, moves those files to the Recycle Bin (stale_files.py). Nothing else in the kit's folder is touched. The cleanup itself is taken
+after, deletes those files (stale_files.py). Nothing else in the kit's folder is touched. The cleanup itself is taken
 from this checkout, so a package made for a release already out has the current one. On install Modo shows the package's
 message of thanks, and asks to restart itself (restart="YES").
 """
@@ -68,10 +68,10 @@ with zipfile.ZipFile(staged, 'w', zipfile.ZIP_DEFLATED, compresslevel=6, allowZi
                 listed.append(inside)
     if 'index.cfg' not in seen:
         raise SystemExit('The kit ZIP has no index.cfg')
-    # The list of what this version installs, which the kit reads to move aside what an older one left (stale_files.py).
+    # The list of what this version installs, which the kit reads to delete what an older one left (stale_files.py).
     package.writestr('installed.txt', '%s\n%s\n' % (args.version, '\n'.join(sorted(listed + ['installed.txt']))))
     listed.append('installed.txt')
-    # What earlier releases installed and this one does not: all that the kit moves aside.
+    # What earlier releases installed and this one does not: all that the kit deletes.
     earlier, changed = set(), set()
     def since(archive):
         # The programs and libraries this version has otherwise than that one: a renderer beside an open preview holds the old ones.

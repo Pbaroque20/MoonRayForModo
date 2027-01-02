@@ -63,7 +63,7 @@ If the MoonRay menu is missing, check the folder nesting and restart Modo. If th
 
 If every preview and every `.rdla` fails at once with "filesystem error: directory iterator cannot open directory: Not a directory [...]", your Windows PATH names a file where it should name a folder (often `c:\Windows\System32\cmd.exe`). Releases up to 0.5.2 stop on it; 0.5.2.1 and later start anyway. On an older release, remove that entry from PATH (System Properties > Environment Variables, in both lists) and restart Modo.
 
-**Updating with the package (`.lpk`):** drop the package on a viewport in Modo. It asks whether to write over the files that are there: choose **Yes to All**, then start Modo again when it asks. That start finishes the update: programs that were in use are put in place, and what only the older version had goes to the Recycle Bin. Your preferences stay as they are; they are not kept in the kit's folder.
+**Updating with the package (`.lpk`):** drop the package on a viewport in Modo. It asks whether to write over the files that are there: choose **Yes to All**, then start Modo again when it asks. That start finishes the update: programs that were in use are put in place, and what only the older version had is deleted for good, without a question. Your preferences stay as they are; they are not kept in the kit's folder.
 
 **Updating with the ZIP files:** close Modo first, and end any `moonray` or `moonlightipr` program the Task Manager still lists: Windows does not let a file in use be written over, so it would stay as it was.
 

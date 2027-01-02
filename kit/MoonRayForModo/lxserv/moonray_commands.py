@@ -27,16 +27,14 @@ except Exception:
     pass
 
 # Installed from a package over an older version: the programs that were in use then, put in place, and what that version left
-# and this one does not have, to the Recycle Bin.
+# and this one does not have, deleted.
 try:
     from moonray_modo import stale_files as _stale
     _placed = _stale.finish()
     if _placed:
         lx.out('MoonRay for Modo: the update is finished, %d programs put in place' % len(_placed))
-    _moved = _stale.tidy()
-    _gone = _stale.discard()
-    if _moved:
-        lx.out('MoonRay for Modo: %d files an older version left were moved to %s' % (len(_moved), 'the Recycle Bin' if _gone else 'the kit folder\'s _replaced folder'))
+    _stale.tidy()
+    _stale.discard()
 except Exception:
     pass
 
