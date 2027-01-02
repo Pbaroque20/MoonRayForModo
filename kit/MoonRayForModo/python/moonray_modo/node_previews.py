@@ -29,7 +29,8 @@ _LIBRARY = {}
 def library(path=None):
     """modo_procedural_preview.dll (tools/build_procedural_preview.py), loaded into this Python: the kit's own, in its bin
     folder, or the one at path. None where it is not there or does not load."""
-    path = Path(path) if path else Path(__file__).resolve().parents[2] / 'bin' / LIBRARY
+    from .plugin_folder import held as where
+    path = Path(path) if path else where(LIBRARY)
     if str(path) not in _LIBRARY:
         held = None
         if path.is_file():

@@ -1101,7 +1101,8 @@ def _load(path=None):
     """The geometry adapter, loaded and set up once, for capture and native_stacks alike."""
     global _bridge
     if _bridge is None:
-        path = Path(path) if path else Path(__file__).resolve().parents[2] / 'bin/MoonRayGeometry.lx'
+        from .plugin_folder import held
+        path = Path(path) if path else held('MoonRayGeometry.lx')
         if not path.is_file():
             raise ValueError('Modo evaluated geometry requires MoonRayGeometry.lx. Build/install the geometry adapter and restart Modo.')
         bridge = ctypes.CDLL(str(path))

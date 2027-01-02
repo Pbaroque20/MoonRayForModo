@@ -20,6 +20,12 @@ try:
 except Exception:
     pass
 
+# The folder of the plug-in this Modo loaded, read before a package dropped later can write another index.cfg.
+try:
+    from moonray_modo import plugin_folder as _plugin_folder
+except Exception:
+    pass
+
 # Installed from a package over an older version: what that version left and this one does not have, moved aside.
 try:
     from moonray_modo import stale_files as _stale

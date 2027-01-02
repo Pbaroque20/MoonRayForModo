@@ -104,8 +104,8 @@ def adapter_mark():
     taken by 0.5.5.1's, and showed a Group mask's material on every surface where 0.5.5.1 puts it on the group's
     members. The evaluated geometry kept mesh by mesh (geometry_cache) goes by it too. '-' where there is none."""
     if not _ADAPTER:
-        here = os.path.dirname(os.path.realpath(__file__))
-        path = os.path.join(os.path.dirname(os.path.dirname(here)), 'bin', 'MoonRayGeometry.lx')
+        from .plugin_folder import held
+        path = str(held('MoonRayGeometry.lx'))
         try:
             stat = os.stat(path)
             _ADAPTER.append('%d:%d' % (stat.st_size, stat.st_mtime_ns))

@@ -100,11 +100,18 @@ def main():
         return target
     prefix='MoonRayForModo/'
     kit={prefix+p.relative_to(ROOT/'kit/MoonRayForModo').as_posix():p for p in (ROOT/'kit/MoonRayForModo').rglob('*') if p.is_file() and not {'__pycache__','bin'}&set(p.relative_to(ROOT/'kit/MoonRayForModo').parts) and p.suffix!='.pyc' and p.name not in ('runtime.json','development-install.json')}
-    kit[prefix+'bin/MoonRayGeometry.lx']=geometry
+    # What Modo loads stands in a folder of this version's own (bin/<version>), which the packaged index.cfg names: a package
+    # (.lpk) is dropped on an open Modo, which holds the plug-in it loaded, and a file in use cannot be written over
+    # (plugin_folder.py).
+    own=prefix+'bin/'+version+'/'
+    index=(ROOT/'kit/MoonRayForModo/index.cfg').read_text(encoding='utf-8')
+    if index.count('<list type="AutoScan">bin</list>')!=1:raise ValueError('index.cfg does not name bin once as the folder of the plug-in')
+    index=index.replace('<list type="AutoScan">bin</list>','<list type="AutoScan">bin/'+version+'</list>')
+    kit[own+'MoonRayGeometry.lx']=geometry
     # The ocean's FFT (tools/build_ocean.py), shipped with the kit so that every artist has the fast one (ocean.library).
     ocean=ROOT/'build/native-avx/bin/modo_ocean.dll'
     if not ocean.is_file():raise ValueError('Build modo_ocean.dll first: tools/build_ocean.py')
-    kit[prefix+'bin/modo_ocean.dll']=ocean
+    kit[own+'modo_ocean.dll']=ocean
     # The command-line LXO to RDL converter (tools/build_lxo2rdl.py), which finds the kit's export script from bin.
     lxo2rdl=ROOT/'build/native-avx/bin/lxo2rdl.exe'
     if not lxo2rdl.is_file():raise ValueError('Build lxo2rdl.exe first: tools/build_lxo2rdl.py')
@@ -114,12 +121,12 @@ def main():
     # committed with it (the only file of bin in Git), so that the package holds what the release commit does.
     preview=ROOT/'kit/MoonRayForModo/bin/modo_procedural_preview.dll'
     if not preview.is_file():raise ValueError('modo_procedural_preview.dll is missing from the kit: tools/build_procedural_preview.py')
-    kit[prefix+'bin/modo_procedural_preview.dll']=preview
+    kit[own+'modo_procedural_preview.dll']=preview
     # The Modo SDK's notice, for its C++ wrapper code compiled into MoonRayGeometry.lx (THIRD_PARTY.md): its license asks that
     # it go with every copy.
     kit[prefix+'bin/SDK-NOTICE.txt']=ROOT/'native-modo/SDK-NOTICE.txt'
     for source,name in [('LICENSE','LICENSE.txt'),('THIRD_PARTY.md','THIRD_PARTY.txt'),('docs/INSTALLATION.md','INSTALLATION.md'),('README.md','README.md')]:kit[prefix+name]=ROOT/source
-    kit_file=package('MoonRayForModo-'+version+'-kit.zip',kit,{prefix+FILE:(count+'\n').encode('ascii')})
+    kit_file=package('MoonRayForModo-'+version+'-kit.zip',kit,{prefix+FILE:(count+'\n').encode('ascii'),prefix+'index.cfg':index.encode('utf-8')})
     rprefix=prefix+'runtime/'
     entries={rprefix+p.relative_to(runtime).as_posix():p for p in runtime.rglob('*') if p.is_file() and p.name!='build-manifest.json'}
     # The AVX2 renderer's files that are the AVX renderer's own, byte for byte (the third-party libraries, the helper

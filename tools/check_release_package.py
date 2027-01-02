@@ -20,7 +20,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-NEED = ['index.cfg', 'layout.cfg', 'bin/MoonRayGeometry.lx', 'bin/modo_ocean.dll', 'bin/lxo2rdl.exe', 'bin/modo_procedural_preview.dll', 'bin/SDK-NOTICE.txt', 'runtime/moonray.exe', 'runtime/modo_rdl_import.exe', 'runtime/modo_vdb_grid.exe', 'runtime/modo_hair_grow.exe', 'runtime/sdf_bake.exe', 'runtime/denoise.exe', 'runtime/oiiotool.exe', 'runtime/modo_fur_grow.exe', 'runtime/ModoFurGeometry.dll', 'runtime/ModoFurGeometry.so.proxy', 'runtime/ModoTextureMap.so',
+NEED = ['index.cfg', 'layout.cfg', 'bin/lxo2rdl.exe', 'bin/SDK-NOTICE.txt', 'runtime/moonray.exe', 'runtime/modo_rdl_import.exe', 'runtime/modo_vdb_grid.exe', 'runtime/modo_hair_grow.exe', 'runtime/sdf_bake.exe', 'runtime/denoise.exe', 'runtime/oiiotool.exe', 'runtime/modo_fur_grow.exe', 'runtime/ModoFurGeometry.dll', 'runtime/ModoFurGeometry.so.proxy', 'runtime/ModoTextureMap.so',
         'runtime/moonlightipr/moonlightipr_session.exe', 'runtime-xpu2/moonray_xpu2.exe', 'runtime-xpu2/xpu2-runtime.json', 'lxserv/moonray_xpu2.py', 'python/moonray_modo/xpu2_sampling.py', 'runtime/moonlightipr/MoonLightIPRKernel.ptx', 'runtime/moonlightipr/cudart64_12.dll', 'runtime/shaders/OptixGPUPrograms.ptx',
         'python/moonray_modo/mesh_reader.py', 'python/moonray_modo/primitive_attributes.py', 'python/moonray_modo/rdl_import.py', 'INSTALLATION.md', 'LICENSE.txt']
 VOLUME = '''
@@ -111,7 +111,12 @@ def main():
         if not passed:
             failed.append(what)
 
-    missing = [name for name in NEED if not (kit / name).is_file()]
+    # What Modo loads, in the folder the packaged index.cfg names: one of this version's own (plugin_folder.py).
+    sys.path.insert(0, str(ROOT / 'kit/MoonRayForModo/python'))
+    from moonray_modo import plugin_folder
+    folder = plugin_folder.named(kit)
+    need = NEED + [folder + '/' + name for name in ('MoonRayGeometry.lx', 'modo_ocean.dll', 'modo_procedural_preview.dll')]
+    missing = [name for name in need if not (kit / name).is_file()]
     check('the kit holds what it needs', not missing, ', '.join(missing))
     held = (kit / 'index.cfg').read_text(encoding='utf-8').split('<configuration', 1)[1].split('version="', 1)[1].split('"', 1)[0]
     check('the kit says it is %s' % version, held == version, held)

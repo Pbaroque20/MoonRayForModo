@@ -37,7 +37,8 @@ def bridge():
     global _bridge
     if _bridge is False:
         _bridge = None
-        path = Path(os.environ.get('MOONRAY_MODO_GEOMETRY', '') or Path(__file__).resolve().parents[2] / 'bin/MoonRayGeometry.lx')
+        from .plugin_folder import held as where
+        path = Path(os.environ.get('MOONRAY_MODO_GEOMETRY', '') or where('MoonRayGeometry.lx'))
         try:
             library = ctypes.CDLL(str(path))
             library.MR_mesh_file.argtypes = [ctypes.c_void_p, ctypes.c_char_p]

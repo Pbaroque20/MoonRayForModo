@@ -13,7 +13,7 @@ These instructions are for **0.7**, **Modo 16.1v9**, and **Windows x64**. The ru
 
 1. Open the [0.7 release](https://github.com/Pbaroque20/MoonRayForModo/releases/tag/v0.7). Download **MoonRayForModo-0.7-kit.zip** and **MoonRayForModo-0.7-windows-runtime.zip** from Assets, and, if you want MoonRay's ten example scenes in the asset library, **MoonRayForModo-0.7-content.zip** (about 300 MB). GitHub's automatic Source code ZIP does not include the runtime.
 2. Save your scene and close all Modo instances.
-3. Extract the ZIPs into the **same temporary folder**. Merge their `MoonRayForModo` folders (the content ZIP adds to `assets/library`). The resulting folder must contain `index.cfg`, `bin/MoonRayGeometry.lx`, `runtime/moonray.exe` and `runtime-xpu2`.
+3. Extract the ZIPs into the **same temporary folder**. Merge their `MoonRayForModo` folders (the content ZIP adds to `assets/library`). The resulting folder must contain `index.cfg`, `bin`, `runtime/moonray.exe` and `runtime-xpu2`.
 4. In Windows Explorer, enter `%APPDATA%\Luxology\Kits`. Create the `Kits` folder if needed. If a `MoonRayForModo` folder already exists, move it to a backup location **outside Kits**; do not merge a new release into the old installation.
 5. Copy the combined `MoonRayForModo` folder into `Kits`. Avoid an extra nested folder: `index.cfg` should be directly inside `Kits\MoonRayForModo`.
 6. Start **Modo 16.1v9**. Open **MoonRay > Open Preview** (or enter `moonray.open`). The plugin discovers its bundled `runtime` folder automatically. For XPU2, the default GPU renderer for previews, choose **Compile XPU2 Shaders** once in System > Preferences > MoonRay > XPU2, or compile them without opening Modo ([below](#compiling-xpu2-shaders-without-opening-modo)); until then the preview says so instead of rendering, or choose MoonRay XPU on that page. After updating from any earlier release, compile them once more: XPU2's GPU programs changed.
@@ -63,7 +63,11 @@ If the MoonRay menu is missing, check the folder nesting and restart Modo. If th
 
 If every preview and every `.rdla` fails at once with "filesystem error: directory iterator cannot open directory: Not a directory [...]", your Windows PATH names a file where it should name a folder (often `c:\Windows\System32\cmd.exe`). Releases up to 0.5.2 stop on it; 0.5.2.1 and later start anyway. On an older release, remove that entry from PATH (System Properties > Environment Variables, in both lists) and restart Modo.
 
-Close Modo before you update, and end any `moonray` or `moonlightipr` program the Task Manager still lists: Windows does not let a file in use be written over, so it would stay as it was. After an update the kit compares its files with the release's own list and says under *Notices* if one is old or missing. **Check Installed Files...** does it at any time: in Modo's **System > Preferences > MoonRay > Installed Files**, or in **MoonRay > About**. It names every stale or missing file, and those an older version left behind, which **Remove Leftovers...** moves to the Recycle Bin.
+**Updating with the package (`.lpk`):** start Modo and drop the package on a viewport before anything renders: no open preview with RT on, no render running. Modo asks whether to write over the files that are there: choose **Yes to All**. Then close Modo and start it again. Modo says "Installation Completed" even where a file was in use and stayed as it was.
+
+**Updating with the ZIP files:** close Modo first, and end any `moonray` or `moonlightipr` program the Task Manager still lists: Windows does not let a file in use be written over, so it would stay as it was.
+
+After an update the kit compares its files with the release's own list and says under *Notices* if one is old or missing. **Check Installed Files...** does it at any time: in Modo's **System > Preferences > MoonRay > Installed Files**, or in **MoonRay > About**. It names every stale or missing file, and those an older version left behind, which **Remove Leftovers...** moves to the Recycle Bin.
 
 To roll back, close Modo, move the new kit outside `Kits`, and restore your backed-up kit. If you changed the runtime path, restore that path too. Only one MoonRay kit should remain under `Kits`.
 

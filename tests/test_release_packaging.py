@@ -26,7 +26,7 @@ class ReleasePackaging(unittest.TestCase):
         self.assertIn("preview=ROOT/'kit/MoonRayForModo/bin/modo_procedural_preview.dll'", packager)
         tracked = subprocess.run(['git', 'ls-files', 'kit/MoonRayForModo/bin'], cwd=ROOT, capture_output=True, text=True).stdout
         self.assertIn('kit/MoonRayForModo/bin/modo_procedural_preview.dll', tracked.splitlines())
-        self.assertIn("kit[prefix+'bin/modo_procedural_preview.dll']=preview", packager)
+        self.assertIn("kit[own+'modo_procedural_preview.dll']=preview", packager)
         self.assertIn("kit[prefix+'bin/SDK-NOTICE.txt']=ROOT/'native-modo/SDK-NOTICE.txt'", packager)
         # What the kit loads.
         self.assertIn("LIBRARY = 'modo_procedural_preview.dll'", read('kit/MoonRayForModo/python/moonray_modo/node_previews.py'))

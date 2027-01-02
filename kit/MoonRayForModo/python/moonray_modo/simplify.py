@@ -39,7 +39,8 @@ def _load():
     from . import rows
     held = rows.NATIVE
     if held is None:
-        path = Path(os.environ.get('MOONRAY_MODO_GEOMETRY', '') or Path(__file__).resolve().parents[2] / 'bin/MoonRayGeometry.lx')
+        from .plugin_folder import held as where
+        path = Path(os.environ.get('MOONRAY_MODO_GEOMETRY', '') or where('MoonRayGeometry.lx'))
         try:
             held = ctypes.CDLL(str(path))
         except OSError:

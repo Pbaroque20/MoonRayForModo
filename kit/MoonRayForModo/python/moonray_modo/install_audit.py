@@ -241,8 +241,9 @@ def extra(root, files, elsewhere=None, version='', bad=(), contents=True):
     """What is in the kit's folders and in no list of this version, as (paths, {path: the older version it is left over from}): the
     forms, commands, code, programs and plug-ins that nobody listed, and whatever else an older version brought and is still as
     it brought it. bad: the files known to be wrong."""
-    from . import cpu_isa
+    from . import cpu_isa, plugin_folder
     runtime = Path(elsewhere) if elsewhere is not None else Path(root) / 'runtime'
+    scanned = FOLDERS + tuple({plugin_folder.named(root)}.difference(FOLDERS))    # (the release's own: bin/<version>)
     place = lambda name: runtime / name[len(RUNTIME):] if name.startswith(RUNTIME) else Path(root) / name
     known = {name.lower() for name in files}
     skipped = ()
@@ -259,7 +260,7 @@ def extra(root, files, elsewhere=None, version='', bad=(), contents=True):
     known |= {name.lower() for name in OWN}
     judged = lambda name: name.lower() not in known and not name.startswith(skipped)
     left = []
-    for folder, endings in MODOS + CODE + tuple((folder, PROGRAMS) for folder in FOLDERS):
+    for folder, endings in MODOS + CODE + tuple((folder, PROGRAMS) for folder in scanned):
         within = folder + '/' if folder else ''
         if not any(name.startswith(within) if folder else '/' not in name for name in files):
             continue    # nothing is said of it: no list for it here
@@ -384,7 +385,8 @@ def notice(found, most=4):
         return ''
     version, bad = named(found), wrong(found)
     trouble = 'Renders can fail or come out wrong. '
-    again = 'Close Modo, end any moonray or moonlightipr program the Task Manager still lists, and install %s again.' % version
+    again = ('Close Modo, end any moonray or moonlightipr program the Task Manager still lists, and install %s again: copy the ZIP files\' folders, '
+             'or start Modo and drop the package (.lpk) on it before anything renders.' % version)
     if found['elsewhere'] and (found['runtime'] or bad and all(name.startswith(RUNTIME) for name in bad)):
         said = ('is of %s' % found['runtime'] if found['runtime'] else
                 'is not whole: %d of its files are missing or of another version (%s)' % (len(bad), _some(bad, most)))
