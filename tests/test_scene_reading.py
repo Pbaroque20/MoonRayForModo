@@ -299,24 +299,21 @@ class AdapterMark(unittest.TestCase):
     adapter before 0.5.5.1 was taken by 0.5.5.1's, the kit's code being the same, and showed a Group mask's material on
     every surface."""
 
-    def mark(self, adapter=None, moment=None):
-        """adapter_mark of a kit laid out as installed (MoonRayForModo/python/moonray_modo and MoonRayForModo/bin), its
-        adapter of these bytes (none where None), modified at moment."""
+    def mark(self, adapter=None, moment=None, within='bin'):
+        """adapter_mark of a kit with its adapter of these bytes (none where None), modified at moment, in the folder its
+        index.cfg names (plugin_folder: a release has one of its own)."""
         import os
-        import shutil
+        from unittest import mock
+        from moonray_modo import plugin_folder
         with tempfile.TemporaryDirectory() as folder:
             kit = pathlib.Path(folder) / 'MoonRayForModo'
-            package = kit / 'python' / 'moonray_modo'
-            package.mkdir(parents=True)
-            shutil.copyfile(scene_reading.__file__, package / 'scene_reading.py')
             if adapter is not None:
-                (kit / 'bin').mkdir()
-                (kit / 'bin' / 'MoonRayGeometry.lx').write_bytes(adapter)
+                (kit / within).mkdir(parents=True)
+                (kit / within / 'MoonRayGeometry.lx').write_bytes(adapter)
                 if moment is not None:
-                    os.utime(kit / 'bin' / 'MoonRayGeometry.lx', ns=(moment, moment))
-            namespace = {'__file__': str(package / 'scene_reading.py'), '__name__': 'scene_reading_copy'}
-            exec(compile((package / 'scene_reading.py').read_text(encoding='utf-8'), str(package / 'scene_reading.py'), 'exec'), namespace)
-            return namespace['adapter_mark']()
+                    os.utime(kit / within / 'MoonRayGeometry.lx', ns=(moment, moment))
+            with mock.patch.object(plugin_folder, 'KIT', kit), mock.patch.object(plugin_folder, 'FOLDER', within), mock.patch.object(scene_reading, '_ADAPTER', []):
+                return scene_reading.adapter_mark()
 
     def test_the_same_adapter_keeps_its_mark(self):
         self.assertEqual(self.mark(b'adapter', 10 ** 18), self.mark(b'adapter', 10 ** 18))
@@ -329,6 +326,7 @@ class AdapterMark(unittest.TestCase):
     def test_no_adapter_is_a_mark_of_its_own(self):
         self.assertEqual(self.mark(), '-')
         self.assertNotEqual(self.mark(b'adapter', 10 ** 18), '-')
+        self.assertEqual(self.mark(b'adapter', 10 ** 18, 'bin/0.7'), self.mark(b'adapter', 10 ** 18))
 
     def test_a_reading_is_kept_by_its_adapter(self):
         import types
