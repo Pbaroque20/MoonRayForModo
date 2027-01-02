@@ -33,7 +33,7 @@ class ReleasePackaging(unittest.TestCase):
         self.assertIn('The Foundry Group LLC', read('native-modo/SDK-NOTICE.txt'))
         # The package check fails a package without them.
         check = read('tools/check_release_package.py')
-        for name in ('bin/modo_procedural_preview.dll', 'bin/SDK-NOTICE.txt'):
+        for name in ('modo_procedural_preview.dll', 'bin/SDK-NOTICE.txt'):
             self.assertIn("'%s'" % name, check)
 
     def test_a_release_said_to_hold_an_older_ones_runtime(self):
