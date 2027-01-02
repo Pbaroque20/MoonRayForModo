@@ -560,10 +560,10 @@ class PreferencesTests(unittest.TestCase):
         # And as before in the About window.
         about = (kit / 'python/moonray_modo/about.py').read_text(encoding='utf-8')
         self.assertIn('check_files(dialog)', about)
-        # What is taken away is deleted for good, and is asked for.
+        # What is taken away is deleted for good, without a question.
         self.assertNotIn('moveToTrash', about)
-        self.assertIn('They cannot be had back', about)
-        self.assertLess(about.index("QMessageBox.question(dialog,'Remove Leftovers'"), about.index('target=clear'))
+        self.assertNotIn('QMessageBox.question', about)
+        self.assertIn('target=clear', about)
         self.assertNotIn('unlink', about)
 
 

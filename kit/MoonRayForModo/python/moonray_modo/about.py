@@ -22,7 +22,7 @@ def check_files(parent=None):
     copy.clicked.connect(lambda checked=False:QtWidgets.QApplication.clipboard().setText(words.toPlainText()))
     folder=QtWidgets.QPushButton('Open Kit Folder');folder.setToolTip('Shows the folder the kit is installed in.')
     folder.clicked.connect(lambda checked=False:QtGui.QDesktopServices.openUrl(QtCore.QUrl.fromLocalFile(str(install_audit.kit_root()))))
-    remove=QtWidgets.QPushButton('Remove Leftovers...');remove.setVisible(False)
+    remove=QtWidgets.QPushButton('Remove Leftovers');remove.setVisible(False)
     remove.setToolTip('Deletes what older versions of the kit left behind, for good. A file that is in no list may be your own, and is left alone.')
     close=QtWidgets.QPushButton('Close');close.clicked.connect(dialog.accept)
     # (Enter closes the window and does nothing else.)
@@ -53,14 +53,11 @@ def check_files(parent=None):
             install_audit.remember(state['found'],chosen=chosen)
             state['said']=install_audit.cleared(gone,kept)+'\n\n'+install_audit.told(state['found'])
         except Exception as exc:state['said']='The leftovers could not be removed: %s'%exc
-    def ask(checked=False):
-        count=len(install_audit.leftovers(state['found']))
-        if QtWidgets.QMessageBox.question(dialog,'Remove Leftovers','Delete the %s that older versions of the kit left behind? They cannot be had back.\n\n'
-                'This version does not use %s. Files of your own are left alone.'%('file' if count==1 else '%s files'%format(count,','),'it' if count==1 else 'them'),
-                QtWidgets.QMessageBox.Yes|QtWidgets.QMessageBox.Cancel)!=QtWidgets.QMessageBox.Yes:return
+    def begin(checked=False):
+        # (Without a question: the user, 2027-01-01, "no question. just delete".)
         remove.setVisible(False);state.update(done=0,all=0,said=None);bar.setRange(0,0);timer.start(100)
         threading.Thread(target=clear,name='MoonRay leftovers',daemon=True).start()
-    remove.clicked.connect(ask)
+    remove.clicked.connect(begin)
     timer=QtCore.QTimer(dialog);timer.timeout.connect(follow);timer.start(100)
     threading.Thread(target=look,name='MoonRay installed files',daemon=True).start()
     dialog.exec_()

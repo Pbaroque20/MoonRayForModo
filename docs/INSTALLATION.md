@@ -67,7 +67,7 @@ If every preview and every `.rdla` fails at once with "filesystem error: directo
 
 **Updating with the ZIP files:** close Modo first, and end any `moonray` or `moonlightipr` program the Task Manager still lists: Windows does not let a file in use be written over, so it would stay as it was.
 
-After an update the kit compares its files with the release's own list and says under *Notices* if one is old or missing. **Check Installed Files...** does it at any time: in Modo's **System > Preferences > MoonRay > Installed Files**, or in **MoonRay > About**. It names every stale or missing file, and those an older version left behind, which **Remove Leftovers...** deletes.
+After an update the kit compares its files with the release's own list and says under *Notices* if one is old or missing. **Check Installed Files...** does it at any time: in Modo's **System > Preferences > MoonRay > Installed Files**, or in **MoonRay > About**. It names every stale or missing file, and those an older version left behind, which **Remove Leftovers** deletes at once, for good.
 
 To roll back, close Modo, move the new kit outside `Kits`, and restore your backed-up kit. If you changed the runtime path, restore that path too. Only one MoonRay kit should remain under `Kits`.
 
