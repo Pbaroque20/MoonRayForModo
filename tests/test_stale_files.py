@@ -98,7 +98,52 @@ class StaleFiles(unittest.TestCase):
         self.assertTrue((self.root / 'extra.py').is_file())
 
 
+    def test_what_was_moved_aside_goes_to_the_recycle_bin(self):
+        self.put('runtime/old.dll', 'mine.txt')
+        self.package(['runtime/old.dll'])
+        gone = []
+        self.assertFalse(stale_files.discard(self.root, trash=gone.append), 'nothing is aside yet')
+        stale_files.tidy(self.root)
+        self.assertTrue(stale_files.discard(self.root, trash=lambda path: gone.append(path) or True))
+        self.assertEqual(gone, [self.root / '_replaced'])
+        self.assertFalse(stale_files.discard(self.root, trash=lambda path: False), 'it stays where there is no Recycle Bin')
+        self.assertTrue((self.root / 'mine.txt').is_file())
+
+    def test_programs_in_use_during_the_update_are_put_in_place_at_the_next_start(self):
+        self.put('runtime-xpu2/moonray_xpu2.exe', 'runtime/other.dll', 'mine.txt')
+        new = self.root / 'update/0.5/runtime-xpu2/moonray_xpu2.exe'
+        older = self.root / 'update/0.4/runtime/other.dll'
+        for path in (new, older):
+            path.parent.mkdir(parents=True)
+            path.write_text('laid there')
+        self.assertEqual(stale_files.finish(self.root, '0.5'), ['runtime-xpu2/moonray_xpu2.exe'])
+        self.assertEqual((self.root / 'runtime-xpu2/moonray_xpu2.exe').read_text(), 'laid there')
+        self.assertEqual((self.root / 'runtime/other.dll').read_text(), 'runtime/other.dll', "another version's is not taken")
+        self.assertFalse((self.root / 'update').exists())
+        self.assertEqual(stale_files.finish(self.root, '0.5'), [])
+        self.assertTrue((self.root / 'mine.txt').is_file())
+
+    def test_one_still_in_use_waits_for_the_next_start(self):
+        self.put('runtime/a.exe', 'runtime/b.exe')
+        for name in ('a.exe', 'b.exe'):
+            path = self.root / 'update/0.5/runtime' / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('new')
+        with open(self.root / 'runtime/a.exe', 'rb'):   # (Python's own open lets nobody replace it on Windows)
+            if sys.platform == 'win32':
+                self.assertEqual(stale_files.finish(self.root, '0.5'), ['runtime/b.exe'])
+                self.assertTrue((self.root / 'update/0.5/runtime/a.exe').is_file())
+        self.assertIn('runtime/a.exe', stale_files.finish(self.root, '0.5'))
+        self.assertFalse((self.root / 'update').exists())
+
+
 class PackageList(unittest.TestCase):
+    def test_programs_that_changed_are_laid_beside_the_old_ones(self):
+        text = (ROOT / 'tools/package_lpk.py').read_text(encoding='utf-8')
+        self.assertIn("PREFIX + 'update/' + args.version + '/' + path", text)
+        commands = (ROOT / 'kit/MoonRayForModo/lxserv/moonray_commands.py').read_text(encoding='utf-8')
+        self.assertLess(commands.index('_stale.finish()'), commands.index('_stale.tidy()'))
+
     def test_every_file_goes_into_the_kits_own_folder(self):
         text = (ROOT / 'tools/package_lpk.py').read_text(encoding='utf-8')
         self.assertIn("quoteattr(PREFIX + path)", text)
